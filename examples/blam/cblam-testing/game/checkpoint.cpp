@@ -363,7 +363,10 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
             blam::tag_index_view<halo_version> index(
                 p.template subsystem<BlamFiles<halo_version>>().container);
             if(auto tag = index.find(object.held.tag_id); tag != index.end())
-                equip->weapons[0] = {.tag = &(*tag)};
+                equip->weapons[0] = {
+                    .tag = &(*tag),
+                    .id  = GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo1, (*tag).tag_id),
+                };
         }
     }
 
@@ -476,6 +479,7 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
                     loadout.weapons[i] = {
                         .weapon        = data.has_value() ? &data.value()[0] : nullptr,
                         .tag           = tag,
+                        .id            = GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo1, tag->tag_id),
                         .rounds_loaded = w.value("loaded", u16(0)),
                         .rounds_total  = w.value("total", u16(0)),
                         .heat          = w.value("heat", 0.f),
