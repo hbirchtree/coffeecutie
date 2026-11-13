@@ -353,7 +353,7 @@ class library_t
 class system_t
 {
   public:
-    system_t(library_t const& lib, gx_audio::mixer_t& audio)
+    system_t(library_t const& lib, gx_audio::player_t& audio)
         : m_lib(lib)
         , m_audio(audio)
     {
@@ -548,7 +548,7 @@ class system_t
     }
 
     library_t const&       m_lib;
-    gx_audio::mixer_t&     m_audio;
+    gx_audio::player_t&    m_audio;
     std::vector<pending_t> m_pending;
     std::vector<live_t>    m_live;
     u32                    m_seed{0x9E3779B9u};
