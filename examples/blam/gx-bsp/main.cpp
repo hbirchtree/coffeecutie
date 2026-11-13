@@ -332,7 +332,7 @@ struct catalog_entry
 
 static std::map<blam::tag_index<>, catalog_entry> g_catalog;
 static gx_effects::library_t                      g_fx_lib;
-static gx_audio::mixer_t                          g_audio{g_fx_lib.bank};
+static gx_audio::player_t                         g_audio{g_fx_lib.bank};
 static gx_audio::paths_t                          g_sound_paths;
 static Matf4 g_hand{1.f}; // the player biped's "right hand", model space
 static i32   g_hand_node = -1; // the node it hangs off
@@ -4087,7 +4087,6 @@ struct game_t
             g_cam_pos,
             glm::normalize(glm::cross(cam_forward(), Vecf3{0.f, 0.f, 1.f})),
             dt);
-        g_audio.pump();
     }
 
     /* The background of the cluster the ear is in */
@@ -4100,11 +4099,6 @@ struct game_t
         if(index >= 0 && static_cast<size_t>(index) < g_backgrounds.size() &&
            g_backgrounds[index])
             g_audio.set_background(&*g_backgrounds[index]);
-    }
-
-    void pump_audio()
-    {
-        g_audio.pump();
     }
 
     void draw_sky()
@@ -4409,8 +4403,8 @@ struct game_t
     first_person_t const*                       held_view{nullptr};
 };
 
-/* One stage of a frame; `Slot` tells apart stages running the same work */
-template<auto Work, u32 Slot = 0>
+/* One stage of a frame */
+template<auto Work>
 struct frame_stage : compo::SubsystemBase
 {
     using type = frame_stage;
@@ -4432,9 +4426,8 @@ struct frame_stage : compo::SubsystemBase
 inline void game_t::add_stages(compo::EntityContainer& frames)
 {
     u32  next = 0;
-    auto add  = [&]<auto Work, u32 Slot = 0>() {
-        frames.register_subsystem_inplace<frame_stage<Work, Slot>>(
-            this, next += 100);
+    auto add  = [&]<auto Work>() {
+        frames.register_subsystem_inplace<frame_stage<Work>>(this, next += 100);
     };
     add.template operator()<&game_t::controls>();
     add.template operator()<&game_t::network>();
@@ -4444,11 +4437,8 @@ inline void game_t::add_stages(compo::EntityContainer& frames)
     add.template operator()<&game_t::listen>();
     add.template operator()<&game_t::draw_sky>();
     add.template operator()<&game_t::draw_structure>();
-    // Mixing goes between the slow stages, to stay ahead of the DMA
-    add.template operator()<&game_t::pump_audio, 1>();
     add.template operator()<&game_t::draw_objects>();
     add.template operator()<&game_t::draw_shots>();
-    add.template operator()<&game_t::pump_audio, 2>();
     add.template operator()<&game_t::draw_water>();
     add.template operator()<&game_t::draw_sprites>();
     add.template operator()<&game_t::draw_first_person>();

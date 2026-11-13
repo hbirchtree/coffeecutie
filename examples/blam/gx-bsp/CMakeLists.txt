@@ -15,7 +15,7 @@ endif()
 # Network play goes through BlamGCGateway over the broadband adapter
 if(GAMECUBE)
   find_package(libogc CONFIG REQUIRED)
-  target_link_libraries(BlamGX PRIVATE libogc::bba)
+  target_link_libraries(BlamGX PRIVATE libogc::bba GekkoAudio)
   target_include_directories(BlamGX PRIVATE
       ${PROJECT_SOURCE_DIR}/tools/blam/gc-gateway/include
       # BlamGraphics' message layouts, network/network_events.h
