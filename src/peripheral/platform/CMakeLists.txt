@@ -201,6 +201,9 @@ if(GAMECUBE OR WII)
       gekko/boot.cpp
   )
   find_package(libogc CONFIG REQUIRED)
+  find_package(libfat CONFIG REQUIRED)
+  # boot mounts the SD card
+  target_link_libraries(PeripheralPlatform PRIVATE libfat::libfat)
   if(GAMECUBE)
     target_link_libraries(
       PeripheralPlatform
