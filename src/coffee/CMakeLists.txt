@@ -150,6 +150,11 @@ if(BUILD_OPENAL)
     add_subdirectory(audio/openal)
 endif()
 
+# Audio on the GameCube/Wii, an OAF-like API over a CPU mixer
+if(GAMECUBE OR WII)
+    add_subdirectory(audio/gekko)
+endif()
+
 coffee_library(
   TARGET OnlineService
   SOURCES misc/online_service.cpp

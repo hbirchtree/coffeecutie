@@ -658,6 +658,23 @@ inline void stream_done(s32 result, dvdcmdblk*)
 
 } // namespace detail
 
+/* The mapping `at` lies in, and how far into it; none outside the window */
+inline std::optional<std::pair<mapping, u32>> mapping_of(void const* at)
+{
+    u32 const va = reinterpret_cast<u32>(at);
+    for(u32 i = 0; i < detail::kMaxRegions; i++)
+    {
+        auto const& r = detail::g_regions[i];
+        if(r.active && va >= r.base && va < r.base + r.size)
+            return std::pair{
+                mapping{
+                    reinterpret_cast<u8*>(static_cast<uintptr_t>(r.base)),
+                    r.size},
+                va - r.base};
+    }
+    return std::nullopt;
+}
+
 /* Streaming a mapping without stopping the game for the disc: ask with
  * first_missing() what isn't in the page cache, request() it, and poll() until
  * it is. While a request is out, reading a page first_missing() names faults
@@ -672,6 +689,12 @@ inline std::optional<u32> first_missing(mapping const& m, u32 off, u32 size)
         if(detail::on_disc(*r, page) && !detail::page_mapped(r->base + page))
             return page;
     return std::nullopt;
+}
+
+/* Whether a request() or read() is out */
+inline bool reading()
+{
+    return detail::g_stream_busy;
 }
 
 /* Start reading the pages from `off` on; false while one is already out */
