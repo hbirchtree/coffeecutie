@@ -7,6 +7,7 @@
 #include "loading/loading.h"
 #include "network/networking.h"
 #include "physics.h"
+#include "render/effects.h"
 #include "render/rendering.h"
 #include "selected_version.h"
 
@@ -51,14 +52,16 @@ using GravityStormManifest = compo::SubsystemManifest<
         const LoadingStatus,
         const NetworkState,
         PhysicsBus,
-        GameEventBus>,
+        GameEventBus,
+        EffectScene>,
     empty_list_t>;
 
 /* A gravity rifle on the ground or in a player's hand calls down a storm: a
  * funnel of cloud in the sky over it and red wind around it, crunched meshes.
  * Holstered, it calms. Holding its trigger charges it: gold circles fan out
- * on a plane behind its wielder, one more the longer it is held. They are
- * gates: let go, each fires a rocket, drawn as the stick mesh. */
+ * on a plane behind its wielder, one more the longer it is held, lit by a
+ * yellow glow at their back. They are gates: let go, each fires a rocket,
+ * drawn as the stick mesh. */
 template<typename V>
 struct GravityStorm
     : compo::RestrictedSubsystem<GravityStorm<V>, GravityStormManifest<V>>
@@ -139,6 +142,12 @@ struct GravityStorm
     static constexpr f32 ring_behind   = .3f;  /* wu behind the wielder */
     static constexpr f32 ring_clear    = .45f; /* wu out to the first, clear of the body */
     static constexpr f32 ring_chest    = .4f;  /* wu over the wielder's feet */
+    /* The glow at their back, faint at the first disc, full with every row */
+    static inline const Vecf3 glow_color{1.f, .78f, .3f};
+    static constexpr f32   glow_faint  = .25f;
+    static constexpr f32   glow_bright = 2.f;
+    static constexpr f32   glow_reach  = 1.5f; /* wu, at the first disc */
+    static constexpr f32   glow_full   = 4.f;  /* wu, with every row */
     /* Gates fire in the order they opened, a big volley faster */
     static constexpr f32 volley_gap  = .06f; /* s from one to the next */
     static constexpr f32 volley_time = 1.f;  /* s at most, first to last */
@@ -468,6 +477,25 @@ struct GravityStorm
 
         update_charges(p, files.load_generation, dt);
         find_sticks(p);
+        light_charges(p);
+    }
+
+    /* A point light behind each charging wielder */
+    void light_charges(Proxy& p)
+    {
+        auto& scene = p.template subsystem<EffectScene>();
+        for(auto const& [id, charge] : m_charges)
+        {
+            f32 const full = std::clamp(
+                charge.held / (ring_interval * static_cast<f32>(ring_most)), 0.f, 1.f);
+            f32 const shown = charge.shown(charge.gates() - 1);
+            scene.lights.push_back(EffectScene::light_t{
+                .position = charge.centre - charge.forward * (ring_behind + .2f) +
+                            Vecf3{0, 0, .3f},
+                .radius = glm::mix(glow_reach, glow_full, full),
+                .color  = glow_color * glm::mix(glow_faint, glow_bright, full) * shown,
+            });
+        }
     }
 
     /* Tip first along their flight, the pommel at the shot's exhaust */
