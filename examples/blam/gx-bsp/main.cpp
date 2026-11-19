@@ -1,4 +1,4 @@
-/* Trimmed BlamGraphics alternative for the GameCube (gexxo): load a PC or Xbox
+/* Trimmed BlamGraphics alternative for the GameCube (gexxo): load an Xbox
  * Halo map (demand-paged), walk its BSP geometry, and draw it diffuse *
  * lightmap with the GX fixed-function pipeline, plus the placed objects lit by
  * a GX hardware light.
@@ -7,7 +7,7 @@
  * Each material in a page = a submesh with its own diffuse texture (from the
  * shader's base map). Vertices carry both the diffuse UV and the lightmap UV.
  * Everything is byte-swapped to host (big-endian) order, and Xbox's compressed
- * vertices are expanded on the way, since GX can't read either map's layout.
+ * vertices are expanded on the way, since GX can't read the map's layout.
  */
 
 #include <coffee/components/components.h>
@@ -77,6 +77,8 @@ using typing::vector_types::Vecf3;
 using typing::vector_types::Vecf4;
 
 static constexpr char const* MAP_NAME = "bloodgulch.map";
+
+using map_version = blam::xbox_version_t;
 
 // One below the highest model LOD, as textures skip a mip
 static constexpr auto kModelLod        = blam::mod2::lod_high;
@@ -349,8 +351,6 @@ static f32   g_spawn_rot = 0.f;
 static i16   g_spawn_bsp = 0; // which structure BSP the spawn is in
 static u32   g_bsp_count = 0;
 
-static bool g_xbox = false;
-
 struct page_bitmap
 {
     blam::bitm::image_t const* image{nullptr};
@@ -380,13 +380,13 @@ static std::optional<u32> game_file_size(char const* name)
 
 static bool read_game_file(char const* name, void* dst, u32 len, u32 off = 0)
 {
-    // Kept open: bitmaps.map is read an image at a time
-    static std::map<std::string, FILE*> open;
-    auto&                               file = open[name];
+    FILE* file = fopen(game_path(name).c_str(), "rb");
     if(!file)
-        file = fopen(game_path(name).c_str(), "rb");
-    return file && fseek(file, static_cast<long>(off), SEEK_SET) == 0 &&
-           fread(dst, 1, len, file) == len;
+        return false;
+    bool const ok = fseek(file, static_cast<long>(off), SEEK_SET) == 0 &&
+                    fread(dst, 1, len, file) == len;
+    fclose(file);
+    return ok;
 }
 #endif
 
@@ -488,9 +488,8 @@ static T rd(u8 const* p)
 
 /* --- tag/shader/bitmap resolution ----------------------------------------- */
 
-template<typename V>
 static blam::bitm::header_t const* resolve_bitm(
-    blam::map_container<V> const& c, blam::tagref_t const& ref)
+    blam::map_container<map_version> const& c, blam::tagref_t const& ref)
 {
     auto const* t = blam::tag_at(c, ref.tag_id);
     if(!t)
@@ -499,9 +498,8 @@ static blam::bitm::header_t const* resolve_bitm(
     return hr.has_error() ? nullptr : hr.value();
 }
 
-template<typename V>
 static blam::bitm::image_t const* first_image(
-    blam::map_container<V> const& c, blam::bitm::header_t const* bitm)
+    blam::map_container<map_version> const& c, blam::bitm::header_t const* bitm)
 {
     if(!bitm)
         return nullptr;
@@ -565,9 +563,8 @@ static blend_t framebuffer_blend(blam::shader::chicago::framebuffer_blending f)
 /* Material shader -> base diffuse + (primary) detail map. shader_environment
  * (BSP) + shader_model (objects) are handled, chicago shaders (skies, glows)
  * by their first map and framebuffer blend; other classes are untextured. */
-template<typename V>
 static shader_info resolve_shader(
-    blam::map_container<V> const& c, blam::tagref_t const& shader_ref)
+    blam::map_container<map_version> const& c, blam::tagref_t const& shader_ref)
 {
     shader_info out;
     auto const* st = blam::tag_at(c, shader_ref.tag_id);
@@ -627,7 +624,8 @@ static shader_info resolve_shader(
             out.water->scale = 1.f;
     } else if(st->matches(blam::tag_class_t::schi))
     {
-        auto sh = st->template data<blam::shader::shader_chicago<V>>(c.magic);
+        auto sh = st->template data<blam::shader::shader_chicago<map_version>>(
+            c.magic);
         if(sh.has_error())
             return out;
         if(auto maps = sh.value()->maps.data(c.magic);
@@ -850,9 +848,9 @@ static bool in_active_section(Vecf3 const& pos, u16 bsp_flags)
 
 /* kModelLod, or the highest where a permutation has no such level, or where
  * it is a stand-in (powerups' lower levels are a pyramid or a cube) */
-template<typename V, typename Magic>
+template<typename Magic>
 static blam::mod2::mod2_lod model_lod(
-    blam::mod2::header<V> const& hdr, Magic const& magic)
+    blam::mod2::header<map_version> const& hdr, Magic const& magic)
 {
     auto regions = hdr.regions.data(magic);
     auto geoms   = hdr.geometries.data(magic);
@@ -890,15 +888,14 @@ static blam::mod2::mod2_lod model_lod(
     return kModelLod;
 }
 
-template<typename V>
 static void load_model_cpu(
-    blam::map_container<V> const& c, blam::tag_index<> mod2_id)
+    blam::map_container<map_version> const& c, blam::tag_index<> mod2_id)
 {
     using namespace blam;
     auto const* t = blam::tag_at(c, mod2_id);
     if(!t)
         return;
-    auto hdr = t->template data<mod2::header<V>>(c.magic);
+    auto hdr = t->template data<mod2::header<map_version>>(c.magic);
     if(hdr.has_error())
         return;
     std::optional<mod2::model_data_t> md;
@@ -917,25 +914,12 @@ static void load_model_cpu(
 
     model_t    model;
     Vecf3      mn{1e9f, 1e9f, 1e9f}, mx{-1e9f, -1e9f, -1e9f};
-    bool const local_nodes = static_cast<u16>(from_le(hdr.value()->flags)) &
-                             static_cast<u16>(mod2::model_flags_t::local_nodes);
     for(mod2::part const* p : md->parts)
     {
         mdl_part part;
         try
         {
             auto const vref = p->vertex_segment(*c.tags, c.magic);
-            // PC parts may index a table of the model's nodes
-            auto local_node = [&](u32 node) -> u32 {
-                if constexpr(!std::is_same_v<V, xbox_version_t>)
-                {
-                    auto const* wrap =
-                        reinterpret_cast<mod2::part_wrap_header<V> const*>(p);
-                    if(local_nodes && node < wrap->unknown_2[3])
-                        return wrap->unknown_2[4 + node];
-                }
-                return node;
-            };
             auto       iseg = p->index_segment(*c.tags).data(vmag);
             if(iseg.has_error())
                 continue;
@@ -982,39 +966,17 @@ static void load_model_cpu(
                     Vecf3      n;
                     for(u32 k = 0; k < 3; k++)
                         v.pos[k] = rd<f32>(raw + k * 4);
-                    if constexpr(std::is_same_v<V, xbox_version_t>)
-                    {
-                        // mod2_vertex<compressed>: normal u32 @12, uv i16 @24
-                        n       = blam::vertex_pack::unpack_11_11_10(rd<u32>(raw + 12));
-                        v.uv[0] = rd<i16>(raw + 24) / 32767.f * uvscale.x;
-                        v.uv[1] = rd<i16>(raw + 26) / 32767.f * uvscale.y;
-                    } else
-                    {
-                        // mod2_vertex<uncompressed>: normal f32x3 @12, uv @48
-                        n = {
-                            rd<f32>(raw + 12),
-                            rd<f32>(raw + 16),
-                            rd<f32>(raw + 20)};
-                        v.uv[0] = rd<f32>(raw + 48) * uvscale.x;
-                        v.uv[1] = rd<f32>(raw + 52) * uvscale.y;
-                    }
+                    // mod2_vertex<compressed>: normal u32 @12, uv i16 @24
+                    n = blam::vertex_pack::unpack_11_11_10(rd<u32>(raw + 12));
+                    v.uv[0] = rd<i16>(raw + 24) / 32767.f * uvscale.x;
+                    v.uv[1] = rd<i16>(raw + 26) / 32767.f * uvscale.y;
                     for(u32 k = 0; k < 3; k++)
                         v.nrm[k] = blam::gx::to_s8_frac6(n[k]);
-                    f32 weight;
-                    u32 node0, node1;
-                    if constexpr(std::is_same_v<V, xbox_version_t>)
-                    {
-                        // Stored times three, a matrix row each
-                        node0  = raw[28] / 3u;
-                        node1  = raw[29] / 3u;
-                        weight = rd<u16>(raw + 30) / 32767.f;
-                    } else
-                    {
-                        node0  = local_node(rd<u16>(raw + 56));
-                        node1  = local_node(rd<u16>(raw + 58));
-                        weight = rd<f32>(raw + 60);
-                    }
-                    weight   = std::clamp(weight, 0.f, 1.f);
+                    // Nodes stored times three, a matrix row each
+                    u32 const node0 = raw[28] / 3u;
+                    u32 const node1 = raw[29] / 3u;
+                    f32 const weight =
+                        std::clamp(rd<u16>(raw + 30) / 32767.f, 0.f, 1.f);
                     v.node0  = static_cast<u8>(std::min(node0, 0xFEu));
                     v.node1  = weight < 1.f
                                    ? static_cast<u8>(std::min(node1, 0xFEu))
@@ -1070,13 +1032,12 @@ static Matf4 spawn_transform(Vecf3 const& pos, Vecf3 const& rot)
 }
 
 /* Any object tag (obje and everything deriving from it) -> its model */
-template<typename V>
 static bool place_object(
-    blam::map_container<V> const& c,
-    blam::tag_index<>             object_tag_id,
-    Matf4 const&                  xform,
-    object_kind                   kind,
-    u32                           net_id = 0)
+    blam::map_container<map_version> const& c,
+    blam::tag_index<>                       object_tag_id,
+    Matf4 const&                            xform,
+    object_kind                             kind,
+    u32                                     net_id = 0)
 {
     auto const* t = blam::tag_at(c, object_tag_id);
     if(!t)
@@ -1099,11 +1060,11 @@ static bool place_object(
     return true;
 }
 
-template<typename V, typename Spawn>
+template<typename Spawn>
 static void place_group(
-    blam::map_container<V> const&         c,
-    blam::scn::reflex_group<Spawn> const& group,
-    object_kind                           kind)
+    blam::map_container<map_version> const& c,
+    blam::scn::reflex_group<Spawn> const&   group,
+    object_kind                             kind)
 {
     for(auto const& placed : blam::scn::placements(group, c.magic))
     {
@@ -1125,9 +1086,9 @@ static void place_group(
 
 /* Netgame weapons/equipment hang off item collections, not object palettes;
  * place the collection's first item */
-template<typename V>
 static void place_netgame_items(
-    blam::map_container<V> const& c, blam::scn::scenario<V> const* scn)
+    blam::map_container<map_version> const& c,
+    blam::scn::scenario<map_version> const* scn)
 {
     auto equipment = scn->netgame.equipment.data(c.magic);
     if(equipment.has_error())
@@ -1157,8 +1118,8 @@ static void place_netgame_items(
 }
 
 /* The unit players spawn as (globals: multiplayer, else singleplayer) */
-template<typename V>
-static blam::tag_index<> player_biped_id(blam::map_container<V> const& c)
+static blam::tag_index<> player_biped_id(
+    blam::map_container<map_version> const& c)
 {
     u32 const   cnt = from_le(c.tags->tag_count);
     auto const* tg  = c.tags->tags(c.map);
@@ -1180,10 +1141,8 @@ static blam::tag_index<> player_biped_id(blam::map_container<V> const& c)
     return blam::tag_index<>::none();
 }
 
-template<typename V>
-static void build_catalog(blam::map_container<V> const& c)
+static void build_catalog(blam::map_container<map_version> const& c)
 {
-    g_fx_lib.bank.enabled = g_xbox;
     for(auto const& ref : g_background_refs)
         g_backgrounds.push_back(g_fx_lib.bank.background(c, ref));
     u32 const   cnt = from_le(c.tags->tag_count);
@@ -1258,14 +1217,13 @@ static void build_catalog(blam::map_container<V> const& c)
 
 /* Where a biped's "right hand" marker sits in its bind pose: the marker in
  * its node, up the node's parents */
-template<typename V>
 static void load_hand_marker(
-    blam::map_container<V> const& c, blam::tag_index<> mod2_id)
+    blam::map_container<map_version> const& c, blam::tag_index<> mod2_id)
 {
     auto const* t = blam::tag_at(c, mod2_id);
     if(!t)
         return;
-    auto hdr = t->template data<blam::mod2::header<V>>(c.magic);
+    auto hdr = t->template data<blam::mod2::header<map_version>>(c.magic);
     if(hdr.has_error())
         return;
     auto markers = hdr.value()->markers.data(c.magic);
@@ -1318,15 +1276,14 @@ static void load_hand_marker(
 }
 
 /* A model's nodes in their bind pose, for posing it */
-template<typename V>
 static void load_skeleton(
-    blam::map_container<V> const& c, blam::tag_index<> mod2_id)
+    blam::map_container<map_version> const& c, blam::tag_index<> mod2_id)
 {
     auto const* t  = blam::tag_at(c, mod2_id);
     auto        it = g_models.find(mod2_id);
     if(!t || it == g_models.end())
         return;
-    auto hdr = t->template data<blam::mod2::header<V>>(c.magic);
+    auto hdr = t->template data<blam::mod2::header<map_version>>(c.magic);
     if(hdr.has_error())
         return;
     auto bones = hdr.value()->bones.data(c.magic);
@@ -1374,9 +1331,8 @@ static std::map<std::string, stance_t> g_stances; // by weapon label
 static constexpr char const* kUnarmed = "unarmed";
 
 /* A clip's bytes into g_clips, to play without paging the map */
-template<typename V>
 static i32 copy_clip(
-    blam::map_container<V> const& c, blam::antr::animation const& a)
+    blam::map_container<map_version> const& c, blam::antr::animation const& a)
 {
     clip_t out{.header = a};
     if(auto d = a.default_data.data(c.magic); d.has_value())
@@ -1389,9 +1345,8 @@ static i32 copy_clip(
 
 /* Standing, with each weapon the catalogue has: like BlamGraphics, a weapon
  * picks its unit_weapon by name or by one of its types' labels */
-template<typename V>
 static void load_biped_clips(
-    blam::map_container<V> const& c, blam::tag_index<> biped)
+    blam::map_container<map_version> const& c, blam::tag_index<> biped)
 {
     using blam::antr::unit_weapon;
     auto const* t = blam::tag_at(c, biped);
@@ -1484,8 +1439,7 @@ struct first_person_t
 static blam::tag_index<> g_hands = blam::tag_index<>::none();
 static std::map<blam::tag_index<>, first_person_t> g_first_person; // by weap
 
-template<typename V>
-static void load_first_person(blam::map_container<V> const& c)
+static void load_first_person(blam::map_container<map_version> const& c)
 {
     u32 const   cnt = from_le(c.tags->tag_count);
     auto const* tg  = c.tags->tags(c.map);
@@ -1515,7 +1469,8 @@ static void load_first_person(blam::map_container<V> const& c)
             auto const*      t = blam::tag_at(c, id);
             if(!t)
                 return out;
-            auto hdr = t->template data<blam::mod2::header<V>>(c.magic);
+            auto hdr =
+                t->template data<blam::mod2::header<map_version>>(c.magic);
             if(hdr.has_error())
                 return out;
             auto bones = hdr.value()->bones.data(c.magic);
@@ -1590,9 +1545,9 @@ static void load_first_person(blam::map_container<V> const& c)
         static_cast<unsigned>(g_first_person.size()));
 }
 
-template<typename V>
 static void build_objects(
-    blam::map_container<V> const& c, blam::scn::scenario<V> const* scn)
+    blam::map_container<map_version> const& c,
+    blam::scn::scenario<map_version> const* scn)
 {
     auto const& o = scn->objects;
     place_group(c, o.scenery, kind_scenery);
@@ -1726,13 +1681,12 @@ static void append_gx_material(
     set_water(page.submeshes.back(), si);
 }
 
-template<typename V>
 static void append_material(
-    blam::map_container<V> const& c,
-    page_t&                       page,
-    blam::bsp::material const&    mat,
-    blam::bsp::header const&      hdr,
-    blam::bsp_ptr const&          bm)
+    blam::map_container<map_version> const& c,
+    page_t&                                 page,
+    blam::bsp::material const&              mat,
+    blam::bsp::header const&                hdr,
+    blam::bsp_ptr const&                    bm)
 {
     namespace vert = blam::vert;
     if(from_le(mat.pc.type) == vert::vertex_type_t::sbsp_gx_vertex)
@@ -1742,14 +1696,10 @@ static void append_material(
     auto lverts = mat.light_verts().data(bm);
     if(verts.has_error() || lverts.has_error())
         return;
-    bool const compressed =
-        from_le(mat.pc.type) != vert::vertex_type_t::sbsp_uncompressed_vertex;
-    u32 const vsz = compressed ? sizeof(vert::vertex<vert::compressed>)
-                               : sizeof(vert::vertex<vert::uncompressed>);
-    u32 const lsz = compressed ? sizeof(vert::light_vertex<vert::compressed>)
-                               : sizeof(vert::light_vertex<vert::uncompressed>);
-    // Diffuse UV follows position + 3 normals (packed u32 or f32x3 each)
-    u32 const uv_off = compressed ? 24 : 48;
+    u32 const vsz = sizeof(vert::vertex<vert::compressed>);
+    u32 const lsz = sizeof(vert::light_vertex<vert::compressed>);
+    // Diffuse UV follows position + 3 packed normals
+    u32 const uv_off = 24;
 
     auto      vspan  = verts.value();
     auto      lspan  = lverts.value();
@@ -1775,15 +1725,9 @@ static void append_material(
         gv.pos[2] = p.z;
         gv.duv[0] = du;
         gv.duv[1] = dv;
-        if(compressed) // normal u32, then i16x2 normalized
-        {
-            gv.luv[0] = rd<i16>(lv + 4);
-            gv.luv[1] = rd<i16>(lv + 6);
-        } else // normal f32x3, then f32x2
-        {
-            gv.luv[0] = blam::gx::to_s16_frac15(rd<f32>(lv + 12));
-            gv.luv[1] = blam::gx::to_s16_frac15(rd<f32>(lv + 16));
-        }
+        // Packed normal, then the lightmap UV as normalized i16x2
+        gv.luv[0]   = rd<i16>(lv + 4);
+        gv.luv[1]   = rd<i16>(lv + 6);
         gv.detuv[0] = du * si.detail_scale; // detail tiles at a higher rate
         gv.detuv[1] = dv * si.detail_scale;
         page.verts.push_back(gv);
@@ -1814,9 +1758,9 @@ static void append_material(
     }
 }
 
-template<typename V>
 static void load_skies(
-    blam::map_container<V> const& c, blam::scn::scenario<V> const* scn)
+    blam::map_container<map_version> const& c,
+    blam::scn::scenario<map_version> const* scn)
 {
     auto skies = scn->info.skyboxes.data(c.magic);
     if(skies.has_error())
@@ -1873,8 +1817,7 @@ struct map_fingerprint
 
 static map_fingerprint g_fingerprint;
 
-template<typename V>
-static map_fingerprint fingerprint_of(blam::map_container<V> const& c)
+static map_fingerprint fingerprint_of(blam::map_container<map_version> const& c)
 {
     u64  hash   = 0xcbf29ce484222325;
     auto update = [&hash](void const* data, size_t size) {
@@ -1904,7 +1847,6 @@ static map_fingerprint fingerprint_of(blam::map_container<V> const& c)
     return out;
 }
 
-template<typename V>
 static int extract_map(semantic::BytesConst const& bytes)
 {
     auto const* fh = reinterpret_cast<blam::file_header_t const*>(bytes.data);
@@ -1914,8 +1856,8 @@ static int extract_map(semantic::BytesConst const& bytes)
         static_cast<u32>(bytes.size) - from_le(fh->tag_index_offset));
     load_phase("map + stage tags");
 
-    auto map = blam::map_container<V>::from_bytes(
-        bytes, V{}, [](std::string_view, libc_types::i16) {});
+    auto map = blam::map_container<map_version>::from_bytes(
+        bytes, map_version{}, [](std::string_view, libc_types::i16) {});
     if(map.has_error())
     {
         g_err = static_cast<int>(map.error());
@@ -2045,22 +1987,19 @@ static int extract_bsp()
         return 1;
 
     auto const* fh = reinterpret_cast<blam::file_header_t const*>(bytes.data);
-    auto const  version = from_le(fh->version);
-    if(version == blam::version_t::xbox)
+    if(from_le(fh->version) != blam::version_t::xbox)
     {
-        // Compressed Xbox maps would need inflating into RAM; the transcoder
-        // writes them out inflated
-        if(from_le(fh->decomp_len) != bytes.size)
-        {
-            LOG("xbox map is compressed, run it through MapTranscode");
-            return 2;
-        }
-        g_xbox = true;
-        LOG("xbox map");
-        return extract_map<blam::xbox_version_t>(bytes);
+        LOG("not an Xbox map");
+        return 2;
     }
-    LOG("pc map");
-    return extract_map<blam::pc_version_t>(bytes);
+    // Compressed maps would need inflating into RAM; the transcoder writes
+    // them out inflated
+    if(from_le(fh->decomp_len) != bytes.size)
+    {
+        LOG("map is compressed, run it through MapTranscode");
+        return 2;
+    }
+    return extract_map(bytes);
 }
 
 #if defined(FEATURE_ENABLE_Gexxo)
@@ -2109,18 +2048,7 @@ static bool read_bitmap_pixels(
     blam::map_ptr const&         internal_magic,
     std::vector<libc_types::u8>& out)
 {
-    u32 const  size = from_le(img.size);
-    bool const shared =
-        !g_xbox && (static_cast<u16>(from_le(img.flags)) &
-                    static_cast<u16>(blam::bitm::flags_t::shared)) != 0;
-    out.resize(size);
-#if defined(COFFEE_GEKKO)
-    if(shared)
-    {
-        return read_game_file(
-            "bitmaps.map", out.data(), size, from_le(img.offset));
-    }
-#endif
+    out.resize(from_le(img.size));
     auto pix =
         blam::reference<libc_types::u8>{img.size, img.offset}
             .data(internal_magic);
@@ -2381,17 +2309,13 @@ static std::optional<gx_reflection::cube_t> load_cube(
     if(!w || !read_bitmap_pixels(*img, g_internal_magic, px))
         return std::nullopt;
     u32 const levels = std::max<u32>(from_le(img->mipmaps), 1);
-    // Faces follow blam's bitm::image_t::cube_face_offset()
+    // Faces follow blam's bitm::image_t::cube_face_offset(): whole mip
+    // chains, 128-byte aligned
     auto face_offset = [&](u32 face) -> u32 {
-        if(g_xbox)
-        {
-            u32 chain = 0;
-            for(u32 i = 0; i < levels; i++)
-                chain += level_bytes(w >> i);
-            return face * ((chain + 127) & ~127u);
-        }
-        constexpr u32 stored[6] = {0, 2, 1, 3, 4, 5};
-        return stored[face] * level_bytes(w);
+        u32 chain = 0;
+        for(u32 i = 0; i < levels; i++)
+            chain += level_bytes(w >> i);
+        return face * ((chain + 127) & ~127u);
     };
     bool const swizzled =
         !block && (static_cast<u16>(from_le(img->flags)) &
@@ -3776,8 +3700,7 @@ struct game_t
             stage_t{.stage = stage_t::stage0, .op = stage_t::pass}};
 
         /* Reflective models: base * light + sphere * tint * mask. The mask is
-         * the multipurpose map's red on Xbox; PC keeps it in alpha, which the
-         * GX formats drop, so PC parts go unmasked */
+         * the multipurpose map's red */
         GX_SetTevSwapModeTable(
             GX_TEV_SWAP1, GX_CH_RED, GX_CH_RED, GX_CH_RED, GX_CH_ALPHA);
         gx_sotr::load_swap_table();
@@ -3967,7 +3890,7 @@ struct game_t
             Matf4 const reflect_mtx[1] = {gx_reflection::texgen(smv)};
             if(lit && part.diffuse && part.reflection)
             {
-                bool const masked = g_xbox && part.multipurpose;
+                bool const masked = part.multipurpose != nullptr;
                 cmd.program = masked ? prog_reflect : prog_reflect_unmasked;
                 cmd.textures.push_back(
                     bind_t{

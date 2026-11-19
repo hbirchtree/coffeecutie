@@ -76,13 +76,12 @@ class bank_t
   public:
     std::vector<sound_t>       sounds;
     std::vector<permutation_t> permutations;
-    bool                       enabled{false};
 
     template<typename V, typename Ref>
     std::optional<u32> sound(blam::map_container<V> const& c, Ref const& ref)
     {
         using blam::sound::sound;
-        auto const* t = enabled ? blam::tag_at(c, ref.tag_id) : nullptr;
+        auto const* t = blam::tag_at(c, ref.tag_id);
         if(!t || !t->matches(blam::tag_class_t::snd))
             return std::nullopt;
         if(auto it = m_known.find(ref.tag_id.value()); it != m_known.end())
@@ -151,7 +150,7 @@ class bank_t
     {
         using blam::sound::detail_sound_t;
         using blam::sound::looping_sound;
-        auto const* t = enabled ? blam::tag_at(c, ref.tag_id) : nullptr;
+        auto const* t = blam::tag_at(c, ref.tag_id);
         if(!t || !t->matches(blam::tag_class_t::lsnd))
             return std::nullopt;
         auto tag = t->template data<looping_sound>(c.magic);
