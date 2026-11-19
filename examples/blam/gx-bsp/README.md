@@ -1,7 +1,7 @@
 # BlamGX
 
-Halo map viewer for the GameCube. It loads `bloodgulch.map` from the disc
-(`MAP_NAME` in `main.cpp`), whichever map that file actually is.
+Halo map viewer for the GameCube, for Xbox maps. It loads `bloodgulch.map`
+from the disc (`MAP_NAME` in `main.cpp`), whichever map that file actually is.
 
 Build it with:
 
@@ -13,32 +13,23 @@ Without `:rel` it is a debug build, at about half the frame rate.
 
 ## 1. Prepare the map
 
-Run the map through `MapTranscode`, which every `./cb build` produces as a host
-tool. Xbox maps are recommended: they load faster and need no `bitmaps.map`.
+Run the Xbox map, compressed or already inflated, through `MapTranscode`,
+which every `./cb build` produces as a host tool:
 
 ```sh
 T=multi_build/host-x64-linux-native/bin/MapTranscode
-
-# Xbox (compressed or already inflated)
 $T /mnt/blam/xbox/b30.map --target Gekko --gx-vertices --jobs 16 \
     --output-map out/bloodgulch.map
-
-# PC: the transcoded bitmaps.map goes on the disc with the map
-$T /mnt/blam/pc/b30.map /mnt/blam/pc/bitmaps.map \
-    --target Gekko --gx-vertices --jobs 16 \
-    --output-map out/bloodgulch.map --output-bitmaps out/bitmaps.map
 ```
 
 - The output files must not exist yet.
 - `--gx-vertices` makes loading faster; a map written with it can only be read
   by BlamGX. Maps written by an older MapTranscode still load, but their
   bipeds stand unposed: transcode them again.
-- Use one PC map per disc: its `bitmaps.map` only has that map's images
-  converted.
 
 ## 2. Put it on a disc
 
-Put the map (and `bitmaps.map` for PC) in the build's assets folder, then
+Put the map in the build's assets folder, then
 build. Everything in it goes onto the disc folder and the `.gcm`, and changes
 to it are picked up by the next build:
 
@@ -66,7 +57,7 @@ In Dolphin's GUI, tick **Config > Advanced > Enable MMU** and open the `.gcm`.
 
 The GameCube joins BlamGraphics servers through `BlamGCGateway`, which runs on
 a PC and needs a broadband adapter on the console. The server must run the
-same map, from the same version (PC or Xbox), before transcoding.
+same map, from the Xbox version, before transcoding.
 
 Start a server and the gateway (both built by the desktop target):
 
@@ -74,7 +65,7 @@ Start a server and the gateway (both built by the desktop target):
 D=desktop:x86_64-buildroot-linux-gnu:multi
 ./cb build $D/BlamGraphics && ./cb build $D/BlamGCGateway
 
-./cb run $D/BlamGraphics -- <assets> /mnt/blam/pc/bloodgulch.map \
+./cb run $D/BlamGraphics -- <assets> /mnt/blam/xbox/bloodgulch.map \
     --listen 0.0.0.0:27105
 ./cb run $D/BlamGCGateway -- --port 27790 --server 127.0.0.1:27105
 ```
@@ -104,9 +95,8 @@ the body and fires its weapons:
 | X | jump |
 | Y | swap weapons |
 
-On Xbox maps, weapons, impacts and explosions make sound. Their samples stream
-out of the mapped map file as they play, so the map stays mapped; PC maps are
-silent, as their sounds are in a separate file.
+Weapons, impacts, explosions and the background make sound. Their samples
+stream out of the mapped map file as they play, so the map stays mapped.
 
 The console gets its address over DHCP. In Dolphin, use the HLE broadband
 adapter, and point `gateway.txt` at the PC's LAN address rather than
@@ -124,8 +114,8 @@ DVD_DIR=$P/sys/main.dol .github/tests/dolphin/dolphin.sh \
 ## Without a disc
 
 Booted without one (say a DOL from Swiss), asset paths resolve to a `BlamGX`
-folder on the SD card instead, so BlamGX finds its files there: the map, `loading.tpl`, `gateway.txt`
-and, for PC maps, `bitmaps.map`, as they are in the disc's `files/`. An SD2SP2
+folder on the SD card instead, so BlamGX finds its files there: the map,
+`loading.tpl` and `gateway.txt`, as they are in the disc's `files/`. An SD2SP2
 is tried first, then an adapter in either memory card slot.
 
 ## Scripted input

@@ -1516,7 +1516,6 @@
     busy = true;
     drop.classList.add('disabled');
     gcDrop.classList.add('disabled');
-    let holdsBitmaps = false;
 
     try {
       const gatewayConfig = gcGatewayConfig();
@@ -1528,13 +1527,10 @@
         const info = await identify(file);
         items.push({ file, info, kind: KINDS[info.kind] || KINDS[0] });
       }
-      const maps = items.filter(item => ['pc', 'xbox'].includes(item.kind.prefix));
+      const maps = items.filter(item => item.kind.prefix === 'xbox');
       if (maps.length !== 1)
-        throw new Error('Drop exactly one Halo PC or Xbox map');
-      const { file, info, kind } = maps[0];
-      const bitmaps = items.find(item => item.kind.resource === 'bitmaps.map');
-      if (kind.prefix === 'pc' && !bitmaps)
-        throw new Error('A Halo PC map needs its bitmaps.map dropped with it');
+        throw new Error('Drop exactly one Halo Xbox map');
+      const { file, info } = maps[0];
 
       gcSet('Fetching BlamGX...', 'busy');
       const [dol, apploader, loading] = await Promise.all(
@@ -1542,10 +1538,6 @@
 
       gcSet('Transcoding...', 'busy');
       transcodeTarget('Gekko', true, true);
-      if (kind.prefix === 'pc') {
-        await transcodeHoldBitmaps(bitmaps.file);
-        holdsBitmaps = true;
-      }
       const bytes = new Uint8Array(
         info.compressed ? await decompress(file) : await file.arrayBuffer());
       const map = await transcodeMap(bytes, (done, total) => {
@@ -1557,10 +1549,6 @@
         { name: GC_MAP_NAME, data: new Blob([map.data]) },
         { name: GC_LOADING, data: loading },
       ];
-      if (holdsBitmaps) {
-        holdsBitmaps = false;
-        discFiles.push({ name: 'bitmaps.map', data: new Blob([transcodeEnd()]) });
-      }
       if (gatewayConfig !== null)
         discFiles.push({ name: 'gateway.txt', data: new Blob([gatewayConfig]) });
       const disc = buildGcm(dol, apploader, discFiles);
@@ -1579,10 +1567,6 @@
     } catch (e) {
       gcSet(String(e.message || e), 'bad');
     } finally {
-      if (holdsBitmaps) {
-        Module._blam_upload_transcode_end();
-        Module._blam_upload_result_free();
-      }
       /* Otherwise the next upload could inherit the Gekko kernel */
       transcodeTarget('', true);
       busy = false;
