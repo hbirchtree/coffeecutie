@@ -16,6 +16,11 @@ if(BUILD_BLAM AND BUILD_ASSET_TOOLS)
   add_subdirectory(blam/map-transcoder)
 endif()
 
+# Test rig tools that run on the console
+if(GAMECUBE AND NOT WII)
+  add_subdirectory(gamecube/netboot)
+endif()
+
 option(BUILD_BENCHMARKS "Build micro benchmark tools" OFF)
 if(BUILD_BENCHMARKS)
   add_subdirectory(compo-bench)
