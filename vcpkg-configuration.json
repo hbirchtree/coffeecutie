@@ -65,7 +65,7 @@
         {
             "kind": "git",
             "repository": "https://github.com/hbirchtree/vcpkg-devkit",
-            "baseline": "a98ec017a1a1636f3cf3d58e899ed97591828c2f",
+            "baseline": "a22d2cb65973ac84230035706db015b6dc6a4ed0",
             "packages": [
                 "gctools",
                 "libogc",
