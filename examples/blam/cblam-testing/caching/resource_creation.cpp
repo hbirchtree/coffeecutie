@@ -460,6 +460,9 @@ void create_resources(compo::EntityContainer& e)
                      set_val("shadow_cascades", rp.shadow_cascades);
                      set_val("shadow_distance", rp.shadow_distance);
                      set_val("shadow_split", rp.shadow_split);
+                     set_val("ssao", rp.ssao);
+                     set_val("ssao_radius", rp.ssao_radius);
+                     set_val("ssao_strength", rp.ssao_strength);
                      set_val("current_bsp_cluster", rp.current_bsp_cluster);
 
                      if(auto it = d.find("clear_color");
@@ -1490,6 +1493,14 @@ void create_resources(compo::EntityContainer& e)
 
         resources.offscreen->attach(attachment::color, *resources.color, 0);
         resources.offscreen->attach(attachment::depth, *resources.depth, 0);
+        /* GL 3.0 / ES 3.0: draw buffers, and RGB10_A2 is always renderable */
+        if(features.readdraw_buffers)
+        {
+            resources.normal = api.alloc_texture(
+                gfx::textures::d2, PixDesc(typing::pixels::pix_fmt::RGB10A2), 1);
+            resources.normal->alloc(size_3d<i32>{size.x, size.y}.convert<u32>());
+            resources.offscreen->attach(attachment::color, *resources.normal, 0, 1);
+        }
         resources.offscreen->resize({0, 0, size.x, size.y});
 
         resources.color->set_swizzle(
@@ -1509,6 +1520,8 @@ void create_resources(compo::EntityContainer& e)
                         typing::geometry::rect<i32>(0, 0, size.w, size.h));
                     resources.color->alloc(size_3d<u32>{size.w, size.h});
                     resources.depth->alloc(size_3d<u32>{size.w, size.h});
+                    if(resources.normal)
+                        resources.normal->alloc(size_3d<u32>{size.w, size.h});
                     resources.offscreen_size = Veci2(size.w, size.h);
                 });
     } else

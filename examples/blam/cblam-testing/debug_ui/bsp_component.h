@@ -106,6 +106,9 @@ struct BlamBspWidget
                         "Shadow distance", &rendering->shadow_distance, 10.f, 200.f);
                     ImGui::SliderFloat(
                         "Cascade split", &rendering->shadow_split, 0.f, 1.f);
+                    ImGui::Checkbox("Ambient occlusion", &rendering->ssao);
+                    ImGui::SliderFloat("AO radius", &rendering->ssao_radius, .05f, 2.f);
+                    ImGui::SliderFloat("AO strength", &rendering->ssao_strength, .25f, 4.f);
                     ImGui::Text("BSP-specific");
                     ImGui::Checkbox(
                         "Render lightmaps", &rendering->render_lightmaps);

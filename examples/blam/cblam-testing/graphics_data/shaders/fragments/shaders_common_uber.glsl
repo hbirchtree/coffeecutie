@@ -1506,6 +1506,17 @@ const uint MATERIAL_SPLA = 8u;
 const uint MATERIAL_SOSO = 9u;
 
 layout(location = 0) out vec4 final_color;
+/* Opaque passes also write, for screen-space effects, the world normal
+ * (octahedral, rg) and how much of the surface the fog leaves (b) */
+layout(location = 1) out vec4 out_normal;
+
+vec2 octahedral(vec3 n)
+{
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    vec2 sides = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    vec2 e     = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * sides;
+    return e * 0.5 + 0.5;
+}
 
 /* Which material paths this variant compiles. sotr and chicago are far heavier
  * than the rest — sotr especially, whose combiner register file sets the
@@ -1525,6 +1536,7 @@ void main()
     /* Behind a mirror being drawn into: none of the reflection */
     if(dot(mirror_plane.xyz, frag.position) < mirror_plane.w)
         discard;
+    out_normal = vec4(octahedral(normalize(frag.normal)), 1.0, 1.0);
     Material material = mats.instance[frag.instanceId];
 
     uint material_id = get_material_id(material);
@@ -1598,6 +1610,7 @@ void main()
     }
     /* The eye's cluster names the fog plane everything is drawn with */
     int which = int(world.point_count.y);
+    out_normal.b = fog_distance;
     if(which < 0)
     {
         final_color = mix(color, fog_color, 1 - fog_distance);
@@ -1608,6 +1621,7 @@ void main()
         ? planar_fog_sky(volume, camera_position, normalize(frag.position - camera_position))
         : planar_fog(volume, camera_position, frag.position);
     vec4  planar_col = vec4(volume.color.rgb, 1);
+    out_normal.b     = fog_distance * (1.0 - planar);
     /* The atmosphere is laid over the volume where it dominates */
     if((uint(volume.params.w) & 0x2u) != 0u)
         final_color = mix(mix(color, planar_col, planar), fog_color, 1 - fog_distance);
