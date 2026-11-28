@@ -1224,7 +1224,7 @@ struct Actor
     bool            braindead{false}; /*!< ai_braindead: stands and does nothing */
     bool            blind{false};
     bool            deaf{false};
-    bool            follow_players{false}; /*!< ai_follow_target_players: always knows where they are */
+    bool            follow_players{false}; /*!< ai_follow_target_players: allies follow them, enemies hunt them */
     libc_types::u64 follow_leader{0};      /*!< ai_follow_target_ai: idle, it keeps near this actor */
     f32             follow_distance{3.f};  /*!< wu, ai_follow_distance */
     bool            no_melee{false};       /*!< object_set_melee_attack_inhibited */
