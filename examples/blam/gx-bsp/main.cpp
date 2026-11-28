@@ -27,6 +27,7 @@
 #include <vector>
 
 #include <blam/common/endian.h>
+#include <blam/common/swizzle.h>
 #include <blam/common/vertex_pack.h>
 #include <blam/gx/quantize.h>
 #include <blam/gx/tiling.h>
@@ -39,7 +40,7 @@
 #include <blam/volta/blam_scenario.h>
 #include <blam/volta/blam_shaders.h>
 #include <blam/volta/blam_stl.h>
-#include <blam/common/swizzle.h>
+#include <blam/volta/blam_ui.h>
 #include <blam/volta/blam_unit.h>
 
 #include <glm/glm.hpp>
@@ -62,6 +63,7 @@
 #include <sys/stat.h>
 
 #include "effects.h"
+#include "hud.h"
 #include "loading_screen.h"
 #include "net_client.h"
 #include "reflection.h"
@@ -330,6 +332,7 @@ struct catalog_entry
     std::optional<u32> detonation;   // proj: effe where it ends
     std::vector<u32>   fire_sounds;  // weap: trigger 0's first firing effect
     f32                fuse{0.f}; // proj: seconds to detonation, 0 = on impact
+    std::vector<gx_hud::reticle_t> reticles; // weap: its aiming crosshairs
 };
 
 static std::map<blam::tag_index<>, catalog_entry> g_catalog;
@@ -1141,6 +1144,9 @@ static blam::tag_index<> player_biped_id(
     return blam::tag_index<>::none();
 }
 
+static std::vector<gx_hud::reticle_t> reticles_of(
+    blam::map_container<map_version> const& c, blam::tag_index<> hud);
+
 static void build_catalog(blam::map_container<map_version> const& c)
 {
     for(auto const& ref : g_background_refs)
@@ -1178,7 +1184,8 @@ static void build_catalog(blam::map_container<map_version> const& c)
                         e.fire_sounds =
                             g_fx_lib.sounds_of(c, fe.value()[0].firing_effect);
                 }
-                e.label = std::string(w.value()->label.str());
+                e.label    = std::string(w.value()->label.str());
+                e.reticles = reticles_of(c, w.value()->hud_interface.tag_id);
             }
         if(proj)
             if(auto pr = t.template data<blam::scn::projectile>(c.magic);
@@ -1208,11 +1215,93 @@ static void build_catalog(blam::map_container<map_version> const& c)
     }
     LOG("catalog: %u vehicles, bipeds, weapons, equipment and projectiles",
         static_cast<unsigned>(g_catalog.size()));
+    LOG("hud: %u weapons have crosshairs",
+        static_cast<unsigned>(std::count_if(
+            g_catalog.begin(), g_catalog.end(), [](auto const& e) {
+                return !e.second.reticles.empty();
+            })));
     LOG("effects: %u effects, %u particles, %u light volumes, %u frames",
         static_cast<unsigned>(g_fx_lib.effects.size()),
         static_cast<unsigned>(g_fx_lib.particles.size()),
         static_cast<unsigned>(g_fx_lib.volumes.size()),
         static_cast<unsigned>(g_fx_lib.frames.size()));
+}
+
+/* A weapon's aiming crosshairs, unzoomed, from its HUD and the HUDs it
+ * inherits; their frames go into the effects library */
+static std::vector<gx_hud::reticle_t> reticles_of(
+    blam::map_container<map_version> const& c, blam::tag_index<> hud)
+{
+    using wphi_t      = blam::weapon_hud_interface;
+    using crosshair_t = wphi_t::crosshair_t;
+    using overlay_t   = wphi_t::crosshair_overlay_t;
+    using map_t       = wphi_t::use_on_map_type_t;
+    using scale_t =
+        blam::unit_hud_interface::background_base_t::scaling_flags_t;
+
+    bool const multiplayer =
+        from_le(c.map->map_type) == blam::maptype_t::multiplayer;
+    std::vector<gx_hud::reticle_t> out;
+    for(u32 depth = 0; depth < 4; depth++)
+    {
+        auto const* t = blam::tag_at(c, hud);
+        if(!t || !t->matches(blam::tag_class_t::wphi))
+            break;
+        auto w = t->template data<wphi_t>(c.magic);
+        if(w.has_error())
+            break;
+        auto const& wphi = *w.value();
+        hud              = wphi.child_hud.tag_id;
+        auto crosshairs  = wphi.crosshairs.data(c.magic);
+        if(crosshairs.has_error())
+            continue;
+        for(auto const& ch : crosshairs.value())
+        {
+            auto const on = from_le(ch.can_use_on_map_type);
+            if(from_le(ch.crosshair_type) !=
+                   crosshair_t::crosshair_type_t::aim ||
+               (on != map_t::any && (on == map_t::multiplayer) != multiplayer))
+                continue;
+            auto overlays = ch.crosshair_overlays.data(c.magic);
+            if(overlays.has_error())
+                continue;
+            for(auto const& ov : overlays.value())
+            {
+                auto const& col = ov.colors.default_color;
+                if((from_le(ov.flags) &
+                    overlay_t::flags_t::show_only_when_zoomed) !=
+                       overlay_t::flags_t::none ||
+                   (col.r | col.g | col.b) == 0)
+                    continue;
+                auto const frames = g_fx_lib.sheet(
+                    c, ch.crosshair_bitmap, from_le(ov.sequence_index), 1);
+                if(!frames.count)
+                    continue;
+                auto const*     img = g_fx_lib.images[frames.first];
+                glm::vec4 const uv  = g_fx_lib.frames[frames.first].uv;
+                glm::vec2 const px{
+                    from_le(img->isize.x), from_le(img->isize.y)};
+                glm::vec2 scale{
+                    from_le(ov.width_scale), from_le(ov.height_scale)};
+                scale = glm::vec2{
+                    scale.x > 0.f ? scale.x : 1.f,
+                    scale.y > 0.f ? scale.y : 1.f};
+                auto const flags = from_le(ov.scaling_flags);
+                if((flags & scale_t::use_high_res_scale) != scale_t::none &&
+                   (flags & scale_t::dont_scale_size) == scale_t::none)
+                    scale *= .5f;
+                out.push_back({
+                    .frame = frames.first,
+                    .size  = glm::vec2{uv.z - uv.x, uv.w - uv.y} * px * scale,
+                    .offset =
+                        {from_le(ov.anchor_offset.x),
+                         from_le(ov.anchor_offset.y)},
+                    .color = glm::vec3{col.r, col.g, col.b} / 255.f,
+                });
+            }
+        }
+    }
+    return out;
 }
 
 /* Where a biped's "right hand" marker sits in its bind pose: the marker in
@@ -2978,6 +3067,7 @@ static constexpr f32             kGravity        = 3.27f; // wu/s^2, 9.8 m/s^2
 static constexpr f32             kProjectileLife = 3.f;   // s, if nothing hits
 static gx_effects::system_t      g_fx{g_fx_lib, g_audio};
 static gx_sprites::batcher_t     g_sprites;
+static gx_hud::hud_t             g_hud;
 static constexpr f32         kEyeHeight = 0.62f;
 /* From the bind pose's hanging hand up to where an aiming one is */
 static Vecf4 const kAimingHand{0.1f, 0.f, 0.15f, 0.f};
@@ -3826,6 +3916,7 @@ struct game_t
 
         GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
         g_sprites.begin(gfx);
+        g_hud.begin(gfx);
     }
 
     /* A model's parts at a modelview; lit models take the sun, chicago
@@ -4286,6 +4377,27 @@ struct game_t
 #endif
     }
 
+    /* The held weapon's crosshair, while walking */
+    void draw_hud()
+    {
+#if defined(COFFEE_GEKKO)
+        if(!g_walking)
+            return;
+        auto held = g_held.find(g_net.player_idx());
+        if(held == g_held.end())
+            return;
+        auto e = g_catalog.find(held->second);
+        if(e == g_catalog.end() || e->second.reticles.empty())
+            return;
+        auto const fb = gexxo::framebufferSize();
+        g_hud.draw(
+            e->second.reticles,
+            g_fx_lib.frames,
+            static_cast<f32>(fb.w),
+            static_cast<f32>(fb.h));
+#endif
+    }
+
     void present()
     {
         gexxo::swapBuffers();
@@ -4368,6 +4480,7 @@ inline void game_t::add_stages(compo::EntityContainer& frames)
     add.template operator()<&game_t::draw_water>();
     add.template operator()<&game_t::draw_sprites>();
     add.template operator()<&game_t::draw_first_person>();
+    add.template operator()<&game_t::draw_hud>();
     add.template operator()<&game_t::present>();
 }
 #endif
