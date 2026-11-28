@@ -38,6 +38,8 @@ struct shader_bookkeeping_t
     i32 baseInstance{0};
 
     typing::vector_types::Veci4 previous_viewport{};
+
+    u32 draw_buffers{0}; /* Colour attachments asked for by draw_buffer_t */
 };
 
 inline i32 get_program_uniform_location(
@@ -813,6 +815,58 @@ inline void undo_command_modifier(
     cull_state&& /*view_info*/)
 {
     cmd::disable(group::enable_cap::cull_face);
+}
+
+inline bool apply_command_modifier(
+    program_t const& /*program*/,
+    shader_bookkeeping_t& bookkeeping,
+    draw_buffer_t&        buffer)
+{
+    if(buffer.target == render_targets::attachment::color && buffer.index < 32)
+        bookkeeping.draw_buffers |= 1u << buffer.index;
+    return true;
+}
+
+inline bool apply_command_modifier_per_call(
+    program_t const&, shader_bookkeeping_t&, draw_buffer_t&, u32, u32)
+{
+    return true;
+}
+
+inline void undo_command_modifier(
+    program_t const& /*program*/,
+    shader_bookkeeping_t& bookkeeping,
+    draw_buffer_t&& /*buffer*/)
+{
+#if GLEAM_MAX_VERSION >= 0x200 || GLEAM_MAX_VERSION_ES >= 0x300
+    /* Attachment 0 alone is what the framebuffer already does */
+    if(bookkeeping.draw_buffers <= 1)
+        return;
+    bookkeeping.draw_buffers = 0;
+    std::array<group::draw_buffer_mode, 1> const only_first{
+        static_cast<group::draw_buffer_mode>(GL_COLOR_ATTACHMENT0)};
+    cmd::draw_buffers(std::span<group::draw_buffer_mode const>(only_first));
+#endif
+}
+
+/* Points the draw buffers at the attachments draw_buffer_t asked for, with
+ * GL_NONE in the gaps: ES 3.0 wants output i in attachment i or nowhere */
+inline void apply_draw_buffers([[maybe_unused]] shader_bookkeeping_t const& bookkeeping)
+{
+#if GLEAM_MAX_VERSION >= 0x200 || GLEAM_MAX_VERSION_ES >= 0x300
+    if(bookkeeping.draw_buffers <= 1)
+        return;
+    std::array<group::draw_buffer_mode, 32> buffers{};
+    u32                                     count = 0;
+    for(u32 i = 0; i < 32; i++)
+        if((bookkeeping.draw_buffers >> i) & 1)
+        {
+            for(; count < i; count++)
+                buffers[count] = static_cast<group::draw_buffer_mode>(GL_NONE);
+            buffers[count++] = static_cast<group::draw_buffer_mode>(GL_COLOR_ATTACHMENT0 + i);
+        }
+    cmd::draw_buffers(std::span<group::draw_buffer_mode const>(buffers.data(), count));
+#endif
 }
 
 inline bool apply_command_modifier(

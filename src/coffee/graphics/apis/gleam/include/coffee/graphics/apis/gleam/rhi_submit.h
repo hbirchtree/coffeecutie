@@ -361,6 +361,7 @@ inline optional<tuple<error, std::string_view>> api::submit(
 
     detail::shader_bookkeeping_t bookkeeping{};
     (detail::apply_command_modifier(*program, bookkeeping, modifiers), ...);
+    detail::apply_draw_buffers(bookkeeping);
 
     std::function<void()> apply_instance_id = []() {};
     std::function<draw_command::data_t(draw_command::data_t const&)>
