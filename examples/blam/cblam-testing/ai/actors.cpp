@@ -238,20 +238,32 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             actor.walk_to.reset();
             toughen(actor, status, *kind->variant);
             think(p, ent.id(), actor, model, anim, status, *kind, dt);
+
         }
     }
 
-    /* Told to follow another actor: idle, it keeps within its follow
-     * distance of it, running when far behind */
+    /* ai_follow_target_players on the player's enemies: they always know
+     * where the players are, and go for them */
+    bool hunts_players(Actor const& actor) const
+    {
+        return actor.follow_players && enemies(actor.team, team_t::player);
+    }
+
+    /* Told to follow another actor, or (on the player's side) the players:
+     * idle, it keeps within its follow distance, running when far behind */
     bool follows(Proxy& p, u64 id, Actor& actor, Model& model, AnimationPlayback& anim, kind_t const& kind, f32 dt)
     {
-        if(!actor.follow_leader)
+        u64 const leader_id = actor.follow_leader                               ? actor.follow_leader
+                              : actor.follow_players && !hunts_players(actor) ? nearest_player(p, model)
+                                                                               : 0;
+        if(!leader_id)
             return false;
-        auto const* status = p.template get<BipedStatus>(actor.follow_leader);
-        auto const* leader = p.template get<Model>(actor.follow_leader);
+        auto const* status = p.template get<BipedStatus>(leader_id);
+        auto const* leader = p.template get<Model>(leader_id);
         if(!status || status->dead || !leader)
         {
-            actor.follow_leader = 0;
+            if(leader_id == actor.follow_leader)
+                actor.follow_leader = 0;
             return false;
         }
         f32 const apart = glm::distance(Vecf2(model.position), Vecf2(leader->position));
@@ -389,7 +401,9 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if(actor.look_in <= 0.f)
         {
             actor.look_in  = look_period;
-            u64 const seen = actor.blind ? 0 : actor.follow_players ? nearest_player(p, model) : look(p, id, actor, model, actr);
+            u64 const seen = actor.blind                ? 0
+                             : hunts_players(actor) ? nearest_player(p, model)
+                                                    : look(p, id, actor, model, actr);
             if(seen)
             {
                 if(seen != actor.target)
@@ -2537,8 +2551,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if(actor.look_in <= 0.f)
         {
             actor.look_in = look_period;
-            if(u64 const seen = actor.blind            ? 0
-                                : actor.follow_players ? nearest_player(p, model)
+            if(u64 const seen = actor.blind           ? 0
+                                : hunts_players(actor) ? nearest_player(p, model)
                                                        : look(p, id, actor, model, *kind.actor, true))
             {
                 if(seen != actor.target)
