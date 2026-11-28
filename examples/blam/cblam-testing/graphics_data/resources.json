@@ -66,6 +66,8 @@
             "shaders/h3_water.frag",
             "shaders/h3_quad.vert",
             "shaders/h3_scene_copy.frag",
+            "shaders/ssao.frag",
+            "shaders/ssao_composite.frag",
             "shaders/h3_decorator.vert",
             "shaders/h3_decorator.frag",
             "shaders/h3_bloom_bright.frag",

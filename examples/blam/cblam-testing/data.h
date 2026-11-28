@@ -113,6 +113,9 @@ struct BlamResources : compo::SubsystemBase
     std::shared_ptr<gfx::rendertarget_t> offscreen;
     std::shared_ptr<gfx::texture_2d_t>   color;
     std::shared_ptr<gfx::texture_2d_t>   depth;
+    /* Colour attachment 1: the opaque surfaces' world normals (octahedral,
+     * rg), the share the fog leaves of them (b), alpha 1 where written */
+    std::shared_ptr<gfx::texture_2d_t>   normal;
 
     struct shader_status_t
     {
@@ -260,6 +263,11 @@ struct RenderingParameters : compo::SubsystemBase
     libc_types::u32 shadow_cascades{3};      /* Per seat, 1-3 */
     f32             shadow_distance{60.f};   /* What the seat's cascades cover */
     f32             shadow_split{.85f};      /* 0 = even splits, 1 = logarithmic */
+
+    /* Screen-space ambient occlusion over the opaque world, one view only */
+    bool ssao{false};
+    f32  ssao_radius{.25f};  /* wu */
+    f32  ssao_strength{1.f}; /* Exponent on the unoccluded fraction */
 
     libc_types::u32 current_bsp_cluster{
         std::numeric_limits<libc_types::u32>::max()};
