@@ -1537,6 +1537,100 @@ static void load_biped_clips(
         static_cast<unsigned>(bytes / 1024));
 }
 
+/* Other bipeds, by their model: a pose standing and one lying dead, sampled
+ * at load, as a big map has no memory left for their clips */
+struct npc_poses_t
+{
+    std::vector<Matf4> idle, dead;
+};
+
+static std::map<blam::tag_index<>, npc_poses_t> g_npc_poses;
+static std::set<size_t> g_dead_npcs; // by g_objects index
+
+static void load_npc_poses(blam::map_container<map_version> const& c)
+{
+    using blam::antr::unit;
+    using blam::antr::unit_weapon;
+    std::vector<Quatf> rot;
+    std::vector<Vecf3> trans;
+    for(auto const& [id, entry] : g_catalog)
+    {
+        auto const* t = blam::tag_at(c, id);
+        if(!t || !t->matches(blam::tag_class_t::bipd) ||
+           entry.model == g_player_model || g_npc_poses.contains(entry.model) ||
+           !g_models.contains(entry.model))
+            continue;
+        auto obj = t->template data<blam::scn::object>(c.magic);
+        if(obj.has_error())
+            continue;
+        auto const* gt = blam::tag_at(c, obj.value()->anim_graph.tag_id);
+        if(!gt)
+            continue;
+        auto graph = gt->template data<blam::antr::header>(c.magic);
+        if(graph.has_error())
+            continue;
+        auto units = graph.value()->units.data(c.magic);
+        auto anims = graph.value()->animations.data(c.magic);
+        if(!units.has_value() || !anims.has_value())
+            continue;
+        unit const* stand = nullptr;
+        for(auto const& u : units.value())
+            if(u.label.str() == "stand")
+                stand = &u;
+        if(!stand)
+            continue;
+        if(g_models[entry.model].skeleton.bones.empty())
+            load_skeleton(c, entry.model);
+        auto const& skeleton = g_models[entry.model].skeleton;
+        if(skeleton.bones.empty())
+            continue;
+        // One frame of a slot's clip, sampled in the map: copies would
+        // leave holes the textures loaded after can't use
+        auto pose = [&](auto const& refs, size_t slot, bool last) {
+            std::vector<Matf4> out;
+            if(slot >= refs.size())
+                return out;
+            i16 const i = from_le(refs[slot].animation);
+            if(i < 0 || static_cast<size_t>(i) >= anims.value().size())
+                return out;
+            auto const& a      = anims.value()[i];
+            auto        frames = a.frame_data.data(c.magic);
+            auto        defs   = a.default_data.data(c.magic);
+            if(!frames.has_value())
+                return out;
+            semantic::Span<const u8> const bytes(
+                frames.value().data(), frames.value().size());
+            semantic::Span<const u8> const defaults =
+                defs.has_value() ? semantic::Span<const u8>(
+                                       defs.value().data(), defs.value().size())
+                                 : semantic::Span<const u8>{};
+            i32 const  count = from_le(a.frame_count);
+            u32 const  frame = last && count > 0 ? count - 1 : 0;
+            u32 const  nodes = static_cast<u32>(from_le(a.node_count));
+            bool const ok =
+                a.is_compressed()
+                    ? blam::antr::sample_compressed(
+                          a, bytes, frame, nodes, rot, trans)
+                    : blam::antr::sample_uncompressed(
+                          a, defaults, bytes, frame, nodes, rot, trans);
+            if(ok)
+                out = gx_skin::skin(skeleton, rot, trans);
+            return out;
+        };
+        npc_poses_t out;
+        if(auto weapons = stand->weapons.data(c.magic);
+           weapons.has_value() && !weapons.value().empty())
+            if(auto refs = weapons.value()[0].animations.data(c.magic);
+               refs.has_value())
+                out.idle = pose(refs.value(), unit_weapon::idle, false);
+        if(auto refs = stand->animations.data(c.magic); refs.has_value())
+            out.dead = pose(refs.value(), unit::landing_dead, true);
+        if(!out.idle.empty() || !out.dead.empty())
+            g_npc_poses[entry.model] = std::move(out);
+    }
+    LOG("npcs: %u bipeds posed", static_cast<unsigned>(g_npc_poses.size()));
+}
+
 /* First person: the hands, and each weapon's view model, both posed by the
  * weapon's first-person graph, whose nodes they name */
 struct first_person_t
@@ -1710,6 +1804,7 @@ static void build_objects(
         }
     build_catalog(c);
     load_biped_clips(c, player_biped_id(c));
+    load_npc_poses(c);
     load_first_person(c);
 
     u32 verts = 0;
@@ -3580,6 +3675,7 @@ static std::optional<size_t> add_object(object_inst const& obj)
         g_free_slots.pop_back();
         g_objects[slot] = obj;
         g_posed.erase(slot);
+        g_dead_npcs.erase(slot);
         return slot;
     }
     if(g_objects.size() == g_objects.capacity())
@@ -3629,6 +3725,15 @@ static void poll_network(u32 frame)
             g_objects[it->second],
             glm::translate(Matf4{1.f}, o.position) *
                 glm::mat4_cast(o.rotation));
+    };
+    on.vitality = [](u32 net_id, bool dead) {
+        auto it = g_net_objects.find(net_id);
+        if(it == g_net_objects.end())
+            return;
+        if(dead)
+            g_dead_npcs.insert(it->second);
+        else
+            g_dead_npcs.erase(it->second);
     };
     on.spawn = [](gx_net::entity_spawn_t const& e) {
         auto it = g_net_objects.find(e.net_id);
@@ -4369,6 +4474,16 @@ struct game_t
             if(auto pose = g_posed.find(&inst - g_objects.data());
                pose != g_posed.end() && !pose->second.skin.empty())
                 skin = &pose->second.skin;
+            else if(auto npc = g_npc_poses.find(inst.model_id);
+                    npc != g_npc_poses.end())
+            {
+                bool const dead =
+                    g_dead_npcs.contains(&inst - g_objects.data()) &&
+                    !npc->second.dead.empty();
+                skin = dead ? &npc->second.dead : &npc->second.idle;
+                if(skin->empty())
+                    skin = nullptr;
+            }
 #endif
             draw_model(it->second, mv * inst.xform, true, skin);
         }
