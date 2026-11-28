@@ -70,6 +70,20 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
 
     std::vector<eye_marker_t> eye_pool;
 
+    /* The camera reflected through a plane (normal, d); what lies behind the
+     * mirror is clipped by the shaders (mirror_plane), as an oblique near
+     * plane would cost the reversed depth its precision */
+    static Matf4 mirror_mvp(Matf4 const& mvp, Vecf4 const& plane)
+    {
+        Vecf3 const n(plane);
+        Matf4       reflect(1.f);
+        for(int c = 0; c < 3; c++)
+            for(int r = 0; r < 3; r++)
+                reflect[c][r] -= 2.f * n[r] * n[c];
+        reflect[3] = Vecf4(2.f * plane.w * n, 1.f);
+        return mvp * reflect;
+    }
+
     bool m_markers_scheduled{true};
 
     Occluder()
@@ -278,6 +292,40 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
                 }
             }
         }
+
+        rendering->mirror.reset();
+        if(pvs_bsp && cull_targets.contains(primary_view))
+            for(auto const& mirror : pvs_bsp->mirrors)
+            {
+                auto const& seat = cull_targets[primary_view];
+                Vecf3 const pos  = seat.pos;
+                Vecf3 const n(mirror.plane);
+                if(glm::dot(n, pos) - mirror.plane.w < .05f ||
+                   (mirror.cluster <
+                        viewport_pvs[primary_view].visible.size() &&
+                    !viewport_pvs[primary_view].visible[mirror.cluster]) ||
+                   !seat.f.aabb_visible(mirror.bmin, mirror.bmax))
+                    continue;
+                Matf4 const mvp = mirror_mvp(seat.mvp, mirror.plane);
+                Vecf3 const eye =
+                    pos - 2.f * (glm::dot(n, pos) - mirror.plane.w) * n;
+                rendering->mirror = {
+                    .mvp = mvp, .eye = eye, .plane = mirror.plane};
+                auto const view    = std::make_pair(0u, true);
+                cull_targets[view] = {
+                    .pos        = eye,
+                    .mvp        = mvp,
+                    .f          = Frustum::from_mvp(mvp),
+                    .proj_scale = seat.proj_scale,
+                };
+                /* The reflection looks out of the seat's own cluster, through
+                 * the portals its reflected frustum takes in */
+                auto& st   = viewport_pvs[view];
+                st         = viewport_pvs[primary_view];
+                st.visible = pvs_bsp->portal_visible_set(
+                    st.cluster, seat.pos, mvp, portal_scratch);
+                break;
+            }
 
         pvs_cluster                    = viewport_pvs[primary_view].cluster;
         rendering->current_bsp_cluster = pvs_cluster;

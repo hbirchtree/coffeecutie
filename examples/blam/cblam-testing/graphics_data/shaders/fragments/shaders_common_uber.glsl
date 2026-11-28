@@ -44,6 +44,14 @@ layout(location = 19, binding = 12) uniform samplerCube source_cube;
 
 layout(location = 21) uniform vec3 camera_position;
 layout(location = 22) uniform float time;
+
+/* A live mirror: the plane its own pass is clipped at (zero elsewhere), and
+ * 1/screen size with z set once its reflection is drawn */
+layout(location = 36) uniform vec4 mirror_plane;
+layout(location = 37) uniform vec4 mirror_screen;
+#ifndef GL_ES
+layout(location = 35, binding = 18) uniform sampler2D mirror_map;
+#endif
 // TODO: Add constant fallback on release mode
 layout(location = 31) uniform int render_flags;
 
@@ -647,6 +655,14 @@ vec4 shader_environment(in Material mat)
         float NdotV      = clamp(dot(refl_normal, view_world), 0.0, 1.0);
         vec3 reflect_dir = reflect(-view_world, refl_normal);
         reflection       = get_cube_color(reflect_dir, mat).rgb;
+#ifndef GL_ES
+        /* A live mirror reflects the world drawn for it, rippled by the bump */
+        if(((mat.material.flags >> 11) & 0x1) != 0 && mirror_screen.z > 0.5)
+        {
+            vec2 uv    = gl_FragCoord.xy * mirror_screen.xy + (world_bump.xy - surf_normal.xy) * 0.05;
+            reflection = texture(mirror_map, uv).rgb;
+        }
+#endif
 
         vec4 perp_color     = mat.material.input2;
         vec4 parallel_color = mat.material.input3;
@@ -1506,6 +1522,9 @@ layout(location = 0) out vec4 final_color;
 
 void main()
 {
+    /* Behind a mirror being drawn into: none of the reflection */
+    if(dot(mirror_plane.xyz, frag.position) < mirror_plane.w)
+        discard;
     Material material = mats.instance[frag.instanceId];
 
     uint material_id = get_material_id(material);
