@@ -294,6 +294,7 @@ class library_t
                    static_cast<u32>(particles.size() - 1);
     }
 
+  public:
     /* The frames of `count` sequences of a sprite sheet, in order */
     template<typename V, typename Ref>
     frames_t sheet(
@@ -346,6 +347,7 @@ class library_t
         return out;
     }
 
+  private:
     std::map<u32, u32> m_effects, m_volumes, m_particles; // by tag id
 };
 
