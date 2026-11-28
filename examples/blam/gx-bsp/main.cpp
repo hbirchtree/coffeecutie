@@ -318,6 +318,7 @@ static std::vector<object_inst> g_objects; // placed instances
 static u32                      g_kind_count[kind_count] = {};
 // mod2 of the unit players spawn as
 static blam::tag_index<> g_player_model = blam::tag_index<>::none();
+static f32 g_throw_speed = 6.f; // wu/s, the player biped's grenade velocity
 
 /* What the server can name at run time, prepared while the map is mapped:
  * paging tags in mid-game would stall */
@@ -331,7 +332,10 @@ struct catalog_entry
     std::optional<u32> volume;       // proj: the glow it flies in, mgs2
     std::optional<u32> detonation;   // proj: effe where it ends
     std::vector<u32>   fire_sounds;  // weap: trigger 0's first firing effect
-    f32                fuse{0.f}; // proj: seconds to detonation, 0 = on impact
+    Vecf2              fuse{0.f};    // proj: detonation timer range, s
+    blam::scn::projectile::timer_starts_t fuse_starts{}; // proj: when it runs
+    bool bounces{false};                                 // proj: off the ground
+    f32  keep_along{1.f}, keep_across{1.f};  // proj: speed a bounce keeps
     std::vector<gx_hud::reticle_t> reticles; // weap: its aiming crosshairs
 };
 
@@ -1194,7 +1198,19 @@ static void build_catalog(blam::map_container<map_version> const& c)
                 auto const& p = *pr.value();
                 e.speed       = from_le(p.initial_velocity) * 30.f;
                 e.gravity     = from_le(p.air_gravity_scale);
-                e.fuse        = from_le(p.timer.x);
+                e.fuse        = {from_le(p.timer.x), from_le(p.timer.y)};
+                e.fuse_starts = from_le(p.detonation_timer_starts);
+                // Off the ground, as BlamGraphics: the dirt response stands
+                // in, as the collision BSP isn't resolved to its materials
+                if(auto rs = p.material_responses.data(c.magic);
+                   !rs.has_error() && !rs.value().empty())
+                {
+                    auto const& r = rs.value()[0];
+                    e.bounces     = from_le(r.default_response) ==
+                                blam::scn::projectile::response_t::reflect;
+                    e.keep_along  = 1.f - from_le(r.parallel_friction);
+                    e.keep_across = 1.f - from_le(r.perpendicular_friction);
+                }
                 if(auto as = p.attachments.data(c.magic); !as.has_error())
                     for(auto const& a : as.value())
                         if(!e.volume)
@@ -1677,6 +1693,9 @@ static void build_objects(
            !unit.has_error())
         {
             g_player_model = unit.value()->model.tag_id;
+            if(auto u = t->template data<blam::scn::unit>(c.magic);
+               !u.has_error() && from_le(u.value()->grenade_velocity) > 0.f)
+                g_throw_speed = from_le(u.value()->grenade_velocity);
             if(g_models.find(g_player_model) == g_models.end() &&
                blam::tag_at(c, g_player_model))
                 load_model_cpu(c, g_player_model);
@@ -3059,12 +3078,18 @@ struct projectile_t
     blam::tag_index<> tag, model;
     u32               shooter{0};
     f32               age{0.f};
+    f32               timer{-1.f};    // to detonation, once running
     bool              resting{false}; // stopped by the structure
 };
 
 static std::vector<projectile_t> g_projectiles;
-static constexpr f32             kGravity        = 3.27f; // wu/s^2, 9.8 m/s^2
-static constexpr f32             kProjectileLife = 3.f;   // s, if nothing hits
+// As BlamGraphics flies them
+static constexpr f32 kGravity        = 9.81f / 3.048f; // wu/s^2
+static constexpr f32 kProjectileLife = 3.f;  // s, a shot that hits nothing
+static constexpr f32 kGrenadeLife    = 30.f; // s, a fuse that never starts
+static constexpr f32 kRestSpeed      = .3f;  // wu/s: slower settles
+static constexpr f32 kSurfaceGap     = .01f; // off a surface after a bounce
+static constexpr f32 kTick           = 1.f / 30.f; // its longest step
 static gx_effects::system_t      g_fx{g_fx_lib, g_audio};
 static gx_sprites::batcher_t     g_sprites;
 static gx_hud::hud_t             g_hud;
@@ -3183,52 +3208,95 @@ static void draw_tracers(Matf4 const& mv)
     GX_SetCullMode(GX_CULL_BACK);
 }
 
-/* Where a flight from a to b first meets the structure, if it does */
-static std::optional<Vecf3> structure_hit(Vecf3 const& a, Vecf3 const& b)
+/* Where a step meets the structure, and the surface's normal */
+static std::optional<std::pair<Vecf3, Vecf3>> structure_ray(
+    Vecf3 const& a, Vecf3 const& b)
 {
-    if(g_coll_nodes.empty())
+    auto const hit = blam::collision_bsp::raycast<blam::collision::traits>(
+        g_coll_nodes, g_coll_planes, a, b);
+    if(!hit)
         return std::nullopt;
-    u32 const steps =
-        std::clamp<u32>(static_cast<u32>(glm::distance(a, b) / 0.5f), 1, 16);
-    Vecf3 last = a;
-    for(u32 i = 1; i <= steps; i++)
+    return std::pair{glm::mix(a, b, hit->t), hit->normal};
+}
+
+static void start_fuse(projectile_t& p, catalog_entry const& e)
+{
+    // BlamGraphics draws it from the range; the middle is the best guess
+    if(p.timer < 0.f && e.fuse.y > 0.f)
+        p.timer = (std::min(e.fuse.x, e.fuse.y) + e.fuse.y) * .5f;
+}
+
+/* One step of flight; false once it goes off */
+static bool fly(projectile_t& p, catalog_entry const* e, f32 dt)
+{
+    using starts_t = blam::scn::projectile::timer_starts_t;
+    p.age += dt;
+    if(p.timer >= 0.f && (p.timer -= dt) <= 0.f)
+        return false;
+    if(p.resting)
+        return true;
+    p.vel.z -= kGravity * p.gravity * dt;
+    Vecf3 const next = p.pos + p.vel * dt;
+    auto const  hit  = structure_ray(p.pos, next);
+    if(!hit)
     {
-        Vecf3 const at = glm::mix(a, b, static_cast<f32>(i) / steps);
-        if(!cluster_at(at))
-            return last;
-        last = at;
+        p.pos = next;
+        return true;
     }
-    return std::nullopt;
+    auto const [at, n] = *hit;
+    if(!e || !e->bounces)
+    {
+        // Ends here: at once, or when its fuse runs out
+        p.pos     = at;
+        p.resting = true;
+        if(!e || e->fuse.y <= 0.f)
+            return false;
+        start_fuse(p, *e);
+        return true;
+    }
+    f32 const   into  = -glm::dot(p.vel, n);
+    Vecf3 const along = p.vel + n * into;
+    p.pos             = at + n * kSurfaceGap;
+    if(into < kRestSpeed)
+        p.vel = along * e->keep_along; // sliding
+    else
+    {
+        p.vel = along * e->keep_along + n * (into * e->keep_across);
+        if(e->fuse_starts == starts_t::after_first_bounce)
+            start_fuse(p, *e);
+    }
+    if(glm::length(p.vel) < kRestSpeed)
+    {
+        p.vel     = {};
+        p.resting = into < kRestSpeed;
+        start_fuse(p, *e);
+    }
+    return true;
 }
 
 /* Shots in flight, and where they end */
 static void step_combat(f32 dt)
 {
-    for(auto& p : g_projectiles)
-    {
-        p.age += dt;
-        p.prev = p.pos;
-        if(p.resting)
-            continue;
-        p.vel.z -= kGravity * p.gravity * dt;
-        Vecf3 const next = p.pos + p.vel * dt;
-        auto const  hit  = structure_hit(p.pos, next);
-        p.pos            = hit.value_or(next);
-        p.resting        = hit.has_value();
-    }
-    // Shots end on the structure, grenades when their fuse runs out
-    std::erase_if(g_projectiles, [](projectile_t const& p) {
-        auto const entry = g_catalog.find(p.tag);
-        f32 const  fuse  = entry != g_catalog.end() ? entry->second.fuse : 0.f;
-        bool const done =
-            fuse > 0.f ? p.age >= fuse : p.resting || p.age > kProjectileLife;
-        if(done && entry != g_catalog.end() && entry->second.detonation &&
-           (p.resting || fuse > 0.f))
+    u32 const steps = std::max(1u, static_cast<u32>(std::ceil(dt / kTick)));
+    std::erase_if(g_projectiles, [&](projectile_t& p) {
+        auto const           entry = g_catalog.find(p.tag);
+        catalog_entry const* e =
+            entry != g_catalog.end() ? &entry->second : nullptr;
+        p.prev    = p.pos;
+        bool live = true;
+        for(u32 i = 0; i < steps && live; i++)
+            live = fly(p, e, dt / steps);
+        if(live)
+        {
+            bool const fused = e && (e->bounces || e->fuse.y > 0.f);
+            return p.age > (fused ? kGrenadeLife : kProjectileLife);
+        }
+        if(e && e->detonation)
             g_fx.spawn(
-                *entry->second.detonation,
+                *e->detonation,
                 p.pos,
                 glm::length(p.vel) > 1e-3f ? -p.vel : Vecf3{0, 0, 1});
-        return done;
+        return true;
     });
     g_fx.step(dt);
 }
@@ -3591,7 +3659,13 @@ static void poll_network(u32 frame)
         auto p = g_catalog.find(proj);
         if(p == g_catalog.end())
             return;
-        f32 const speed = std::max(p->second.speed, 1.f);
+        // Thrown at the thrower's grenade velocity, as the server does
+        f32 const speed =
+            s.thrown ? g_throw_speed : std::max(p->second.speed, 1.f);
+        bool const now =
+            p->second.fuse_starts ==
+                blam::scn::projectile::timer_starts_t::immediately &&
+            p->second.fuse.y > 0.f;
         g_projectiles.push_back({
             .pos     = s.position,
             .vel     = glm::normalize(s.direction) * speed,
@@ -3600,6 +3674,7 @@ static void poll_network(u32 frame)
             .tag     = proj,
             .model   = p->second.model,
             .shooter = s.player_idx,
+            .timer   = now ? p->second.fuse.y : -1.f,
         });
     };
     on.hit = [](gx_net::hit_t const& h) {
