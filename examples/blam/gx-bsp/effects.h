@@ -359,6 +359,9 @@ class system_t
         : m_lib(lib)
         , m_audio(audio)
     {
+        // Growing these in play wants a second copy, which a full heap lacks
+        m_live.reserve(max_particles);
+        m_pending.reserve(max_pending);
     }
 
     void spawn(u32 effect, glm::vec3 const& at, glm::vec3 const& forward)
@@ -369,7 +372,8 @@ class system_t
         glm::vec3 const dir = glm::length(forward) > 1e-4f
                                   ? glm::normalize(forward)
                                   : glm::vec3{0, 0, 1};
-        for(u32 e = 0; e < fx.events.size(); e++)
+        for(u32 e = 0; e < fx.events.size() && m_pending.size() < max_pending;
+            e++)
             m_pending.push_back(
                 {effect, e, uniform(fx.events[e].delay), at, dir});
     }
@@ -452,6 +456,7 @@ class system_t
   private:
     static constexpr f32    gravity       = 3.27f; // wu/s^2
     static constexpr size_t max_particles = 384;
+    static constexpr size_t max_pending   = 64;
 
     struct pending_t
     {

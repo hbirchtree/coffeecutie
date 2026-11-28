@@ -224,6 +224,7 @@ struct mdl_part
 {
     std::vector<mdl_vertex>    verts;
     std::vector<u16>           indices; // triangle strip
+    u32 vertex_count{0}, index_count{0}; // kept once the copies above go
     blam::bitm::image_t const* diffuse_img{nullptr};
     blend_t                    blend{blend_t::opaque};
     blam::bitm::image_t const* reflection_img{nullptr};
@@ -315,6 +316,11 @@ struct object_inst
 
 static std::map<blam::tag_index<>, model_t> g_models; // by mod2 tag id
 static std::vector<object_inst> g_objects; // placed instances
+// Room for what the server adds, kept from load: growing the vector in play
+// wants a second copy of it, which a big map has no memory left for
+static constexpr size_t         kSpawnSlots   = 128;
+static size_t                   g_map_objects = 0; // the map's own, below this
+static std::vector<size_t>      g_free_slots; // despawned ones the server made
 static u32                      g_kind_count[kind_count] = {};
 // mod2 of the unit players spawn as
 static blam::tag_index<> g_player_model = blam::tag_index<>::none();
@@ -2079,6 +2085,9 @@ static int extract_map(semantic::BytesConst const& bytes)
     loading_phase(0.6f, 0.7f);
     load_skies(container, *scn);
     build_objects(container, *scn);
+    g_map_objects = g_objects.size();
+    g_objects.reserve(g_map_objects + kSpawnSlots);
+    g_free_slots.reserve(kSpawnSlots);
     load_phase("objects");
 
     return g_pages.empty() ? 5 : 0;
@@ -3083,6 +3092,7 @@ struct projectile_t
 };
 
 static std::vector<projectile_t> g_projectiles;
+static constexpr size_t          kMaxProjectiles = 96;
 // As BlamGraphics flies them
 static constexpr f32 kGravity        = 9.81f / 3.048f; // wu/s^2
 static constexpr f32 kProjectileLife = 3.f;  // s, a shot that hits nothing
@@ -3560,6 +3570,29 @@ static first_person_t const* update_first_person(f32 dt)
     return &fp->second;
 }
 
+/* An object the server adds: a slot a despawned one left, else the room kept
+ * at load; none when that's used up */
+static std::optional<size_t> add_object(object_inst const& obj)
+{
+    if(!g_free_slots.empty())
+    {
+        size_t const slot = g_free_slots.back();
+        g_free_slots.pop_back();
+        g_objects[slot] = obj;
+        g_posed.erase(slot);
+        return slot;
+    }
+    if(g_objects.size() == g_objects.capacity())
+    {
+        static bool said = false;
+        if(!std::exchange(said, true))
+            LOG("net: no room for more objects");
+        return std::nullopt;
+    }
+    g_objects.push_back(obj);
+    return g_objects.size() - 1;
+}
+
 static void poll_network(u32 frame)
 {
     gx_net::fingerprint_t const fp{
@@ -3611,13 +3644,15 @@ static void poll_network(u32 frame)
                     e.tag_id.value());
                 return;
             }
-            g_objects.push_back(
+            auto const slot = add_object(
                 {entry->second.model,
                  Matf4{1.f},
                  {},
                  g_models[entry->second.model].radius,
                  e.net_id});
-            it = g_net_objects.emplace(e.net_id, g_objects.size() - 1).first;
+            if(!slot)
+                return;
+            it = g_net_objects.emplace(e.net_id, *slot).first;
         }
         g_objects[it->second].hidden = false;
         place_instance(
@@ -3657,7 +3692,7 @@ static void poll_network(u32 frame)
             for(u32 sound : weapon->second.fire_sounds)
                 g_audio.play(sound, s.position);
         auto p = g_catalog.find(proj);
-        if(p == g_catalog.end())
+        if(p == g_catalog.end() || g_projectiles.size() >= kMaxProjectiles)
             return;
         // Thrown at the thrower's grenade velocity, as the server does
         f32 const speed =
@@ -3690,8 +3725,17 @@ static void poll_network(u32 frame)
         g_projectiles.erase(it);
     };
     on.despawn = [](u32 net_id) {
-        if(auto it = g_net_objects.find(net_id); it != g_net_objects.end())
-            g_objects[it->second].hidden = true;
+        auto it = g_net_objects.find(net_id);
+        if(it == g_net_objects.end())
+            return;
+        g_objects[it->second].hidden = true;
+        // The map's own come back under their ids; what the server made
+        // comes back as new ones, so its slot goes to the next
+        if(it->second >= g_map_objects)
+        {
+            g_free_slots.push_back(it->second);
+            g_net_objects.erase(it);
+        }
     };
     on.camera = [](gx_net::camera_sync_t const& c) {
         if(g_models.find(g_player_model) == g_models.end())
@@ -3700,13 +3744,14 @@ static void poll_network(u32 frame)
         if(it == g_remote_players.end())
         {
             LOG("net: player %u is in the game", c.player_idx);
-            g_objects.push_back(
+            auto const slot = add_object(
                 {g_player_model,
                  Matf4{1.f},
                  {},
                  g_models[g_player_model].radius});
-            it = g_remote_players.emplace(c.player_idx, g_objects.size() - 1)
-                     .first;
+            if(!slot)
+                return;
+            it = g_remote_players.emplace(c.player_idx, *slot).first;
         }
         f32 const yaw = std::atan2(c.forward.y, c.forward.x);
         if(glm::length(c.forward) > 0.f)
@@ -4018,10 +4063,9 @@ struct game_t
                 .data =
                     {
                         .elements =
-                            {.count = static_cast<u32>(part.indices.size()),
+                            {.count = part.index_count,
                              .type  = semantic::type_t::u16},
-                        .arrays =
-                            {.count = static_cast<u32>(part.verts.size())},
+                        .arrays    = {.count = part.vertex_count},
                         .instances = {.count = 1},
                     },
                 .program             = !lit           ? prog_diff
@@ -4760,6 +4804,11 @@ i32 coffee_main(i32, cstring_w*)
                     build_sotr(gfx, part);
                 if(!model.skeleton.bones.empty())
                     build_batches(gfx, part);
+                // The buffers hold copies: these would only take up room
+                part.vertex_count = static_cast<u32>(part.verts.size());
+                part.index_count  = static_cast<u32>(part.indices.size());
+                std::vector<mdl_vertex>().swap(part.verts);
+                std::vector<u16>().swap(part.indices);
                 mdl_parts++;
             }
         }
@@ -4804,6 +4853,7 @@ i32 coffee_main(i32, cstring_w*)
     start_network();
     g_sound_paths.set(g_coll_nodes, g_coll_planes, cluster_at);
     g_audio.begin(g_map_window, g_sound_paths);
+    g_projectiles.reserve(kMaxProjectiles);
 #endif
 
     compo::EntityContainer frames;
