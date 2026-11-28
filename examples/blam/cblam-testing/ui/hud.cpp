@@ -83,7 +83,8 @@ Vecf4 color_of(blam::argb8_t c)
 }
 
 /* A reticle that flashes when active takes its flashing colour over an
- * enemy, and a friend's green over a friend, at its own alpha */
+ * enemy, and a friend's green over a friend, at its own alpha. Alpha 0 is
+ * additive (the stock reticles), where the tint goes on whole */
 template<typename Overlay>
 Vecf4 reticle_color(Overlay const& ov, libc_types::i8 aimed)
 {
@@ -93,7 +94,7 @@ Vecf4 reticle_color(Overlay const& ov, libc_types::i8 aimed)
         return resting;
     Vecf3 const friend_color{0.f, 1.f, 0.f};
     Vecf3 const tint = aimed > 0 ? Vecf3(color_of(ov.colors.flashing_color)) : friend_color;
-    return Vecf4(tint * resting.a, resting.a);
+    return Vecf4(resting.a > 0.f ? tint * resting.a : tint, resting.a);
 }
 
 bool blank(blam::argb8_t c)
