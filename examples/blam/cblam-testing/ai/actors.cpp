@@ -1091,8 +1091,9 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         f32 const   widest  = std::max(seen.max_vision, central);
         f32 const   corner  = std::max(seen.peripheral_vision, widest);
         f32 const   heard   = (seen.hearing_dist > 0.f ? seen.hearing_dist : 15.f) * footstep_share;
-        u64   best     = 0;
-        f32   best_d   = std::numeric_limits<f32>::max();
+        /* What it sees beats what it only hears, however near */
+        u64   best     = 0, best_heard = 0;
+        f32   best_d   = std::numeric_limits<f32>::max(), best_heard_d = best_d;
         /* Only blows to fight with: what flies is out of its reach */
         bool const grounded_only = !holds_gun(p, id);
         auto  consider = [&](u64 other, Model const& target, u64 vehicle, bool quiet, bool cloaked) {
@@ -1101,9 +1102,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                     return;
             Vecf3 const to = target.position + chest_of(p, other) - eye;
             f32 const   d  = glm::length(to);
-            /* A preferred target counts as much nearer */
-            f32 const rank = m_preferred && m_preferred->contains(other) ? d * preferred_scale : d;
-            if(rank >= best_d || d < 1e-3f)
+            /* A preferred target counts as much nearer, and the one it is
+             * fighting a little, so it does not flit between two */
+            f32 const rank = (m_preferred && m_preferred->contains(other) ? d * preferred_scale : d) *
+                             (other == actor.target ? current_scale : 1.f);
+            if((rank >= best_d && rank >= best_heard_d) || d < 1e-3f)
                 return;
             /* Camouflage goes unseen and unheard but up close; its shots
              * still give it away (hear) */
@@ -1129,15 +1132,19 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 return;
             /* Inside a vehicle it is the vehicle the eye meets, and a
              * vehicle is noticed by the actor's chance for it */
-            if(sighted && !footsteps)
+            bool in_view = sighted && rank < best_d && clear(p, id, eye, eye + to, other, vehicle);
+            if(in_view && vehicle && other != actor.target &&
+               !chance(seen.vehicle_awareness > 0.f ? seen.vehicle_awareness : 1.f))
+                in_view = false;
+            if(in_view)
             {
-                if(!clear(p, id, eye, eye + to, other, vehicle))
-                    return;
-                if(vehicle && other != actor.target && !chance(seen.vehicle_awareness > 0.f ? seen.vehicle_awareness : 1.f))
-                    return;
+                best   = other;
+                best_d = rank;
+            } else if(footsteps && rank < best_heard_d)
+            {
+                best_heard   = other;
+                best_heard_d = rank;
             }
-            best   = other;
-            best_d = rank;
         };
         auto moving = [&p](u64 other) {
             auto const* physics = p.template get<ObjectPhysics>(other);
@@ -1163,7 +1170,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             consider(other.id(), target, vehicle, (anim && anim->stance == "crouch") || !moving(other.id()),
                      target.camouflaged);
         }
-        return best;
+        return best ? best : best_heard;
     }
 
     /* A unit of its own side standing between its muzzle and its aim */
@@ -1252,8 +1259,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
 
     bool clear(Proxy& p, u64 self, Vecf3 const& from, Vecf3 const& to, u64 target, u64 vehicle = 0)
     {
+        /* A rider looks past its own vehicle */
+        auto const*      seat = p.template get<ObjectPhysics>(self);
         Physics::Event   ev{Physics::Event::Raycast};
-        Physics::Raycast ray{.from = from, .to = to, .ignore = self};
+        Physics::Raycast ray{
+            .from = from, .to = to, .ignore = self, .ignore_also = seat && seat->seated ? seat->seated_in : 0};
         p.template subsystem<PhysicsBus>().process(ev, &ray);
         return !ray.hit || ray.entity_id == target || (vehicle && ray.entity_id == vehicle);
     }
@@ -3187,6 +3197,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     bool                                                             m_dialogue_ok{true};
     std::set<u64> const*                                             m_preferred{nullptr};
     static constexpr f32                                             preferred_scale = .25f;
+    static constexpr f32                                             current_scale   = .8f;
     f32                                                              m_taunt_in{0.f};
     NavMesh                                                          m_nav;
     BSPItem const*                                                   m_nav_item{nullptr};
