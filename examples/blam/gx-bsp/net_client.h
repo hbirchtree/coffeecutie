@@ -112,6 +112,8 @@ struct handlers_t
     std::function<void(shot_t const&)>        shot;
     std::function<void(hit_t const&)>         hit;
     std::function<void(u32 net_id)>           despawn;
+    /* A unit that isn't a player died, or was brought back */
+    std::function<void(u32 net_id, bool dead)> vitality;
 };
 
 /* BlamGraphics cameras rotate a Y-up basis; this maps it onto Halo's world */
@@ -577,6 +579,13 @@ class client_t
                 [&](nm::ObjectDespawn const& m) {
                     if(on.despawn)
                         on.despawn(le(m.net_id));
+                });
+            break;
+        case msg::UnitVitality:
+            values.template operator()<nm::UnitVitality>(
+                [&](nm::UnitVitality const& m) {
+                    if(on.vitality && le(m.target) != 0)
+                        on.vitality(le(m.target), le(m.dead) != 0);
                 });
             break;
         case msg::PlayerSpawn: {
