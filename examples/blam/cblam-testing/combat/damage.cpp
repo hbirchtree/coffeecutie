@@ -172,8 +172,13 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 return;
             if(status->shield <= 0.f)
                 shield_down(p, pickup.entity_id, false);
-            status->shield           = BipedStatus::over_shield;
-            status->overcharge_decay = time > 0.f ? (BipedStatus::over_shield - 1.f) / time : 0.f;
+            status->shield = BipedStatus::over_shield;
+            /* Multiplayer runs it down over the powerup time; the campaign
+             * keeps it until damage takes it */
+            status->overcharge_decay =
+                time > 0.f && p.template subsystem<GameState>().kind == GameState::kind_t::multiplayer
+                    ? (BipedStatus::over_shield - 1.f) / time
+                    : 0.f;
             status->stunned          = 0.f;
             break;
         case powerup_t::health:
