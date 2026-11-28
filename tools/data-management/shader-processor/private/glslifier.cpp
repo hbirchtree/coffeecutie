@@ -53,7 +53,9 @@ std::string remove_clip_distance(std::string const& source)
     return out;
 }
 
-void remove_decorator_location(spirv_cross::CompilerGLSL& compiler)
+/* `keep_outputs`: fragment outputs keep their location, which GLSL 330 and
+ * ESSL 300 allow and more than one output needs */
+void remove_decorator_location(spirv_cross::CompilerGLSL& compiler, bool keep_outputs)
 {
     spirv_cross::ShaderResources resources = compiler.get_shader_resources();
     for(spirv_cross::Resource const& buffer : resources.uniform_buffers)
@@ -69,7 +71,11 @@ void remove_decorator_location(spirv_cross::CompilerGLSL& compiler)
 
     auto interface_variables = compiler.get_active_interface_variables();
     for(spirv_cross::VariableID const& id : interface_variables)
+    {
+        if(keep_outputs && compiler.get_storage_class(id) == spv::StorageClassOutput)
+            continue;
         compiler.unset_decoration(id, spv::DecorationLocation);
+    }
 }
 
 spv::ExecutionModel to_execution_model(typing::graphics::ShaderStage stage)
@@ -150,7 +156,8 @@ stl_types::result<std::string, glsl_error> generate(
     else if(is_vertex)
         fix_base_instance(compiler);
     if(core_version < 420 || es_version < 310 || legacy)
-        remove_decorator_location(compiler);
+        remove_decorator_location(
+            compiler, input.stage == typing::graphics::ShaderStage::Fragment && !legacy);
     if(es_version < 310 || legacy)
         opts.force_flattened_io_blocks = true;
     if(legacy && is_vertex)
