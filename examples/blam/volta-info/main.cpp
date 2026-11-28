@@ -5065,6 +5065,24 @@ void dump_mirrors(
                                     reinterpret_cast<const char*>(
                                         &sh->tag_class),
                                     4));
+                            typing::vector_types::Vecf3 lo(verts.value()[0]),
+                                hi(verts.value()[0]);
+                            for(auto const& v : verts.value())
+                            {
+                                lo = glm::min(
+                                    lo, typing::vector_types::Vecf3(v));
+                                hi = glm::max(
+                                    hi, typing::vector_types::Vecf3(v));
+                            }
+                            fmt::print(
+                                "      bounds=({:.2f} {:.2f} {:.2f})..({:.2f} "
+                                "{:.2f} {:.2f})\n",
+                                lo.x,
+                                lo.y,
+                                lo.z,
+                                hi.x,
+                                hi.y,
+                                hi.z);
                         }
                     }
                 });

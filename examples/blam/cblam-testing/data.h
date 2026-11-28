@@ -265,6 +265,18 @@ struct RenderingParameters : compo::SubsystemBase
         std::numeric_limits<libc_types::u32>::max()};
     bool interior{false};
 
+    /* Seat 0 seen in a live mirror this frame: the camera reflected through
+     * its plane, clipped at it */
+    struct mirror_view_t
+    {
+        typing::vector_types::Matf4 mvp;
+        typing::vector_types::Vecf3 eye;
+        typing::vector_types::Vecf4 plane;
+    };
+
+    std::optional<mirror_view_t> mirror;
+    f32 mirror_scale{.5f}; /* Of the screen, its target */
+
     /*! The debug toggles as the shaders' render_flags bits
      * (fragments/render_flags.glsl) */
     int render_flags() const

@@ -307,6 +307,34 @@ BSPItem BSPCache<V>::predict_impl(const blam::bsp::info& bsp)
     auto bclusters = section.clusters.data(bsp_magic).value();
     for(blam::bsp::cluster const& cluster : bclusters)
     {
+        if(auto mirrors = cluster.mirrors.data(bsp_magic); mirrors.has_value())
+            for(auto const& mirror : mirrors.value())
+            {
+                auto it = index.find(mirror.shader);
+                if(!mirror.shader.valid() || it == index.end() ||
+                   !(*it).matches(blam::tag_class_t::senv))
+                    continue;
+                auto senv =
+                    (*it).template data<blam::shader::shader_env>(magic);
+                if(!senv.has_value() ||
+                   (static_cast<u16>(senv.value()[0].reflection.flags) &
+                    static_cast<u16>(blam::shader::shader_env::
+                                         reflection_flags::dynamic_mirror)) ==
+                       0)
+                    continue;
+                auto verts = mirror.vertices.data(bsp_magic);
+                if(!verts.has_value() || verts.value().empty())
+                    continue;
+                BSPItem::Mirror m{
+                    .plane   = Vecf4(mirror.plane, mirror.d),
+                    .cluster = static_cast<u32>(out.clusters.size()),
+                    .bmin    = verts.value()[0],
+                    .bmax    = verts.value()[0],
+                };
+                for(Vecf3 const& v : verts.value())
+                    m.bmin = glm::min(m.bmin, v), m.bmax = glm::max(m.bmax, v);
+                out.mirrors.push_back(m);
+            }
         out.clusters.push_back({
             .cluster = &cluster,
             .fog     = fog_of(cluster.fog),
@@ -1772,6 +1800,11 @@ void ShaderCache<V>::populate_material(
             mat.material.flags |= 1 << 6; /* Flag for reflection */
             mat.material.flags |= static_cast<u32>(reflection.type) << 7;
         }
+        if((static_cast<u16>(reflection.flags) &
+            static_cast<u16>(
+                blam::shader::shader_env::reflection_flags::dynamic_mirror)) !=
+           0)
+            mat.material.flags |= 1 << 11;
 
         /* Allocation of flag bits:
          * 0-3:   Top-level flags (senv::flags)
@@ -1782,6 +1815,7 @@ void ShaderCache<V>::populate_material(
          *          * Blending properties:
          * 9:     Primary + secondary detail maps present
          * 10:    Micro detail map present
+         * 11:    Live mirror (reflection.flags dynamic_mirror)
          * 20-21: Detail map function
          * 22-23: Micro map function
          *          * Texture scrolling animation:

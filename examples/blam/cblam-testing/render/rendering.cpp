@@ -778,6 +778,11 @@ struct DrawListBuilder
             });
         if(m_views.empty())
             m_views.push_back({});
+        /* Seat 0's reflection in a live mirror goes last */
+        if(auto const& mirror = m_render_params.mirror;
+           mirror && m_views.size() == 1)
+            m_views.push_back(
+                {.seat = 0, .position = mirror->eye, .mirror = true});
 
         last_update = time;
 
@@ -791,8 +796,9 @@ struct DrawListBuilder
 
         for(u32 vp = 0; vp < m_views.size(); vp++)
         {
-            m_vp   = vp;
-            m_seat = m_views[vp].seat;
+            m_vp     = vp;
+            m_seat   = m_views[vp].seat;
+            m_mirror = m_views[vp].mirror;
 
             generate_draws(p);
             update_materials(p, time);
@@ -813,8 +819,9 @@ struct DrawListBuilder
              * ones. */
             allocate_bones(p);
         }
-        m_vp   = 0;
-        m_seat = 0;
+        m_vp     = 0;
+        m_seat   = 0;
+        m_mirror = false;
     }
 
     compo::time_point last_update{};
@@ -875,14 +882,17 @@ struct DrawListBuilder
     {
         u32   seat{0};
         Vecf3 position{};
+        bool  mirror{
+            false}; /* Its seat's reflection, see RenderingParameters::mirror */
     };
 
     /* Active local viewports, sorted by seat -- MeshRenderer sorts its own
      * copy the same way, so index i means the same viewport in both. */
     std::vector<view_t> m_views;
     std::optional<u32>  m_cutscene;
-    u32                 m_vp{0};   /* viewport currently being built */
-    u32                 m_seat{0}; /* its seat, for visibility queries */
+    u32                 m_vp{0};         /* viewport currently being built */
+    u32                 m_seat{0};       /* its seat, for visibility queries */
+    bool                m_mirror{false}; /* it is its seat's reflection */
 
     /* Store cursors for the frame, shared by every viewport. */
     size_t m_materials_ptr{0};
@@ -892,6 +902,14 @@ struct DrawListBuilder
     u32 view_count() const
     {
         return static_cast<u32>(m_views.size());
+    }
+
+    /* The viewport holding seat 0's reflection, if one was built */
+    std::optional<u32> mirror_view() const
+    {
+        if(m_views.empty() || !m_views.back().mirror)
+            return std::nullopt;
+        return static_cast<u32>(m_views.size() - 1);
     }
 
     /* The seat drawn alone this frame for a cutscene, if any */
@@ -971,7 +989,7 @@ struct DrawListBuilder
         {
             auto&& [bsp, bsp_draw, vis] = ent.components();
 
-            if(!vis.visible_for(m_seat))
+            if(!vis.visible_for(m_seat, m_mirror))
                 continue;
 
             Pass& wf              = bsp_build()[bsp_draw.current_pass];
@@ -1040,7 +1058,7 @@ struct DrawListBuilder
         {
             auto&& [bsp, bsp_draw, vis] = ent.components();
 
-            if(!vis.visible_for(m_seat))
+            if(!vis.visible_for(m_seat, m_mirror))
                 continue;
             /* Clusters without a sky are indoors, out of the sun */
             bool interior = false;
@@ -1097,7 +1115,7 @@ struct DrawListBuilder
                 Model const& mod    = *mod_ptr;
 
                 Visibility const& vis = parent.template get<Visibility>();
-                u8 const lod = mod.lod_resolve(vis.lod_for(m_seat));
+                u8 const lod = mod.lod_resolve(vis.lod_for(m_seat, m_mirror));
                 /* A rider's chase camera sees its own biped, and its weapon */
                 auto const* held  = p.template get<HeldObject>(model.parent);
                 auto const* rider = p.template get<PlayerInfo>(
@@ -1108,7 +1126,7 @@ struct DrawListBuilder
                     rider && (watches_from_behind(*rider) || dead(p, holder));
                 /* A seat's own legs, where they can be cut out of its body */
                 bool const self   = !held && own_body(p, model.parent);
-                bool const hidden = !vis.visible_for(m_seat, false, third_person || self);
+                bool const hidden = !vis.visible_for(m_seat, m_mirror, third_person || self);
                 /* First-person arms and weapon go with the view */
                 auto const* attached = p.template get<Attachment>(model.parent);
                 if((attached && dead(p, attached->parent)) ||
@@ -1281,7 +1299,7 @@ struct DrawListBuilder
                 bool const third_person =
                     rider && (watches_from_behind(*rider) || dead(p, owner));
                 if(!self &&
-                   !parent.template get<Visibility>().visible_for(m_seat, false, third_person))
+                   !parent.template get<Visibility>().visible_for(m_seat, m_mirror, third_person))
                     pid.light_layer = kLightShadowOnly;
             }
             pid.light_uv      = light.uv;
@@ -1408,8 +1426,9 @@ struct DrawListBuilder
         auto const* info = p.template get<PlayerInfo>(entity);
         auto const* cam  = p.template get<PlayerCamera>(entity);
         /* Only a body walking about has feet to look at; forge flies */
-        return info && cam && !info->is_remote() && info->seat_idx == m_seat &&
-               info->mode.physics && !cam->cinematic &&
+        return !m_mirror && info && cam && !info->is_remote() &&
+               info->seat_idx == m_seat && info->mode.physics &&
+               !cam->cinematic &&
                (info->riding.vehicle == 0 || !info->riding.chase);
     }
 
@@ -1730,7 +1749,7 @@ struct DrawListBuilder
         {
             auto [bsp, bsp_draw, visibility] = ent.components();
 
-            if(!visibility.visible_for(m_seat))
+            if(!visibility.visible_for(m_seat, m_mirror))
                 continue;
 
             i32 instance_offset = bsp_draw.draw.data.front().instances.offset;
@@ -1940,6 +1959,47 @@ struct MeshRenderer
     BSPCache<Version>&    bsp_cache;
 
     std::vector<cached_player_t> m_players;
+
+    /* Seat 0's reflection in a live mirror, drawn into its own target before
+     * the views and sampled by the mirror's surface */
+    bool                                 m_in_mirror{false};
+    cached_player_t                      m_mirror_player{};
+    std::shared_ptr<gfx::rendertarget_t> m_mirror_rt;
+    std::shared_ptr<gfx::texture_2d_t>   m_mirror_color, m_mirror_depth;
+    std::shared_ptr<gfx::sampler_t>      m_mirror_sampler;
+    Veci2                                m_mirror_size{};
+    Vecf4 m_mirror_plane{0.f};  /* Clips its own pass, else zero */
+    Vecf4 m_mirror_screen{0.f}; /* 1/screen size, and whether drawn */
+
+    cached_player_t const& view_of(u32 idx) const
+    {
+        return m_in_mirror ? m_mirror_player : m_players[idx];
+    }
+
+    std::shared_ptr<gfx::rendertarget_t> const& target() const
+    {
+        return m_in_mirror ? m_mirror_rt : m_resources.offscreen;
+    }
+
+    auto mirror_uniforms() const
+    {
+        return std::make_tuple(
+            gfx::uniform_pair{
+                {"mirror_plane", 36}, semantic::SpanOne(m_mirror_plane)},
+            gfx::uniform_pair{
+                {"mirror_screen", 37}, semantic::SpanOne(m_mirror_screen)});
+    }
+
+    void add_mirror_sampler(
+        std::vector<gfx::sampler_definition_t>& samplers) const
+    {
+        if(m_mirror_sampler && !m_in_mirror && m_mirror_screen.z > 0.f)
+            samplers.push_back(
+                gfx::sampler_definition_t{
+                    typing::graphics::ShaderStage::Fragment,
+                    {"mirror_map"sv, 18},
+                    m_mirror_sampler});
+    }
 
     blam_render::CascadedShadowMap m_shadows;
     std::vector<draw_data_t>        m_shadow_draws;
@@ -2470,6 +2530,14 @@ struct MeshRenderer
             .reversed = true,
         };
 
+        if(m_in_mirror)
+            return gfx::view_state{
+#if !defined(COFFEE_EMSCRIPTEN)
+                .view = Veci4{0, 0, m_mirror_size.x, m_mirror_size.y},
+#endif
+                .depth = depth,
+            };
+
         if(m_api->default_rendertarget() == m_resources.offscreen)
             return gfx::view_state{
                 .depth = gfx::depth_state{
@@ -2592,7 +2660,7 @@ struct MeshRenderer
         auto        _ = m_api->debug().scope(pass.name);
         ProfContext __;
 
-        auto const& player = m_players[idx];
+        auto const& player = view_of(idx);
 
         auto vertex_u = gfx::make_uniform_list(
             typing::graphics::ShaderStage::Vertex,
@@ -2614,7 +2682,8 @@ struct MeshRenderer
                 semantic::SpanOne<const f32>(t),
             },
             get_renderflag_uniform()),
-            shadow_sampling(idx).uniforms());
+            shadow_sampling(idx).uniforms(),
+            mirror_uniforms());
         auto buffers = gfx::make_buffer_list(
             gfx::buffer_definition_t{
                 typing::graphics::ShaderStage::Vertex,
@@ -2668,6 +2737,7 @@ struct MeshRenderer
                     m_shadows.occluder_tiles_sampler()});
         }
 
+        add_mirror_sampler(samplers);
         auto cube_fallback = reflection_fallback(pass);
 
         for(size_t bucket_idx = 0; bucket_idx < pass.draws.size(); bucket_idx++)
@@ -2703,7 +2773,7 @@ struct MeshRenderer
                             ? pass.bucket_classes[bucket_idx]
                             : pass.material_classes),
                     .vertices      = pass.command.vertices,
-                    .render_target = m_resources.offscreen,
+                    .render_target = target(),
                     .call          = pass.command.call,
                     .data          = draw,
                 },
@@ -2733,7 +2803,7 @@ struct MeshRenderer
         auto        _ = m_api->debug().scope(pass.name);
         ProfContext __;
 
-        auto const& player = m_players[idx];
+        auto const& player = view_of(idx);
 
         /* Step 1: Set up shared uniform state + buffers */
         auto vertex_u = gfx::make_uniform_list(
@@ -2752,7 +2822,8 @@ struct MeshRenderer
                 semantic::SpanOne<const f32>(t),
             },
             get_renderflag_uniform()),
-            shadow_sampling(idx).uniforms());
+            shadow_sampling(idx).uniforms(),
+            mirror_uniforms());
         auto buffers = gfx::make_buffer_list(
             gfx::buffer_definition_t{
                 typing::graphics::ShaderStage::Fragment,
@@ -2793,6 +2864,7 @@ struct MeshRenderer
                     {"csm_occluder_tiles"sv, 17},
                     m_shadows.occluder_tiles_sampler()});
         }
+        add_mirror_sampler(samplers);
         auto cube_fallback = reflection_fallback(pass);
 
         for(size_t bucket_idx = 0; bucket_idx < pass.draws.size(); bucket_idx++)
@@ -2807,7 +2879,7 @@ struct MeshRenderer
                             ? pass.bucket_classes[bucket_idx]
                             : pass.material_classes),
                     .vertices      = pass.command.vertices,
-                    .render_target = m_resources.offscreen,
+                    .render_target = target(),
                     .call          = pass.command.call,
                     .data          = draw,
                 },
@@ -2815,8 +2887,9 @@ struct MeshRenderer
                 fragment_u,
                 buffers,
                 get_view_state(idx),
+                /* A reflection turns its faces around */
                 gfx::cull_state{
-                    .front_face = true,
+                    .front_face = !m_in_mirror,
                 },
                 samplers,
                 cube_slots,
@@ -3479,6 +3552,7 @@ struct MeshRenderer
             .front_face = true,
         };
         render_shadows(p, builder);
+        render_mirror(p, t, builder, opaque_stencil, blend_for_pass);
         for(i32 pi = Pass_Opaque; pi <= Pass_LastOpaque; ++pi)
         {
             auto pass = static_cast<Passes>(pi);
@@ -3718,6 +3792,100 @@ struct MeshRenderer
             render_camo(Pass_FP_Postprocess);
 
         render_debug_lines(p);
+    }
+
+    /* Seat 0's reflection through a live mirror's plane, into a target at a
+     * fraction of the screen: the world above the mirror and the sky */
+    template<typename Stencil, typename BlendFor>
+    void render_mirror(
+        Proxy&                          p,
+        f32                             t,
+        DrawListBuilder<Version> const& builder,
+        Stencil&                        opaque_stencil,
+        BlendFor&&                      blend_for_pass)
+    {
+        auto const& mirror = m_render_params.mirror;
+        auto const  view   = builder.mirror_view();
+        m_mirror_screen    = Vecf4(0.f);
+        if(!mirror || !view || m_players.size() != 1 ||
+           m_api->api_type() != gleam::api_type_t::core)
+            return;
+        auto _ = m_api->debug().scope("Mirror");
+
+        auto const  full = m_resources.offscreen_size;
+        Veci2 const size(
+            std::max(
+                1, static_cast<i32>(full.x * m_render_params.mirror_scale)),
+            std::max(
+                1, static_cast<i32>(full.y * m_render_params.mirror_scale)));
+        if(!m_mirror_rt)
+        {
+            m_mirror_rt    = m_api->alloc_rendertarget();
+            m_mirror_color = m_api->alloc_texture(
+                gfx::textures::d2, m_resources.color->m_format, 1);
+            m_mirror_depth = m_api->alloc_texture(
+                gfx::textures::d2, m_resources.depth->m_format, 1);
+            m_mirror_rt->alloc();
+            m_mirror_sampler = m_mirror_color->sampler();
+            m_mirror_sampler->alloc();
+        }
+        if(size != m_mirror_size)
+        {
+            using gfx::render_targets::attachment;
+            m_mirror_color->alloc(
+                size_3d<u32>{
+                    static_cast<u32>(size.x), static_cast<u32>(size.y)});
+            m_mirror_depth->alloc(
+                size_3d<u32>{
+                    static_cast<u32>(size.x), static_cast<u32>(size.y)});
+            m_mirror_rt->attach(attachment::color, *m_mirror_color, 0);
+            m_mirror_rt->attach(attachment::depth, *m_mirror_depth, 0);
+            m_mirror_rt->resize({0, 0, size.x, size.y});
+            m_mirror_size = size;
+        }
+
+        Vecf3 const n(mirror->plane);
+        Matf3 const flip         = Matf3(1.f) - 2.f * glm::outerProduct(n, n);
+        m_mirror_player          = m_players[0];
+        m_mirror_player.matrix   = mirror->mvp;
+        m_mirror_player.position = mirror->eye;
+        m_mirror_player.rotation = flip * m_players[0].rotation;
+        m_mirror_plane           = mirror->plane;
+        m_mirror_rt->clear(Vecf4(0, 0, 0, 1));
+        m_mirror_rt->clear(0.0); /* Reversed depth */
+
+        m_in_mirror = true;
+        for(i32 pi = Pass_Opaque; pi <= Pass_LastOpaque; ++pi)
+        {
+            auto pass = static_cast<Passes>(pi);
+            render_bsp_pass(
+                p, 0, t, builder.bsp_submit(*view)[pass], opaque_stencil);
+            render_pass(
+                p,
+                0,
+                t,
+                builder.model_submit(*view)[pass],
+                opaque_stencil,
+                gfx::cull_state{.front_face = false});
+        }
+        gfx::depth_extended_state sky_depth{.depth_write = false};
+        m_sky_pass = true;
+        for(i32 pi = Pass_SkyOpaque; pi <= Pass_LastSky; ++pi)
+        {
+            auto pass = static_cast<Passes>(pi);
+            render_pass(
+                p,
+                0,
+                t,
+                builder.model_submit(*view)[pass],
+                blend_for_pass(pass),
+                sky_depth);
+        }
+        m_sky_pass  = false;
+        m_in_mirror = false;
+
+        m_mirror_plane  = Vecf4(0.f);
+        m_mirror_screen = Vecf4(1.f / full.x, 1.f / full.y, 1.f, 0.f);
     }
 
     bool m_shader_failed{false};

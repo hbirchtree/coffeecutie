@@ -156,6 +156,17 @@ struct BSPItem
     /* The lightmapped surface straight below a point */
     std::optional<light_sample_t> light_below(Vecf3 const& point) const;
 
+    /* A floor or wall whose senv renders a live reflection: its plane
+     * (normal, d) and the cluster it lies in */
+    struct Mirror
+    {
+        Vecf4 plane;
+        u32   cluster{0};
+        Vecf3 bmin{}, bmax{};
+    };
+
+    std::vector<Mirror> mirrors;
+
     blam::bsp::header const* mesh{nullptr};
     blam::tag_t const*       tag{nullptr};
     /* BSP-section magic for resolving reflexives inside mesh on demand
