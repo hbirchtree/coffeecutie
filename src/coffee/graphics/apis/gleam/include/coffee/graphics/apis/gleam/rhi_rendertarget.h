@@ -13,6 +13,9 @@
 #include "rhi_translate.h"
 #include "rhi_versioning.h"
 
+#include <array>
+#include <span>
+
 #include <glw/extensions/EXT_discard_framebuffer.h>
 
 namespace gleam {
@@ -304,6 +307,9 @@ struct rendertarget_t
         );
         if(!m_features.dsa)
             internal_bind(target);
+        /* The clear names a draw buffer slot: make slot i attachment i */
+        if(i > 0)
+            internal_draw_buffers(1u | (1u << i));
 #if GLEAM_MAX_VERSION >= 0x450
         if(m_features.dsa)
             cmd::clear_named_framebufferfv(
@@ -323,6 +329,8 @@ struct rendertarget_t
             cmd::clear_color(color);
             cmd::clear(group::clear_buffer_mask::color_buffer_bit);
         }
+        if(i > 0)
+            internal_draw_buffers(1u);
     }
 
     inline void clear(f64 depth)
@@ -481,6 +489,37 @@ struct rendertarget_t
     };
 
     std::map<render_targets::attachment, renderbuf_t> m_renderbufs;
+
+    /* Colour attachments in the mask, GL_NONE in the gaps, on this target */
+    void internal_draw_buffers([[maybe_unused]] u32 mask)
+    {
+#if GLEAM_MAX_VERSION >= 0x200 || GLEAM_MAX_VERSION_ES >= 0x300
+        std::array<u32, 32> buffers{};
+        u32                 count = 0;
+        for(u32 i = 0; i < 32; i++)
+            if((mask >> i) & 1)
+            {
+                for(; count < i; count++)
+                    buffers[count] = GL_NONE;
+                buffers[count++] = GL_COLOR_ATTACHMENT0 + i;
+            }
+#if GLEAM_MAX_VERSION >= 0x450
+        if(m_features.dsa)
+        {
+            std::array<group::color_buffer, 32> modes{};
+            for(u32 i = 0; i < count; i++)
+                modes[i] = static_cast<group::color_buffer>(buffers[i]);
+            cmd::named_framebuffer_draw_buffers(
+                m_handle, std::span<group::color_buffer const>(modes.data(), count));
+            return;
+        }
+#endif
+        std::array<group::draw_buffer_mode, 32> modes{};
+        for(u32 i = 0; i < count; i++)
+            modes[i] = static_cast<group::draw_buffer_mode>(buffers[i]);
+        cmd::draw_buffers(std::span<group::draw_buffer_mode const>(modes.data(), count));
+#endif
+    }
 
     void internal_bind(group::framebuffer_target target)
     {

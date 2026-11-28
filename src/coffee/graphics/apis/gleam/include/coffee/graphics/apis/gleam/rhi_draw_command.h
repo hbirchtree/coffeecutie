@@ -45,6 +45,14 @@ struct view_state
     std::optional<depth_state> depth{std::nullopt};
 };
 
+/* A colour attachment the draw writes: fragment output `index` lands in
+ * colour attachment `index`. Without any, only attachment 0 is written */
+struct draw_buffer_t
+{
+    render_targets::attachment target{render_targets::attachment::color};
+    u32                        index{0};
+};
+
 struct cull_state
 {
     bool front_face{true};
