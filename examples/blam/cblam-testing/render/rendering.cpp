@@ -3911,7 +3911,8 @@ struct MeshRenderer
     }
 
     /* Seat 0's reflection through a live mirror's plane, into a target at a
-     * fraction of the screen: the world above the mirror and the sky */
+     * fraction of the screen: the world above the mirror, the sky and what
+     * is drawn over them */
     template<typename Stencil, typename BlendFor>
     void render_mirror(
         Proxy&                          p,
@@ -3997,7 +3998,22 @@ struct MeshRenderer
                 blend_for_pass(pass),
                 sky_depth);
         }
-        m_sky_pass  = false;
+        m_sky_pass = false;
+        /* Holograms and glass over the floor, as the views draw them */
+        gfx::depth_extended_state transparent_depth{.depth_write = false};
+        for(i32 pi = Pass_LastOpaque + 1; pi <= Pass_Max; ++pi)
+        {
+            auto pass = static_cast<Passes>(pi);
+            if(pass == Pass_Water)
+            {
+                m_water_modulate = true;
+                render_pass(p, 0, t, builder.model_submit(*view)[pass], gfx::blend_state{.multiply = true}, transparent_depth);
+                render_bsp_pass(p, 0, t, builder.bsp_submit(*view)[pass], gfx::blend_state{.multiply = true}, transparent_depth);
+                m_water_modulate = false;
+            }
+            render_pass(p, 0, t, builder.model_submit(*view)[pass], blend_for_pass(pass), transparent_depth);
+            render_bsp_pass(p, 0, t, builder.bsp_submit(*view)[pass], blend_for_pass(pass), transparent_depth);
+        }
         m_in_mirror = false;
 
         m_mirror_plane  = Vecf4(0.f);
