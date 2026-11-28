@@ -3599,6 +3599,9 @@ static void poll_network(u32 frame)
     }
     g_walking &= joined;
     g_net.poll(fp, on, frame);
+    // Again now and then: a late flying one would put us back in free flight
+    if(g_walking && frame % 25 == 0)
+        g_net.send_camera(g_cam_pos, cam_forward(), true);
     if(g_walking)
         g_net.send_input(
             g_walk_move,
