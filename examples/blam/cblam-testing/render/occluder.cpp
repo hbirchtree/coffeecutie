@@ -4,6 +4,7 @@
 
 #include "occluder.h"
 
+#include "animation/animation.h"
 #include "caching/caching.h"
 #include "data.h"
 #include "render/map_marker.h"
@@ -19,6 +20,7 @@ using OccluderManifest = compo::SubsystemManifest<
         DebugDraw,
         const BspReference,
         const Model,
+        const AnimationPlayback,
         const PlayerCamera,
         const PlayerInfo>,
     type_list_t<BSPCache<V>, RenderingParameters, DebugMarkers, GameEventBus>,
@@ -522,9 +524,11 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
         const auto classify_model = [&](cull_target_t const&  view,
                                         viewport_pvs_t const& st,
                                         Model const&          model,
+                                        Vecf3 const&          centre,
+                                        f32                   radius,
                                         std::optional<u32>    cidx,
                                         bool in_section) -> model_vis {
-            if(!view.f.sphere_visible(model.position, radius_of(model)))
+            if(!view.f.sphere_visible(centre, radius))
                 return model_vis::frustum_culled;
             if(cidx ? !cluster_ok(st, *cidx) : !in_section)
                 return model_vis::pvs_culled;
@@ -575,19 +579,36 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
                     continue;
                 }
 
-                auto cidx = resolve_cluster(cull_bsp, model.position);
+                /* A posed model (an elevator, a door) reaches as far as its
+                 * nodes have moved from its origin */
+                Vecf3 centre = model.position;
+                f32   radius = radius_of(model);
+                if(auto const* anim = p.template get<AnimationPlayback>(ent.id()); anim && !anim->pose.empty())
+                {
+                    Vecf3 lo = model.position, hi = model.position;
+                    for(auto const& node : anim->pose)
+                    {
+                        Vecf3 const at = Vecf3(model.transform * node[3]);
+                        lo             = glm::min(lo, at);
+                        hi             = glm::max(hi, at);
+                    }
+                    centre = (lo + hi) * .5f;
+                    radius += glm::length(hi - lo) * .5f;
+                }
+
+                auto cidx = resolve_cluster(cull_bsp, centre);
                 if(cidx)
                 {
                     vis.interior = cull_bsp->clusters.at(*cidx).cluster->sky < 0;
                 }
                 const bool in_section =
                     cidx.has_value() ||
-                    within_section(cull_bsp, model.position);
+                    within_section(cull_bsp, centre);
 
                 for(auto const& [idx, view] : cull_targets)
                 {
                     auto const state = classify_model(
-                        view, viewport_pvs[idx], model, cidx, in_section);
+                        view, viewport_pvs[idx], model, centre, radius, cidx, in_section);
                     vis.set_visibility(
                         state == model_vis::visible, idx.first, idx.second);
                     if(state == model_vis::visible)
