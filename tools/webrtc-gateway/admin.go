@@ -118,6 +118,8 @@ func (a *app) ProgramHandler(s ssh.Session) *tea.Program {
 	model.app = a
 	model.id = s.User()
 	model.search = newSearchTab(a.data.journal)
+	model.peers = newPeersTab()
+	model.peers.refresh()
 
 	model.serverSettings.SetRows(serverConfigItems(model.app.data))
 	model.serverList.SetItems(serverListItems(model.app.data.workingSet))
@@ -356,10 +358,11 @@ const currentInfoRowCount = 6
 const (
 	tabLive = iota
 	tabSearch
+	tabPeers
 	tabCount
 )
 
-var tabTitles = [tabCount]string{"Live", "Search"}
+var tabTitles = [tabCount]string{"Live", "Search", "Gateways"}
 
 type model struct {
 	*app
@@ -377,6 +380,7 @@ type model struct {
 
 	activeTab int
 	search    searchTab
+	peers     peersTab
 
 	width           int
 	height          int
@@ -491,6 +495,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.search.setSize(msg.Width-2, msg.Height-tabBarHeight)
+		m.peers.setSize(msg.Width-2, msg.Height-tabBarHeight-2)
 		// Everything below sizes the live tab, which now starts under the
 		// tab bar -- take its rows out once, here, rather than from each
 		// of the panes it feeds.
@@ -536,6 +541,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case 'q':
 			return m, tea.Quit
 		}
+		if m.activeTab == tabPeers {
+			var peersCmd tea.Cmd
+			m.peers, peersCmd = m.peers.Update(msg)
+			return m, peersCmd
+		}
 		if m.currentServerId != "" {
 			switch msg.Key().Code {
 			case tea.KeyEsc, tea.KeyLeft:
@@ -561,6 +571,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case tickMsg:
+		m.peers.refresh()
 		m.serverList.SetItems(serverListItems(m.app.data.workingSet))
 		m.serverSettings.SetRows(serverConfigItems(m.app.data))
 		if m.currentServerId != "" {
@@ -608,6 +619,11 @@ func (m model) renderTabBar() string {
 func (m model) View() tea.View {
 	if m.activeTab == tabSearch {
 		v := tea.NewView(m.renderTabBar() + containerStyle.Render(m.search.View()))
+		v.AltScreen = true
+		return v
+	}
+	if m.activeTab == tabPeers {
+		v := tea.NewView(m.renderTabBar() + containerStyle.Render(m.peers.View()))
 		v.AltScreen = true
 		return v
 	}

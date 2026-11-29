@@ -546,7 +546,50 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// masterLinkStatus is the regional side's view of its master link, for the
+// admin interface.
+type masterLinkStatus struct {
+	mu        sync.Mutex
+	url       string
+	up        bool
+	since     time.Time
+	lastErr   string
+	nextRetry time.Time
+}
+
+var masterLink masterLinkStatus
+
+func (s *masterLinkStatus) setUp(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.up, s.since, s.lastErr = true, now, ""
+}
+
+func (s *masterLinkStatus) setDown(err error, retry time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.up, s.lastErr, s.nextRetry = false, err.Error(), retry
+}
+
+func (s *masterLinkStatus) describe(now time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.url == "":
+		return "No -master-gateway: this gateway is a master or standalone"
+	case s.up:
+		return fmt.Sprintf("Master link: up to %s for %s", s.url, now.Sub(s.since).Truncate(time.Second))
+	case s.lastErr == "":
+		return fmt.Sprintf("Master link: connecting to %s", s.url)
+	}
+	return fmt.Sprintf("Master link: DOWN to %s: %s (retry in %s)",
+		s.url, s.lastErr, max(0, s.nextRetry.Sub(now)).Truncate(time.Second))
+}
+
 func runRegionalPeering(signalURL, name string, self ed25519.PrivateKey, pin ed25519.PublicKey) {
+	masterLink.mu.Lock()
+	masterLink.url = signalURL
+	masterLink.mu.Unlock()
 	if u, _ := url.Parse(signalURL); u != nil && u.Scheme == "ws" && !isLoopbackHost(u.Hostname()) {
 		log.Printf("WARNING: master gateway link %s is not TLS; the handshake holds but the link after it can be taken over", signalURL)
 	}
@@ -558,6 +601,7 @@ func runRegionalPeering(signalURL, name string, self ed25519.PrivateKey, pin ed2
 		started := time.Now()
 		err := dialMasterOnce(signalURL, name, self, pin)
 		log.Printf("master gateway link: %v (retrying in %s)", err, backoff)
+		masterLink.setDown(err, time.Now().Add(backoff))
 		time.Sleep(backoff)
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
@@ -586,6 +630,7 @@ func dialMasterOnce(signalURL, name string, self ed25519.PrivateKey, pin ed25519
 	}
 	peerGateways.add(link)
 	defer peerGateways.remove(link)
+	masterLink.setUp(link.connectedAt)
 	log.Printf("master gateway link up (%s, key %s)", signalURL, peerFingerprint(masterKey))
 	return runPeerLink(conn, link)
 }
