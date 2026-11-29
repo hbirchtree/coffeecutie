@@ -76,6 +76,7 @@ struct TouchOverlay
     comp_app::text_type_t name(libc_types::u32 idx) const override;
 
     controller_map touch_state() const;
+    bool           shown(button_t const& button) const;
 
     comp_app::interfaces::ControllerInput* platform{nullptr};
 
@@ -88,6 +89,7 @@ struct TouchOverlay
     Vecf2                   screen_size{};
     f32                     stick_radius{1.f};
     bool                    in_game{false};
+    bool                    in_menu{false}; /* Only the D-pad, A and B, pressed as held */
     bool                    hidden{false}; /* A pad is in use, until touched */
     bool                    pad_was_used{false};
     bool                    active{false};
