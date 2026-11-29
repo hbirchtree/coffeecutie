@@ -89,6 +89,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             m_fall_grace.clear();
             m_corpse_age.clear();
             m_fall_top.clear();
+            m_fall_last.clear();
             m_launched.clear();
             m_object_body.clear();
             m_gone.clear();
@@ -1010,8 +1011,11 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                               (object && (object->scripted || object->seated || object->teleported));
             bool const grounded = (body && body->grounded) || (object && object->grounded);
             /* A fall is counted from where the unit was first seen */
-            f32& top = m_fall_top.try_emplace(ent.id(), model.position.z).first->second;
-            if(status.dead || held || grounded || !(body || object))
+            f32& top  = m_fall_top.try_emplace(ent.id(), model.position.z).first->second;
+            f32& last = m_fall_last.try_emplace(ent.id(), model.position.z).first->second;
+            /* Put somewhere else by a script: no fall in between */
+            bool const moved = std::abs(model.position.z - std::exchange(last, model.position.z)) > teleport_jump;
+            if(status.dead || held || grounded || moved || !(body || object))
             {
                 top = model.position.z;
                 continue;
@@ -1399,6 +1403,11 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             shield_down(p, respawn.unit, false);
         status->dead        = status->body <= 0.f;
         status->stunned = 0.f;
+        /* Wherever it is put, a fall starts over from there */
+        m_fall_top.erase(respawn.unit);
+        m_fall_last.erase(respawn.unit);
+        /* Not there yet, while the level's section already is */
+        m_fall_grace[respawn.unit] = revive_grace;
         tell(p, respawn.unit, *status, respawn.position, respawn.facing, respawn.arrive,
              !respawn.restore);
         if(auto const* info = p.template get<PlayerInfo>(respawn.unit))
@@ -1552,6 +1561,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     static constexpr size_t          max_corpses           = 48;
     static constexpr f32             corpse_clear_distance = 3.f;
     std::map<u64, f32>               m_fall_top;   /*!< Highest point since last on the ground */
+    std::map<u64, f32>               m_fall_last;  /*!< Height last frame */
+    /* More in a frame than any fall moves, wu */
+    static constexpr f32 teleport_jump = 5.f;
     struct launched_t
     {
         f32   left{0.f}; /*!< s it still counts as thrown */
