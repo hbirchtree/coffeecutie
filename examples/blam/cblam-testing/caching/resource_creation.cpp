@@ -152,6 +152,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"debugMeshes", render_params.debug_markers},
             {"shadows", render_params.shadows},
             {"ssao", render_params.ssao},
+            {"ssr", render_params.ssr},
             {"modelDetail", render_params.lod_scale},
             {"textureDetail", render_params.tex_res},
         };
@@ -185,6 +186,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             }
             render_params.shadows   = graphics.value("shadows", render_params.shadows);
             render_params.ssao      = graphics.value("ssao", render_params.ssao);
+            render_params.ssr       = graphics.value("ssr", render_params.ssr);
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
             render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
         }
@@ -511,6 +513,7 @@ void create_resources(compo::EntityContainer& e)
                      set_val("shadow_distance", rp.shadow_distance);
                      set_val("shadow_split", rp.shadow_split);
                      set_val("ssao", rp.ssao);
+                     set_val("ssr", rp.ssr);
                      set_val("ssao_radius", rp.ssao_radius);
                      set_val("ssao_strength", rp.ssao_strength);
                      set_val("current_bsp_cluster", rp.current_bsp_cluster);

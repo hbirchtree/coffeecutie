@@ -51,6 +51,51 @@ layout(location = 36) uniform vec4 mirror_plane;
 layout(location = 37) uniform vec4 mirror_screen;
 #ifndef GL_ES
 layout(location = 35, binding = 18) uniform sampler2D mirror_map;
+/* Screen-space reflections from the last frame's opaque world: its colour,
+ * depth and view-projection; x of ssr_params turns them on, y is 1 for
+ * clip-control 0..1 depth */
+layout(location = 38) uniform mat4 ssr_prev_camera;
+layout(location = 42) uniform vec4 ssr_params;
+layout(location = 43, binding = 19) uniform sampler2D ssr_color;
+layout(location = 44, binding = 20) uniform sampler2D ssr_depth;
+
+/* The last frame's surface the reflected ray meets, by marching it in world
+ * space and checking each step against that frame's depth; alpha is how
+ * much to trust it, fading at the screen's edges and with distance */
+vec4 screen_reflection(vec3 origin, vec3 dir)
+{
+    if(ssr_params.x < 0.5)
+        return vec4(0.0);
+    const int   STEPS     = 24;
+    const float THICKNESS = 0.4; /* wu a hit may lie behind the ray */
+    float       stride    = 0.15;
+    vec3        p         = origin + dir * 0.05;
+    for(int i = 0; i < STEPS; i++)
+    {
+        p += dir * stride;
+        stride *= 1.25;
+        vec4 clip = ssr_prev_camera * vec4(p, 1.0);
+        if(clip.w <= 0.0)
+            break;
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv  = ndc.xy * 0.5 + 0.5;
+        if(any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+            break;
+        float ray_depth   = ssr_params.y > 0.5 ? ndc.z : ndc.z * 0.5 + 0.5;
+        float scene_depth = texture(ssr_depth, uv).r;
+        /* Reversed depth: larger is nearer, 0 is the sky */
+        if(scene_depth <= 0.0 || scene_depth <= ray_depth)
+            continue;
+        /* How far in front of the ray the surface is, in wu */
+        float scene_w = clip.w * ray_depth / scene_depth;
+        if(clip.w - scene_w > THICKNESS + stride)
+            continue;
+        vec2  edge = min(uv, 1.0 - uv);
+        float fade = clamp(min(edge.x, edge.y) * 10.0, 0.0, 1.0) * (1.0 - float(i) / float(STEPS));
+        return vec4(texture(ssr_color, uv).rgb, fade);
+    }
+    return vec4(0.0);
+}
 #endif
 // TODO: Add constant fallback on release mode
 layout(location = 31) uniform int render_flags;
@@ -666,6 +711,8 @@ vec4 shader_environment(in Material mat)
         vec3 reflect_dir = reflect(-view_world, refl_normal);
         reflection       = get_cube_color(reflect_dir, mat).rgb;
 #ifndef GL_ES
+        vec4 screen = screen_reflection(frag.position, reflect_dir);
+        reflection  = mix(reflection, screen.rgb, screen.a);
         /* A live mirror reflects the world drawn for it, rippled by the bump */
         if(((mat.material.flags >> 11) & 0x1) != 0 && mirror_screen.z > 0.5)
         {
