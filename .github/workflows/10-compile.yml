@@ -98,7 +98,7 @@ jobs:
       uses: actions/cache@v5
       with:
         path: source/multi_build/host-x64-linux-native
-        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json') }}
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
         fail-on-cache-miss: true
     - name: Space summary
       run: |
@@ -152,7 +152,7 @@ jobs:
       uses: actions/cache@v5
       with:
         path: source/multi_build/host-x64-linux-native
-        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json') }}
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
         fail-on-cache-miss: true
     - uses: ./source/.github/actions/build-project
       with:
@@ -219,7 +219,7 @@ jobs:
       uses: actions/cache@v5
       with:
         path: source/multi_build/host-x64-linux-native
-        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json') }}
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
         fail-on-cache-miss: true
     - uses: ./source/.github/actions/build-project
       with:
@@ -261,7 +261,7 @@ jobs:
       uses: actions/cache@v5
       with:
         path: source/multi_build/host-x64-linux-native
-        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json') }}
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
         fail-on-cache-miss: true
     - uses: ./source/.github/actions/build-project
       with:
@@ -367,7 +367,7 @@ jobs:
       uses: actions/cache@v5
       with:
         path: source/multi_build/host-arm64-osx
-        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json') }}
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
         fail-on-cache-miss: true
     - uses: ./source/.github/actions/build-project
       with:
@@ -404,7 +404,7 @@ jobs:
       uses: actions/cache@v5
       with:
         path: source/multi_build/host-arm64-osx
-        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json') }}
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
         fail-on-cache-miss: true
     # Xbox maps are self-contained, so the smoke test only needs one download
     - uses: ./source/.github/actions/build-project
@@ -459,7 +459,7 @@ jobs:
       uses: actions/cache@v5
       with:
         path: source/multi_build/host-x64-linux-native
-        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json') }}
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
         fail-on-cache-miss: true
     - uses: ./source/.github/actions/build-project
       with:
