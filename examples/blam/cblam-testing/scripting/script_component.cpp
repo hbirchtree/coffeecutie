@@ -2747,6 +2747,12 @@ struct BlamScript
                 args.push_back(value_t::number(type_t::real_, real));
                 continue;
             }
+            /* A tag path is the tag itself, as a sound literal is */
+            if(auto tag = m_tags.tag_of(arg); tag.has_value())
+            {
+                args.push_back({.type = type_t::long_, .integer = static_cast<i32>(tag.value()->tag_id.value())});
+                continue;
+            }
             std::string const needle = std::string(1, '\0') + arg + std::string(1, '\0');
             auto const        at     = m_strings.data.find(needle);
             if(at == std::string_view::npos)

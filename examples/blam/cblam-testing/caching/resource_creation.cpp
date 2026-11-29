@@ -502,6 +502,10 @@ void create_resources(compo::EntityContainer& e)
                      set_val("show_scripted_placements", rp.show_scripted_placements);
                      set_val("legacy_enhanced", rp.legacy_enhanced);
                      set_val("meter_value", rp.meter_value);
+                     set_val("ssao", rp.ssao);
+                     set_val("ssr", rp.ssr);
+                     set_val("shadows", rp.shadows);
+                     set_val("bump_maps", rp.bump_maps);
                      for(auto i : stl_types::range<size_t>(4))
                      {
                          auto key = fmt::format("object_function{}", i);
@@ -733,6 +737,18 @@ void create_resources(compo::EntityContainer& e)
                                   model.rotation.z,
                               }},
                          };
+                         if(auto const* physics = e.get<ObjectPhysics>(entity.id()))
+                         {
+                             auto const* data = e.get<PhysicsData>(entity.id());
+                             objects[net.instance_id]["physics"] = {
+                                 {"scripted", physics->scripted},
+                                 {"seated", physics->seated},
+                                 {"sleeping", physics->sleeping},
+                                 {"follower", physics->authority == ObjectPhysics::Follower},
+                                 {"enabled", data && data->enabled},
+                                 {"kinematic", data && data->kinematic},
+                             };
+                         }
                      }
                      auto vitality = [](BipedStatus const& status) {
                          return nlohmann::json{
