@@ -704,6 +704,9 @@ struct CollisionGeometry
     struct node_t
     {
         std::vector<Vecf3> points;
+        /*! Its surfaces, 3 per triangle, kept only where it isn't convex
+         * (an elevator car), as a hull would fill it in */
+        std::vector<Vecf3> concave;
         i32                bone{-1};
         bool               head{false};
         i16                material{-1}; /*!< Into the coll tag's materials */
