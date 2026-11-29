@@ -530,6 +530,10 @@ func main() {
 
 	adminAddr := flag.String("admin-port", ":2222", "SSH port for admin interface")
 	adminPrivateKey := flag.String("admin-private-key", "id_ed25519", "Private key to use as host key for admin server")
+	masterGateway := flag.String("master-gateway", "", "address of the master gateway to peer with as a regional gateway (ws[s]://host[:port], or a bare host for wss); identifies with -admin-private-key")
+	masterGatewayKey := flag.String("master-gateway-key", "", "the master gateway's public key (authorized_keys line or base64 Ed25519); without it any key answering at -master-gateway is accepted")
+	peerGatewayKeys := flag.String("peer-gateway-keys", "", "authorized_keys-format file of regional gateway keys allowed to peer with this gateway at /gateway-signal (empty = peering refused)")
+	gatewayName := flag.String("gateway-name", "", "name this gateway gives itself when peering (empty = hostname)")
 
 	allowedOrigins := flag.String("allowed-origins", "", "comma-separated browser origins (scheme://host[:port]; no port = any port on that host) allowed to open signaling sockets. Empty = only pages served from the host this gateway is reached as; * = any origin")
 	trustedProxy := flag.String("trusted-proxy", "", "comma-separated addresses/CIDRs of the TLS-terminating proxy in front of this gateway. Only connections from these have X-Forwarded-For/X-Forwarded-Host believed; without it, per-address limits and logs see the proxy as the client")
@@ -618,6 +622,10 @@ func main() {
 	workingSet.relayPortPool.minPort = *relayPortMin
 	workingSet.relayPortPool.maxPort = *relayPortMax
 
+	if *masterGateway != "" || *peerGatewayKeys != "" {
+		startPeering(*adminPrivateKey, *masterGateway, *masterGatewayKey, *peerGatewayKeys, *gatewayName)
+	}
+
 	go sweepExpiredRegistrations()
 	go challengeListener()
 	adminHost, adminPort, err := net.SplitHostPort(*adminAddr)
@@ -638,6 +646,7 @@ func main() {
 		handleSignal(w, r, *iceUDPPortMin, *iceUDPPortMax)
 	})
 	http.HandleFunc("/server-signal", handleServerSignal)
+	http.HandleFunc("/gateway-signal", handleGatewaySignal)
 
 	// Server browsing functions
 	http.HandleFunc("/server-list", handleServerList)
