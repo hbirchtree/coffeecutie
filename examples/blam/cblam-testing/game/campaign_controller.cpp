@@ -49,7 +49,7 @@ struct CampaignController : compo::RestrictedSubsystem<CampaignController, Campa
         m_checkpoint_queue->poll();
         auto       kills   = std::exchange(m_kills, {});
         auto       rejoins = std::exchange(m_rejoins, {});
-        bool const won     = std::exchange(m_won, false);
+        auto const won     = std::exchange(m_won, std::nullopt);
         auto const save  = std::exchange(m_asked, {});
         if(std::exchange(m_cancel, false))
             m_save_wait = std::nullopt;
@@ -78,8 +78,14 @@ struct CampaignController : compo::RestrictedSubsystem<CampaignController, Campa
         if(save)
             m_save_wait = sooner(m_save_wait, *save);
         saving(p, state, dt);
+        /* Its closing music plays out before the next level */
         if(won)
+            m_leaving = *won;
+        if(m_leaving && (*m_leaving -= dt) <= 0.f)
+        {
+            m_leaving.reset();
             next_level(p, files);
+        }
         respawn(p, state, dt);
     }
 
@@ -91,6 +97,7 @@ struct CampaignController : compo::RestrictedSubsystem<CampaignController, Campa
         m_calm      = quiet_time;
         m_started   = false;
         m_save_wait = std::nullopt;
+        m_leaving.reset();
     }
 
     /* ---- Quiet ---- */
@@ -237,7 +244,8 @@ struct CampaignController : compo::RestrictedSubsystem<CampaignController, Campa
     std::vector<UnitKilledEvent>                               m_kills;
     std::shared_ptr<GameEventBus::queue_type<UnitRejoinedEvent>> m_rejoin_queue;
     std::vector<u64>                                           m_rejoins;
-    bool                                                       m_won{false};
+    std::optional<f32>                                         m_won;     /*!< Its music's seconds left */
+    std::optional<f32>                                         m_leaving; /*!< Seconds until the next level */
     std::optional<f32>                                         m_asked; /*!< Longest timeout asked */
     bool                                                       m_cancel{false};
 
@@ -261,7 +269,7 @@ void alloc_campaign_controller(compo::EntityContainer& e)
     mode.m_rejoin_queue = game.addQueuedEventFunction<UnitRejoinedEvent>(
         0, [&mode](GameEvent&, UnitRejoinedEvent* back) { mode.m_rejoins.push_back(back->unit); });
     mode.m_won_queue = game.addQueuedEventFunction<GameWonEvent>(
-        0, [&mode](GameEvent&, GameWonEvent*) { mode.m_won = true; });
+        0, [&mode](GameEvent&, GameWonEvent* won) { mode.m_won = won->linger; });
     mode.m_checkpoint_queue = game.addQueuedEventFunction<CheckpointEvent>(
         0, [&mode](GameEvent&, CheckpointEvent* save) {
             if(save->cancel)

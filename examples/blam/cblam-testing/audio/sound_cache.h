@@ -248,7 +248,8 @@ struct SoundCache
                     auto const defaults =
                         blam::sound::default_distances(props->type);
                     track.props[role]   = {
-                          .gain_modifier = props->gain_modifier,
+                          /* A looping sound's track has a gain of its own; 0 is unset */
+                          .gain_modifier = props->gain_modifier * (track.track && track.track->gain > 0.f ? track.track->gain : 1.f),
                           .min_distance  = props->min_distance > 0.f ? props->min_distance : defaults.x,
                           .max_distance  = props->max_distance > 0.f ? props->max_distance : defaults.y,
                           .music         = props->type == blam::sound::sound::music,
