@@ -57,6 +57,15 @@ struct shader_pair_t
 using memory_budget = std::
     conditional_t<lowspec_hardware, legacy_memory_budget, modern_memory_budget>;
 
+/* The mirror and SSR samplers (bindings 18-20) fit beside the uber shader's
+ * own; the fragment limit, not the combined one, is what a link checks */
+inline bool screen_samplers(gfx::api& api)
+{
+    auto const& tex   = api.limits().textures;
+    auto const  units = tex.fragment_units ? tex.fragment_units : tex.texture_units;
+    return units > 20;
+}
+
 void create_resources(compo::EntityContainer& e);
 void create_shaders(compo::EntityContainer& e);
 void set_resource_labels(compo::EntityContainer& e);

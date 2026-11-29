@@ -101,6 +101,7 @@ struct api_limits
         };
         textures = {
             .texture_units = get_limit(prop::max_combined_texture_image_units),
+            .fragment_units = get_limit(prop::max_texture_image_units),
             .d2_size       = get_limit(prop::max_texture_size),
             .cube_size     = get_limit(prop::max_cube_map_texture_size),
         };
@@ -178,6 +179,7 @@ struct api_limits
                 "}},"
                 "\"textures\": {{"
                     "\"texture_units\":{},"
+                    "\"fragment_units\":{},"
                     "\"d2_size\":{},"
                     "\"d3_size\":{},"
                     "\"d2_max_layers\":{},"
@@ -207,6 +209,7 @@ struct api_limits
             shaders.fragment_uniform_vectors,
             //
             textures.texture_units,
+            textures.fragment_units,
             textures.d2_size,
             textures.d3_size,
             textures.d2_max_layers,
@@ -251,7 +254,8 @@ struct api_limits
 
     struct texture_limits_t
     {
-        u32 texture_units{};
+        u32 texture_units{}; /* Across all stages */
+        u32 fragment_units{}; /* Samplers one fragment shader may use */
         u32 d2_size;
         u32 d3_size{0};
         u32 d2_max_layers{0};
