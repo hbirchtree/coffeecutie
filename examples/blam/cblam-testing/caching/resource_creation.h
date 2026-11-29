@@ -57,13 +57,27 @@ struct shader_pair_t
 using memory_budget = std::
     conditional_t<lowspec_hardware, legacy_memory_budget, modern_memory_budget>;
 
+/* Without hardware BCn, BC1-3 are decoded into the RGBA8 bucket and the
+ * uber shader drops its four BC samplers */
+inline bool decodes_bc(gfx::api& api)
+{
+#if defined(GLEAM_ENABLE_SOFTWARE_BCN)
+    auto const& tex = api.feature_info().texture.tex;
+    return !tex.ext.s3tc && !tex.angle.s3tc;
+#else
+    C_UNUSED(api);
+    return false;
+#endif
+}
+
 /* The mirror and SSR samplers (bindings 18-20) fit beside the uber shader's
- * own; the fragment limit, not the combined one, is what a link checks */
+ * own (16 with BC, 12 without); the fragment limit, not the combined one, is
+ * what a link checks */
 inline bool screen_samplers(gfx::api& api)
 {
     auto const& tex   = api.limits().textures;
     auto const  units = tex.fragment_units ? tex.fragment_units : tex.texture_units;
-    return units > 20;
+    return units > 20 || (decodes_bc(api) && units >= 16);
 }
 
 void create_resources(compo::EntityContainer& e);

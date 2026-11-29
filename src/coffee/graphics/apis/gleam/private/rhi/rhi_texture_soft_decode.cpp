@@ -271,6 +271,24 @@ static std::vector<char> software_decode_bcn(
 }
 #endif
 
+#if defined(GLEAM_ENABLE_SOFTWARE_BCN)
+std::vector<libc_types::u8> texture_t::transcode(
+    PixDesc const&             source,
+    semantic::Span<const libc_types::u8> data,
+    size_3d<i32>               size,
+    soft_swizzle_t const&      swizzle) const
+{
+    if(source.pixfmt != pix_fmt::BCn || m_format.pixfmt != pix_fmt::RGBA8)
+        Throw(texture_decode_not_implemented("transcode: only BCn into RGBA8"));
+    auto bits = software_decode_bcn(
+        source,
+        semantic::Span<const char>(reinterpret_cast<const char*>(data.data()), data.size()),
+        size,
+        swizzle);
+    return std::vector<libc_types::u8>(bits.begin(), bits.end());
+}
+#endif
+
 #if defined(GLEAM_ENABLE_SOFTWARE_PVRTC)
 static std::vector<char> software_decode_pvrtc_etc1(
     PixDesc const&               fmt,
