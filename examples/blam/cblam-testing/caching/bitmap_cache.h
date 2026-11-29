@@ -3,6 +3,7 @@
 #include "caching/caching_item.h"
 #include "data.h"
 #include "caching/data_cache.h"
+#include "caching/resource_creation.h"
 #include "graphics_api.h"
 
 #include <blam/volta/blam_p8_palette.h>
@@ -69,6 +70,7 @@ struct BitmapCache
         , params(params)
     {
         supports_tex3d = allocator->feature_info().texture.texture_3d;
+        decode_bc      = decodes_bc(*allocator);
     }
 
     inline void load_from(blam::map_container<V> const& map)
@@ -125,6 +127,16 @@ struct BitmapCache
 
     u32  max_mipmap{3};
     bool supports_tex3d{true};
+    bool decode_bc{false}; /* BC1-3 go to the RGBA8 bucket, see decodes_bc() */
+#if defined(GLEAM_ENABLE_SOFTWARE_BCN)
+    /* Decoded RGBA as the RGBA8 bucket's B,G,R,A bytes */
+    static constexpr gfx::texture_t::soft_swizzle_t bgra_order{{
+        gfx::textures::swizzle_t::blue,
+        gfx::textures::swizzle_t::green,
+        gfx::textures::swizzle_t::red,
+        gfx::textures::swizzle_t::alpha,
+    }};
+#endif
 
     static inline bitm_format_hash create_hash(
         PixDesc const& fmt, blam::bitm::type_t type)
@@ -133,12 +145,19 @@ struct BitmapCache
             type, fmt.pixfmt, fmt.comp, fmt.bfmt, fmt.cmpflg, fmt.pixflg);
     }
 
-    static inline PixDesc upload_fmt(blam::bitm::image_t const& image)
+    static bool is_bc(blam::bitm::format_t format)
     {
-        if(image.format == blam::bitm::format_t::P8)
+        using blam::bitm::format_t;
+        return format == format_t::BC1 || format == format_t::BC2 || format == format_t::BC3;
+    }
+
+    PixDesc upload_fmt(blam::bitm::image_t const& image) const
+    {
+        if(image.format == blam::bitm::format_t::P8 || (decode_bc && is_bc(image.format)))
             return PixDesc(pix_fmt::RGBA8, bit_fmt::u8, pix_components::RGBA);
         return image.to_fmt();
     }
+
 
     template<typename T>
     requires std::is_same_v<T, gfx::compat::texture_2da_t>
@@ -267,6 +286,14 @@ struct BitmapCache
             auto face = [&](u32 idx) -> semantic::Span<const u8> {
                 semantic::Span<const u8> raw =
                     img.image.mip->template cube_face<V>(magic, idx, mipmap);
+#if defined(GLEAM_ENABLE_SOFTWARE_BCN)
+                if(decode_bc && is_bc(img.image.mip->format))
+                {
+                    linear_faces[idx] = texture.transcode(
+                        img.image.mip->to_fmt(), raw, size_3d<i32>{size.x, size.y, 1}, bgra_order);
+                    return semantic::Span<const u8>(linear_faces[idx].data(), linear_faces[idx].size());
+                }
+#endif
                 if(swizzled && bpp != 0)
                 {
                     linear_faces[idx].resize(face_size);
@@ -376,6 +403,15 @@ struct BitmapCache
                         semantic::Span<const u8>(owned.data(), owned.size());
                 }
             }
+
+#if defined(GLEAM_ENABLE_SOFTWARE_BCN)
+            if(decode_bc && is_bc(img.image.mip->format))
+            {
+                owned = texture.transcode(
+                    img.image.mip->to_fmt(), mip_data, size_3d<i32>{size.x, size.y, 1}, bgra_order);
+                mip_data = semantic::Span<const u8>(owned.data(), owned.size());
+            }
+#endif
 
             std::vector<u8> expanded;
             if(img.image.mip->format == blam::bitm::format_t::P8)
