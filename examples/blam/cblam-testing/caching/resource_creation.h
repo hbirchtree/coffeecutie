@@ -66,3 +66,5 @@ void create_camera(
 void create_program(gfx::api& api, shader_pair_t&& shader_info);
 
 void setup_config(compo::EntityContainer& e, bool map_selected);
+/* Writes the menu's settings into config.json, keeping the rest */
+void save_settings(compo::EntityContainer& e);
