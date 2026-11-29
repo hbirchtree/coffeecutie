@@ -4739,6 +4739,18 @@ void dump_tag(blam::tag_index_view<Ver> const& index, blam::tag_t const& tag)
                     fmt::print("    sound [{}] {}\n", i, ref.valid() ? name_of(ref) : std::string("-"));
                 });
             });
+        if(auto* info = header_of((blam::globals::globals*)nullptr))
+            each(g_magic, info->materials, [&](u32 i, blam::globals::material const& m) {
+                fmt::print(
+                    "  material [{:2}] {:<22} ground friction={} k1={} k0={} depth={} damp={}\n",
+                    i,
+                    magic_enum::enum_name(static_cast<blam::shader::radiosity_properties::physics_material>(i)),
+                    m.ground_friction_scale,
+                    m.ground_friction_normal_k1_scale,
+                    m.ground_friction_normal_k0_scale,
+                    m.ground_depth_scale,
+                    m.ground_damp_fraction_scale);
+            });
         break;
     case blam::tag_class_t::hudg:
         if(auto* info = header_of((blam::hud_globals*)nullptr))

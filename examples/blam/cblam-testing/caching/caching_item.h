@@ -220,6 +220,9 @@ struct BSPItem
     Span<blam::collision::surface const> coll_surfaces;
     Span<blam::collision::edge const>    coll_edges;
     Span<blam::collision::vertex const>  coll_vertices;
+    /* Per collision material: what its ground does to a vehicle's ground
+     * friction, from the globals' material types (ice .125) */
+    std::vector<f32> coll_ground_friction;
 
     inline bool valid() const
     {

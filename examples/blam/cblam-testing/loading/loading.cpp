@@ -2858,22 +2858,29 @@ struct ResourceLoader
         {
             auto collision =
                 object_collision(files, object.collider, object.model);
-            if(!collision)
-                return std::nullopt;
             /* A vehicle without a phys tag, such as a cryotube, stays put */
             bool const vehicle = tag.matches(tag_class_t::vehi);
             bool const moves   = vehicle && object.physics.valid();
-            if(!vehicle && collision->triangles.empty())
+            /* One that moves but has no collision model (d40's crashing
+             * pelican) still flies, as a box of its model's bounds */
+            std::optional<std::pair<Vecf3, Vecf3>> box;
+            if(!collision && moves)
+                box = model_bounds(model_cache, object.model);
+            if(!collision && !box)
+                return std::nullopt;
+            if(collision && !vehicle && collision->triangles.empty())
                 return std::nullopt;
             auto mass_points = moves ? object_mass_points(files, object.physics)
                                      : nullptr;
             return ObjectPhysics{
-                .collision   = std::move(collision),
-                .mass_points = mass_points,
-                .drive       = vehicle ? vehicle_drive(tag, magic) : std::nullopt,
-                .mass        = !moves         ? 0.f
-                               : mass_points ? mass_points->mass
-                                             : 1000.f,
+                .collision    = std::move(collision),
+                .mass_points  = mass_points,
+                .drive        = vehicle ? vehicle_drive(tag, magic) : std::nullopt,
+                .half_extents = box ? glm::max((box->second - box->first) * .5f, Vecf3(.05f)) : Vecf3{},
+                .center       = box ? (box->first + box->second) * .5f : Vecf3{},
+                .mass         = !moves         ? 0.f
+                                : mass_points ? mass_points->mass
+                                              : 1000.f,
             };
         }
 
