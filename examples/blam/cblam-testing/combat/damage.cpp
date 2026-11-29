@@ -972,9 +972,13 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 grace -= dt;
                 continue;
             }
-            /* A forge camera passes through walls and voids at will */
+            /* A forge camera passes through walls and voids at will, and a
+             * cutscene holds units wherever it puts them, sections ahead of
+             * its switch_bsp */
             if(auto const* info = p.template get<PlayerInfo>(ent.id());
-               info && (!info->mode.physics || info->riding.vehicle))
+               info && (!info->mode.physics || info->riding.vehicle || info->suspended))
+                continue;
+            if(auto const* held = p.template get<ObjectPhysics>(ent.id()); held && held->scripted)
                 continue;
             Physics::Event      ev{Physics::Event::OutOfWorld};
             Physics::OutOfWorld query{.position = model.position};

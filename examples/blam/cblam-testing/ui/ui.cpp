@@ -2586,22 +2586,21 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                   .instance_data = instance_vertex_data,
                   .box           = {},
             };
-            constexpr u32 kFontSource = 15u; /* TEX_FONT */
             for(auto const& line : screen_text.lines)
             {
-                std::u16string_view text = line.text;
+                auto const          expanded = expand_tokens(line.text);
+                std::u16string_view text     = expanded;
                 /* Whole glyphs that fit */
                 if(line.max_width > 0.f)
-                    while(!text.empty() && font.measure(text) > line.max_width)
+                    while(!text.empty() && text_width(font, text) > line.max_width)
                         text.remove_suffix(1);
-                push_glyphs(
+                push_text(
                     data,
                     font,
                     text,
-                    line.baseline.x - font.measure(text) * line.align,
+                    line.baseline.x - text_width(font, text) * line.align,
                     line.baseline.y,
-                    line.color,
-                    (kFontSource << 24) | font.atlas_layer);
+                    line.color);
             }
         }
         screen_text.lines.clear();

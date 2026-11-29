@@ -64,6 +64,12 @@ struct CinematicState : compo::SubsystemBase
         f32         elapsed{0.f}; /* since it was set */
     } help;
 
+    /*! A press now skips the cinematic: the prompt for it shows */
+    bool skippable{false};
+
+    /*! camera_set_first_person's unit, which its own view doesn't draw */
+    libc_types::u64 first_person{0};
+
     /* hud_set_objective_text: a message of the scenario's hud messages,
      * shown in the pause menu */
     std::string objective;
