@@ -748,6 +748,8 @@ struct RespawnUnitEvent
 struct GameWonEvent
 {
     static constexpr auto event_type = GameEvent::GameWon;
+
+    f32 linger{0.f}; /*!< Seconds its closing music still plays */
 };
 
 /*! A level's script asks for a checkpoint */
