@@ -1399,6 +1399,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             shield_down(p, respawn.unit, false);
         status->dead        = status->body <= 0.f;
         status->stunned = 0.f;
+        /* Wherever it is put, a fall starts over from there */
+        m_fall_top.erase(respawn.unit);
         tell(p, respawn.unit, *status, respawn.position, respawn.facing, respawn.arrive,
              !respawn.restore);
         if(auto const* info = p.template get<PlayerInfo>(respawn.unit))
