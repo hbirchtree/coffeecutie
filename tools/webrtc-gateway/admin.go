@@ -244,6 +244,11 @@ func currentServerRows(ws *serverWorkingSet, id string, spinnerFrame string) (in
 			{"Expiry", server.expiresAt.String()},
 		}
 	}
+	if server.signalRTT != nil {
+		s := server.signalRTT.stats()
+		info = append(info, table.Row{"Signaling RTT", fmt.Sprintf("last %s, min %s, avg %s  %s",
+			formatRTT(s.Last), formatRTT(s.Min), formatRTT(s.Avg), sparkline(s.History, peerSparkWidth))})
+	}
 	if server.metadata != nil && len(server.metadata.raw) > 0 {
 		metaStr := string(server.metadata.raw)
 		if len(metaStr) > 96 {
@@ -301,6 +306,7 @@ func currentServerRows(ws *serverWorkingSet, id string, spinnerFrame string) (in
 			fmt.Sprintf("%d", client.relayPort),
 			serverAddrStr,
 			fmt.Sprintf("%d/%d", client.clientToHost.Load(), client.hostToClient.Load()),
+			formatRTT(client.signalRTT.stats().Last),
 		})
 	}
 	ws.clients.RUnlock()
@@ -352,7 +358,7 @@ var containerStyle = lipgloss.NewStyle().BorderStyle(lipgloss.DoubleBorder()).Bo
 // constant, not off Rows() at layout time -- currentInfo is empty until a
 // server is selected, so sizing off the live row count would permanently
 // pin the viewport height to zero.
-const currentInfoRowCount = 6
+const currentInfoRowCount = 7
 
 // Tabs, in display order.
 const (
@@ -461,6 +467,7 @@ func initialModel() model {
 			{Title: "Relay port", Width: 16},
 			{Title: "Server address", Width: 24},
 			{Title: "RX/TX (msgs)", Width: 16},
+			{Title: "Signal RTT", Width: 10},
 		}),
 		table.WithRows([]table.Row{}),
 		table.WithFocused(false),

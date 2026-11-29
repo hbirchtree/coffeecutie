@@ -281,6 +281,9 @@ type clientSession struct {
 	// Bridged message counts, for the admin panel and teardown logging.
 	clientToHost atomic.Uint64
 	hostToClient atomic.Uint64
+
+	// signalRTT is the round trip over the signaling websocket.
+	signalRTT rttStats
 }
 
 func (s *registeredServer) tag() string {
@@ -389,6 +392,8 @@ type registeredServer struct {
 	// client, so this is "last observed", not a stable identity.
 	gameAddr *net.UDPAddr
 	metadata *serverMetadata
+	// signalRTT is shared by every registration on one websocket.
+	signalRTT *rttStats
 }
 
 type serverSettings struct {
@@ -862,6 +867,7 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 		clientIP:         clientIP,
 		hostToken:        newSessionID(),
 	}
+	defer startWSPing(conn, &session.signalRTT)()
 	log.Printf("[%s/%s] client session opened for server %q from %s",
 		session.serverTrackingID, session.trackingID, serverID, signalOrigin(r))
 	journal.Record(journalEvent{
@@ -1390,6 +1396,8 @@ func handleServerSignal(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 	conn.SetReadLimit(maxSignalMessageBytes)
 	originIP := clientAddr(r)
+	signalRTT := &rttStats{}
+	defer startWSPing(conn, signalRTT)()
 
 	var (
 		myID    string
@@ -1445,6 +1453,9 @@ func handleServerSignal(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			myID, myEntry = id, entry
+			entry.mu.Lock()
+			entry.signalRTT = signalRTT
+			entry.mu.Unlock()
 			conn.SetReadDeadline(time.Time{})
 			// Every server signs the nonce to prove it holds the key behind
 			// the ID. A UDP server's nonce only ever reaches it through the

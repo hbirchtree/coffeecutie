@@ -296,6 +296,11 @@ type peerLink struct {
 	connectedAt time.Time
 	close       func()
 
+	rttStats
+}
+
+// rttStats keeps round-trip samples for one link: peers, signaling sockets.
+type rttStats struct {
 	mu      sync.Mutex
 	history []time.Duration // oldest first
 	lastRTT time.Duration
@@ -308,7 +313,7 @@ type peerRTTStats struct {
 	History        []time.Duration
 }
 
-func (l *peerLink) recordRTT(d time.Duration) {
+func (l *rttStats) recordRTT(d time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lastRTT = d
@@ -326,7 +331,7 @@ func (l *peerLink) recordRTT(d time.Duration) {
 	}
 }
 
-func (l *peerLink) stats() peerRTTStats {
+func (l *rttStats) stats() peerRTTStats {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return peerRTTStats{Last: l.lastRTT, Min: l.minRTT, Avg: l.avgRTT, History: append([]time.Duration(nil), l.history...)}
