@@ -305,6 +305,7 @@ struct BlamScript
             .grudges     = p.template subsystem<AllegianceState>().grudges,
             .timer       = p.template subsystem<CinematicState>().timer,
             .nav_points  = p.template subsystem<GameState>().nav_points,
+            .scene       = scene_of(p),
         };
         auto const name = [&](u64 id) {
             if(auto const* net = p.template get<NetworkInfo>(id); net && net->instance_id)
@@ -413,6 +414,7 @@ struct BlamScript
         m_vm         = std::move(saved.vm);
         p.template subsystem<CinematicState>().objective = saved.objective;
         p.template subsystem<CinematicState>().timer     = saved.timer;
+        stage(p, saved.scene);
         p.template subsystem<GameState>().nav_points    = saved.nav_points;
         {
             auto& allegiance   = p.template subsystem<AllegianceState>();
@@ -3123,6 +3125,51 @@ struct BlamScript
         state.reverted_since_save = true;
     }
 
+    /* What a cinematic has the screen doing: a checkpoint taken before
+     * one began (as a skippable one's is) goes back to play */
+    struct scene_t
+    {
+        bool letterbox{false};
+        bool playing{false};
+        bool input{true};
+        bool show_hud{true};
+        bool camera{false}; /*!< The local seats' camera is the script's */
+        CinematicState::fade_t fade{};
+    };
+
+    scene_t scene_of(Proxy& p) const
+    {
+        auto const& state = p.template subsystem<CinematicState>();
+        scene_t     out{
+                .letterbox = state.letterbox,
+                .playing   = state.playing,
+                .input     = state.input,
+                .show_hud  = state.show_hud,
+                .fade      = state.fade,
+        };
+        for(auto player : p.template select<PlayerInfo, PlayerCamera>())
+            if(!player.template get<PlayerInfo>().is_remote() && player.template get<PlayerCamera>().cinematic)
+                out.camera = true;
+        return out;
+    }
+
+    void stage(Proxy& p, scene_t const& scene)
+    {
+        auto& state     = p.template subsystem<CinematicState>();
+        state.letterbox = scene.letterbox;
+        state.playing   = scene.playing;
+        state.input     = scene.input;
+        state.show_hud  = scene.show_hud;
+        state.fade      = scene.fade;
+        m_first_person  = 0;
+        m_camera_gen++;
+        for_local_seats(p, [&](u32 seat) {
+            GameEvent            ev{.type = GameEvent::CinematicCamera};
+            CinematicCameraEvent control{.seat_idx = seat, .control = scene.camera};
+            p.template subsystem<GameEventBus>().inject(ev, &control);
+        });
+    }
+
     /* Every frame, so no press slips between ticks */
     void watch_player(Proxy& p)
     {
@@ -5529,6 +5576,7 @@ struct BlamScript
         decltype(AllegianceState::grudges)      grudges;
         CinematicState::timer_t                 timer;
         std::vector<GameState::nav_point_t>     nav_points;
+        scene_t                                 scene;
     };
     std::optional<saved_t> m_saved;
     bool                   m_save_now{false};
