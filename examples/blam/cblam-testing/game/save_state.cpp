@@ -7,6 +7,9 @@
 #include "network/networking.h"
 #include "selected_version.h"
 
+#include <coffee/core/files/cfiles.h>
+
+#include <filesystem>
 #include <fstream>
 
 SaveState::u64 SaveState::remap_t::operator()(u64 id) const
@@ -89,10 +92,31 @@ void SaveState::settle(compo::EntityContainer& e)
     }
 }
 
+std::string SaveState::checkpoint_path()
+{
+    using namespace Coffee::resource_literals;
+    return "checkpoint.json"_config.resource();
+}
+
+/* Tags and objects go by id, which only holds for the map file it came from */
+static nlohmann::json map_stamp(compo::EntityContainer& e)
+{
+    auto const* map = e.subsystem_cast<BlamFiles<halo_version>>().container.map;
+    if(!map)
+        return nullptr;
+    return {
+        {"name", map->name.str()},
+        {"version", static_cast<libc_types::i32>(map->version)},
+        {"build", map->buildDate.str()},
+        {"length", map->decomp_len},
+    };
+}
+
 nlohmann::json SaveState::write(compo::EntityContainer& e) const
 {
     nlohmann::json out;
     out["version"] = 1;
+    out["map"]     = map_stamp(e);
     auto& bindings = out["bindings"];
     bindings       = nlohmann::json::array();
     for(auto const& binding : m_entities)
@@ -163,6 +187,9 @@ SaveState& alloc_save_state(compo::EntityContainer& e)
             state.m_write_wait = 3;
         } else if(state.m_write_path && --state.m_write_wait == 0)
         {
+            /* A first run's config directory may not exist yet */
+            std::error_code ignored;
+            std::filesystem::create_directories(std::filesystem::path(*state.m_write_path).parent_path(), ignored);
             std::ofstream out(*state.m_write_path);
             out << state.write(e).dump(1);
             cDebug("save state: wrote {}", *state.m_write_path);
@@ -176,6 +203,12 @@ SaveState& alloc_save_state(compo::EntityContainer& e)
             auto const    j = nlohmann::json::parse(in, nullptr, false);
             if(j.is_discarded() || !j.is_object())
                 cWarning("save state: can't read {}", *state.m_read_path);
+            else if(j.value("map", nlohmann::json()) != map_stamp(e))
+                cWarning(
+                    "save state: {} is for map {}, not {}",
+                    *state.m_read_path,
+                    j.value("map", nlohmann::json()).dump(),
+                    map_stamp(e).dump());
             else
             {
                 state.read(e, j, generation);

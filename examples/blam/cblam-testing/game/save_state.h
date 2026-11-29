@@ -286,6 +286,8 @@ struct SaveState : compo::SubsystemBase
     }
 
     nlohmann::json write(compo::EntityContainer& e) const;
+    /* Where F5 keeps its checkpoint: beside config.json */
+    static std::string checkpoint_path();
     /* Saves the world and writes it out once every owner has its copy */
     void save_file(std::string path)
     {

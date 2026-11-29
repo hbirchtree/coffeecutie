@@ -227,8 +227,8 @@ i32 blam_main()
             "score_limit=5, capture_reach=1.5, multi_kill_seconds=4",
             cxxopts::value<std::vector<std::string>>())(
             "checkpoint",
-            "Goes back to a checkpoint saved to disk (plug event checkpoint_save) once the map has loaded",
-            cxxopts::value<std::string>());
+            "Goes back to a checkpoint on disk once the map has loaded; without a file, the one F5 saved",
+            cxxopts::value<std::string>()->implicit_value(""));
         if constexpr(!compile_info::supports_command_line)
             options.add_options("Game")(
                 "map", "Which map file to load", cxxopts::value<std::string>());
@@ -353,7 +353,13 @@ i32 blam_main()
             /* Before anything that binds what it keeps across checkpoints */
             auto& save = alloc_save_state(e);
             if(arguments.count("checkpoint"))
-                save.load_file(arguments["checkpoint"].as<std::string>(), SaveState::file_settle_frames);
+            {
+                /* Without a file, the one F5 saved */
+                auto file = arguments["checkpoint"].as<std::string>();
+                if(file.empty())
+                    file = SaveState::checkpoint_path();
+                save.load_file(file, SaveState::file_settle_frames);
+            }
 
             alloc_resource_loader(e);
             alloc_occluder(e);

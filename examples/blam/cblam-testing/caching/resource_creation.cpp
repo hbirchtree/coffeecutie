@@ -411,10 +411,10 @@ void create_resources(compo::EntityContainer& e)
             auto& game = e.subsystem_cast<GameEventBus>();
             if(key->key == Input::CK_F5)
             {
-                cDebug("Debug checkpoint: saving");
-                GameEvent      ev{.type = GameEvent::WorldSave};
-                WorldSaveEvent save{};
-                game.inject(ev, &save);
+                /* Also to disk, for --checkpoint to start from */
+                auto const path = SaveState::checkpoint_path();
+                cDebug("Debug checkpoint: saving to {}", path);
+                e.subsystem_cast<SaveState>().save_file(path);
             } else
             {
                 cDebug("Debug checkpoint: restoring");
