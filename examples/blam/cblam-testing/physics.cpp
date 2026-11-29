@@ -233,13 +233,17 @@ class MassPointAction : public btActionInterface
                         m_slip,
                         f32((slide - axis * slide.dot(axis)).length()));
                 }
+                /* A hull point grips by the load on it, as friction goes:
+                 * one grazing a slope as the body pitches doesn't drag
+                 * like a wheel carrying its share */
+                f32 const load = drives ? 1.f : std::clamp(push / (share * gravity), 0.f, 1.f);
                 friction(
                     point,
                     body,
                     touch.normal,
                     v,
                     rel,
-                    grip,
+                    grip * load,
                     mass / count,
                     drives && steered(point) ? m_steering : 0.f,
                     (drives || m_lifting > 0) && rolling);
