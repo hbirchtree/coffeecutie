@@ -1,6 +1,7 @@
 #include "audio/sounds.h"
 #include "game/game_mode.h"
 #include "caching/resource_creation.h"
+#include "game/save_state.h"
 
 #include "loading/blam_files.h"
 #include "caching/caching.h"
@@ -407,10 +408,10 @@ void create_resources(compo::EntityContainer& e)
             auto& game = e.subsystem_cast<GameEventBus>();
             if(key->key == Input::CK_F5)
             {
-                cDebug("Debug checkpoint: saving");
-                GameEvent      ev{.type = GameEvent::WorldSave};
-                WorldSaveEvent save{};
-                game.inject(ev, &save);
+                /* Also to disk, for --checkpoint to start from */
+                auto const path = SaveState::checkpoint_path();
+                cDebug("Debug checkpoint: saving to {}", path);
+                e.subsystem_cast<SaveState>().save_file(path);
             } else
             {
                 cDebug("Debug checkpoint: restoring");
@@ -597,6 +598,12 @@ void create_resources(compo::EntityContainer& e)
                      target_info->mode.physics =
                          ev.data.value("physics", target_info->mode.physics);
                  }
+                 /* A checkpoint to disk, or back to one; the path is
+                  * relative to the working directory */
+                 if(ev.event == "checkpoint_save")
+                     e.subsystem_cast<SaveState>().save_file(ev.data.value("path", "checkpoint.json"));
+                 if(ev.event == "checkpoint_load")
+                     e.subsystem_cast<SaveState>().load_file(ev.data.value("path", "checkpoint.json"));
                  if(ev.event == "dump_state")
                  {
                      /* Generic per-process state dump for integration testing

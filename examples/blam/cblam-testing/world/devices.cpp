@@ -9,6 +9,7 @@
 #include "selected_version.h"
 #include "audio/sounds.h"
 #include "ticks.h"
+#include "game/save_state.h"
 
 #include <blam/volta/blam_tag_index.h>
 
@@ -244,6 +245,51 @@ struct DeviceSystem : compo::RestrictedSubsystem<DeviceSystem, DevicesManifest>
          *  would be remembered: a section left and come back to */
         std::map<u32, DeviceGroups::remembered_t> remembered;
     };
+
+    /* A checkpoint on disk: the groups, and each device by net id */
+    nlohmann::json write() const
+    {
+        if(!m_saved)
+            return nullptr;
+        nlohmann::json devices = nlohmann::json::object();
+        for(auto const& [net, d] : m_saved->devices)
+            devices[std::to_string(net)] = {
+                {"power", d.power},
+                {"power_target", d.power_target},
+                {"position_target", d.position_target},
+                {"open_left", d.open_left},
+                {"position_seen", d.position_seen},
+            };
+        return {{"values", m_saved->values}, {"spent", m_saved->spent}, {"devices", devices}};
+    }
+
+    /* Read into the live devices' states, for what else they hold */
+    void read(compo::EntityContainer& e, nlohmann::json const& j)
+    {
+        if(!j.is_object())
+            return;
+        saved_t out{
+            .values = j.value("values", std::vector<f32>{}),
+            .spent  = j.value("spent", std::vector<bool>{}),
+        };
+        auto const& devices = j.value("devices", nlohmann::json::object());
+        for(auto entity : e.select<DeviceState, NetworkInfo>())
+        {
+            auto [device, net] = entity.components();
+            auto it            = devices.find(std::to_string(net.instance_id));
+            if(net.instance_id == 0 || it == devices.end())
+                continue;
+            DeviceState d     = device;
+            d.power           = it->value("power", d.power);
+            d.power_target    = it->value("power_target", d.power_target);
+            d.position_target = it->value("position_target", d.position_target);
+            d.open_left       = it->value("open_left", d.open_left);
+            d.position_seen   = it->value("position_seen", d.position_seen);
+            out.devices[net.instance_id]    = d;
+            out.remembered[net.instance_id] = remember(d);
+        }
+        m_saved = std::move(out);
+    }
 
     void keep(Proxy& p, DeviceGroups const& groups)
     {
@@ -555,4 +601,8 @@ void alloc_devices(compo::EntityContainer& e)
         0, [&devices](GameEvent&, WorldSaveEvent*) { devices.m_save = true; });
     devices.m_restore_queue = game.addQueuedEventFunction<WorldRestoreEvent>(
         0, [&devices](GameEvent&, WorldRestoreEvent*) { devices.m_restore = true; });
+    e.subsystem_cast<SaveState>().persist(
+        "devices",
+        [&devices](compo::EntityContainer&) { return devices.write(); },
+        [&devices](compo::EntityContainer& e, nlohmann::json const& j) { devices.read(e, j); });
 }
