@@ -1352,8 +1352,19 @@ struct EffectSystem
         {
         case tag_class_t::cont:
             if(auto const* tag = tag_data<contrail>(ref, tag_class_t::cont))
-                m_contrails.push_back(
-                    {.tag = tag, .parent = entity, .marker = marker, .scale = scale});
+            {
+                /* A shot's trail starts where it was fired, however far it
+                 * got before it was first seen */
+                auto const* flight = p.template get<Projectile>(entity);
+                m_contrails.push_back({
+                    .tag      = tag,
+                    .parent   = entity,
+                    .marker   = marker,
+                    .head     = flight ? flight->origin : Vecf3{},
+                    .has_head = flight != nullptr,
+                    .scale    = scale,
+                });
+            }
             break;
         case tag_class_t::ligh:
             if(auto const* tag = tag_data<light>(ref, tag_class_t::ligh))
@@ -2221,8 +2232,16 @@ struct EffectSystem
             std::optional<place_t> at;
             if(!c.detached)
                 at = marker_place(p, c.parent, c.marker);
+            /* A spent shot ends where it hit */
+            if(auto const* flight = at ? p.template get<Projectile>(c.parent) : nullptr; flight && flight->spent)
+                at->position = flight->end;
             if(!at)
+            {
+                /* The trail keeps the last point its parent reached */
+                if(!c.detached && c.has_head)
+                    c.points.push_front({.position = c.head, .pick = uniform(0.f, 1.f)});
                 c.detached = true;
+            }
             else
             {
                 /* Points are laid along the path since the last frame, at
