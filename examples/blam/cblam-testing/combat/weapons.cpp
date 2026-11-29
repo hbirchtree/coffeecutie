@@ -102,7 +102,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             f32 dt = 0.f;
             for(auto const& tick : ticks)
                 dt += tick.seconds;
-            tidy_litter(p, dt);
+            tidy_litter(p, dt, magic);
         }
 
         std::set<u64> live;
@@ -458,6 +458,9 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                         return ammo_pack_rounds(w, tag->tag_id, files.container.magic) > 0;
                     });
                 if(!grenade && !powerup && !ammo && !tag->matches(blam::tag_class_t::weap))
+                    continue;
+                /* A dropped weapon about to go off is not to be had */
+                if(model.litter && armed_drop(tag, files.container.magic))
                     continue;
                 if(!within_pickup_reach(info, cam, model.position))
                     continue;
@@ -918,7 +921,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     /* Each step in or out of a scope is heard from its body, local or not */
     /* What units dropped goes once it has lain a while, unless a player is
      * right by it */
-    void tidy_litter(Proxy& p, f32 dt)
+    void tidy_litter(Proxy& p, f32 dt, blam::map_ptr const& magic)
     {
         std::set<u64> held;
         std::vector<Vecf3> players;
@@ -936,6 +939,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(!model.litter || net.instance_id == 0 || held.contains(ent.id()))
                 continue;
             lying.insert(ent.id());
+            if(fuse(p, ent.id(), model, net, dt, magic))
+                continue;
             if((m_litter[ent.id()] += dt) < litter_time)
                 continue;
             if(std::any_of(players.begin(), players.end(), [&](Vecf3 const& at) {
@@ -948,6 +953,62 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             lying.erase(ent.id());
         }
         std::erase_if(m_litter, [&](auto const& kv) { return !lying.contains(kv.first); });
+        std::erase_if(m_fuses, [&](auto const& kv) { return !lying.contains(kv.first); });
+    }
+
+    /* A weapon that detonates when dropped (a grunt's fuel rod): it fizzes
+     * for its detonation delay, then goes off and is gone. True while it
+     * is one, so it isn't tidied away as litter */
+    bool fuse(Proxy& p, u64 id, Model const& model, NetworkInfo const& net, f32 dt, blam::map_ptr const& magic)
+    {
+        auto const* weapon = model.litter ? armed_drop(model.origin_object, magic) : nullptr;
+        if(!weapon)
+            return false;
+        auto& game = p.template subsystem<GameEventBus>();
+        auto [it, lit] = m_fuses.try_emplace(id, 0.f);
+        if(lit)
+        {
+            it->second = glm::mix(weapon->detonation_delay.x, weapon->detonation_delay.y, chance());
+            if(weapon->detonating_effect.valid())
+            {
+                SpawnEffectEvent spawn{
+                    .effect   = weapon->detonating_effect,
+                    .position = model.position,
+                    .parent   = id,
+                };
+                GameEvent ev{.type = GameEvent::SpawnEffect};
+                game.inject(ev, &spawn);
+            }
+        }
+        if((it->second -= dt) > 0.f)
+            return true;
+        if(weapon->detonated_effect.valid())
+        {
+            SpawnEffectEvent spawn{
+                .effect   = weapon->detonated_effect,
+                .position = model.position,
+            };
+            GameEvent ev{.type = GameEvent::SpawnEffect};
+            game.inject(ev, &spawn);
+        }
+        GameEvent          ev{.type = GameEvent::DespawnObject};
+        DespawnObjectEvent gone{.net_id = net.instance_id};
+        game.inject(ev, &gone);
+        m_fuses.erase(it);
+        return true;
+    }
+
+    /* The weapon tag's data when it detonates once dropped */
+    static blam::scn::weapon const* armed_drop(blam::tag_t const* tag, blam::map_ptr const& magic)
+    {
+        using weapon_flags_t = blam::scn::weapon::weapon_flags_t;
+        if(!tag || !tag->matches(blam::tag_class_t::weap))
+            return nullptr;
+        auto weapon = tag->template data<blam::scn::weapon>(magic);
+        if(!weapon.has_value() ||
+           (weapon.value()[0].weapon_flags & weapon_flags_t::detonates_when_dropped) == weapon_flags_t::none)
+            return nullptr;
+        return &weapon.value()[0];
     }
 
     /* What each reticle rests on, by the shot's own reach and autoaim,
@@ -1927,6 +1988,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     static constexpr f32 litter_time     = 45.f;  /* s a dropped item lies before it goes */
     static constexpr f32 litter_clear_distance = 3.f; /* wu: never taken from under a player's feet */
     std::map<u64, f32>   m_litter; /*!< s each dropped item has lain */
+    std::map<u64, f32>   m_fuses;  /*!< s until each armed drop goes off */
     static constexpr f32 autoaim_height  = .6f;   /* wu above a unit's origin */
     static constexpr f32 behind_cos      = .5f;  /* within 60 deg of its facing */
     /* Vehicle guns: where they fire from, and how far the crosshair looks */
