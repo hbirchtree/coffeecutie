@@ -964,6 +964,18 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         });
     }
 
+    /* In the bottom bar of the letterbox, right-aligned */
+    void skip_prompt(Proxy& p, Vecf2 window)
+    {
+        f32 const scale = window.y / HudScene::height;
+        p.template subsystem<ScreenText>().lines.push_back({
+            .text     = u"%a-button Skip",
+            .baseline = {window.x * .5f + 300.f * scale, window.y - 18.f * scale},
+            .color    = Vecf4(1.f, 1.f, 1.f, .8f),
+            .align    = 1.f,
+        });
+    }
+
     /* ---- Messages ---- */
 
     using run_t = HudScene::text_t::run_t;
@@ -1803,6 +1815,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             letterbox_height);
         if(auto* fb = p.template service<comp_app::GraphicsFramebuffer>(); fb && cinematic.title)
             title(p, *cinematic.title, dt, Vecf2(fb->size().w, fb->size().h));
+        if(auto* fb = p.template service<comp_app::GraphicsFramebuffer>(); fb && cinematic.skippable)
+            skip_prompt(p, Vecf2(fb->size().w, fb->size().h));
         if(cinematic.title && cinematic.title->opacity() <= 0.f &&
            cinematic.title->elapsed > cinematic.title->fade_in)
             cinematic.title.reset();

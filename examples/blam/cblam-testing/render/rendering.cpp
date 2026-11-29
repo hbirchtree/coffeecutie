@@ -1127,11 +1127,13 @@ struct DrawListBuilder
                     rider && (watches_from_behind(*rider) || dead(p, holder));
                 /* A seat's own legs, where they can be cut out of its body */
                 bool const self   = !held && own_body(p, model.parent);
+                /* A cutscene seen through a unit's eyes leaves out its head */
+                bool const eyes   = holder == p.template subsystem<CinematicState>().first_person;
                 bool const hidden = !vis.visible_for(m_seat, m_mirror, third_person || self);
                 /* First-person arms and weapon go with the view */
                 auto const* attached = p.template get<Attachment>(model.parent);
                 if((attached && dead(p, attached->parent)) ||
-                   (held && !held->shown) ||
+                   (held && !held->shown) || eyes ||
                    (hidden && !shadow_only(vis, third_person, model_draw.current_pass)) ||
                    !((model.lod_mask >> lod) & 1) || !model.shown(*mod_ptr) ||
                    (!rendering_params->render_scenery &&

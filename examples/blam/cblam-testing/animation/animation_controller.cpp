@@ -1308,6 +1308,9 @@ struct AnimationController
             auto const* body   = p.template get<Model>(held.holder);
             if(!held.shown || !anim || !body || !body->tag || !model.tag || held.node < 0)
                 continue;
+            /* A scripted animation already places the hands */
+            if(custom_playing(held.holder, *anim))
+                continue;
             auto [it, fresh] = m_grips.try_emplace({body->tag, model.tag});
             if(fresh)
                 it->second = grip(*body->tag, *model.tag, held, files.container.magic);

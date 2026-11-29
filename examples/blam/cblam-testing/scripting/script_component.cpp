@@ -142,6 +142,7 @@ struct BlamScript
         m_walk_speeds.clear();
         m_conversations.clear();
         m_tests = {};
+        m_skip  = {};
         m_loops.clear();
         m_one_shots.clear();
         m_impulses.clear();
@@ -238,6 +239,7 @@ struct BlamScript
             return;
         }
         watch_player(p);
+        skip_cinematic(p);
         for(size_t i = 0; i < ticks.size(); i++)
         {
             settle_despawns(p);
@@ -1381,8 +1383,6 @@ struct BlamScript
         case op::time_code_start:
         case op::cinematic_set_near_clip_distance:
         case op::cinematic_suppress_bsp_object_creation:
-        case op::cinematic_skip_start_internal:
-        case op::cinematic_skip_stop_internal:
         case op::ai_force_active:
         case op::ai_allow_dormant:
         case op::ai_renew:
@@ -1699,6 +1699,13 @@ struct BlamScript
         case op::game_safe_to_save:
         case op::game_all_quiet:
             return value_t::boolean(p.template subsystem<GameState>().quiet);
+        /* A press from here back to the save that follows skips the rest */
+        case op::cinematic_skip_start_internal:
+            m_skip = {.open = true, .saves = p.template subsystem<GameState>().saves};
+            return {};
+        case op::cinematic_skip_stop_internal:
+            m_skip = {};
+            return {};
         case op::game_reverted:
             return value_t::boolean(p.template subsystem<GameState>().reverted_since_save);
         /* No dialogue system to wait on: lines may always start */
@@ -3095,6 +3102,23 @@ struct BlamScript
         return false;
     }
 
+    /* A skip pressed during a skippable cinematic goes back to the save its
+     * script made at the start, where game_reverted passes over the rest */
+    void skip_cinematic(Proxy& p)
+    {
+        auto& state = p.template subsystem<GameState>();
+        p.template subsystem<CinematicState>().skippable =
+            m_skip.open && !m_skip.pressed && !state.saving && state.saves != m_skip.saves;
+        if(!m_skip.open || !m_skip.pressed || state.saving || state.saves == m_skip.saves)
+            return;
+        m_skip = {};
+        GameEvent         ev{.type = GameEvent::WorldRestore};
+        WorldRestoreEvent restore{};
+        p.template subsystem<GameEventBus>().inject(ev, &restore);
+        state.reverts++;
+        state.reverted_since_save = true;
+    }
+
     /* Every frame, so no press slips between ticks */
     void watch_player(Proxy& p)
     {
@@ -3119,6 +3143,7 @@ struct BlamScript
             m_accept_button = input.accept.previous;
             m_back_button   = input.back.previous || input.melee.previous;
             m_tests.accept |= static_cast<bool>(m_accept_button);
+            m_skip.pressed = m_skip.pressed || (m_skip.open && static_cast<bool>(m_accept_button));
             m_tests.back |= static_cast<bool>(m_back_button);
             m_accept_button.frame_end();
             m_back_button.frame_end();
@@ -3386,6 +3411,8 @@ struct BlamScript
             .at     = glm::inverse(own.value_or(Matf4(1.f))),
         });
         carry(p, child, true);
+        /* Placed now: scripts attach and detach at once to snap to a marker */
+        place(p, m_attached.back());
     }
 
     /* Every attachment of `child`, or only the one on `parent` */
@@ -3407,24 +3434,27 @@ struct BlamScript
     void place_attached(Proxy& p)
     {
         for(auto const& a : m_attached)
-        {
-            auto const* parent = p.template get<Model>(a.parent);
-            auto*       child  = p.template get<Model>(a.child);
-            if(!parent || !child)
-                continue;
-            Matf4       at   = parent->transform;
-            auto const* anim = p.template get<AnimationPlayback>(a.parent);
-            auto const  node = static_cast<size_t>(a.marker.node);
-            if(anim && a.marker.node >= 0 && node < anim->pose.size())
-                at = at * anim->pose[node];
-            at              = at * a.marker.transform * a.at;
-            /* Scaled with its parent, turned as the marker is */
-            Matf3 const turn(glm::normalize(Vecf3(at[0])), glm::normalize(Vecf3(at[1])), glm::normalize(Vecf3(at[2])));
-            child->position = Vecf3(at[3]);
-            child->rotation = glm::normalize(Quatf(turn));
-            child->scale    = parent->scale;
-            child->update_matrix();
-        }
+            place(p, a);
+    }
+
+    void place(Proxy& p, attached_t const& a)
+    {
+        auto const* parent = p.template get<Model>(a.parent);
+        auto*       child  = p.template get<Model>(a.child);
+        if(!parent || !child)
+            return;
+        Matf4       at   = parent->transform;
+        auto const* anim = p.template get<AnimationPlayback>(a.parent);
+        auto const  node = static_cast<size_t>(a.marker.node);
+        if(anim && a.marker.node >= 0 && node < anim->pose.size())
+            at = at * anim->pose[node];
+        at              = at * a.marker.transform * a.at;
+        /* Scaled with its parent, turned as the marker is */
+        Matf3 const turn(glm::normalize(Vecf3(at[0])), glm::normalize(Vecf3(at[1])), glm::normalize(Vecf3(at[2])));
+        child->position = Vecf3(at[3]);
+        child->rotation = glm::normalize(Quatf(turn));
+        child->scale    = parent->scale;
+        child->update_matrix();
     }
 
     /* An effe (or snd!) tag the script names, played at a point */
@@ -4264,6 +4294,8 @@ struct BlamScript
         /*! A biped's body yaw, which lags the recorded facing */
         std::optional<f32> body;
         bool               turning{false};
+        /*! Put in its alert stance by the recording's force_alert */
+        bool alerted{false};
         /*! As drawn last frame, which the game seated its riders off */
         std::optional<Matf4> drawn;
         /*! From last frame's drawing to this one's */
@@ -4313,6 +4345,10 @@ struct BlamScript
 
     void stop_recording(Proxy& p, u64 id, end_t end)
     {
+        if(auto* anim = p.template get<AnimationPlayback>(id))
+            for(auto& r : m_recordings)
+                if(r.entity == id)
+                    force_alert(*anim, r, false);
         std::erase_if(m_recordings, [id](recording_t const& r) { return r.entity == id; });
         if(auto* physics = p.template get<ObjectPhysics>(id))
             physics->recorded = false;
@@ -4454,6 +4490,8 @@ struct BlamScript
                                   upright ? 0.f : -facing.pitch_radians(),
                                   Vecf3{0.f, 1.f, 0.f});
             model->update_matrix();
+            if(anim)
+                force_alert(*anim, *it, input.held(control_force_alert));
             /* The head and aim follow the recording; the body lags it */
             if(anim)
                 anim->gaze(
@@ -4472,6 +4510,22 @@ struct BlamScript
             if(end == end_t::hover)
                 m_hovering.insert(id);
             stop_recording(p, id, end);
+        }
+    }
+
+    /* A standing biped walks a recording's force_alert in its graph's
+     * alert stance, standing again once the flag drops */
+    static void force_alert(AnimationPlayback& anim, recording_t& r, bool on)
+    {
+        if(on && !r.alerted && anim.stance == "stand")
+        {
+            anim.stance = "alert";
+            r.alerted   = true;
+        } else if(!on && r.alerted)
+        {
+            if(anim.stance == "alert")
+                anim.stance = "stand";
+            r.alerted = false;
         }
     }
 
@@ -4829,6 +4883,7 @@ struct BlamScript
      * recording has it look */
     void look_first_person(Proxy& p)
     {
+        p.template subsystem<CinematicState>().first_person = m_first_person;
         auto const* model = m_first_person ? p.template get<Model>(m_first_person) : nullptr;
         if(!model)
             return;
@@ -5464,6 +5519,12 @@ struct BlamScript
     action_tests_t                          m_tests;
     std::map<u32, libc_types::i64>          m_impulses; /* tag, tick started */
     std::set<u32>                           m_loops;
+    struct
+    {
+        bool open{false};    /*!< Between the skip ops */
+        u32  saves{0};       /*!< Checkpoints when it opened */
+        bool pressed{false}; /*!< Asked to skip */
+    } m_skip;
     std::map<u32, libc_types::i64>          m_one_shots; /*!< Loops played once, by the tick each began */
     std::set<u32>                           m_unhandled;
 
