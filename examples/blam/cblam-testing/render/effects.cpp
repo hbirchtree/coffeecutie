@@ -100,6 +100,7 @@ struct motion_t
     f32  friction{0.f}; /* drag per second at a radius of 1 wu */
     f32  elasticity{0.f};
     bool collides{false};
+    bool wind{false}; /* drag pulls toward the wind, else still air */
 
     /* The air brakes a sprite by its cross-section over its mass, which
      * along with the air it carries grows with its volume */
@@ -129,6 +130,8 @@ struct motion_t
             .elasticity = pphy->elasticity,
             .collides   = (pphy->flags & flags_t::collides_with_structures) !=
                         flags_t::none,
+            .wind = (pphy->flags & (flags_t::uses_simple_wind | flags_t::uses_damped_wind)) !=
+                    flags_t::none,
         };
     }
 };
@@ -2239,8 +2242,21 @@ struct EffectSystem
         {
             auto&            c  = *it;
             timeline_t const tl = timeline(*c.tag);
+            /* Each point moves by the physics of the state it is in */
+            std::array<motion_t, 8> motions{};
+            if(auto states = c.tag->point_states.data(*m_magic); states.has_value())
+                for(u32 i = 0; i < tl.count; i++)
+                    motions[i] = motion_t::from(tag_data<point_physics>(
+                        states.value()[i].physics, blam::tag_class_t::pphy));
             for(auto& pt : c.points)
             {
+                u32 state = 0;
+                while(state + 1 < tl.count && pt.age >= tl.start[state + 1])
+                    state++;
+                motion_t const& m = motions[state];
+                pt.velocity.z += m.gravity * dt;
+                pt.velocity += ((m.wind ? m_weather.wind : Vecf3(0.f)) - pt.velocity) *
+                               std::min(1.f, m.drag * dt);
                 pt.age += dt;
                 pt.position += pt.velocity * dt;
             }
@@ -2796,6 +2812,7 @@ struct EffectSystem
                                   : nullptr;
         if(tag != m_weather.tag)
             start_weather(tag, weather);
+        m_weather.wind = wind_of(weather);
         if(!tag || !eye)
             return;
 
@@ -2845,21 +2862,27 @@ struct EffectSystem
         }
     }
 
+    /* The air's motion in a weather palette's clusters, rain or not */
+    Vecf3 wind_of(blam::bsp::weather_palette const* palette)
+    {
+        if(!palette)
+            return Vecf3(0.f);
+        auto const* wind = tag_data<blam::scn::wind>(palette->wind, blam::tag_class_t::wind);
+        if(!wind)
+            return Vecf3(0.f);
+        Vecf3 dir = palette->wind_direction;
+        if(glm::length(dir) > 0.f)
+            dir = glm::normalize(dir);
+        return dir * palette->wind_magnitude * (wind->velocity.x + wind->velocity.y) * .5f;
+    }
+
     void start_weather(
         blam::scn::weather_particle_system const* tag,
         blam::bsp::weather_palette const*         palette)
     {
-        m_weather = {.tag = tag};
+        m_weather = {.tag = tag, .wind = wind_of(palette)};
         if(!tag)
             return;
-        if(auto const* wind = tag_data<blam::scn::wind>(palette->wind, blam::tag_class_t::wind))
-        {
-            Vecf3 dir = palette->wind_direction;
-            if(glm::length(dir) > 0.f)
-                dir = glm::normalize(dir);
-            m_weather.wind = dir * palette->wind_magnitude *
-                             (wind->velocity.x + wind->velocity.y) * .5f;
-        }
         auto types = tag->particle_types.data(*m_magic);
         if(!types.has_value())
             return;
