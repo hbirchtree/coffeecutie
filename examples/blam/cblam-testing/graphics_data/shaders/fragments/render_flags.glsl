@@ -18,3 +18,4 @@ const int RENDER_FLAG_INTERIOR           = 0x8000;
 const int RENDER_FLAG_WATER_MODULATE     = 0x10000;
 // 0x20000 marks a shadow pass
 const int RENDER_FLAG_SKY                = 0x40000;
+const int RENDER_FLAG_NO_BUMP            = 0x80000;

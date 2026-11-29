@@ -681,6 +681,8 @@ i32 blam_main()
             create_shaders(e);
             set_resource_labels(e);
             alloc_renderer(e);
+            e.register_subsystem_inplace<NetworkConfig>().gateway_url =
+                arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string();
             alloc_ui_system(e);
             alloc_profile_provider(e);
             alloc_game_setup_provider(e);
@@ -964,6 +966,8 @@ i32 blam_main()
             setup_config(e, map_was_selected);
             if(arguments.count("streamer-mode"))
                 e.subsystem_cast<ChatState>().streamer_mode = true;
+            if(arguments["relay-only"].as<bool>())
+                e.subsystem_cast<NetworkConfig>().relay_only = true;
 
 #if defined(COFFEE_EMSCRIPTEN) && defined(FEATURE_ENABLE_Net)
             platform::env::set_var("COFFEE_REPORT_URL", EMBEDDED_REPORT_URL);

@@ -729,7 +729,8 @@ vec4 shader_environment(in Material mat)
         ? micro.a : base.a;
 
 #if USE_NORMALMAP == 1
-    vec4 normal = has_bump
+    /* The alpha test above still reads the bump map's alpha */
+    vec4 normal = has_bump && (render_flags & RENDER_FLAG_NO_BUMP) == 0
         ? get_bump(bump_map_id, vec2(0), mat)
         : vec4(0, 0, 1, dot(vec3(0, 0, 1), light_direction()));
 #endif

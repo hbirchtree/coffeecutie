@@ -270,6 +270,9 @@ struct RenderingParameters : compo::SubsystemBase
     f32  ssao_strength{1.f}; /* Exponent on the unoccluded fraction */
     /* Screen-space reflections on shader_environment surfaces, core only */
     bool ssr{false};
+    /* Bump maps shade BSP surfaces; off for drivers that sample them wrong */
+    bool bump_maps{true};
+    bool first_person_legs{true}; /*!< A player's own body below the view */
 
     libc_types::u32 current_bsp_cluster{
         std::numeric_limits<libc_types::u32>::max()};
@@ -299,14 +302,17 @@ struct RenderingParameters : compo::SubsystemBase
                (only_multipurpose ? 0x100 : 0) |
                (only_multipurpose2 ? 0x200 : 0) | (only_diffuse ? 0x400 : 0) |
                (only_detail ? 0x1000 : 0) | (only_micro ? 0x2000 : 0) |
-               (only_aux_channels ? 0x4000 : 0);
+               (only_aux_channels ? 0x4000 : 0) | (bump_maps ? 0 : 0x80000);
     }
 };
 
 struct NetworkConfig : compo::SubsystemBase
 {
+    using type = NetworkConfig;
+
     std::string        gateway_url;
     platform::url::Url key_location;
+    bool relay_only{false}; /*!< Hosting: reached only through the gateway's relay */
 };
 
 struct LoadingStatus : compo::SubsystemBase
