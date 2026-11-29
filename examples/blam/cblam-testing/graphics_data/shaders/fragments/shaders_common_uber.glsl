@@ -62,7 +62,7 @@ layout(location = 44, binding = 20) uniform sampler2D ssr_depth;
 /* The last frame's surface the reflected ray meets, by marching it in world
  * space and checking each step against that frame's depth; alpha is how
  * much to trust it, fading at the screen's edges and with distance */
-vec4 screen_reflection(vec3 origin, vec3 dir)
+vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
 {
     if(ssr_params.x < 0.5)
         return vec4(0.0);
@@ -88,7 +88,7 @@ vec4 screen_reflection(vec3 origin, vec3 dir)
             continue;
         /* How far in front of the ray the surface is, in wu */
         float scene_w = clip.w * ray_depth / scene_depth;
-        if(clip.w - scene_w > THICKNESS + stride)
+        if(clip.w - scene_w > THICKNESS + stride || distance(p, origin) < clearance)
             continue;
         vec2  edge = min(uv, 1.0 - uv);
         float fade = clamp(min(edge.x, edge.y) * 10.0, 0.0, 1.0) * (1.0 - float(i) / float(STEPS));
@@ -711,7 +711,7 @@ vec4 shader_environment(in Material mat)
         vec3 reflect_dir = reflect(-view_world, refl_normal);
         reflection       = get_cube_color(reflect_dir, mat).rgb;
 #ifndef GL_ES
-        vec4 screen = screen_reflection(frag.position, reflect_dir);
+        vec4 screen = screen_reflection(frag.position, reflect_dir, 0.0);
         reflection  = mix(reflection, screen.rgb, screen.a);
         /* A live mirror reflects the world drawn for it, rippled by the bump */
         if(((mat.material.flags >> 11) & 0x1) != 0 && mirror_screen.z > 0.5)
@@ -1307,7 +1307,13 @@ vec4 shader_model(in Material mat)
          * multipurpose map's shiny channel, so a dull ammo bag (brightness
          * 0.5) and a lacquered storage crate (1.0) stay apart, and a model's
          * unpolished parts keep their diffuse. */
-        reflection  = get_cube_color(reflect_dir, mat).rgb * refl_color;
+        reflection  = get_cube_color(reflect_dir, mat).rgb;
+#ifndef GL_ES
+        /* Clear of itself first: a moving model is in the last frame too */
+        vec4 screen_m = screen_reflection(frag.position, reflect_dir, 0.3);
+        reflection    = mix(reflection, screen_m.rgb, screen_m.a);
+#endif
+        reflection *= refl_color;
         refl_amount = clamp(refl_strength * specular_factor, 0.0, 1.0);
         if((render_flags & RENDER_FLAG_ONLY_REFLECTIONS) != 0)
             return vec4(reflection * refl_amount, 1);
@@ -1398,6 +1404,10 @@ vec4 shader_glass(in Material mat)
 #if USE_REFLECTIONS == 1
     vec3  reflect_dir = reflect(-view_world, frag.normal);
     vec3  refl        = get_cube_color(reflect_dir, mat).rgb;
+#ifndef GL_ES
+    vec4  screen_g    = screen_reflection(frag.position, reflect_dir, 0.3);
+    refl              = mix(refl, screen_g.rgb, screen_g.a);
+#endif
     vec3  refl_tint   = mix(para.rgb, perp.rgb, fresnel);
     float refl_str    = mix(para.a, perp.a, fresnel);
     add += refl * refl_tint * refl_str * (has ? diffuse.a : 1.0);

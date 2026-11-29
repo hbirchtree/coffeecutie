@@ -2010,12 +2010,13 @@ struct MeshRenderer
             gfx::uniform_pair{
                 {"ssr_prev_camera", 38}, semantic::SpanOne(m_ssr_prev_camera)},
             gfx::uniform_pair{
-                {"ssr_params", 42}, semantic::SpanOne(m_in_mirror ? m_ssr_off : m_ssr_params)});
+                {"ssr_params", 42}, semantic::SpanOne(m_in_mirror || m_first_person ? m_ssr_off : m_ssr_params)});
     }
 
     void add_ssr_samplers(std::vector<gfx::sampler_definition_t>& samplers) const
     {
-        if(m_in_mirror || m_ssr_params.x <= 0.f)
+        /* The first-person pass has its own projection */
+        if(m_in_mirror || m_first_person || m_ssr_params.x <= 0.f)
             return;
         samplers.push_back(gfx::sampler_definition_t{
             typing::graphics::ShaderStage::Fragment, {"ssr_color"sv, 19}, m_ssr_color_sampler});
