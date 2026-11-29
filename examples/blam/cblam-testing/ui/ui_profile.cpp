@@ -338,6 +338,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto occlusion = [&] {
         return toggle(u"AMBIENT OCCLUSION", [params](compo::EntityContainer& e) -> bool& { return params(e).ssao; });
     };
+    auto reflections = [&] {
+        return toggle(u"REFLECTIONS", [params](compo::EntityContainer& e) -> bool& { return params(e).ssr; });
+    };
     /* LOD scale: larger keeps finer models further out */
     auto model_detail = [&] {
         return levels(u"MODEL DETAIL", {.5f, 1.f, 2.f},
@@ -358,6 +361,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     std::vector<row_t> xbox;
     xbox.push_back(shadows());
     xbox.push_back(occlusion());
+    xbox.push_back(reflections());
     xbox.push_back(model_detail());
     xbox.push_back(texture_detail());
     xbox.push_back(cut_dialogue());
@@ -372,6 +376,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     bind_row("texture_quality_spinner", texture_detail());
     std::vector<row_t> video;
     video.push_back(occlusion());
+    video.push_back(reflections());
     video.push_back(model_detail());
     data.bind_extra_rows("video_options_menu", std::move(video));
     std::vector<row_t> audio;
