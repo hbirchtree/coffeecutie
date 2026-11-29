@@ -1987,10 +1987,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         Vecf2 const root(data.box.x, data.box.y);
         /* Column lists the provider adds rows to, and where they sit */
         std::vector<std::pair<UIElementItem const*, Vecf2>> hosts;
+        std::vector<f32> tops; /* Every widget's top, for what lies below a list */
         auto visit = [&](UIElementItem& el,
                 Vecf2                min,
                 Vecf2                max,
                 layout_data_t const& layout) -> bool {
+                tops.push_back(min.y);
                 if(m_data && !m_row_override && m_data->extra_rows(el.tag_name))
                     hosts.emplace_back(&el, layout.frame);
                 if(!el.background.empty())
@@ -2191,8 +2193,17 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 continue;
             u16 const   at      = template_row(*host);
             auto const& last    = children.value()[at];
-            i16 const   spacing = at >= 1 ? static_cast<i16>(last.vertical_offset - children.value()[at - 1].vertical_offset)
+            i16         spacing = at >= 1 ? static_cast<i16>(last.vertical_offset - children.value()[at - 1].vertical_offset)
                                           : i16(30);
+            /* Closer together where they would run into what is below the
+             * list, a screen's button bar */
+            f32 const row_top = frame.y + last.vertical_offset;
+            f32       below   = std::numeric_limits<f32>::max();
+            for(f32 top : tops)
+                if(top > row_top + spacing / 2)
+                    below = std::min(below, top);
+            if(f32 const room = below - row_top - spacing; !rows->empty() && room < spacing * static_cast<f32>(rows->size()))
+                spacing = static_cast<i16>(std::max(room / static_cast<f32>(rows->size()), spacing * .75f));
             UIElementItem* row_item = find_item(host->children[at]);
             for(auto const& [i, row] : stl_types::const_enumerate(*rows))
             {
