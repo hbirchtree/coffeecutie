@@ -3043,11 +3043,11 @@ struct MeshRenderer
     }
 
     static constexpr f32 point_light_range = 60.f; /* wu past a light's radius */
-    i16                  m_eye_fog{-1}; /* The primary eye's cluster's fog region */
+    i16                  m_eye_fog{-1}; /* The primary eye's cluster's fog plane */
 
     /* The eye's cluster names the one fog plane the frame is drawn with, as
      * Halo's does: clusters are not split by the planes, so fogging each by
-     * its own region seams where they meet. Returns the colour laid over
+     * its own seams where they meet. Returns the colour laid over
      * what is far from the eye and how much, by the eye's depth in it */
     std::optional<std::pair<Vecf3, f32>> eye_fog(Proxy& p)
     {
@@ -3065,12 +3065,12 @@ struct MeshRenderer
         auto const  cluster = bsp->find_cluster_tree(eye);
         if(!cluster || *cluster >= bsp->clusters.size())
             return std::nullopt;
-        i16 const region = bsp->clusters[*cluster].fog;
-        if(region < 0 || static_cast<size_t>(region) >= bsp->fogs.size() ||
-           !bsp->fogs[region].tag || bsp->fogs[region].planes.empty())
+        i16 const plane_idx = bsp->clusters[*cluster].fog;
+        if(plane_idx < 0 || static_cast<size_t>(plane_idx) >= bsp->fogs.size() ||
+           !bsp->fogs[plane_idx].tag || bsp->fogs[plane_idx].planes.empty())
             return std::nullopt;
-        m_eye_fog          = region;
-        auto const& volume = bsp->fogs[region];
+        m_eye_fog          = plane_idx;
+        auto const& volume = bsp->fogs[plane_idx];
         f32         depth  = std::numeric_limits<f32>::max();
         for(auto const& plane : volume.planes)
             depth = std::min(depth, plane.w - glm::dot(Vecf3(plane), eye));

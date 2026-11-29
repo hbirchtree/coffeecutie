@@ -176,7 +176,7 @@ struct BSPItem
      * match against bsp_switch_trigger source/destination. */
     libc_types::i16                                         section_idx{-1};
     std::vector<Group>                                      groups;
-    /* A fog region: its palette entry's tag and the planes it lies behind */
+    /* A fog plane, the fog behind it */
     struct FogVolume
     {
         blam::scn::fog const* tag{nullptr};
@@ -184,7 +184,7 @@ struct BSPItem
     };
 
     std::vector<Cluster>                                    clusters;
-    std::vector<FogVolume>                                  fogs; /*!< By fog region */
+    std::vector<FogVolume>                                  fogs; /*!< By fog plane */
     std::vector<FlatSubcluster>                             sorted_subclusters;
     std::vector<gfx::draw_command::data_t>                  portals;
     std::vector<u32>                                        portal_color_ptrs;

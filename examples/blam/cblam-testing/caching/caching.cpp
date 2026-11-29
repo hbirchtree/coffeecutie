@@ -271,37 +271,36 @@ BSPItem BSPCache<V>::predict_impl(const blam::bsp::info& bsp)
     //            portal_color_ptr++;
     //        }
 
-    /* Fog volumes by region: the palette entry's tag, and the planes the
-     * region lies behind */
-    if(auto regions = section.fog_regions.data(bsp_magic); regions.has_value())
+    /* A fog volume for each plane, with its region's palette entry's tag */
+    if(auto planes = section.fog_planes.data(bsp_magic); planes.has_value())
     {
+        auto regions = section.fog_regions.data(bsp_magic);
         auto palette = section.fog_palettes.data(bsp_magic);
-        auto planes  = section.fog_planes.data(bsp_magic);
-        for(auto const& [ri, region] : stl_types::const_enumerate(regions.value()))
+        for(auto const& plane : planes.value())
         {
-            BSPItem::FogVolume volume;
-            if(palette.has_value() && region.fog_palette >= 0 &&
-               static_cast<size_t>(region.fog_palette) < palette.value().size())
+            BSPItem::FogVolume volume{.planes = {Vecf4(plane.normal, plane.offset)}};
+            i16 const entry = regions.has_value() && plane.front_region >= 0 &&
+                                      static_cast<size_t>(plane.front_region) < regions.value().size()
+                                  ? regions.value()[plane.front_region].fog_palette
+                                  : i16(-1);
+            if(palette.has_value() && entry >= 0 && static_cast<size_t>(entry) < palette.value().size())
             {
-                auto const& ref = palette.value()[region.fog_palette].fog;
+                auto const& ref = palette.value()[entry].fog;
                 if(auto it = index.find(ref); ref.valid() && it != index.end())
                     if(auto data = (*it).template data<blam::scn::fog>(magic); data.has_value())
                         volume.tag = data.value();
             }
-            if(planes.has_value())
-                for(auto const& plane : planes.value())
-                    if(plane.front_region == static_cast<i16>(ri))
-                        volume.planes.push_back(Vecf4(plane.normal, plane.offset));
             out.fogs.push_back(std::move(volume));
         }
     }
 
-    /* A cluster names its fog region with the top bit set */
+    /* With the top bit set a cluster names a fog plane; otherwise the region
+     * it lies wholly in, which no map fogs */
     auto fog_of = [&out](i16 fog) -> i16 {
-        if(fog == -1)
+        if(fog >= 0 || fog == -1)
             return -1;
-        auto const region = static_cast<size_t>(fog & 0x7fff);
-        return region < out.fogs.size() && out.fogs[region].tag ? static_cast<i16>(region) : -1;
+        auto const plane = static_cast<size_t>(fog & 0x7fff);
+        return plane < out.fogs.size() && out.fogs[plane].tag ? static_cast<i16>(plane) : -1;
     };
 
     auto bclusters = section.clusters.data(bsp_magic).value();

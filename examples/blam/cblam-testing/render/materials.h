@@ -250,7 +250,7 @@ struct alignas(16) fog_properties
 constexpr size_t max_world_lights = 8;
 constexpr size_t max_point_lights = 8;
 constexpr size_t max_fog_volumes  = 4;
-constexpr size_t max_fog_planes   = 4;
+constexpr size_t max_fog_planes   = 1;
 
 /* Planar fog: behind every plane, denser with depth and distance seen */
 struct alignas(16) fog_volume
@@ -280,6 +280,6 @@ struct alignas(16) world_data
     fog_volume       fogs[max_fog_volumes];
 };
 
-static_assert(sizeof(world_data) == 1120);
+static_assert(sizeof(world_data) == 928);
 
 } // namespace materials
