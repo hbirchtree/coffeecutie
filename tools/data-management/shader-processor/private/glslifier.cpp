@@ -33,9 +33,9 @@ void add_instance_definition(spirv_cross::CompilerGLSL& /*compiler*/)
     //    compiler.add_header_line("uniform int glw_InstanceID;");
 }
 
-/* ES draws never turn clip planes on, and WebGL and many GLES drivers
- * reject the extension that declares them */
-std::string remove_clip_distance(std::string const& source)
+/* Many GLES drivers and WebGL reject the extension that declares clip
+ * planes; the loader defines GLW_CLIP_DISTANCE where it is trusted */
+std::string guard_clip_distance(std::string const& source)
 {
     std::string out;
     out.reserve(source.size());
@@ -45,9 +45,15 @@ std::string remove_clip_distance(std::string const& source)
         size_t end = source.find('\n', start);
         end        = end == std::string::npos ? source.size() : end + 1;
         auto line  = std::string_view(source).substr(start, end - start);
-        if(line.find("gl_ClipDistance") == std::string_view::npos &&
-           line.find("GL_EXT_clip_cull_distance") == std::string_view::npos)
-            out.append(line);
+        bool clip  = line.find("gl_ClipDistance") != std::string_view::npos ||
+                    line.find("GL_EXT_clip_cull_distance") != std::string_view::npos;
+        if(clip)
+            out.append("#ifdef GLW_CLIP_DISTANCE\n");
+        out.append(line);
+        if(clip && !line.ends_with('\n'))
+            out.append("\n");
+        if(clip)
+            out.append("#endif\n");
         start = end;
     }
     return out;
@@ -171,7 +177,7 @@ stl_types::result<std::string, glsl_error> generate(
     {
         auto source = compiler.compile();
         if(is_es)
-            source = remove_clip_distance(source);
+            source = guard_clip_distance(source);
         if(output.compact)
             source = std::regex_replace(source, std::regex(" +"), " ");
         return stl_types::success(std::move(source));
