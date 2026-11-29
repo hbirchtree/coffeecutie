@@ -2446,6 +2446,7 @@ struct PhysicsSystem
             entity_body.world_body.reset();
             entity_body.world_shape.reset();
             entity_body.child_shapes.clear();
+            entity_body.child_meshes.clear();
             entity_body.mesh_iface.reset();
         }
         entity_body.child_bones.clear();
@@ -2479,6 +2480,41 @@ struct PhysicsSystem
             auto compound = std::make_unique<btCompoundShape>();
             for(auto const& node : body_create.hulls->nodes)
             {
+                /* What doesn't move under its own power keeps a hollow
+                 * node hollow, as a mesh */
+                if(!node.concave.empty() && body_create.group != Physics::BodyCreationShape::Character &&
+                   (body_create.kinematic || body_create.mass <= 0.f))
+                {
+                    auto mesh = std::make_unique<btTriangleMesh>();
+                    for(size_t i = 0; i + 2 < node.concave.size(); i += 3)
+                    {
+                        auto pt = [&](Vecf3 const& v) {
+                            Vecf3 const at = v + body_create.offset;
+                            return btVector3(at.x, at.y, at.z);
+                        };
+                        mesh->addTriangle(pt(node.concave[i]), pt(node.concave[i + 1]), pt(node.concave[i + 2]));
+                    }
+                    auto shape = std::make_unique<btBvhTriangleMeshShape>(mesh.get(), true);
+                    btTransform identity;
+                    identity.setIdentity();
+                    compound->addChildShape(identity, shape.get());
+                    entity_body.child_shapes.push_back(std::move(shape));
+                    entity_body.child_meshes.push_back(std::move(mesh));
+                    if(body_create.posed)
+                    {
+                        Vecf3 lo(std::numeric_limits<f32>::max());
+                        Vecf3 hi(std::numeric_limits<f32>::lowest());
+                        for(auto const& pt : node.points)
+                        {
+                            lo = glm::min(lo, pt + body_create.offset);
+                            hi = glm::max(hi, pt + body_create.offset);
+                        }
+                        entity_body.child_bones.push_back(node.bone);
+                        entity_body.child_bounds.push_back({lo, hi});
+                        entity_body.child_heads.push_back(node.head);
+                    }
+                    continue;
+                }
                 auto hull = std::make_unique<btConvexHullShape>();
                 for(auto const& pt : node.points)
                 {
@@ -3168,6 +3204,40 @@ struct PhysicsSystem
         return out;
     }
 
+    /* The level way out of a climbable wall the body touches */
+    template<typename Body>
+    std::optional<btVector3> ladder_at(Body const& body) const
+    {
+        if(!m_world_body || !body.world_body)
+            return std::nullopt;
+        btRigidBody const* self       = body.world_body.get();
+        auto*              dispatcher = m_world->getDispatcher();
+        for(int i = 0; i < dispatcher->getNumManifolds(); ++i)
+        {
+            btPersistentManifold const* manifold = dispatcher->getManifoldByIndexInternal(i);
+            bool const first = manifold->getBody0() == self;
+            if(!first && manifold->getBody1() != self)
+                continue;
+            if((first ? manifold->getBody1() : manifold->getBody0()) != m_world_body.get())
+                continue;
+            for(int j = 0; j < manifold->getNumContacts(); j++)
+            {
+                auto const& point = manifold->getContactPoint(j);
+                int const   tri   = first ? point.m_index1 : point.m_index0;
+                if(point.getDistance() > ladder_reach || !surface_climbable(tri))
+                    continue;
+                btVector3 n = (first ? 1.f : -1.f) * point.m_normalWorldOnB;
+                /* A rung's top is stood on, its face climbed */
+                if(std::abs(n.z()) > .5f)
+                    continue;
+                n.setZ(0.f);
+                if(n.length2() > 1e-6f)
+                    return n.normalized();
+            }
+        }
+        return std::nullopt;
+    }
+
     /* The solver turns a walk into steep ground into a climb; after each
      * step that is taken back, along with any lift it gave */
     void hold_walkers_off_steep()
@@ -3534,6 +3604,11 @@ struct PhysicsSystem
         /* A flier keeps its height unless it is asked to climb */
         if(velocity.preserve_z)
             vel.setZ(m_flyers.contains(velocity.entity_id) ? 0.f : body.world_body->getLinearVelocity().z());
+        /* Walking into a ladder climbs it, as fast as it walks */
+        if(velocity.preserve_z && velocity.jump == 0.f && !m_flyers.contains(velocity.entity_id))
+            if(auto const wall = ladder_at(body))
+                if(f32 const into = -body.walked.dot(*wall); into > ladder_push)
+                    vel.setZ(std::max(f32(vel.z()), into));
         bool const grounded = on_ground(*body.world_body, true);
         bool const sliding  = velocity.preserve_z && hold_off_steep(body, vel).sliding();
         /* Grip while standing still, or slopes slide it; a body on its way
@@ -3766,6 +3841,7 @@ struct PhysicsSystem
         std::unique_ptr<btTriangleIndexVertexArray> mesh_iface;
         std::vector<u16> triangle_materials; /*!< An exact surface's, per triangle */
         /* Children of a compound world_shape */
+        std::vector<std::unique_ptr<btTriangleMesh>>   child_meshes; /* under hollow children */
         std::vector<std::unique_ptr<btCollisionShape>> child_shapes;
         std::unique_ptr<btCollisionShape>              foot; /* past the hull children */
         std::unique_ptr<btCollisionShape>               world_shape;
@@ -3939,6 +4015,8 @@ struct PhysicsSystem
             f32 const   top  = info && info->crouch > 0.f
                                    ? body.child_offset.z + glm::mix(info->biped.height, info->biped.crouch_height, info->crouch)
                                    : std::numeric_limits<f32>::max();
+            if(!simulated && !corpse && !info)
+                carry_riders(*body.world_body, *compound, posed);
             /* Only the hull pieces move; the foot keeps its place */
             for(size_t i = 0; i < posed.size(); i++)
             {
@@ -3950,6 +4028,70 @@ struct PhysicsSystem
                 compound->updateChildTransform(static_cast<int>(i), posed[i], false);
             }
             compound->recalculateLocalAabb();
+        }
+    }
+
+    /* A device's pieces are put where its pose says, which neither wakes
+     * nor lifts a body at rest on them: each rides along with the piece
+     * under it, as on a lift */
+    void carry_riders(btRigidBody& device, btCompoundShape const& compound, std::vector<btTransform> const& posed)
+    {
+        bool moved = false;
+        for(size_t i = 0; i < posed.size() && !moved; i++)
+        {
+            btTransform const& was = compound.getChildTransform(static_cast<int>(i));
+            moved = !(posed[i].getOrigin() - was.getOrigin()).fuzzyZero() || !(posed[i].getBasis() == was.getBasis());
+        }
+        if(!moved)
+            return;
+        /* Contacts are kept in the device's frame, which the pieces don't
+         * move: left alone, they hold a rider up where the floor was */
+        m_world->getBroadphase()->getOverlappingPairCache()->cleanProxyFromPairs(
+            device.getBroadphaseHandle(), m_world->getDispatcher());
+        btTransform const& world = device.getWorldTransform();
+        btVector3          dlo, dhi;
+        device.getAabb(dlo, dhi);
+        for(auto& [id, rider] : m_bodies)
+        {
+            btRigidBody& body = *rider.world_body;
+            if(&body == &device || body.isStaticOrKinematicObject())
+                continue;
+            btVector3 lo, hi;
+            body.getAabb(lo, hi);
+            if(!TestAabbAgainstAabb2(lo - btVector3(0, 0, ground_probe_down), hi, dlo, dhi))
+                continue;
+            /* Down from its middle, so a floor that rose into its feet counts */
+            btVector3 const centre = (lo + hi) * .5f;
+            btVector3 const to(centre.x(), centre.y(), lo.z() - ground_probe_down);
+            btCollisionWorld::ClosestRayResultCallback hit(centre, to);
+            btCollisionWorld::rayTestSingle(
+                btTransform(btQuaternion::getIdentity(), centre),
+                btTransform(btQuaternion::getIdentity(), to),
+                &device,
+                device.getCollisionShape(),
+                world,
+                hit);
+            if(!hit.hasHit())
+                continue;
+            btVector3 const under = world.invXform(hit.m_hitPointWorld);
+            for(size_t i = 0; i < posed.size(); i++)
+            {
+                btTransform const& was = compound.getChildTransform(static_cast<int>(i));
+                btVector3          plo, phi;
+                compound.getChildShape(static_cast<int>(i))->getAabb(was, plo, phi);
+                if(!TestPointAgainstAabb2(plo - btVector3(.05f, .05f, .05f), phi + btVector3(.05f, .05f, .05f), under))
+                    continue;
+                btTransform const step = world * posed[i] * was.inverse() * world.inverse();
+                btTransform       t    = body.getWorldTransform();
+                btVector3 const   to_at = step * t.getOrigin();
+                /* Feet below the floor come up onto it */
+                f32 const feet  = lo.z() + (to_at - t.getOrigin()).z();
+                f32 const floor = (step * hit.m_hitPointWorld).z();
+                t.setOrigin(to_at + btVector3(0, 0, std::max(floor - feet, 0.f)));
+                body.setWorldTransform(t);
+                body.activate(true);
+                break;
+            }
         }
     }
 
@@ -4113,6 +4255,8 @@ struct PhysicsSystem
     static constexpr f32 landed_rise = .1f; /* wu/s, still rising off a deck */
     /* Knocked further than this, it takes a new spot */
     static constexpr f32 deck_reach = .3f; /* wu */
+    static constexpr f32 ladder_reach = .05f; /* wu, contact with a ladder */
+    static constexpr f32 ladder_push  = .2f;  /* wu/s into it before it climbs */
     static constexpr f32 takeoff_speed = .5f; /* wu/s up past which a grounded body is jumping */
     /* How deep a lagged body may sink into another before it holds back,
      * and how upright a contact is that it stands on instead */

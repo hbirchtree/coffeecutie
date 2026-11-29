@@ -2502,6 +2502,29 @@ struct ResourceLoader
         return out;
     }
 
+    /* Every point on one side of each surface: its hull is the shape */
+    static bool convex(std::vector<Vecf3> const& points, std::vector<Vecf3> const& triangles)
+    {
+        constexpr f32 slack = .02f; /* wu */
+        for(size_t i = 0; i + 2 < triangles.size(); i += 3)
+        {
+            Vecf3 const n = glm::cross(triangles[i + 1] - triangles[i], triangles[i + 2] - triangles[i]);
+            if(glm::length(n) < 1e-6f)
+                continue;
+            Vecf3 const unit  = glm::normalize(n);
+            bool        above = false, below = false;
+            for(Vecf3 const& p : points)
+            {
+                f32 const d = glm::dot(p - triangles[i], unit);
+                above       = above || d > slack;
+                below       = below || d < -slack;
+            }
+            if(above && below)
+                return false;
+        }
+        return true;
+    }
+
     std::shared_ptr<CollisionGeometry const> object_collision(
         BlamFiles<Ver> const& files,
         blam::tagref_t const& collider,
@@ -2594,14 +2617,19 @@ struct ResourceLoader
                         if(!whole)
                             continue;
                         for(i32 corner : {polygon[0], polygon[i - 1], polygon[i]})
-                            geometry->triangles.push_back(
-                                Vecf3(bind * Vecf4(vs[corner].point, 1.f)));
+                        {
+                            Vecf3 const at = Vecf3(bind * Vecf4(vs[corner].point, 1.f));
+                            geometry->triangles.push_back(at);
+                            hull.concave.push_back(at);
+                        }
                         geometry->triangle_materials.push_back(material_type);
                     }
                 }
             }
             if(hull.points.empty())
                 continue;
+            if(convex(hull.points, hull.concave))
+                hull.concave.clear();
             /* A node is the material most of its surfaces are */
             auto most = std::max_element(
                 uses.begin(), uses.end(), [](auto const& a, auto const& b) {
