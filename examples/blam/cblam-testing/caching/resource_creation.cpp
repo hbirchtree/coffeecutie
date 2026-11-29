@@ -1,3 +1,4 @@
+#include "audio/sounds.h"
 #include "game/game_mode.h"
 #include "caching/resource_creation.h"
 
@@ -16,6 +17,7 @@
 #include "ticks.h"
 
 #include <coffee/comp_app/file_mapper.h>
+#include <filesystem>
 #include <coffee/comp_app/services.h>
 #include <coffee/comp_app/subsystems.h>
 #include <coffee/core/files/cfiles.h>
@@ -69,6 +71,39 @@ void update_camera_aspect(compo::EntityContainer& e)
     }
 }
 
+void save_settings(compo::EntityContainer& e)
+{
+    using nlohmann::json;
+    auto file   = "config.json"_config;
+    json config = json::object();
+    if(FilePull(file))
+        config = json::parse(file.data(), nullptr, false);
+    if(!config.is_object())
+        config = json::object();
+    auto const& rp = e.subsystem_cast<RenderingParameters>();
+    auto&       graphics = config["graphics"];
+    if(!graphics.is_object())
+        graphics = json::object();
+    graphics["shadows"]       = rp.shadows;
+    graphics["ssao"]          = rp.ssao;
+    graphics["ssr"]           = rp.ssr;
+    graphics["modelDetail"]   = rp.lod_scale;
+    graphics["textureDetail"] = rp.tex_res;
+    auto& sound = config["sound"];
+    if(!sound.is_object())
+        sound = json::object();
+    sound["cutLines"] = e.subsystem_cast<SoundPreferences>().cut_lines;
+
+    auto text = config.dump(2);
+    auto out  = "config.json"_config;
+    out.data_ro = semantic::SpanOver(text);
+    /* A first run's config directory may not exist yet */
+    std::error_code ignored;
+    std::filesystem::create_directories(std::filesystem::path(out.resource()).parent_path(), ignored);
+    if(!Coffee::FileCommit(out))
+        cWarning("Failed to save settings to {}", out.resource());
+}
+
 void setup_config(compo::EntityContainer& e, bool map_selected)
 {
     // Config file creation/updating/restore
@@ -116,6 +151,13 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         config["userPreferences"] = prefs;
         config["graphics"] = {
             {"debugMeshes", render_params.debug_markers},
+            {"shadows", render_params.shadows},
+            {"ssao", render_params.ssao},
+            {"modelDetail", render_params.lod_scale},
+            {"textureDetail", render_params.tex_res},
+        };
+        config["sound"] = {
+            {"cutLines", e.subsystem_cast<SoundPreferences>().cut_lines},
         };
         config["network"] = {
             {"gateway", current_gateway},
@@ -142,6 +184,15 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {
                 render_params.debug_markers = graphics["debugMeshes"];
             }
+            render_params.shadows   = graphics.value("shadows", render_params.shadows);
+            render_params.ssao      = graphics.value("ssao", render_params.ssao);
+            render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
+            render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
+        }
+        if(config.contains("sound") && config["sound"].is_object())
+        {
+            auto& sound     = e.subsystem_cast<SoundPreferences>();
+            sound.cut_lines = config["sound"].value("cutLines", sound.cut_lines);
         }
         if(config.contains("userPreferences"))
         {
