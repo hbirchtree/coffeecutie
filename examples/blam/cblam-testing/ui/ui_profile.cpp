@@ -335,10 +335,25 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto shadows = [&] {
         return toggle(u"SHADOWS", [params](compo::EntityContainer& e) -> bool& { return params(e).shadows; });
     };
-    auto occlusion = [&] {
+    /* A setting the GPU cannot run shows as such and does not change */
+    auto unavailable = [](std::u16string label) {
+        return row_t{
+            .label  = std::move(label),
+            .values = {u"N/A"},
+            .get    = [] { return u16(0); },
+            .set    = [](u16) {},
+        };
+    };
+    auto& gpu       = e.subsystem_cast<gfx::system>();
+    auto  occlusion = [&] {
+        /* Its normals are a second colour target */
+        if(!gpu.feature_info().rendertarget.readdraw_buffers)
+            return unavailable(u"AMBIENT OCCLUSION");
         return toggle(u"AMBIENT OCCLUSION", [params](compo::EntityContainer& e) -> bool& { return params(e).ssao; });
     };
     auto reflections = [&] {
+        if(!screen_samplers(gpu))
+            return unavailable(u"REFLECTIONS");
         return toggle(u"REFLECTIONS", [params](compo::EntityContainer& e) -> bool& { return params(e).ssr; });
     };
     /* LOD scale: larger keeps finer models further out */
