@@ -144,27 +144,37 @@ float fog_depth(in FogVolume v, vec3 p)
     return depth;
 }
 
-/* Fog along the eye's line to a point, sampled along the part inside: the
- * deepest point sets the density, the distance seen through it how much of
- * that density is reached */
+/* Fog along the eye's line to a point: the part of it inside the volume,
+ * cut exactly by its planes so the fog stays put as the eye moves; its
+ * deepest point sets the density, its length how much of it is reached */
 float planar_fog(in FogVolume v, vec3 eye, vec3 p)
 {
-    const int N = 5; /* both ends and between them */
-    float deepest = 0.0;
-    float inside  = 0.0;
-    for(int i = 0; i < N; i++)
-    {
-        float d = fog_depth(v, mix(eye, p, float(i) / float(N - 1)));
-        if(d > 0.0)
+    vec3  dir   = p - eye;
+    float t0    = 0.0;
+    float t1    = 1.0;
+    int   count = int(v.params.z);
+    for(int i = 0; i < MAX_FOG_PLANES; i++)
+        if(i < count)
         {
-            deepest = max(deepest, d);
-            inside += 1.0;
+            float d0 = v.planes[i].w - dot(v.planes[i].xyz, eye);
+            float dd = -dot(v.planes[i].xyz, dir);
+            if(abs(dd) < 1e-6)
+            {
+                if(d0 <= 0.0)
+                    return 0.0;
+            }
+            else if(dd > 0.0)
+                t0 = max(t0, -d0 / dd);
+            else
+                t1 = min(t1, -d0 / dd);
         }
-    }
-    if(inside == 0.0)
+    if(t1 <= t0)
         return 0.0;
-    float path = length(p - eye) * inside / float(N);
-    return v.color.w * min(deepest / max(v.params.y, 1e-3), 1.0) *
+    float deepest = max(
+        fog_depth(v, eye + dir * t0),
+        max(fog_depth(v, eye + dir * t1), fog_depth(v, eye + dir * (t0 + t1) * 0.5)));
+    float path = length(dir) * (t1 - t0);
+    return v.color.w * min(max(deepest, 0.0) / max(v.params.y, 1e-3), 1.0) *
            clamp(path / max(v.params.x, 1e-3), 0.0, 1.0);
 }
 
