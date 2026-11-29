@@ -41,8 +41,8 @@ constexpr std::string_view sniper  = "weapons\\sniper rifle\\sniper rifle";
 constexpr libc_types::u16 first_description = 10;
 
 /* Incomplete ones lack: lives, starting loadouts, weapon sets, invisibility,
- * motion tracker and health options, respawn time growth, team play outside
- * capture the flag */
+ * motion tracker and health options, respawn time growth, team race's every
+ * player at each flag */
 constexpr std::array<variant_t, 27> all = {{
     {"slayer", game_type_t::slayer, {{{"score_limit", "15"}}}},
     {"slayer_pro", game_type_t::slayer, {{{"score_limit", "25"}}}, true, {}, {}, {pistol, rifle}, 2},
@@ -67,9 +67,9 @@ constexpr std::array<variant_t, 27> all = {{
     {"ctf_pro", game_type_t::ctf, {{{"score_limit", "3"}, {"flag_at_home", "true"}}}, true, {}, {}, {pistol, rifle}, 2},
     {"team_race", game_type_t::race, {{{"score_limit", "3"}}}, false},
     {"team_rally", game_type_t::race, {{{"rally", "1"}, {"score_limit", "5"}}}, false},
-    {"team_ball", game_type_t::oddball, {{{"score_limit", "120"}, {"respawn_delay", "10"}}}, false},
-    {"team_king", game_type_t::koth, {{{"score_limit", "120"}, {"respawn_delay", "10"}}}, false},
-    {"team_slayer", game_type_t::slayer, {{{"score_limit", "50"}}}, false},
+    {"team_ball", game_type_t::oddball, {{{"score_limit", "120"}, {"respawn_delay", "10"}}}},
+    {"team_king", game_type_t::koth, {{{"score_limit", "120"}, {"respawn_delay", "10"}}}},
+    {"team_slayer", game_type_t::slayer, {{{"score_limit", "50"}}}},
     {"infection",
      game_type_t::infection,
      {{{"time_limit", "600"}}},
@@ -77,6 +77,16 @@ constexpr std::array<variant_t, 27> all = {{
      u"Infection",
      u"One player starts\ninfected. The humans\nmust survive till\ntime runs out.\nDon't die!"},
 }};
+
+/* Played in two teams: capture the flag, Infection (humans and infected)
+ * and the team_ variants */
+inline bool team_play(GameSetup const& setup)
+{
+    if(setup.game_type == game_type_t::ctf || setup.game_type == game_type_t::infection)
+        return true;
+    return setup.variant < all.size() && all[setup.variant].key.starts_with("team_") &&
+           all[setup.variant].type == setup.game_type;
+}
 
 /* Sets the game up as the variant: its type and its rules' globals */
 inline void apply(GameSetup& setup, libc_types::u16 index)
