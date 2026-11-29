@@ -97,9 +97,16 @@ struct Teleporters : compo::RestrictedSubsystem<Teleporters, TeleporterManifest>
             auto [info, cam]   = player.components();
             auto const* status = p.template get<BipedStatus>(player.id());
             info.teleport_flash = std::max(info.teleport_flash - dt / flash_seconds, 0.f);
-            if((!info.is_remote() && !info.mode.physics) || info.riding.vehicle || (status && status->dead))
+            if((!info.is_remote() && !info.mode.physics) || info.riding.vehicle)
             {
                 m_inside.erase(player.id());
+                continue;
+            }
+            /* The dead count as through already: a body respawning off a
+             * two-way pad it died on is not sent back through it */
+            if(status && status->dead)
+            {
+                m_inside[player.id()] = true;
                 continue;
             }
             Vecf3 const   feet = cam.camera.position - Vecf3{0.f, 0.f, info.eye_height()};
