@@ -268,6 +268,8 @@ struct RenderingParameters : compo::SubsystemBase
     bool ssao{false};
     f32  ssao_radius{.25f};  /* wu */
     f32  ssao_strength{1.f}; /* Exponent on the unoccluded fraction */
+    /* Screen-space reflections on shader_environment surfaces, core only */
+    bool ssr{false};
 
     libc_types::u32 current_bsp_cluster{
         std::numeric_limits<libc_types::u32>::max()};
