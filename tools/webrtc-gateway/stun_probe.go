@@ -27,7 +27,16 @@ type stunResponder struct {
 	total  int
 }
 
-var stunProbe = &stunResponder{perAddr: 10}
+var stunProbe = &stunResponder{perAddr: 30}
+
+// stunRateKey groups an IPv6 source by its /64, which one host can pick
+// addresses from freely; an IPv4 address is already what its NAT shares.
+func stunRateKey(ip net.IP) string {
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
 
 // allow counts one reply against addr's budget for the current second.
 func (s *stunResponder) allow(ip string, now time.Time) bool {
@@ -61,7 +70,7 @@ func (s *stunResponder) reply(packet []byte, addr *net.UDPAddr, now time.Time) [
 	if err := req.Decode(); err != nil || req.Type != stun.BindingRequest {
 		return nil
 	}
-	if !s.allow(addr.IP.String(), now) {
+	if !s.allow(stunRateKey(addr.IP), now) {
 		return nil
 	}
 	resp, err := stun.Build(
