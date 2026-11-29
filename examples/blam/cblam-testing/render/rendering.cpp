@@ -2025,10 +2025,10 @@ struct MeshRenderer
     }
 
     /* The opaque world as seen this frame, for the next frame's
-     * reflections: one view, on core */
+     * reflections: one view, where the shaders kept the samplers */
     void capture_ssr()
     {
-        if(!m_render_params.ssr || m_players.size() != 1 || m_api->api_type() != gleam::api_type_t::core)
+        if(!m_render_params.ssr || m_players.size() != 1 || !screen_samplers(*m_api))
         {
             m_ssr_params.x = 0.f;
             return;
@@ -3995,7 +3995,7 @@ struct MeshRenderer
         auto const  view   = builder.mirror_view();
         m_mirror_screen    = Vecf4(0.f);
         if(!mirror || !view || m_players.size() != 1 ||
-           m_api->api_type() != gleam::api_type_t::core)
+           m_api->api_type() != gleam::api_type_t::core || !screen_samplers(*m_api))
             return;
         auto _ = m_api->debug().scope("Mirror");
 

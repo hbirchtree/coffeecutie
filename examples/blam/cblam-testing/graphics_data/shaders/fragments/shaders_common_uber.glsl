@@ -49,7 +49,9 @@ layout(location = 22) uniform float time;
  * 1/screen size with z set once its reflection is drawn */
 layout(location = 36) uniform vec4 mirror_plane;
 layout(location = 37) uniform vec4 mirror_screen;
-#ifndef GL_ES
+/* Off where the mirror and SSR samplers would not fit beside the rest; a
+ * constant so the driver drops them and they do not count */
+layout(constant_id = 2) const bool SCREEN_SAMPLERS = true;
 layout(location = 35, binding = 18) uniform sampler2D mirror_map;
 /* Screen-space reflections from the last frame's opaque world: its colour,
  * depth and view-projection; x of ssr_params turns them on, y is 1 for
@@ -64,7 +66,7 @@ layout(location = 44, binding = 20) uniform sampler2D ssr_depth;
  * much to trust it, fading at the screen's edges and with distance */
 vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
 {
-    if(ssr_params.x < 0.5)
+    if(!SCREEN_SAMPLERS || ssr_params.x < 0.5)
         return vec4(0.0);
     const int   STEPS     = 24;
     const float THICKNESS = 0.4; /* wu a hit may lie behind the ray */
@@ -96,7 +98,6 @@ vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
     }
     return vec4(0.0);
 }
-#endif
 // TODO: Add constant fallback on release mode
 layout(location = 31) uniform int render_flags;
 
@@ -710,16 +711,14 @@ vec4 shader_environment(in Material mat)
         float NdotV      = clamp(dot(refl_normal, view_world), 0.0, 1.0);
         vec3 reflect_dir = reflect(-view_world, refl_normal);
         reflection       = get_cube_color(reflect_dir, mat).rgb;
-#ifndef GL_ES
         vec4 screen = screen_reflection(frag.position, reflect_dir, 0.0);
         reflection  = mix(reflection, screen.rgb, screen.a);
         /* A live mirror reflects the world drawn for it, rippled by the bump */
-        if(((mat.material.flags >> 11) & 0x1) != 0 && mirror_screen.z > 0.5)
+        if(SCREEN_SAMPLERS && ((mat.material.flags >> 11) & 0x1) != 0 && mirror_screen.z > 0.5)
         {
             vec2 uv    = gl_FragCoord.xy * mirror_screen.xy + (world_bump.xy - surf_normal.xy) * 0.05;
             reflection = texture(mirror_map, uv).rgb;
         }
-#endif
 
         vec4 perp_color     = mat.material.input2;
         vec4 parallel_color = mat.material.input3;
@@ -1308,11 +1307,9 @@ vec4 shader_model(in Material mat)
          * 0.5) and a lacquered storage crate (1.0) stay apart, and a model's
          * unpolished parts keep their diffuse. */
         reflection  = get_cube_color(reflect_dir, mat).rgb;
-#ifndef GL_ES
         /* Clear of itself first: a moving model is in the last frame too */
         vec4 screen_m = screen_reflection(frag.position, reflect_dir, 0.3);
         reflection    = mix(reflection, screen_m.rgb, screen_m.a);
-#endif
         reflection *= refl_color;
         refl_amount = clamp(refl_strength * specular_factor, 0.0, 1.0);
         if((render_flags & RENDER_FLAG_ONLY_REFLECTIONS) != 0)
@@ -1404,10 +1401,8 @@ vec4 shader_glass(in Material mat)
 #if USE_REFLECTIONS == 1
     vec3  reflect_dir = reflect(-view_world, frag.normal);
     vec3  refl        = get_cube_color(reflect_dir, mat).rgb;
-#ifndef GL_ES
     vec4  screen_g    = screen_reflection(frag.position, reflect_dir, 0.3);
     refl              = mix(refl, screen_g.rgb, screen_g.a);
-#endif
     vec3  refl_tint   = mix(para.rgb, perp.rgb, fresnel);
     float refl_str    = mix(para.a, perp.a, fresnel);
     add += refl * refl_tint * refl_str * (has ? diffuse.a : 1.0);

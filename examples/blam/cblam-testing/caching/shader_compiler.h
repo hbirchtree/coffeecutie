@@ -49,6 +49,8 @@ static void create_shaders(
         constants["SPIRV_CROSS_CONSTANT_ID_0"] = std::to_string(n);
     if(auto n = materials::ui_instances(block_size); n < 512)
         constants["SPIRV_CROSS_CONSTANT_ID_1"] = std::to_string(n);
+    if(!screen_samplers(api))
+        constants["SPIRV_CROSS_CONSTANT_ID_2"] = "false";
 
     for(shader_pair_t& shader : shaders)
     {
