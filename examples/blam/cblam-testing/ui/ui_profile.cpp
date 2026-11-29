@@ -356,6 +356,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
             return unavailable(u"REFLECTIONS");
         return toggle(u"REFLECTIONS", [params](compo::EntityContainer& e) -> bool& { return params(e).ssr; });
     };
+    auto bump_maps = [&] {
+        return toggle(u"BUMP MAPS", [params](compo::EntityContainer& e) -> bool& { return params(e).bump_maps; });
+    };
     /* LOD scale: larger keeps finer models further out */
     auto model_detail = [&] {
         return levels(u"MODEL DETAIL", {.5f, 1.f, 2.f},
@@ -377,6 +380,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     xbox.push_back(shadows());
     xbox.push_back(occlusion());
     xbox.push_back(reflections());
+    xbox.push_back(bump_maps());
     xbox.push_back(model_detail());
     xbox.push_back(texture_detail());
     xbox.push_back(cut_dialogue());
@@ -392,6 +396,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     std::vector<row_t> video;
     video.push_back(occlusion());
     video.push_back(reflections());
+    video.push_back(bump_maps());
     video.push_back(model_detail());
     data.bind_extra_rows("video_options_menu", std::move(video));
     std::vector<row_t> audio;

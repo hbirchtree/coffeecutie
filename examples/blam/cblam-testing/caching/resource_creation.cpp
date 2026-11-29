@@ -87,6 +87,7 @@ void save_settings(compo::EntityContainer& e)
     graphics["shadows"]       = rp.shadows;
     graphics["ssao"]          = rp.ssao;
     graphics["ssr"]           = rp.ssr;
+    graphics["bumpMaps"]      = rp.bump_maps;
     graphics["modelDetail"]   = rp.lod_scale;
     graphics["textureDetail"] = rp.tex_res;
     auto& sound = config["sound"];
@@ -154,6 +155,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"shadows", render_params.shadows},
             {"ssao", render_params.ssao},
             {"ssr", render_params.ssr},
+            {"bumpMaps", render_params.bump_maps},
             {"modelDetail", render_params.lod_scale},
             {"textureDetail", render_params.tex_res},
         };
@@ -188,6 +190,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.shadows   = graphics.value("shadows", render_params.shadows);
             render_params.ssao      = graphics.value("ssao", render_params.ssao);
             render_params.ssr       = graphics.value("ssr", render_params.ssr);
+            render_params.bump_maps = graphics.value("bumpMaps", render_params.bump_maps);
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
             render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
         }
@@ -515,6 +518,7 @@ void create_resources(compo::EntityContainer& e)
                      set_val("shadow_split", rp.shadow_split);
                      set_val("ssao", rp.ssao);
                      set_val("ssr", rp.ssr);
+                     set_val("bump_maps", rp.bump_maps);
                      set_val("ssao_radius", rp.ssao_radius);
                      set_val("ssao_strength", rp.ssao_strength);
                      set_val("current_bsp_cluster", rp.current_bsp_cluster);
