@@ -1946,7 +1946,8 @@ void ShaderCache<V>::populate_material(
             mat.lightmap.reflection =
                 bitm_cache.get_atlas_layer(shader.sgla.reflection_cube);
         mat.material.flags     = static_cast<u32>(info->flags);
-        mat.material.inputs[0] = Vecf4(info->background_tint.color, 1.f);
+        /* a: whether a diffuse map adds colour and masks the reflection */
+        mat.material.inputs[0] = Vecf4(info->background_tint.color, shader.sgla.diffuse.valid() ? 1.f : 0.f);
         mat.material.inputs[1] = Vecf4(
             info->reflection.perpendicular.tint_color,
             info->reflection.perpendicular.brightness);
