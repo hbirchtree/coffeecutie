@@ -86,6 +86,7 @@ void save_settings(compo::EntityContainer& e)
         graphics = json::object();
     graphics["shadows"]       = rp.shadows;
     graphics["ssao"]          = rp.ssao;
+    graphics["ssr"]           = rp.ssr;
     graphics["modelDetail"]   = rp.lod_scale;
     graphics["textureDetail"] = rp.tex_res;
     auto& sound = config["sound"];
