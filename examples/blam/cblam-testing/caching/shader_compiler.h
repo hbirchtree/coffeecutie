@@ -51,6 +51,8 @@ static void create_shaders(
         constants["SPIRV_CROSS_CONSTANT_ID_1"] = std::to_string(n);
     if(!screen_samplers(api))
         constants["SPIRV_CROSS_CONSTANT_ID_2"] = "false";
+    if(api.api_type() == gfx::api_type_t::es && api.feature_info().draw.clip_distance)
+        constants["GLW_CLIP_DISTANCE"] = "1";
 
     for(shader_pair_t& shader : shaders)
     {
