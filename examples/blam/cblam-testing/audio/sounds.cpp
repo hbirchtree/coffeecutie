@@ -335,6 +335,70 @@ struct SoundSystem
         }
     }
 
+    static bool is_music(SoundItem const& item)
+    {
+        return std::any_of(item.tracks.begin(), item.tracks.end(), [](auto const& track) {
+            return std::any_of(track.props.begin(), track.props.end(), [](auto const& kv) {
+                return kv.second.music;
+            });
+        });
+    }
+
+    /* What is left queued of a sound plays to its end */
+    template<typename Map>
+    void play_out(Map& from, u64 id)
+    {
+        auto it = from.find(id);
+        if(it == from.end())
+            return;
+        it->second.queued_all = true;
+        singleshot_sounds.push_back(std::move(it->second));
+        from.erase(it);
+    }
+
+    /* A looping sound stops as its tag says: fading out, or on to its
+     * end piece, else at once */
+    void stop(u64 id)
+    {
+        auto it = active_sounds.find(id);
+        if(it == active_sounds.end())
+            return;
+        auto&            unit = it->second;
+        SoundItem const& item = (*sound_cache.find(unit.index)).second;
+        using role_t          = SoundItem::role_t;
+        using track_flags     = blam::sound::track_t;
+        blam::sound::track_t const* first = item.tracks.empty() ? nullptr : item.tracks[0].track;
+        if(first && (first->flags & track_flags::fade_out_at_stop) && first->fade_out_duration > 0.f)
+        {
+            unit.fade_rate  = -unit.volume / first->fade_out_duration;
+            unit.fading_in  = false;
+            unit.fading_out = true;
+        } else
+        {
+            bool ends = false;
+            for(auto i : stl_types::range<size_t>(item.tracks.size()))
+            {
+                auto const& buffers = item.tracks[i].buffers;
+                role_t const end    = unit.alternate && buffers.contains(role_t::alt_end) ? role_t::alt_end
+                                                                                       : role_t::end;
+                if(!buffers.contains(end))
+                    continue;
+                auto& meta  = unit.tracks[i].active;
+                meta        = {.role = end, .pitch = meta.pitch};
+                ends        = true;
+            }
+            if(!ends)
+            {
+                active_sounds.erase(it);
+                return;
+            }
+            unit.fade_rate = 0.f;
+            unit.fading_in = false;
+        }
+        fading_sounds[next_fade_id++] = std::move(unit);
+        active_sounds.erase(it);
+    }
+
     /* The loop a track plays next: its alternate while the sound is set to
      * it and the track has one */
     static SoundItem::role_t looped(sound_unit_t const& sound, SoundItem::track_t const& track)
@@ -439,6 +503,8 @@ struct SoundSystem
                     meta.active.permutation = 0;
                     break;
                 case role_t::end:
+                case role_t::alt_end:
+                    any_done = true;
                     break;
                 default:
                     // TODO: Figure out when to play end
@@ -636,20 +702,24 @@ struct SoundSystem
                 finished.push_back(id);
         }
         for(auto id : finished)
-            active_sounds.erase(id);
+            play_out(active_sounds, id);
         for(auto& [id, sound] : active_sounds)
             play_details(sound, dt);
 
-        std::vector<u64> fading_finished;
+        std::vector<u64> fading_finished, fading_ended;
         for(auto& [id, sound] : fading_sounds)
         {
             SoundItem const& item = (*sound_cache.find(sound.index)).second;
             sound.volume = std::max(0.f, sound.volume + sound.fade_rate * dt);
             apply_volume(sound, item);
-            update_sound_tracks(sound, item, sound.volume);
+            bool const ended = update_sound_tracks(sound, item, sound.volume);
             if(sound.volume <= 0.f)
                 fading_finished.push_back(id);
+            else if(ended)
+                fading_ended.push_back(id);
         }
+        for(auto id : fading_ended)
+            play_out(fading_sounds, id);
         for(auto id : fading_finished)
             fading_sounds.erase(id);
 
@@ -1516,7 +1586,7 @@ struct SoundSystem
         }
         if(ev.type == SoundEvent::stop_sound)
         {
-            active_sounds.erase(ev.entity_id);
+            stop(ev.entity_id);
             return;
         }
         if(ev.type == SoundEvent::alternate)
@@ -1640,8 +1710,20 @@ struct SoundSystem
                 attach_environment(unit);
             }
             if(play->looping)
+            {
+                if(auto const* lsnd = (*sound_cache.find(unit.index)).second.looping_sound;
+                   lsnd && (lsnd->flags & blam::sound::looping_sound::stops_music))
+                {
+                    std::vector<u64> music;
+                    for(auto const& [id, other] : active_sounds)
+                        if(id != ev.entity_id && other.usage == LoopSoundEvent::usage_t::general &&
+                           is_music((*sound_cache.find(other.index)).second))
+                            music.push_back(id);
+                    for(u64 id : music)
+                        stop(id);
+                }
                 active_sounds[ev.entity_id] = std::move(unit);
-            else
+            } else
                 singleshot_sounds.push_back(std::move(unit));
         }
     }
