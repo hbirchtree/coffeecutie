@@ -27,6 +27,7 @@
 #include <glw/extensions/ARB_depth_buffer_float.h>
 #include <glw/extensions/ARB_internalformat_query2.h>
 #include <glw/extensions/ARB_shader_draw_parameters.h>
+#include <glw/extensions/EXT_clip_cull_distance.h>
 #include <glw/extensions/EXT_color_buffer_float.h>
 #include <glw/extensions/EXT_color_buffer_half_float.h>
 #include <glw/extensions/EXT_discard_framebuffer.h>
@@ -529,6 +530,7 @@ tuple<features, api_type_t, u32> api::query_native_api_features(
         out.rendertarget.depth32f                 = api_version >= 0x300;
 
         out.texture.cube_array = api_version >= 0x400;
+        out.draw.clip_distance = true;
 
         out.draw.indexed = api_version >= 0x410;
 
@@ -611,6 +613,8 @@ tuple<features, api_type_t, u32> api::query_native_api_features(
             supports_extension(extensions, "WEBGL_debug_shaders");
     } else if(api_type == api_type_t::es)
     {
+        out.draw.clip_distance =
+            supports_extension(extensions, ext::clip_cull_distance::name);
         out.rendertarget.color_buffer_half_float =
             supports_extension(extensions, ext::color_buffer_half_float::name);
         out.rendertarget.color_buffer_float =

@@ -1424,7 +1424,7 @@ struct DrawListBuilder
     {
         if(dead(p, entity))
             return false;
-        if(m_api->api_type() != gleam::api_type_t::core)
+        if(!m_api->feature_info().draw.clip_distance)
             return false;
         auto const* info = p.template get<PlayerInfo>(entity);
         auto const* cam  = p.template get<PlayerCamera>(entity);
@@ -2719,19 +2719,19 @@ struct MeshRenderer
             clip_scope(bool enable)
                 : on(enable)
             {
-#if GLEAM_MAX_VERSION != 0
+#if GLEAM_MAX_VERSION != 0 || GLEAM_MAX_VERSION_ES >= 0x300
                 if(on)
                     gleam::cmd::enable(gleam::group::enable_cap::clip_distance0);
 #endif
             }
             ~clip_scope()
             {
-#if GLEAM_MAX_VERSION != 0
+#if GLEAM_MAX_VERSION != 0 || GLEAM_MAX_VERSION_ES >= 0x300
                 if(on)
                     gleam::cmd::disable(gleam::group::enable_cap::clip_distance0);
 #endif
             }
-        } clipping{m_api->api_type() == gleam::api_type_t::core};
+        } clipping{m_api->feature_info().draw.clip_distance};
 
         auto        _ = m_api->debug().scope(pass.name);
         ProfContext __;
@@ -3996,8 +3996,7 @@ struct MeshRenderer
         auto const& mirror = m_render_params.mirror;
         auto const  view   = builder.mirror_view();
         m_mirror_screen    = Vecf4(0.f);
-        if(!mirror || !view || m_players.size() != 1 ||
-           m_api->api_type() != gleam::api_type_t::core || !screen_samplers(*m_api))
+        if(!mirror || !view || m_players.size() != 1 || !screen_samplers(*m_api))
             return;
         auto _ = m_api->debug().scope("Mirror");
 
