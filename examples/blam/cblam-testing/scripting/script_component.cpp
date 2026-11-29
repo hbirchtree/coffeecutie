@@ -3500,15 +3500,15 @@ struct BlamScript
             return;
         /* Its hull keeps them off its centre: near enough is its bound */
         f32 const radius = std::max(vehi.value()[0].ai_vehicle_radius, vehi.value()[0].bound_radius) + .5f;
-        std::vector<std::pair<f32, Actor*>> idle;
+        std::vector<std::tuple<f32, u64, Actor*>> idle;
         for(u64 id : units)
             if(auto* actor = p.template get<Actor>(id); actor && !actor->board)
                 if(auto const* status = p.template get<BipedStatus>(id); status && status->dead)
                     continue;
                 else if(auto const* at = p.template get<Model>(id);
                    at && std::none_of(m_riders.begin(), m_riders.end(), [id](rider_t const& r) { return r.unit == id; }))
-                    idle.emplace_back(glm::distance(at->position, model->position), actor);
-        std::sort(idle.begin(), idle.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+                    idle.emplace_back(glm::distance(at->position, model->position), id, actor);
+        std::sort(idle.begin(), idle.end(), [](auto const& a, auto const& b) { return std::get<0>(a) < std::get<0>(b); });
         std::set<std::string> claimed; /* seats others are on their way to */
         for(auto ent : p.template select<Actor>())
             if(auto const& other = ent.template get<Actor>(); other.board == vehicle)
@@ -3518,11 +3518,21 @@ struct BlamScript
         for(auto ent : p.template select<PlayerInfo>())
             if(auto const& info = ent.template get<PlayerInfo>(); info.riding.vehicle == vehicle)
                 held.insert(info.riding.seat);
-        auto next = idle.begin();
+        /* Only a unit whose graph animates the seat takes it: no grunt
+         * drives a ghost */
+        auto const sits = [&p, this](u64 id, std::string const& label) {
+            auto const* anim = p.template get<AnimationPlayback>(id);
+            if(!anim || !anim->graph)
+                return true;
+            auto graph_units = anim->graph->units.data(m_magic);
+            return graph_units.has_value() &&
+                   std::any_of(graph_units.value().begin(), graph_units.value().end(),
+                               [&](auto const& unit) { return lowered(unit.label.str()) == label; });
+        };
         for(size_t seat_idx = 0; seat_idx < seats.value().size(); seat_idx++)
         {
             auto const& candidate = seats.value()[seat_idx];
-            if(next == idle.end())
+            if(idle.empty())
                 break;
             std::string const label = lowered(candidate.label.str());
             bool const        taken =
@@ -3535,10 +3545,14 @@ struct BlamScript
                 });
             if(taken)
                 continue;
-            next->second->board        = vehicle;
-            next->second->board_radius = radius;
-            next->second->board_seat   = blam::bl_string::from(label).value_or(blam::bl_string{});
-            ++next;
+            auto next = std::find_if(idle.begin(), idle.end(), [&](auto const& w) { return sits(std::get<1>(w), label); });
+            if(next == idle.end())
+                continue;
+            Actor& boarding       = *std::get<2>(*next);
+            boarding.board        = vehicle;
+            boarding.board_radius = radius;
+            boarding.board_seat   = blam::bl_string::from(label).value_or(blam::bl_string{});
+            idle.erase(next);
         }
     }
 
