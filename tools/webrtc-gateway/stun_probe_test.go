@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -105,5 +106,35 @@ func TestSTUNRateLimits(t *testing.T) {
 	}
 	if r.allow("192.0.2.9", now) {
 		t.Fatal("tracked a new address past the cap")
+	}
+}
+
+func TestSTUNRateKeyGroupsIPv6ByPrefix(t *testing.T) {
+	cases := map[string]string{
+		"203.0.113.7":                   "203.0.113.7",
+		"::ffff:203.0.113.7":            "203.0.113.7",
+		"2001:db8:1:2:aaaa:bbbb:cccc:1": "2001:db8:1:2::/64",
+		"2001:db8:1:2::ffff":            "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":               "2001:db8:1:3::/64",
+	}
+	for in, want := range cases {
+		if got := stunRateKey(net.ParseIP(in)); got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+
+	// Rotating through a /64 must not escape the per-address budget.
+	r := &stunResponder{perAddr: 2}
+	req := stun.MustBuild(stun.TransactionID, stun.BindingRequest)
+	now := time.Now()
+	answered := 0
+	for i := 1; i <= 5; i++ {
+		ip := net.ParseIP(fmt.Sprintf("2001:db8:1:2::%x", i))
+		if r.reply(req.Raw, &net.UDPAddr{IP: ip, Port: 4000 + i}, now) != nil {
+			answered++
+		}
+	}
+	if answered != 2 {
+		t.Fatalf("%d replies across one /64, want 2", answered)
 	}
 }
