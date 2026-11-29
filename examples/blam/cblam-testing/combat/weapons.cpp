@@ -67,6 +67,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         bool fired{false};      /* shot this frame */
         f32  reloading{0.f};    /* seconds left */
         f32  striking{0.f};     /* melee, seconds left */
+        f32  strike_queued{0.f}; /* a melee press waiting for the last to end */
         f32  charge{-1.f};      /* held while charging, s; <0 when not */
         f32  spin{0.f};         /* rate of fire wound up, 0 to 1 */
         f32  error{0.f};        /* held fire's spread, 0 to 1 of its error angles */
@@ -168,9 +169,15 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 !riding && grenade(p, ent.id(), info, cam, *equip, ticks, toss && !no_grenades, cycle);
             /* A strike on foot stops the gun until it is done */
             for(auto const& tick : ticks)
-                state.striking = std::max(state.striking - tick.seconds, 0.f);
-            if(strike && !riding && !throwing && state.striking <= 0.f)
             {
+                state.striking      = std::max(state.striking - tick.seconds, 0.f);
+                state.strike_queued = std::max(state.strike_queued - tick.seconds, 0.f);
+            }
+            if(strike)
+                state.strike_queued = press_buffer;
+            if(state.strike_queued > 0.f && !riding && !throwing && state.striking <= 0.f)
+            {
+                state.strike_queued = 0.f;
                 state.striking  = melee_time;
                 state.reloading = 0.f;
                 pull(p, ent.id(), info, cam, *weapon_tag, true);
@@ -1403,6 +1410,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     {
         f32 windup{-1.f}; /* seconds to the release, negative when not throwing */
         f32 recover{0.f}; /* seconds until the hand is free again */
+        f32 queued{0.f};  /* a press waiting for the hand, seconds left */
         blam::tagref_t const* projectile{nullptr};
     };
 
@@ -1478,10 +1486,21 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     equip.grenade = static_cast<u16>((equip.grenade + i) % kinds.size());
                     break;
                 }
-        if(toss && state.windup < 0.f && state.recover <= 0.f && !equip.reloading &&
+        /* A press held over a busy hand throws once it is free; a reload
+         * is cut short for it */
+        if(toss)
+            state.queued = press_buffer;
+        if(state.queued > 0.f && equip.reloading && equip.grenade < kinds.size() &&
+           kinds[equip.grenade].left > 0)
+        {
+            m_states[player].reloading = 0.f;
+            equip.reloading            = false;
+        }
+        if(state.queued > 0.f && state.windup < 0.f && state.recover <= 0.f && !equip.reloading &&
            equip.grenade < kinds.size() && kinds[equip.grenade].left > 0)
             if(auto const* type = grenade_of(kinds[equip.grenade].equip))
             {
+                state.queued = 0.f;
                 kinds[equip.grenade].left--;
                 state.projectile = type->projectile;
                 state.windup     = release_time(p, player);
@@ -1490,6 +1509,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             }
         for(auto const& tick : ticks)
         {
+            state.queued  = std::max(state.queued - tick.seconds, 0.f);
             state.recover = std::max(state.recover - tick.seconds, 0.f);
             if(state.windup < 0.f || (state.windup -= tick.seconds) > 0.f)
                 continue;
@@ -1994,6 +2014,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     /* Ahead of the eye, clear of the body that fires */
     static constexpr f32 muzzle_distance = WeaponFireEvent::muzzle_distance;
     static constexpr f32 melee_time      = .8f;  /* s, a strike to the next */
+    static constexpr f32 press_buffer    = .3f;  /* s a press waits for a busy hand */
     static constexpr f32 melee_reach     = 1.2f; /* wu, from the eye */
     static constexpr f32 unit_melee_reach = 3.f; /* wu, an NPC's longest blow */
     static constexpr f32 melee_spread    = .15f; /* rad, the side rays */
