@@ -1,4 +1,5 @@
 #include "game/game_mode.h"
+#include "game/save_state.h"
 #include "world/devices.h"
 #include "scripting/script_component.h"
 
@@ -34,6 +35,7 @@
 #include <peripherals/stl/string/split.h>
 
 #include <map>
+#include <nlohmann/json.hpp>
 #include <random>
 #include <set>
 
@@ -305,6 +307,8 @@ struct BlamScript
             .grudges     = p.template subsystem<AllegianceState>().grudges,
             .timer       = p.template subsystem<CinematicState>().timer,
             .nav_points  = p.template subsystem<GameState>().nav_points,
+            .scene       = scene_of(p),
+            .skip_open   = m_skip.open,
         };
         auto const name = [&](u64 id) {
             if(auto const* net = p.template get<NetworkInfo>(id); net && net->instance_id)
@@ -331,6 +335,292 @@ struct BlamScript
         for(auto const& nav : m_saved->nav_points)
             if(nav.object)
                 name(nav.object);
+    }
+
+    /* ---- A checkpoint on disk: objects by net id, players by index ---- */
+
+    nlohmann::json write(compo::EntityContainer& e)
+    {
+        if(!m_saved)
+            return nullptr;
+        using json            = nlohmann::json;
+        auto const object_of  = [&](u64 id) -> json {
+            if(auto const* net = e.get<NetworkInfo>(id); net && net->instance_id)
+                return {{"net", net->instance_id}};
+            if(auto const* info = e.get<PlayerInfo>(id))
+                return {{"player", info->player_idx}};
+            return nullptr;
+        };
+        auto const value_of = [&](value_t const& v) {
+            json out = {{"type", static_cast<i32>(v.type)}, {"real", v.real}, {"integer", v.integer}, {"name", v.name}};
+            if(!v.objects.empty())
+            {
+                auto& objects = out["objects"];
+                objects       = json::array();
+                for(u64 id : v.objects)
+                    objects.push_back(object_of(id));
+            }
+            if(!v.pending.empty())
+                out["pending"] = v.pending;
+            return out;
+        };
+        auto& vm      = m_saved->vm;
+        json  threads = json::array();
+        for(auto const& t : vm.threads())
+        {
+            json stack = json::array();
+            for(auto const& f : t.stack)
+            {
+                json args = json::array();
+                for(auto const& a : f.args)
+                    args.push_back(value_of(a));
+                stack.push_back({{"node", f.node}, {"cursor", f.cursor}, {"started", f.started},
+                                 {"body", f.body}, {"args", args}, {"order", f.order}});
+            }
+            json params = json::array();
+            for(auto const& [depth, values] : t.params)
+            {
+                json list = json::array();
+                for(auto const& a : values)
+                    list.push_back(value_of(a));
+                params.push_back({{"depth", depth}, {"values", list}});
+            }
+            threads.push_back({{"script", vm.script_name(t)}, {"status", static_cast<i32>(t.status)},
+                               {"wake_at", t.wake_at}, {"until", t.until}, {"every", t.every},
+                               {"timeout", t.timeout}, {"stack", stack}, {"params", params}});
+        }
+        json globals = json::object();
+        vm.each_global([&](std::string_view name, value_t const& v) { globals[std::string(name)] = value_of(v); });
+        json slots = json::object();
+        for(auto const& [net, slot] : m_saved->slots)
+        {
+            json j = {{"encounter", slot.encounter}, {"squad", slot.squad}, {"variant", slot.variant},
+                      {"team", slot.team}, {"idle_state", slot.idle_state}, {"actv", slot.actv},
+                      {"vehicle", object_of(slot.vehicle)}, {"seat", slot.seat}};
+            save_write(j["post"], slot.post);
+            slots[std::to_string(net)] = std::move(j);
+        }
+        json impulses = json::object();
+        for(auto const& [id, at] : m_saved->impulses)
+            impulses[std::to_string(id)] = at;
+        json recordings = json::array();
+        for(auto const& r : m_saved->recordings)
+            recordings.push_back({{"entity", object_of(r.entity)}, {"name", r.name}, {"tick", r.play.tick()},
+                                  {"end", static_cast<i32>(r.end)}});
+        json hovering = json::array();
+        for(u64 id : m_saved->hovering)
+            hovering.push_back(object_of(id));
+        json allegiances = json::array();
+        for(auto const& [a, b] : m_saved->allegiances)
+            allegiances.push_back({static_cast<int>(a), static_cast<int>(b)});
+        json grudges = json::array();
+        for(auto const& g : m_saved->grudges)
+            grudges.push_back({{"team", static_cast<int>(g.team)}, {"strain", g.strain}, {"left", g.left}});
+        json riders = json::array();
+        for(auto const& r : m_saved->riders)
+            riders.push_back({{"unit", object_of(r.unit)}, {"vehicle", object_of(r.vehicle)}, {"seat", r.seat}});
+        auto const& timer = m_saved->timer;
+        auto const& scene = m_saved->scene;
+        return {
+            {"now", vm.now()},
+            {"recordings", recordings},
+            {"riders", riders},
+            {"hovering", hovering},
+            {"threads", threads},
+            {"globals", globals},
+            {"actors", m_saved->actors},
+            {"next_actor", m_saved->next_actor},
+            {"skip_open", m_saved->skip_open},
+            {"slots", slots},
+            {"impulses", impulses},
+            {"loops", m_saved->loops},
+            {"objective", m_saved->objective},
+            {"allegiances", allegiances},
+            {"grudges", grudges},
+            {"timer", {{"ticks", timer.ticks}, {"warning", timer.warning}, {"corner", timer.corner},
+                       {"x", timer.x}, {"y", timer.y}, {"shown", timer.shown}, {"paused", timer.paused}}},
+            {"scene", {{"letterbox", scene.letterbox}, {"playing", scene.playing}, {"input", scene.input},
+                       {"show_hud", scene.show_hud}, {"camera", scene.camera},
+                       {"camera_point", scene.camera_point}, {"camera_relative", object_of(scene.camera_relative)},
+                       {"first_person", object_of(scene.first_person)},
+                       {"fade", {{"color", {scene.fade.color.x, scene.fade.color.y, scene.fade.color.z}},
+                                 {"from", scene.fade.from}, {"to", scene.fade.to},
+                                 {"seconds", scene.fade.seconds}, {"elapsed", scene.fade.elapsed}}}}},
+        };
+    }
+
+    /* Into what the next restore puts back. Objects stand in by net id
+     * until the checkpoint's objects are there again */
+    void read(compo::EntityContainer& e, nlohmann::json const& j)
+    {
+        if(!j.is_object())
+            return;
+        using json = nlohmann::json;
+        saved_t out{.vm = m_vm, .next_actor = j.value("next_actor", m_next_actor)};
+        out.skip_open = j.value("skip_open", false);
+        auto const object_at = [&](json const& o) -> u64 {
+            if(!o.is_object())
+                return 0;
+            if(o.contains("player"))
+            {
+                for(auto entity : e.select<PlayerInfo>())
+                    if(entity.template get<PlayerInfo>().player_idx == o.at("player").get<u32>())
+                        return entity.id();
+                return 0;
+            }
+            u32 const net = o.value("net", 0u);
+            u64 const id  = (u64(1) << 62) | net;
+            out.nets[id]  = net;
+            return id;
+        };
+        auto const value_at = [&](json const& v) {
+            value_t out_{
+                .type    = static_cast<script_vm::type_t>(v.value("type", 0)),
+                .real    = v.value("real", 0.f),
+                .integer = v.value("integer", 0),
+                .name    = v.value("name", 0u),
+            };
+            for(auto const& o : v.value("objects", json::array()))
+                if(u64 const id = object_at(o))
+                    out_.objects.push_back(id);
+            out_.pending = v.value("pending", std::vector<u32>{});
+            return out_;
+        };
+        auto&       threads = out.vm.threads();
+        auto const& saved   = j.value("threads", json::array());
+        for(size_t i = 0; i < threads.size() && i < saved.size(); i++)
+        {
+            auto const& t = saved.at(i);
+            auto&       live = threads[i];
+            if(t.value("script", std::string()) != out.vm.script_name(live))
+            {
+                log(fmt::format("checkpoint: thread {} is not {}", i, t.value("script", std::string())));
+                continue;
+            }
+            live.status  = static_cast<script_vm::status_t>(t.value("status", 0));
+            live.wake_at = t.value("wake_at", live.wake_at);
+            live.until   = t.value("until", live.until);
+            live.every   = t.value("every", live.every);
+            live.timeout = t.value("timeout", live.timeout);
+            live.stack.clear();
+            for(auto const& f : t.value("stack", json::array()))
+            {
+                auto& frame   = live.stack.emplace_back();
+                frame.node    = f.value("node", u16(0));
+                frame.cursor  = f.value("cursor", frame.cursor);
+                frame.started = f.value("started", false);
+                frame.body    = f.value("body", false);
+                frame.order   = f.value("order", std::vector<u16>{});
+                for(auto const& a : f.value("args", json::array()))
+                    frame.args.push_back(value_at(a));
+            }
+            live.params.clear();
+            for(auto const& pr : t.value("params", json::array()))
+            {
+                std::vector<value_t> values;
+                for(auto const& a : pr.value("values", json::array()))
+                    values.push_back(value_at(a));
+                live.params.emplace_back(pr.value("depth", size_t(0)), std::move(values));
+            }
+        }
+        auto const& globals = j.value("globals", json::object());
+        out.vm.each_global([&](std::string_view name, value_t& v) {
+            if(auto it = globals.find(std::string(name)); it != globals.end())
+                v = value_at(*it);
+        });
+        out.vm.set_now(j.value("now", out.vm.now()));
+        out.actors = j.value("actors", decltype(out.actors){});
+        for(auto const& [net, slot] : j.value("slots", json::object()).items())
+        {
+            actor_slot_t s{
+                .encounter  = slot.value("encounter", i16(-1)),
+                .squad      = slot.value("squad", i16(-1)),
+                .variant    = slot.value("variant", i16(-1)),
+                .team       = slot.value("team", u16(0)),
+                .idle_state = slot.value("idle_state", i16(0)),
+                .actv       = slot.value("actv", 0u),
+                .vehicle    = object_at(slot.value("vehicle", json())),
+                .seat       = slot.value("seat", i16(-1)),
+            };
+            save_read(slot.at("post"), s.post);
+            out.slots[static_cast<u32>(std::stoul(net))] = s;
+        }
+        for(auto const& [id, at] : j.value("impulses", json::object()).items())
+            out.impulses[static_cast<u32>(std::stoul(id))] = at.get<libc_types::i64>();
+        out.loops     = j.value("loops", std::set<u32>{});
+        out.objective = j.value("objective", std::string());
+        /* Older saves kept none: the players and humans stand together */
+        using team_t = blam::scn::unit::team_t;
+        out.allegiances = {{team_t::player, team_t::human}};
+        if(auto const& pairs = j.find("allegiances"); pairs != j.end() && pairs->is_array())
+        {
+            out.allegiances.clear();
+            for(auto const& pair : *pairs)
+                out.allegiances.emplace_back(
+                    static_cast<team_t>(pair.at(0).get<int>()), static_cast<team_t>(pair.at(1).get<int>()));
+        }
+        for(auto const& g : j.value("grudges", json::array()))
+            out.grudges.push_back({.team   = static_cast<team_t>(g.value("team", 0)),
+                                   .strain = g.value("strain", 0.f),
+                                   .left   = g.value("left", 0.f)});
+        if(auto const& t = j.value("timer", json::object()); t.is_object())
+            out.timer = {
+                .ticks   = t.value("ticks", libc_types::i64(0)),
+                .warning = t.value("warning", libc_types::i64(0)),
+                .corner  = t.value("corner", u16(0)),
+                .x       = t.value("x", i16(0)),
+                .y       = t.value("y", i16(0)),
+                .shown   = t.value("shown", false),
+                .paused  = t.value("paused", false),
+            };
+        if(auto const& sc = j.value("scene", json::object()); sc.is_object())
+        {
+            out.scene.letterbox = sc.value("letterbox", false);
+            out.scene.playing   = sc.value("playing", false);
+            out.scene.input     = sc.value("input", true);
+            out.scene.show_hud  = sc.value("show_hud", true);
+            out.scene.camera          = sc.value("camera", false);
+            out.scene.camera_point    = sc.value("camera_point", std::string());
+            out.scene.camera_relative = object_at(sc.value("camera_relative", json()));
+            out.scene.first_person    = object_at(sc.value("first_person", json()));
+            if(auto const& f = sc.value("fade", json::object()); f.is_object())
+            {
+                if(f.contains("color"))
+                    save_read(f.at("color"), out.scene.fade.color);
+                out.scene.fade.from    = f.value("from", 0.f);
+                out.scene.fade.to      = f.value("to", 0.f);
+                out.scene.fade.seconds = f.value("seconds", 0.f);
+                out.scene.fade.elapsed = f.value("elapsed", 0.f);
+            }
+        }
+        /* Recordings start over and run on to where they were */
+        for(auto const& r : j.value("recordings", json::array()))
+        {
+            auto const  name      = r.value("name", std::string());
+            auto const* recording = m_scenario ? named(m_scenario->recorded_animations, name) : nullptr;
+            auto        stream    = recording ? recording->stream(m_magic) : decltype(recording->stream(m_magic)){};
+            u64 const   entity    = object_at(r.value("entity", json()));
+            if(!recording || stream.has_error() || !entity)
+                continue;
+            recording_t rec{
+                .entity = entity,
+                .play   = blam::scn::recorded::playback(stream.value()),
+                .name   = name,
+                .length = recording->length_of_animation,
+                .end    = static_cast<end_t>(r.value("end", 0)),
+            };
+            for(u32 tick = r.value("tick", 0u); rec.play.tick() < tick && rec.play.advance();)
+                ;
+            out.recordings.push_back(std::move(rec));
+        }
+        for(auto const& h : j.value("hovering", json::array()))
+            if(u64 const id = object_at(h))
+                out.hovering.insert(id);
+        for(auto const& r : j.value("riders", json::array()))
+            if(u64 const unit = object_at(r.value("unit", json())), vehicle = object_at(r.value("vehicle", json()));
+               unit && vehicle)
+                out.riders.push_back({.unit = unit, .vehicle = vehicle, .seat = r.value("seat", std::string())});
+        m_saved = std::move(out);
     }
 
     /* Whether what the checkpoint names is there again */
@@ -391,6 +681,23 @@ struct BlamScript
         for(auto& nav : saved.nav_points)
             if(nav.object)
                 nav.object = now(nav.object);
+        saved.scene.camera_relative = saved.scene.camera_relative ? now(saved.scene.camera_relative) : 0;
+        saved.scene.first_person    = saved.scene.first_person ? now(saved.scene.first_person) : 0;
+        /* And the objects the threads and globals hold */
+        auto const remap = [&](value_t& v) {
+            for(auto& id : v.objects)
+                id = now(id);
+        };
+        for(auto& thread : saved.vm.threads())
+        {
+            for(auto& frame : thread.stack)
+                for(auto& arg : frame.args)
+                    remap(arg);
+            for(auto& [depth, params] : thread.params)
+                for(auto& arg : params)
+                    remap(arg);
+        }
+        saved.vm.each_global([&](std::string_view, value_t& v) { remap(v); });
 
         /* What the scripts hold, now and at the checkpoint, physics takes
          * back unless it is held still */
@@ -412,7 +719,12 @@ struct BlamScript
 
         m_vm         = std::move(saved.vm);
         p.template subsystem<CinematicState>().objective = saved.objective;
+        /* A save made inside the skip window is the one a skip returns to */
+        m_skip = {};
+        if(saved.skip_open)
+            m_skip = {.open = true, .saves = std::numeric_limits<u32>::max()};
         p.template subsystem<CinematicState>().timer     = saved.timer;
+        stage(p, saved.scene);
         p.template subsystem<GameState>().nav_points    = saved.nav_points;
         {
             auto& allegiance   = p.template subsystem<AllegianceState>();
@@ -906,7 +1218,9 @@ struct BlamScript
             });
             return {};
         case op::camera_set:
-            m_first_person = 0;
+            m_first_person    = 0;
+            m_camera_point    = std::string(text_of(arg(0)));
+            m_camera_relative = 0;
             m_camera_gen++;
             m_camera_end = m_vm.now() + static_cast<libc_types::i64>(arg(1).as_real());
             camera_set(p, text_of(arg(0)), arg(1).as_real(), 0);
@@ -914,6 +1228,7 @@ struct BlamScript
         case op::camera_set_first_person: {
             /* Often of a unit created the line before */
             m_first_person = 0;
+            m_camera_point.clear();
             with_objects(p, arg(0), [this, gen = ++m_camera_gen](Proxy&, u64 id) {
                 if(gen == m_camera_gen && !m_first_person)
                     m_first_person = id;
@@ -924,6 +1239,8 @@ struct BlamScript
             m_first_person     = 0;
             m_camera_gen++;
             auto const objects = objects_of(p, arg(2));
+            m_camera_point     = std::string(text_of(arg(0)));
+            m_camera_relative  = objects.empty() ? 0 : objects.front();
             m_camera_end       = m_vm.now() + static_cast<libc_types::i64>(arg(1).as_real());
             camera_set(p, text_of(arg(0)), arg(1).as_real(), objects.empty() ? 0 : objects.front());
             return {};
@@ -3122,6 +3439,68 @@ struct BlamScript
         state.reverted_since_save = true;
     }
 
+    /* What a cinematic has the screen doing: a checkpoint taken before
+     * one began (as a skippable one's is) goes back to play */
+    struct scene_t
+    {
+        bool letterbox{false};
+        bool playing{false};
+        bool input{true};
+        bool show_hud{true};
+        bool camera{false}; /*!< The local seats' camera is the script's */
+        CinematicState::fade_t fade{};
+        /* Its shot: a cutscene camera point, maybe relative to an object, or
+         * through a unit's eyes */
+        std::string camera_point{};
+        u64         camera_relative{0};
+        u64         first_person{0};
+    };
+
+    scene_t scene_of(Proxy& p) const
+    {
+        auto const& state = p.template subsystem<CinematicState>();
+        scene_t     out{
+                .letterbox = state.letterbox,
+                .playing   = state.playing,
+                .input     = state.input,
+                .show_hud  = state.show_hud,
+                .fade      = state.fade,
+                .camera_point    = m_camera_point,
+                .camera_relative = m_camera_relative,
+                .first_person    = m_first_person,
+        };
+        for(auto player : p.template select<PlayerInfo, PlayerCamera>())
+            if(!player.template get<PlayerInfo>().is_remote() && player.template get<PlayerCamera>().cinematic)
+                out.camera = true;
+        return out;
+    }
+
+    void stage(Proxy& p, scene_t const& scene)
+    {
+        auto& state     = p.template subsystem<CinematicState>();
+        state.letterbox = scene.letterbox;
+        state.playing   = scene.playing;
+        state.input     = scene.input;
+        state.show_hud  = scene.show_hud;
+        state.fade      = scene.fade;
+        m_first_person  = 0;
+        m_camera_gen++;
+        for_local_seats(p, [&](u32 seat) {
+            GameEvent            ev{.type = GameEvent::CinematicCamera};
+            CinematicCameraEvent control{.seat_idx = seat, .control = scene.camera};
+            p.template subsystem<GameEventBus>().inject(ev, &control);
+        });
+        /* Straight to its shot; a move under way ends where it was going */
+        m_camera_point    = scene.camera_point;
+        m_camera_relative = scene.camera_relative;
+        if(!scene.camera)
+            return;
+        if(scene.first_person)
+            m_first_person = scene.first_person;
+        else if(!scene.camera_point.empty())
+            camera_set(p, scene.camera_point, 0.f, scene.camera_relative);
+    }
+
     /* Every frame, so no press slips between ticks */
     void watch_player(Proxy& p)
     {
@@ -4276,6 +4655,7 @@ struct BlamScript
     {
         u64                             entity;
         blam::scn::recorded::playback   play;
+        std::string                     name; /*!< The scenario's recording */
         i32                             length;
         end_t                           end;
         Vecf3                           velocity{};
@@ -4327,6 +4707,7 @@ struct BlamScript
         m_recordings.push_back({
             .entity = id,
             .play   = blam::scn::recorded::playback(stream.value()),
+            .name   = std::string(name),
             .length = recording->length_of_animation,
             .end    = end,
         });
@@ -5462,6 +5843,8 @@ struct BlamScript
     std::vector<std::pair<u32, std::function<void(Proxy&, u64)>>> m_deferred;
     std::set<u64>                           m_hovering;
     u64                                     m_first_person{0};
+    std::string                             m_camera_point;      /*!< The last camera_set's point */
+    u64                                     m_camera_relative{0}; /*!< And what it was relative to */
     u32                                     m_camera_gen{0}; /*!< Bumped as the camera is set */
     libc_types::i64                         m_camera_end{0}; /*!< Tick the last camera_set arrives */
     std::map<u64, custom_t>                 m_custom;
@@ -5558,6 +5941,8 @@ struct BlamScript
         decltype(AllegianceState::grudges)      grudges;
         CinematicState::timer_t                 timer;
         std::vector<GameState::nav_point_t>     nav_points;
+        scene_t                                 scene;
+        bool                                    skip_open{false};
     };
     std::optional<saved_t> m_saved;
     bool                   m_save_now{false};
@@ -5607,4 +5992,8 @@ void alloc_scripting(compo::EntityContainer& e)
         0, [&script](auto&, MapChangedEvent<halo_version>* changed) {
             script.load_from(changed->container, changed->scenario);
         });
+    e.subsystem_cast<SaveState>().persist(
+        "scripts",
+        [&script](compo::EntityContainer& e) { return script.write(e); },
+        [&script](compo::EntityContainer& e, nlohmann::json const& j) { script.read(e, j); });
 }

@@ -1,3 +1,4 @@
+#include "game/save_state.h"
 #include "game/game_mode.h"
 
 #include "loading/blam_files.h"
@@ -867,6 +868,15 @@ static Vecf3 announcer_side(compo::EntityContainer& e, std::optional<u32> player
 void alloc_multiplayer_controller(compo::EntityContainer& e)
 {
     auto& mode   = e.register_subsystem_inplace<MultiplayerController>();
+    /* Who was put at their team's start already, or a loaded checkpoint
+     * moves them again */
+    e.subsystem_cast<SaveState>().persist(
+        "multiplayer_placed",
+        [&mode](compo::EntityContainer&) { return nlohmann::json(mode.m_placed); },
+        [&mode](compo::EntityContainer&, nlohmann::json const& j) {
+            if(j.is_array())
+                mode.m_placed = j.get<std::set<u32>>();
+        });
     auto& game   = e.subsystem_cast<GameEventBus>();
     mode.m_ticks = std::make_unique<TickQueue>(game);
     mode.m_kill_queue = game.addQueuedEventFunction<UnitKilledEvent>(

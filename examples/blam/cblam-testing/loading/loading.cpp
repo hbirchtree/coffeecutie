@@ -2227,10 +2227,10 @@ struct ResourceLoader
         auto                     regions = mod2 ? mod2->regions.data(magic) : decltype(mod2->regions.data(magic)){};
         if(!regions.has_value())
             return;
-        u32 permutations = model->permutations;
+        u32 permutations = change.all.value_or(model->permutations);
         for(auto const& [r, region] : stl_types::const_enumerate(regions.value()))
         {
-            if(r >= 8 || (!change.region.empty() && region.name.str() != change.region))
+            if(r >= 8 || change.all || (!change.region.empty() && region.name.str() != change.region))
                 continue;
             auto perms = region.permutations.data(magic);
             if(perms.has_value())

@@ -26,6 +26,9 @@
 #include "audio/impact_sounds.h"
 #include "game/checkpoint.h"
 #include "game/save_state.h"
+#include <nlohmann/json.hpp>
+#include <fstream>
+#include <filesystem>
 #include "game/game_mode.h"
 #include "game/variants.h"
 #include "ai/actors.h"
@@ -225,7 +228,10 @@ i32 blam_main()
             "game-option",
             "Sets a game type program global as it loads, name=value (repeatable): e.g. "
             "score_limit=5, capture_reach=1.5, multi_kill_seconds=4",
-            cxxopts::value<std::vector<std::string>>());
+            cxxopts::value<std::vector<std::string>>())(
+            "checkpoint",
+            "Goes back to a checkpoint on disk once the map has loaded: a file, or `last` for the one F5 saved",
+            cxxopts::value<std::string>());
         if constexpr(!compile_info::supports_command_line)
             options.add_options("Game")(
                 "map", "Which map file to load", cxxopts::value<std::string>());
@@ -348,7 +354,26 @@ i32 blam_main()
             e.register_subsystem_inplace<BlamFiles<halo_version>>();
             e.register_subsystem_inplace<LoadingStatus>();
             /* Before anything that binds what it keeps across checkpoints */
-            alloc_save_state(e);
+            auto& save = alloc_save_state(e);
+            if(arguments.count("checkpoint"))
+            {
+                auto file = arguments["checkpoint"].as<std::string>();
+                if(file == "last")
+                    file = SaveState::checkpoint_path();
+                save.load_file(file, SaveState::file_settle_frames);
+            } else if(auto plug = platform::env::var("DUMMY_PLUG_CONFIG"))
+            {
+                /* A plug's own checkpoint, beside the plug file */
+                std::ifstream in(*plug);
+                auto const    config = nlohmann::json::parse(in, nullptr, false);
+                if(config.is_object() && config.contains("checkpoint"))
+                {
+                    std::filesystem::path file = config["checkpoint"].get<std::string>();
+                    if(file.is_relative())
+                        file = std::filesystem::path(*plug).parent_path() / file;
+                    save.load_file(file.string(), SaveState::file_settle_frames);
+                }
+            }
 
             alloc_resource_loader(e);
             alloc_occluder(e);
