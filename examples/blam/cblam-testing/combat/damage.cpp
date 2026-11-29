@@ -951,7 +951,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         status->dead   = true;
         last_words(p, vitality.unit, false);
         tell(p, vitality.unit, *status);
-        killed(p, vitality.unit, ObjectHitEvent::no_player);
+        killed(p, vitality.unit, vitality.player);
     }
 
     /* A living unit that fell out of the level dies there; one just brought
