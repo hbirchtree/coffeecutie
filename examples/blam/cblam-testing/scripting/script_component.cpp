@@ -1153,9 +1153,11 @@ struct BlamScript
             return value_t::number(type_t::short_, std::max(left, 0.f));
         }
         case op::sound_looping_start:
-            /* Already playing: carries on */
-            if(!loops(arg(0)) || m_loops.insert(static_cast<u32>(arg(0).integer)).second)
-                play(p, arg(0), objects_of(p, arg(1)), true);
+            /* Already playing, the sound system lets it carry on; one another
+             * loop's stops_music ended starts again */
+            if(loops(arg(0)))
+                m_loops.insert(static_cast<u32>(arg(0).integer));
+            play(p, arg(0), objects_of(p, arg(1)), true);
             return {};
         case op::sound_looping_set_alternate:
             if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
