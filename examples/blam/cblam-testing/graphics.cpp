@@ -225,7 +225,10 @@ i32 blam_main()
             "game-option",
             "Sets a game type program global as it loads, name=value (repeatable): e.g. "
             "score_limit=5, capture_reach=1.5, multi_kill_seconds=4",
-            cxxopts::value<std::vector<std::string>>());
+            cxxopts::value<std::vector<std::string>>())(
+            "checkpoint",
+            "Goes back to a checkpoint saved to disk (plug event checkpoint_save) once the map has loaded",
+            cxxopts::value<std::string>());
         if constexpr(!compile_info::supports_command_line)
             options.add_options("Game")(
                 "map", "Which map file to load", cxxopts::value<std::string>());
@@ -348,7 +351,9 @@ i32 blam_main()
             e.register_subsystem_inplace<BlamFiles<halo_version>>();
             e.register_subsystem_inplace<LoadingStatus>();
             /* Before anything that binds what it keeps across checkpoints */
-            alloc_save_state(e);
+            auto& save = alloc_save_state(e);
+            if(arguments.count("checkpoint"))
+                save.load_file(arguments["checkpoint"].as<std::string>(), SaveState::file_settle_frames);
 
             alloc_resource_loader(e);
             alloc_occluder(e);

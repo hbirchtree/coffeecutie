@@ -224,6 +224,29 @@ struct vm
         return it != m_globals.end() ? &it->second : nullptr;
     }
 
+    /* What a checkpoint on disk writes and reads back */
+    std::vector<thread_t>& threads()
+    {
+        return m_threads;
+    }
+
+    template<typename F>
+    void each_global(F&& f)
+    {
+        for(auto& [name, value] : m_globals)
+            f(name, value);
+    }
+
+    void set_now(i64 now)
+    {
+        m_now = now;
+    }
+
+    std::string_view script_name(thread_t const& thread) const
+    {
+        return thread.script ? name_of(thread.script->name) : std::string_view{};
+    }
+
   private:
     static bool is_scheduled(script_type_t type)
     {

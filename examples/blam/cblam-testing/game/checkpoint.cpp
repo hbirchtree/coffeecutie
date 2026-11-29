@@ -33,6 +33,22 @@ using CheckpointManifest = compo::SubsystemManifest<
         const BlamFiles<halo_version>>,
     empty_list_t>;
 
+/* What of a unit's vitality a checkpoint on disk keeps */
+void save_write(nlohmann::json& j, BipedStatus const& v)
+{
+    j = {{"body", v.body}, {"shield", v.shield}, {"dead", v.dead}, {"max_body", v.max_body},
+         {"max_shield", v.max_shield}, {"invulnerable", v.invulnerable}};
+}
+void save_read(nlohmann::json const& j, BipedStatus& v)
+{
+    v.body         = j.value("body", v.body);
+    v.shield       = j.value("shield", v.shield);
+    v.dead         = j.value("dead", v.dead);
+    v.max_body     = j.value("max_body", v.max_body);
+    v.max_shield   = j.value("max_shield", v.max_shield);
+    v.invulnerable = j.value("invulnerable", v.invulnerable);
+}
+
 /* The world as a checkpoint left it: which networked objects there were,
  * where each player stood with what in hand, and the structure section.
  * Going back despawns what came since and spawns again what went; what the
@@ -342,6 +358,141 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
         }
     }
 
+    /* ---- On disk: tags by id, objects by net id ---- */
+
+    nlohmann::json write() const
+    {
+        if(!m_snapshot)
+            return nullptr;
+        auto const tag_of = [](blam::tagref_t const& ref) { return ref.valid() ? ref.tag_id.value() : 0xFFFFFFFFu; };
+        nlohmann::json objects = nlohmann::json::array();
+        for(auto const& [net_id, o] : m_snapshot->objects)
+        {
+            nlohmann::json obj = {
+                {"net", net_id}, {"tag", tag_of(o.object)}, {"held", tag_of(o.held)}, {"camouflaged", o.camouflaged}};
+            save_write(obj["position"], o.position);
+            save_write(obj["rotation"], o.rotation);
+            save_write(obj["colors"], o.change_colors);
+            objects.push_back(std::move(obj));
+        }
+        nlohmann::json players = nlohmann::json::array();
+        for(auto const& [index, pl] : m_snapshot->players)
+        {
+            nlohmann::json player = {{"index", index}, {"facing", pl.facing}};
+            save_write(player["feet"], pl.feet);
+            save_write(player["status"], pl.status);
+            if(pl.equipment)
+            {
+                auto& weapons = player["weapons"];
+                weapons       = nlohmann::json::array();
+                for(auto const& w : pl.equipment->weapons)
+                    weapons.push_back({
+                        {"tag", w.tag ? w.tag->tag_id.value() : 0xFFFFFFFFu},
+                        {"loaded", w.rounds_loaded},
+                        {"total", w.rounds_total},
+                        {"heat", w.heat},
+                        {"age", w.age},
+                    });
+                auto& equipment = player["equipment"];
+                equipment       = nlohmann::json::array();
+                for(auto const& q : pl.equipment->equipment)
+                    equipment.push_back({{"tag", q.tag ? q.tag->tag_id.value() : 0xFFFFFFFFu}, {"left", q.left}});
+                player["grenade"] = pl.equipment->grenade;
+            }
+            if(pl.seat)
+                player["seat"] = {{"vehicle", pl.seat->first}, {"label", pl.seat->second.str()}};
+            players.push_back(std::move(player));
+        }
+        return {{"section", m_snapshot->section}, {"objects", objects}, {"players", players}};
+    }
+
+    /* Into the snapshot the next restore puts back; players' loadouts are
+     * read into their live ones, for the pointers into this map */
+    void read(compo::EntityContainer& e, nlohmann::json const& j)
+    {
+        if(!j.is_object())
+            return;
+        auto const& files = e.subsystem_cast<BlamFiles<halo_version>>();
+        blam::tag_index_view<halo_version> index(files.container);
+        auto const tag_at = [&](u32 id) -> blam::tag_t const* {
+            if(id == 0xFFFFFFFFu)
+                return nullptr;
+            auto it = index.find(id);
+            return it != index.end() ? &(*it) : nullptr;
+        };
+        auto const ref_at = [&](u32 id) {
+            auto const* tag = tag_at(id);
+            return tag ? tag->as_ref() : blam::tagref_t{};
+        };
+        snapshot_t out{.section = j.value("section", i16(-1)), .load_generation = files.load_generation};
+        for(auto const& obj : j.value("objects", nlohmann::json::array()))
+        {
+            object_t o{
+                .object      = ref_at(obj.value("tag", 0xFFFFFFFFu)),
+                .held        = ref_at(obj.value("held", 0xFFFFFFFFu)),
+                .camouflaged = obj.value("camouflaged", false),
+            };
+            if(!o.object.valid())
+                continue;
+            save_read(obj.at("position"), o.position);
+            save_read(obj.at("rotation"), o.rotation);
+            save_read(obj.at("colors"), o.change_colors);
+            out.objects[obj.at("net").get<u32>()] = o;
+        }
+        for(auto const& pl : j.value("players", nlohmann::json::array()))
+        {
+            u32 const index_ = pl.at("index").get<u32>();
+            player_t  player{.facing = pl.value("facing", 0.f)};
+            save_read(pl.at("feet"), player.feet);
+            for(auto entity : e.select<PlayerInfo, BipedStatus, BipedEquipment>())
+            {
+                auto [info, status, equip] = entity.components();
+                if(info.player_idx != index_)
+                    continue;
+                player.status = status;
+                save_read(pl.at("status"), player.status);
+                if(!pl.contains("weapons"))
+                    break;
+                BipedEquipment loadout = equip;
+                auto const&    weapons = pl.at("weapons");
+                for(size_t i = 0; i < loadout.weapons.size() && i < weapons.size(); i++)
+                {
+                    auto const& w   = weapons.at(i);
+                    auto const* tag = tag_at(w.value("tag", 0xFFFFFFFFu));
+                    loadout.weapons[i] = {};
+                    if(!tag)
+                        continue;
+                    auto data = tag->template data<blam::scn::weapon>(files.container.magic);
+                    loadout.weapons[i] = {
+                        .weapon        = data.has_value() ? &data.value()[0] : nullptr,
+                        .tag           = tag,
+                        .rounds_loaded = w.value("loaded", u16(0)),
+                        .rounds_total  = w.value("total", u16(0)),
+                        .heat          = w.value("heat", 0.f),
+                        .age           = w.value("age", 0.f),
+                    };
+                }
+                for(auto const& q : pl.value("equipment", nlohmann::json::array()))
+                    for(auto& have : loadout.equipment)
+                        if(have.tag && have.tag->tag_id.value() == q.value("tag", 0xFFFFFFFFu))
+                            have.left = q.value("left", have.left);
+                loadout.grenade  = pl.value("grenade", loadout.grenade);
+                player.equipment = loadout;
+            }
+            if(pl.contains("seat"))
+            {
+                blam::bl_string label{};
+                auto const      text = pl.at("seat").value("label", std::string());
+                std::copy_n(text.begin(), std::min(text.size(), label.data.size() - 1), label.data.begin());
+                player.seat = std::pair{pl.at("seat").value("vehicle", 0u), label};
+            }
+            out.players[index_] = std::move(player);
+        }
+        m_snapshot = std::move(out);
+        m_pending.clear();
+        m_seating.clear();
+    }
+
     /* How long a respawned object may take to turn up */
     static constexpr u32 pending_frames = 300;
 
@@ -398,6 +549,10 @@ void alloc_checkpoints(compo::EntityContainer& e)
         0, [&checkpoints](GameEvent&, WorldSaveEvent*) { checkpoints.m_save = true; });
     checkpoints.m_restore_queue = game.addQueuedEventFunction<WorldRestoreEvent>(
         0, [&checkpoints](GameEvent&, WorldRestoreEvent*) { checkpoints.m_restore = true; });
+    e.subsystem_cast<SaveState>().persist(
+        "world",
+        [&checkpoints](compo::EntityContainer&) { return checkpoints.write(); },
+        [&checkpoints](compo::EntityContainer& e, nlohmann::json const& j) { checkpoints.read(e, j); });
     checkpoints.m_spawn_queue = game.addQueuedEventFunction<SpawnObjectEvent>(
         0, [&checkpoints](GameEvent&, SpawnObjectEvent* spawn) {
             if(!spawn->server_owned || spawn->net_id == 0 || spawn->local_only)

@@ -2,12 +2,99 @@
 
 #include <coffee/components/entity_container.h>
 #include <coffee/components/subsystem.h>
+#include <peripherals/typing/vectors/glm_vector_types.h>
 
+#include <nlohmann/json.hpp>
+
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
 #include <type_traits>
 #include <vector>
+
+/* A checkpoint value as JSON, for a checkpoint kept on disk. A value is read
+ * into the live one it goes back to, so what has no `save_read` of its own
+ * (a tag pointer) stays as it is */
+template<typename T>
+requires std::is_arithmetic_v<T>
+void save_write(nlohmann::json& j, T const& v)
+{
+    j = v;
+}
+template<typename T>
+requires std::is_arithmetic_v<T>
+void save_read(nlohmann::json const& j, T& v)
+{
+    v = j.get<T>();
+}
+template<typename T>
+requires std::is_enum_v<T>
+void save_write(nlohmann::json& j, T const& v)
+{
+    j = static_cast<std::underlying_type_t<T>>(v);
+}
+template<typename T>
+requires std::is_enum_v<T>
+void save_read(nlohmann::json const& j, T& v)
+{
+    v = static_cast<T>(j.get<std::underlying_type_t<T>>());
+}
+inline void save_write(nlohmann::json& j, typing::vector_types::Vecf3 const& v)
+{
+    j = {v.x, v.y, v.z};
+}
+inline void save_read(nlohmann::json const& j, typing::vector_types::Vecf3& v)
+{
+    v = {j.at(0).get<float>(), j.at(1).get<float>(), j.at(2).get<float>()};
+}
+inline void save_write(nlohmann::json& j, typing::vector_types::Quatf const& v)
+{
+    j = {v.w, v.x, v.y, v.z};
+}
+inline void save_read(nlohmann::json const& j, typing::vector_types::Quatf& v)
+{
+    v = typing::vector_types::Quatf(
+        j.at(0).get<float>(), j.at(1).get<float>(), j.at(2).get<float>(), j.at(3).get<float>());
+}
+template<typename T, size_t N>
+void save_write(nlohmann::json& j, std::array<T, N> const& v)
+{
+    j = nlohmann::json::array();
+    for(auto const& x : v)
+        save_write(j.emplace_back(), x);
+}
+template<typename T, size_t N>
+void save_read(nlohmann::json const& j, std::array<T, N>& v)
+{
+    for(size_t i = 0; i < N && i < j.size(); i++)
+        save_read(j.at(i), v[i]);
+}
+template<typename T>
+void save_write(nlohmann::json& j, std::optional<T> const& v)
+{
+    if(v)
+        save_write(j, *v);
+    else
+        j = nullptr;
+}
+template<typename T>
+void save_read(nlohmann::json const& j, std::optional<T>& v)
+{
+    if(j.is_null())
+        return v.reset();
+    T value = v.value_or(T{});
+    save_read(j, value);
+    v = value;
+}
+
+template<typename T>
+concept save_persistable = requires(nlohmann::json& j, nlohmann::json const& cj, T& v, T const& cv) {
+    save_write(j, cv);
+    save_read(cj, v);
+};
 
 /* What a checkpoint keeps, bound once by the systems that own it, and taken
  * or put back at the end of the frame a WorldSave or WorldRestore was raised,
@@ -60,6 +147,9 @@ struct SaveState : compo::SubsystemBase
         /* False while the entity can't take it yet */
         virtual bool put(compo::EntityContainer& e, u64 id, key_t key, remap_t const& remap) = 0;
         virtual void keys(std::vector<key_t>& out) const = 0;
+        /* On disk, by key; null where its value can't be written */
+        virtual nlohmann::json write() const                 = 0;
+        virtual void           read(nlohmann::json const& j) = 0;
     };
 
     /* A component, or one member of it */
@@ -107,6 +197,7 @@ struct SaveState : compo::SubsystemBase
         void take(compo::EntityContainer& e, std::map<u64, key_t> const& entities) override
         {
             m_saved.clear();
+            m_loaded.clear();
             for(auto const& [id, key] : entities)
                 if(auto* c = e.get<C>(id); c && (m_players || !is_player(key)))
                     m_saved.emplace(key, m_access(*c));
@@ -114,8 +205,9 @@ struct SaveState : compo::SubsystemBase
 
         bool put(compo::EntityContainer& e, u64 id, key_t key, remap_t const& remap) override
         {
-            auto it = m_saved.find(key);
-            if(it == m_saved.end())
+            auto it     = m_saved.find(key);
+            auto loaded = m_loaded.find(key);
+            if(it == m_saved.end() && loaded == m_loaded.end())
                 return true;
             auto* c = e.get<C>(id);
             if(!c && m_create)
@@ -125,7 +217,10 @@ struct SaveState : compo::SubsystemBase
             }
             if(!c)
                 return false;
-            m_access(*c) = it->second;
+            if(it != m_saved.end())
+                m_access(*c) = it->second;
+            else if constexpr(save_persistable<V>)
+                save_read(loaded->second, m_access(*c));
             if constexpr(std::is_same_v<V, value_type>)
                 for(auto member : m_entities)
                     (*c).*member = remap((*c).*member);
@@ -138,9 +233,34 @@ struct SaveState : compo::SubsystemBase
         {
             for(auto const& [key, _] : m_saved)
                 out.push_back(key);
+            for(auto const& [key, _] : m_loaded)
+                out.push_back(key);
+        }
+
+        nlohmann::json write() const override
+        {
+            if constexpr(save_persistable<V>)
+            {
+                nlohmann::json out = nlohmann::json::object();
+                for(auto const& [key, value] : m_saved)
+                    save_write(out[std::to_string(key)], value);
+                return out;
+            } else
+                return nullptr;
+        }
+
+        void read(nlohmann::json const& j) override
+        {
+            m_saved.clear();
+            m_loaded.clear();
+            if(!j.is_object())
+                return;
+            for(auto const& [key, value] : j.items())
+                m_loaded[std::stoull(key)] = value;
         }
 
       private:
+        std::map<key_t, nlohmann::json>  m_loaded; /*!< From disk, read into the live value */
         access_t                         m_access;
         std::vector<u64 value_type::*>   m_entities;
         std::vector<after_t>             m_after;
@@ -155,6 +275,30 @@ struct SaveState : compo::SubsystemBase
         virtual void take()            = 0;
         virtual void put()             = 0;
     };
+
+    /* A checkpoint on disk: each owner of saved state writes its own part,
+     * and reads it back into what its next restore puts back */
+    using writer_t = std::function<nlohmann::json(compo::EntityContainer&)>;
+    using reader_t = std::function<void(compo::EntityContainer&, nlohmann::json const&)>;
+    void persist(std::string name, writer_t write, reader_t read)
+    {
+        m_parts.push_back({std::move(name), std::move(write), std::move(read)});
+    }
+
+    nlohmann::json write(compo::EntityContainer& e) const;
+    /* Saves the world and writes it out once every owner has its copy */
+    void save_file(std::string path)
+    {
+        m_write_path = std::move(path);
+    }
+    /* Read once the map is loaded and `after` frames on, then gone back to */
+    void load_file(std::string path, u32 after = 0)
+    {
+        m_read_path  = std::move(path);
+        m_read_after = after;
+    }
+    /* Then a WorldRestore puts it back */
+    void read(compo::EntityContainer& e, nlohmann::json const& j, u32 generation);
 
     template<typename O, typename M>
     struct object_binding : object_binding_base
@@ -223,6 +367,10 @@ struct SaveState : compo::SubsystemBase
     void put(compo::EntityContainer& e, u32 generation);
     void settle(compo::EntityContainer& e);
 
+    /* Frames after a map loads before a checkpoint from disk goes in, for
+     * the scenario's own start to have run */
+    static constexpr u32 file_settle_frames = 90;
+
     /* How many frames a saved object may take to be spawned again */
     static constexpr u32 pending_frames = 300;
 
@@ -232,6 +380,17 @@ struct SaveState : compo::SubsystemBase
     std::vector<std::unique_ptr<entity_binding_base>> m_entities;
     std::vector<std::unique_ptr<object_binding_base>> m_objects;
     std::vector<std::function<void(compo::EntityContainer&)>> m_resets;
+    struct part_t
+    {
+        std::string name;
+        writer_t    write;
+        reader_t    read;
+    };
+    std::vector<part_t> m_parts;
+    std::optional<std::string> m_write_path, m_read_path;
+    u32                        m_write_wait{0}, m_read_after{0};
+
+    friend SaveState& alloc_save_state(compo::EntityContainer& e);
 
     bool               m_saved{false};
     u32                m_generation{0};

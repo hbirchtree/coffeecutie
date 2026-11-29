@@ -7,6 +7,8 @@
 #include "network/networking.h"
 #include "selected_version.h"
 
+#include <fstream>
+
 SaveState::u64 SaveState::remap_t::operator()(u64 id) const
 {
     if(id == 0)
@@ -87,6 +89,37 @@ void SaveState::settle(compo::EntityContainer& e)
     }
 }
 
+nlohmann::json SaveState::write(compo::EntityContainer& e) const
+{
+    nlohmann::json out;
+    out["version"] = 1;
+    auto& bindings = out["bindings"];
+    bindings       = nlohmann::json::array();
+    for(auto const& binding : m_entities)
+        bindings.push_back(binding->write());
+    for(auto const& part : m_parts)
+        out[part.name] = part.write(e);
+    return out;
+}
+
+void SaveState::read(compo::EntityContainer& e, nlohmann::json const& j, u32 generation)
+{
+    auto const& bindings = j.value("bindings", nlohmann::json::array());
+    for(size_t i = 0; i < m_entities.size(); i++)
+        m_entities[i]->read(i < bindings.size() ? bindings.at(i) : nlohmann::json());
+    /* Entity ids held in values have no meaning in this run */
+    m_saved_keys.clear();
+    for(auto& binding : m_objects)
+        binding->take();
+    m_pending.clear();
+    m_saved      = true;
+    m_generation = generation;
+    for(auto const& part : m_parts)
+        if(j.contains(part.name))
+            part.read(e, j.at(part.name));
+    cDebug("save state: read a checkpoint of {} parts", m_parts.size());
+}
+
 SaveState& alloc_save_state(compo::EntityContainer& e)
 {
     auto& state = e.register_subsystem_inplace<SaveState>();
@@ -120,6 +153,38 @@ SaveState& alloc_save_state(compo::EntityContainer& e)
         if(restore)
             state.put(e, generation);
         state.settle(e);
+        auto& game = e.subsystem_cast<GameEventBus>();
+        /* Each owner takes its copy at its own point in the frame */
+        if(state.m_write_path && state.m_write_wait == 0)
+        {
+            GameEvent      ev{.type = GameEvent::WorldSave};
+            WorldSaveEvent world{};
+            game.inject(ev, &world);
+            state.m_write_wait = 3;
+        } else if(state.m_write_path && --state.m_write_wait == 0)
+        {
+            std::ofstream out(*state.m_write_path);
+            out << state.write(e).dump(1);
+            cDebug("save state: wrote {}", *state.m_write_path);
+            state.m_write_path.reset();
+        }
+        if(state.m_read_path && state.m_read_after > 0)
+            state.m_read_after--;
+        else if(state.m_read_path)
+        {
+            std::ifstream in(*state.m_read_path);
+            auto const    j = nlohmann::json::parse(in, nullptr, false);
+            if(j.is_discarded() || !j.is_object())
+                cWarning("save state: can't read {}", *state.m_read_path);
+            else
+            {
+                state.read(e, j, generation);
+                GameEvent         ev{.type = GameEvent::WorldRestore};
+                WorldRestoreEvent world{};
+                game.inject(ev, &world);
+            }
+            state.m_read_path.reset();
+        }
     });
     return state;
 }

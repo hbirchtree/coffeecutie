@@ -1,4 +1,5 @@
 #include "game/game_mode.h"
+#include "game/save_state.h"
 #include "world/devices.h"
 #include "scripting/script_component.h"
 
@@ -34,6 +35,7 @@
 #include <peripherals/stl/string/split.h>
 
 #include <map>
+#include <nlohmann/json.hpp>
 #include <random>
 #include <set>
 
@@ -334,6 +336,251 @@ struct BlamScript
                 name(nav.object);
     }
 
+    /* ---- A checkpoint on disk: objects by net id, players by index ---- */
+
+    nlohmann::json write(compo::EntityContainer& e)
+    {
+        if(!m_saved)
+            return nullptr;
+        using json            = nlohmann::json;
+        auto const object_of  = [&](u64 id) -> json {
+            if(auto const* net = e.get<NetworkInfo>(id); net && net->instance_id)
+                return {{"net", net->instance_id}};
+            if(auto const* info = e.get<PlayerInfo>(id))
+                return {{"player", info->player_idx}};
+            return nullptr;
+        };
+        auto const value_of = [&](value_t const& v) {
+            json out = {{"type", static_cast<i32>(v.type)}, {"real", v.real}, {"integer", v.integer}, {"name", v.name}};
+            if(!v.objects.empty())
+            {
+                auto& objects = out["objects"];
+                objects       = json::array();
+                for(u64 id : v.objects)
+                    objects.push_back(object_of(id));
+            }
+            if(!v.pending.empty())
+                out["pending"] = v.pending;
+            return out;
+        };
+        auto& vm      = m_saved->vm;
+        json  threads = json::array();
+        for(auto const& t : vm.threads())
+        {
+            json stack = json::array();
+            for(auto const& f : t.stack)
+            {
+                json args = json::array();
+                for(auto const& a : f.args)
+                    args.push_back(value_of(a));
+                stack.push_back({{"node", f.node}, {"cursor", f.cursor}, {"started", f.started},
+                                 {"body", f.body}, {"args", args}, {"order", f.order}});
+            }
+            json params = json::array();
+            for(auto const& [depth, values] : t.params)
+            {
+                json list = json::array();
+                for(auto const& a : values)
+                    list.push_back(value_of(a));
+                params.push_back({{"depth", depth}, {"values", list}});
+            }
+            threads.push_back({{"script", vm.script_name(t)}, {"status", static_cast<i32>(t.status)},
+                               {"wake_at", t.wake_at}, {"until", t.until}, {"every", t.every},
+                               {"timeout", t.timeout}, {"stack", stack}, {"params", params}});
+        }
+        json globals = json::object();
+        vm.each_global([&](std::string_view name, value_t const& v) { globals[std::string(name)] = value_of(v); });
+        json slots = json::object();
+        for(auto const& [net, slot] : m_saved->slots)
+        {
+            json j = {{"encounter", slot.encounter}, {"squad", slot.squad}, {"variant", slot.variant},
+                      {"team", slot.team}, {"idle_state", slot.idle_state}, {"actv", slot.actv},
+                      {"vehicle", object_of(slot.vehicle)}, {"seat", slot.seat}};
+            save_write(j["post"], slot.post);
+            slots[std::to_string(net)] = std::move(j);
+        }
+        json impulses = json::object();
+        for(auto const& [id, at] : m_saved->impulses)
+            impulses[std::to_string(id)] = at;
+        json recordings = json::array();
+        for(auto const& r : m_saved->recordings)
+            recordings.push_back({{"entity", object_of(r.entity)}, {"name", r.name}, {"tick", r.play.tick()},
+                                  {"end", static_cast<i32>(r.end)}});
+        json hovering = json::array();
+        for(u64 id : m_saved->hovering)
+            hovering.push_back(object_of(id));
+        json riders = json::array();
+        for(auto const& r : m_saved->riders)
+            riders.push_back({{"unit", object_of(r.unit)}, {"vehicle", object_of(r.vehicle)}, {"seat", r.seat}});
+        auto const& timer = m_saved->timer;
+        auto const& scene = m_saved->scene;
+        return {
+            {"now", vm.now()},
+            {"recordings", recordings},
+            {"riders", riders},
+            {"hovering", hovering},
+            {"threads", threads},
+            {"globals", globals},
+            {"actors", m_saved->actors},
+            {"next_actor", m_saved->next_actor},
+            {"slots", slots},
+            {"impulses", impulses},
+            {"loops", m_saved->loops},
+            {"objective", m_saved->objective},
+            {"timer", {{"ticks", timer.ticks}, {"warning", timer.warning}, {"corner", timer.corner},
+                       {"x", timer.x}, {"y", timer.y}, {"shown", timer.shown}, {"paused", timer.paused}}},
+            {"scene", {{"letterbox", scene.letterbox}, {"playing", scene.playing}, {"input", scene.input},
+                       {"show_hud", scene.show_hud}, {"camera", scene.camera}}},
+        };
+    }
+
+    /* Into what the next restore puts back. Objects stand in by net id
+     * until the checkpoint's objects are there again */
+    void read(compo::EntityContainer& e, nlohmann::json const& j)
+    {
+        if(!j.is_object())
+            return;
+        using json = nlohmann::json;
+        saved_t out{.vm = m_vm, .next_actor = j.value("next_actor", m_next_actor)};
+        auto const object_at = [&](json const& o) -> u64 {
+            if(!o.is_object())
+                return 0;
+            if(o.contains("player"))
+            {
+                for(auto entity : e.select<PlayerInfo>())
+                    if(entity.template get<PlayerInfo>().player_idx == o.at("player").get<u32>())
+                        return entity.id();
+                return 0;
+            }
+            u32 const net = o.value("net", 0u);
+            u64 const id  = (u64(1) << 62) | net;
+            out.nets[id]  = net;
+            return id;
+        };
+        auto const value_at = [&](json const& v) {
+            value_t out_{
+                .type    = static_cast<script_vm::type_t>(v.value("type", 0)),
+                .real    = v.value("real", 0.f),
+                .integer = v.value("integer", 0),
+                .name    = v.value("name", 0u),
+            };
+            for(auto const& o : v.value("objects", json::array()))
+                if(u64 const id = object_at(o))
+                    out_.objects.push_back(id);
+            out_.pending = v.value("pending", std::vector<u32>{});
+            return out_;
+        };
+        auto&       threads = out.vm.threads();
+        auto const& saved   = j.value("threads", json::array());
+        for(size_t i = 0; i < threads.size() && i < saved.size(); i++)
+        {
+            auto const& t = saved.at(i);
+            auto&       live = threads[i];
+            if(t.value("script", std::string()) != out.vm.script_name(live))
+            {
+                log(fmt::format("checkpoint: thread {} is not {}", i, t.value("script", std::string())));
+                continue;
+            }
+            live.status  = static_cast<script_vm::status_t>(t.value("status", 0));
+            live.wake_at = t.value("wake_at", live.wake_at);
+            live.until   = t.value("until", live.until);
+            live.every   = t.value("every", live.every);
+            live.timeout = t.value("timeout", live.timeout);
+            live.stack.clear();
+            for(auto const& f : t.value("stack", json::array()))
+            {
+                auto& frame   = live.stack.emplace_back();
+                frame.node    = f.value("node", u16(0));
+                frame.cursor  = f.value("cursor", frame.cursor);
+                frame.started = f.value("started", false);
+                frame.body    = f.value("body", false);
+                frame.order   = f.value("order", std::vector<u16>{});
+                for(auto const& a : f.value("args", json::array()))
+                    frame.args.push_back(value_at(a));
+            }
+            live.params.clear();
+            for(auto const& pr : t.value("params", json::array()))
+            {
+                std::vector<value_t> values;
+                for(auto const& a : pr.value("values", json::array()))
+                    values.push_back(value_at(a));
+                live.params.emplace_back(pr.value("depth", size_t(0)), std::move(values));
+            }
+        }
+        auto const& globals = j.value("globals", json::object());
+        out.vm.each_global([&](std::string_view name, value_t& v) {
+            if(auto it = globals.find(std::string(name)); it != globals.end())
+                v = value_at(*it);
+        });
+        out.vm.set_now(j.value("now", out.vm.now()));
+        out.actors = j.value("actors", decltype(out.actors){});
+        for(auto const& [net, slot] : j.value("slots", json::object()).items())
+        {
+            actor_slot_t s{
+                .encounter  = slot.value("encounter", i16(-1)),
+                .squad      = slot.value("squad", i16(-1)),
+                .variant    = slot.value("variant", i16(-1)),
+                .team       = slot.value("team", u16(0)),
+                .idle_state = slot.value("idle_state", i16(0)),
+                .actv       = slot.value("actv", 0u),
+                .vehicle    = object_at(slot.value("vehicle", json())),
+                .seat       = slot.value("seat", i16(-1)),
+            };
+            save_read(slot.at("post"), s.post);
+            out.slots[static_cast<u32>(std::stoul(net))] = s;
+        }
+        for(auto const& [id, at] : j.value("impulses", json::object()).items())
+            out.impulses[static_cast<u32>(std::stoul(id))] = at.get<libc_types::i64>();
+        out.loops     = j.value("loops", std::set<u32>{});
+        out.objective = j.value("objective", std::string());
+        if(auto const& t = j.value("timer", json::object()); t.is_object())
+            out.timer = {
+                .ticks   = t.value("ticks", libc_types::i64(0)),
+                .warning = t.value("warning", libc_types::i64(0)),
+                .corner  = t.value("corner", u16(0)),
+                .x       = t.value("x", i16(0)),
+                .y       = t.value("y", i16(0)),
+                .shown   = t.value("shown", false),
+                .paused  = t.value("paused", false),
+            };
+        if(auto const& sc = j.value("scene", json::object()); sc.is_object())
+        {
+            out.scene.letterbox = sc.value("letterbox", false);
+            out.scene.playing   = sc.value("playing", false);
+            out.scene.input     = sc.value("input", true);
+            out.scene.show_hud  = sc.value("show_hud", true);
+            out.scene.camera    = sc.value("camera", false);
+        }
+        /* Recordings start over and run on to where they were */
+        for(auto const& r : j.value("recordings", json::array()))
+        {
+            auto const  name      = r.value("name", std::string());
+            auto const* recording = m_scenario ? named(m_scenario->recorded_animations, name) : nullptr;
+            auto        stream    = recording ? recording->stream(m_magic) : decltype(recording->stream(m_magic)){};
+            u64 const   entity    = object_at(r.value("entity", json()));
+            if(!recording || stream.has_error() || !entity)
+                continue;
+            recording_t rec{
+                .entity = entity,
+                .play   = blam::scn::recorded::playback(stream.value()),
+                .name   = name,
+                .length = recording->length_of_animation,
+                .end    = static_cast<end_t>(r.value("end", 0)),
+            };
+            for(u32 tick = r.value("tick", 0u); rec.play.tick() < tick && rec.play.advance();)
+                ;
+            out.recordings.push_back(std::move(rec));
+        }
+        for(auto const& h : j.value("hovering", json::array()))
+            if(u64 const id = object_at(h))
+                out.hovering.insert(id);
+        for(auto const& r : j.value("riders", json::array()))
+            if(u64 const unit = object_at(r.value("unit", json())), vehicle = object_at(r.value("vehicle", json()));
+               unit && vehicle)
+                out.riders.push_back({.unit = unit, .vehicle = vehicle, .seat = r.value("seat", std::string())});
+        m_saved = std::move(out);
+    }
+
     /* Whether what the checkpoint names is there again */
     bool respawned(Proxy& p) const
     {
@@ -392,6 +639,21 @@ struct BlamScript
         for(auto& nav : saved.nav_points)
             if(nav.object)
                 nav.object = now(nav.object);
+        /* And the objects the threads and globals hold */
+        auto const remap = [&](value_t& v) {
+            for(auto& id : v.objects)
+                id = now(id);
+        };
+        for(auto& thread : saved.vm.threads())
+        {
+            for(auto& frame : thread.stack)
+                for(auto& arg : frame.args)
+                    remap(arg);
+            for(auto& [depth, params] : thread.params)
+                for(auto& arg : params)
+                    remap(arg);
+        }
+        saved.vm.each_global([&](std::string_view, value_t& v) { remap(v); });
 
         /* What the scripts hold, now and at the checkpoint, physics takes
          * back unless it is held still */
@@ -4319,6 +4581,7 @@ struct BlamScript
     {
         u64                             entity;
         blam::scn::recorded::playback   play;
+        std::string                     name; /*!< The scenario's recording */
         i32                             length;
         end_t                           end;
         Vecf3                           velocity{};
@@ -4368,6 +4631,7 @@ struct BlamScript
         m_recordings.push_back({
             .entity = id,
             .play   = blam::scn::recorded::playback(stream.value()),
+            .name   = std::string(name),
             .length = recording->length_of_animation,
             .end    = end,
         });
@@ -5626,4 +5890,8 @@ void alloc_scripting(compo::EntityContainer& e)
         0, [&script](auto&, MapChangedEvent<halo_version>* changed) {
             script.load_from(changed->container, changed->scenario);
         });
+    e.subsystem_cast<SaveState>().persist(
+        "scripts",
+        [&script](compo::EntityContainer& e) { return script.write(e); },
+        [&script](compo::EntityContainer& e, nlohmann::json const& j) { script.read(e, j); });
 }
