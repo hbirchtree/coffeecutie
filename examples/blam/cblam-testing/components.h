@@ -829,6 +829,11 @@ struct Projectile
     bool                         resting{false};  /* settled where it fell */
     bool                         flew_by{false};  /* past a local ear, heard */
     bool                         combined{false}; /* gone into a super detonation */
+    /* Where it was fired and where it ended: a shot spent in its first tick
+     * stays one frame more for its contrail to span the two */
+    Vecf3 origin{};
+    Vecf3 end{};
+    bool  spent{false};
 
     /*! Bullets fast enough to resolve as the trigger is pulled, along a
      *  ray of `reach` */

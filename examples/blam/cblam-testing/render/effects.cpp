@@ -58,6 +58,7 @@ using blam::scn::effect;
 using blam::scn::lens_flare;
 using blam::scn::light;
 using blam::scn::light_volume;
+using blam::scn::lightning;
 using blam::scn::particle;
 using blam::scn::particle_system;
 using blam::scn::point_physics;
@@ -99,6 +100,7 @@ struct motion_t
     f32  friction{0.f}; /* drag per second at a radius of 1 wu */
     f32  elasticity{0.f};
     bool collides{false};
+    bool wind{false}; /* drag pulls toward the wind, else still air */
 
     /* The air brakes a sprite by its cross-section over its mass, which
      * along with the air it carries grows with its volume */
@@ -128,6 +130,8 @@ struct motion_t
             .elasticity = pphy->elasticity,
             .collides   = (pphy->flags & flags_t::collides_with_structures) !=
                         flags_t::none,
+            .wind = (pphy->flags & (flags_t::uses_simple_wind | flags_t::uses_damped_wind)) !=
+                    flags_t::none,
         };
     }
 };
@@ -196,6 +200,7 @@ struct EffectSystem
         /* Lies across the way it moves, or its emitter's while still */
         std::optional<Vecf3>  across;
         bool                  dies_on_contact{false};
+        bool                  resting{false}; /*!< Settled on a floor: no more steps or rays */
         struct animation_t const* anim{nullptr};
 
         /* Held to a marker on its parent, in the marker's forward/right/up */
@@ -299,6 +304,15 @@ struct EffectSystem
         std::deque<contrail_point_t> points; /* newest first */
     };
 
+    struct lightning_instance_t
+    {
+        lightning const* tag{nullptr};
+        u64              parent{0};
+        scale_t          scale{};
+        u32              seed{0}; /* the bolts' shape, new every flicker */
+        f32              flicker{0.f};
+    };
+
     struct volume_instance_t
     {
         light_volume const* tag{nullptr};
@@ -332,6 +346,7 @@ struct EffectSystem
             m_systems.clear();
             m_contrails.clear();
             m_volumes.clear();
+            m_lightning.clear();
             m_particles.clear();
             m_attached.clear();
             m_requests.clear();
@@ -370,6 +385,7 @@ struct EffectSystem
         step_particles(p, scene, dt);
         step_contrails(p, scene, dt);
         draw_volumes(p, scene);
+        step_lightning(p, scene, dt);
         step_flares(p, scene, dt);
         step_weather(p, scene, dt);
         step_decals(p, scene, dt);
@@ -1352,8 +1368,19 @@ struct EffectSystem
         {
         case tag_class_t::cont:
             if(auto const* tag = tag_data<contrail>(ref, tag_class_t::cont))
-                m_contrails.push_back(
-                    {.tag = tag, .parent = entity, .marker = marker, .scale = scale});
+            {
+                /* A shot's trail starts where it was fired, however far it
+                 * got before it was first seen */
+                auto const* flight = p.template get<Projectile>(entity);
+                m_contrails.push_back({
+                    .tag      = tag,
+                    .parent   = entity,
+                    .marker   = marker,
+                    .head     = flight ? flight->origin : Vecf3{},
+                    .has_head = flight != nullptr,
+                    .scale    = scale,
+                });
+            }
             break;
         case tag_class_t::ligh:
             if(auto const* tag = tag_data<light>(ref, tag_class_t::ligh))
@@ -1361,6 +1388,10 @@ struct EffectSystem
                 m_lights.push_back(make_light(tag, {}, entity, marker, -1.f));
                 m_lights.back().scale = scale;
             }
+            break;
+        case tag_class_t::elec:
+            if(auto const* tag = tag_data<lightning>(ref, tag_class_t::elec))
+                m_lightning.push_back({.tag = tag, .parent = entity, .scale = scale, .seed = m_rng()});
             break;
         case tag_class_t::flag:
             if(auto const* tag = tag_data<blam::scn::flag>(ref, tag_class_t::flag))
@@ -2078,7 +2109,7 @@ struct EffectSystem
                 basis(anchor->forward, x, y);
                 s.look.position = anchor->position + anchor->forward * s.local.x +
                                   x * s.local.y + y * s.local.z;
-            } else
+            } else if(!s.resting)
             {
                 s.velocity.z += s.motion.gravity * dt;
                 s.velocity -= s.velocity * s.motion.slowing(s.look.radius, dt);
@@ -2101,6 +2132,13 @@ struct EffectSystem
                             (s.velocity - 2.f * glm::dot(s.velocity, n) * n) *
                             s.motion.elasticity;
                         s.look.position = ray.point + n * .01f;
+                        /* Too slow to leave a floor again: it lies there, a while */
+                        if(n.z > rest_floor && glm::length(s.velocity) < rest_speed)
+                        {
+                            s.resting  = true;
+                            s.velocity = {};
+                            s.life     = std::min(s.life, s.age + rest_linger);
+                        }
                     } else
                         s.look.position = to;
                 } else
@@ -2212,8 +2250,21 @@ struct EffectSystem
         {
             auto&            c  = *it;
             timeline_t const tl = timeline(*c.tag);
+            /* Each point moves by the physics of the state it is in */
+            std::array<motion_t, 8> motions{};
+            if(auto states = c.tag->point_states.data(*m_magic); states.has_value())
+                for(u32 i = 0; i < tl.count; i++)
+                    motions[i] = motion_t::from(tag_data<point_physics>(
+                        states.value()[i].physics, blam::tag_class_t::pphy));
             for(auto& pt : c.points)
             {
+                u32 state = 0;
+                while(state + 1 < tl.count && pt.age >= tl.start[state + 1])
+                    state++;
+                motion_t const& m = motions[state];
+                pt.velocity.z += m.gravity * dt;
+                pt.velocity += ((m.wind ? m_weather.wind : Vecf3(0.f)) - pt.velocity) *
+                               std::min(1.f, m.drag * dt);
                 pt.age += dt;
                 pt.position += pt.velocity * dt;
             }
@@ -2221,8 +2272,16 @@ struct EffectSystem
             std::optional<place_t> at;
             if(!c.detached)
                 at = marker_place(p, c.parent, c.marker);
+            /* A spent shot ends where it hit */
+            if(auto const* flight = at ? p.template get<Projectile>(c.parent) : nullptr; flight && flight->spent)
+                at->position = flight->end;
             if(!at)
+            {
+                /* The trail keeps the last point its parent reached */
+                if(!c.detached && c.has_head)
+                    c.points.push_front({.position = c.head, .pick = uniform(0.f, 1.f)});
                 c.detached = true;
+            }
             else
             {
                 /* Points are laid along the path since the last frame, at
@@ -2314,6 +2373,98 @@ struct EffectSystem
         ribbon.audience = audience_of(p, c.parent);
         if(ribbon.points.size() >= 2)
             scene.ribbons.push_back(std::move(ribbon));
+    }
+
+    /* ---- Lightning ---- */
+
+    /* Bolts between each marker and the next, split in half octave by
+     * octave with each midpoint thrown sideways by the jitter */
+    void step_lightning(Proxy& p, EffectScene& scene, f32 dt)
+    {
+        constexpr f32 flicker_period = 1.f / 30.f;
+        for(auto it = m_lightning.begin(); it != m_lightning.end();)
+        {
+            auto& bolt = *it;
+            if(!p.template get<Model>(bolt.parent))
+            {
+                it = m_lightning.erase(it);
+                continue;
+            }
+            ++it;
+            if(bolt.flicker += dt; bolt.flicker >= flicker_period)
+            {
+                bolt.flicker = std::fmod(bolt.flicker, flicker_period);
+                bolt.seed++;
+            }
+            f32 const level = scale_of(p, bolt.parent, bolt.scale) *
+                              scale_of(p, bolt.parent, bolt.tag->brightness_scale_source);
+            auto markers = bolt.tag->markers.data(*m_magic);
+            if(level <= 0.f || !markers.has_value() || markers.value().size() < 2)
+                continue;
+            auto       shaders = bolt.tag->shader.data(*m_magic);
+            auto const blend   = shaders.has_value() && !shaders.value().empty()
+                                     ? shaders.value()[0].blend_function
+                                     : blend_t::add;
+            f32 const jitter = scale_of(p, bolt.parent, bolt.tag->jitter_scale_source);
+            f32 const width  = scale_of(p, bolt.parent, bolt.tag->thickness_scale_source);
+            auto const& list = markers.value();
+            for(i32 copy = 0; copy < std::max<i32>(bolt.tag->count, 1); copy++)
+            {
+                std::minstd_rand rng(bolt.seed * 7919u + static_cast<u32>(copy) + 1u);
+                std::uniform_real_distribution<f32> unit(-1.f, 1.f);
+                for(size_t i = 0; i + 1 < list.size(); i++)
+                {
+                    auto const& from = list[i];
+                    auto const& to   = list[i + 1];
+                    if(from.flags & 0x1)
+                        continue;
+                    auto a = marker_place(p, bolt.parent, std::string(from.attachment_marker.str()));
+                    auto b = marker_place(p, bolt.parent, std::string(to.attachment_marker.str()));
+                    if(!a || !b)
+                        continue;
+                    auto bounded = [&](Vecf3 const& at, Vecf3 const& bounds) {
+                        return at + bounds * Vecf3(unit(rng), unit(rng), unit(rng));
+                    };
+                    std::vector<Vecf3> line{
+                        bounded(a->position, from.random_position_bounds),
+                        bounded(b->position, to.random_position_bounds)};
+                    i32 const octaves = std::clamp<i32>(from.octaves_to_next_marker, 0, 6);
+                    for(i32 o = 0; o < octaves; o++)
+                    {
+                        std::vector<Vecf3> finer{line.front()};
+                        for(size_t k = 0; k + 1 < line.size(); k++)
+                        {
+                            Vecf3 const span = line[k + 1] - line[k];
+                            Vecf3 const along =
+                                glm::length(span) > 1e-6f ? glm::normalize(span) : Vecf3(1.f, 0.f, 0.f);
+                            Vecf3 side(unit(rng), unit(rng), unit(rng));
+                            side -= along * glm::dot(side, along);
+                            finer.push_back(
+                                (line[k] + line[k + 1]) * .5f +
+                                side * from.random_jitter * jitter * glm::length(span));
+                            finer.push_back(line[k + 1]);
+                        }
+                        line = std::move(finer);
+                    }
+                    EffectScene::ribbon_t ribbon{
+                        .bitmap = &static_cast<blam::tagref_t const&>(bolt.tag->bitmap),
+                        .blend  = blend,
+                    };
+                    for(size_t k = 0; k < line.size(); k++)
+                    {
+                        f32 const t = static_cast<f32>(k) / static_cast<f32>(line.size() - 1);
+                        ribbon.points.push_back({
+                            .position = line[k],
+                            .width    = glm::mix(from.thickness, to.thickness, t) * width,
+                            .color    = glm::mix(rgba(from.tint), rgba(to.tint), t) * level,
+                            .v        = t,
+                        });
+                    }
+                    ribbon.audience = audience_of(p, bolt.parent);
+                    scene.ribbons.push_back(std::move(ribbon));
+                }
+            }
+        }
     }
 
     /* ---- Light volumes ---- */
@@ -2414,13 +2565,41 @@ struct EffectSystem
         auto& physics = p.template subsystem<PhysicsBus>();
         f32 const step = std::min(1.f, dt * flare_fade_rate);
         m_flare_frame++;
-        for(auto const& src : sources)
+        /* Rays are dear: the on-screen flares that waited longest get the frame's few */
+        struct look_t
         {
-            auto [entry, fresh] = m_flare_seen.try_emplace(src.key);
-            auto& seen          = entry->second;
-            /* Rays are dear: each flare looks again every few frames */
-            bool const look =
-                fresh || (src.key + m_flare_frame) % flare_ray_interval == 0;
+            u64 last;
+            u32 source;
+            u32 viewer;
+        };
+        std::vector<flare_seen_t*> seen_of(sources.size());
+        std::vector<look_t>        due;
+        for(auto const& [i, src] : stl_types::const_enumerate(sources))
+        {
+            auto& seen = m_flare_seen[src.key];
+            seen_of[i] = &seen;
+            for(auto const& [vi, v] : stl_types::const_enumerate(viewers))
+                if(!on_screen(v.view, src))
+                    seen.target[v.seat] = 0.f;
+                else
+                    due.push_back({seen.looked[v.seat], static_cast<u32>(i), static_cast<u32>(vi)});
+        }
+        if(due.size() > flare_rays_per_frame)
+        {
+            std::nth_element(due.begin(), due.begin() + flare_rays_per_frame, due.end(), [](auto const& a, auto const& b) {
+                return a.last < b.last;
+            });
+            due.resize(flare_rays_per_frame);
+        }
+        for(auto const& d : due)
+        {
+            auto const& v                  = viewers[d.viewer];
+            seen_of[d.source]->target[v.seat] = flare_target(physics, sources[d.source], v.eye, v.body);
+            seen_of[d.source]->looked[v.seat] = m_flare_frame;
+        }
+        for(auto const& [i, src] : stl_types::const_enumerate(sources))
+        {
+            auto& seen = *seen_of[i];
             EffectScene::flare_t flare{
                 .tag      = src.tag,
                 .position = src.infinite ? src.direction : src.position,
@@ -2430,13 +2609,8 @@ struct EffectSystem
             bool any = false;
             for(auto const& v : viewers)
             {
-                f32& target = seen.target[v.seat];
-                if(!on_screen(v.view, src))
-                    target = 0.f;
-                else if(look)
-                    target = flare_target(physics, src, v.eye, v.body);
                 f32& vis = seen.visibility[v.seat];
-                vis += (target - vis) * step;
+                vis += (seen.target[v.seat] - vis) * step;
                 flare.visibility[v.seat] = vis;
                 any = any || vis > .002f;
             }
@@ -2669,6 +2843,7 @@ struct EffectSystem
                                   : nullptr;
         if(tag != m_weather.tag)
             start_weather(tag, weather);
+        m_weather.wind = wind_of(weather);
         if(!tag || !eye)
             return;
 
@@ -2718,21 +2893,27 @@ struct EffectSystem
         }
     }
 
+    /* The air's motion in a weather palette's clusters, rain or not */
+    Vecf3 wind_of(blam::bsp::weather_palette const* palette)
+    {
+        if(!palette)
+            return Vecf3(0.f);
+        auto const* wind = tag_data<blam::scn::wind>(palette->wind, blam::tag_class_t::wind);
+        if(!wind)
+            return Vecf3(0.f);
+        Vecf3 dir = palette->wind_direction;
+        if(glm::length(dir) > 0.f)
+            dir = glm::normalize(dir);
+        return dir * palette->wind_magnitude * (wind->velocity.x + wind->velocity.y) * .5f;
+    }
+
     void start_weather(
         blam::scn::weather_particle_system const* tag,
         blam::bsp::weather_palette const*         palette)
     {
-        m_weather = {.tag = tag};
+        m_weather = {.tag = tag, .wind = wind_of(palette)};
         if(!tag)
             return;
-        if(auto const* wind = tag_data<blam::scn::wind>(palette->wind, blam::tag_class_t::wind))
-        {
-            Vecf3 dir = palette->wind_direction;
-            if(glm::length(dir) > 0.f)
-                dir = glm::normalize(dir);
-            m_weather.wind = dir * palette->wind_magnitude *
-                             (wind->velocity.x + wind->velocity.y) * .5f;
-        }
         auto types = tag->particle_types.data(*m_magic);
         if(!types.has_value())
             return;
@@ -2815,8 +2996,11 @@ struct EffectSystem
     static constexpr f32    default_light_life   = .25f;
     static constexpr f32    ticks_per_second     = 30.f;
     static constexpr f32    debris_lifetime      = 30.f; /* seconds */
-    static constexpr u64    flare_ray_interval   = 4;    /* frames */
+    static constexpr size_t flare_rays_per_frame = 96;   /* occlusion looks */
     static constexpr f32    flare_surface_slop   = .1f;  /* wu */
+    static constexpr f32    rest_speed           = .3f;  /* wu/s after a bounce */
+    static constexpr f32    rest_floor           = .7f;  /* normal's z: a floor, not a wall */
+    static constexpr f32    rest_linger          = 8.f;  /* s a settled particle stays */
     static constexpr u32    flare_ray_passes     = 4;
     static constexpr f32    flare_ray_step       = .01f; /* wu past an invisible hit */
     static constexpr f32    antenna_stiffness    = 400.f;
@@ -2848,6 +3032,7 @@ struct EffectSystem
     std::optional<std::vector<hills::hill_t>> m_hills; /* built once a map is loaded */
     f32                                       m_hill_slide{0.f};
     std::vector<volume_instance_t>   m_volumes;
+    std::vector<lightning_instance_t> m_lightning;
     std::vector<sprite_particle_t>   m_particles;
     std::set<u64>                    m_attached;
     u64                              m_light_ids{0};
@@ -2856,6 +3041,7 @@ struct EffectSystem
     {
         std::array<f32, 4> visibility{};
         std::array<f32, 4> target{}; /* as of its last occlusion ray */
+        std::array<u64, 4> looked{}; /* frame of that ray */
     };
 
     std::unordered_map<u64, flare_seen_t> m_flare_seen;
