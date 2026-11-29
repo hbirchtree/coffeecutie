@@ -143,6 +143,7 @@ struct BlamScript
         m_conversations.clear();
         m_tests = {};
         m_loops.clear();
+        m_one_shots.clear();
         m_impulses.clear();
         m_speakers.clear();
         m_riders.clear();
@@ -1157,6 +1158,8 @@ struct BlamScript
              * loop's stops_music ended starts again */
             if(loops(arg(0)))
                 m_loops.insert(static_cast<u32>(arg(0).integer));
+            else
+                m_one_shots[static_cast<u32>(arg(0).integer)] = m_vm.now();
             play(p, arg(0), objects_of(p, arg(1)), true);
             return {};
         case op::sound_looping_set_alternate:
@@ -1169,6 +1172,7 @@ struct BlamScript
             return {};
         case op::sound_looping_stop:
             m_loops.erase(static_cast<u32>(arg(0).integer));
+            m_one_shots.erase(static_cast<u32>(arg(0).integer));
             if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
             {
                 SoundEvent stop{.type = SoundEvent::stop_sound, .entity_id = loop_id(arg(0))};
@@ -1713,6 +1717,13 @@ struct BlamScript
         case op::game_won: {
             GameEvent    ev{.type = GameEvent::GameWon};
             GameWonEvent won{};
+            /* The level ends once the music it last struck up is over */
+            for(auto const& [sound, since] : m_one_shots)
+            {
+                f32 const left = length_of(p, {.integer = static_cast<i32>(sound)}) -
+                                 static_cast<f32>(m_vm.now() - since) / tick_rate;
+                won.linger = std::clamp(left, won.linger, max_linger);
+            }
             p.template subsystem<GameEventBus>().inject(ev, &won);
             return {};
         }
@@ -2357,6 +2368,7 @@ struct BlamScript
         return ray.hit;
     }
     static constexpr f32 support_reach = 2.f;
+    static constexpr f32 max_linger    = 300.f; /* s a level waits on its closing music */
 
     /* Maneuvering actors join the squad their platoon sends them to */
     void maneuvers(Proxy& p)
@@ -2660,6 +2672,22 @@ struct BlamScript
         using sound_t     = blam::sound::sound;
         auto const* tag   = sound_tag(v);
         auto const& index = p.template subsystem<SoundCache<halo_version>>().index;
+        /* A loop played once: its first track's pieces in turn */
+        if(tag && tag->matches(blam::tag_class_t::lsnd))
+        {
+            auto lsnd = tag->template data<blam::sound::looping_sound>(m_magic);
+            if(!lsnd.has_value())
+                return 0.f;
+            auto tracks = index.deref(lsnd.value()[0].tracks);
+            if(!tracks.has_value() || tracks.value().empty())
+                return 0.f;
+            auto const& track = tracks.value()[0];
+            f32         total = 0.f;
+            for(auto const* piece : {&track.start, &track.loop, &track.end})
+                if(piece->valid())
+                    total += length_of(p, {.integer = static_cast<i32>(piece->tag_id.value())});
+            return total;
+        }
         if(!tag || !tag->matches(blam::tag_class_t::snd))
             return 0.f;
         auto sound = tag->template data<sound_t>(m_magic);
@@ -5442,6 +5470,7 @@ struct BlamScript
     action_tests_t                          m_tests;
     std::map<u32, libc_types::i64>          m_impulses; /* tag, tick started */
     std::set<u32>                           m_loops;
+    std::map<u32, libc_types::i64>          m_one_shots; /*!< Loops played once, by the tick each began */
     std::set<u32>                           m_unhandled;
 
     /* What a checkpoint keeps of the scripts: their threads and globals,
