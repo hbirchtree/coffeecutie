@@ -4,6 +4,7 @@
 #include "components.h"
 #include "game/ctf.h"
 #include "game/teleporters.h"
+#include "game/variants.h"
 #include "data.h"
 #include "game_events.h"
 #include "network/networking.h"
@@ -69,9 +70,7 @@ struct GameModeSystem : compo::RestrictedSubsystem<GameModeSystem, GameModeManif
                                                              : GameState::kind_t::none;
         state.phase       = GameState::phase_t::playing;
         state.game_type   = setup.game_type;
-        /* Capture the flag is played in teams, as is Infection: humans and infected */
-        state.teams       = setup.game_type == GameSetup::game_type_t::ctf ||
-                      setup.game_type == GameSetup::game_type_t::infection;
+        state.teams       = variants::team_play(setup);
         state.difficulty  = setup.difficulty;
         state.players.clear();
         state.team_scores = {};
