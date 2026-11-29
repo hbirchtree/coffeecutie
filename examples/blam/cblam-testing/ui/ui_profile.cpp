@@ -1,6 +1,9 @@
 #include "ui/ui_profile.h"
 
 #include "ui/ui_data.h"
+#include "audio/sounds.h"
+#include "caching/resource_creation.h"
+#include "data.h"
 
 #include <coffee/core/CDebug>
 #include <coffee/core/files/cfiles.h>
@@ -292,4 +295,91 @@ void alloc_profile_provider(compo::EntityContainer& e)
             return out;
         });
     data.bind_text("current_profile_name", [&profile](std::u16string_view) { return profile.edited().name; });
+
+    /* Settings the map has no screen for, below the advanced controls; each
+     * change applies at once and goes to config.json */
+    using row_t = UIDataSource::extra_row_t;
+    auto toggle = [&e](std::u16string label, auto field) {
+        return row_t{
+            .label  = std::move(label),
+            .values = {u"OFF", u"ON"},
+            .get    = [&e, field] { return static_cast<u16>(field(e) ? 1 : 0); },
+            .set    = [&e, field](u16 value) {
+                field(e) = value != 0;
+                save_settings(e);
+            },
+        };
+    };
+    /* A setting with a few levels, low to high, each a value of it; the
+     * nearest shows */
+    auto levels = [&e](std::u16string label, std::vector<float> steps, auto field) {
+        return row_t{
+            .label  = std::move(label),
+            .values = {u"1", u"2", u"3"},
+            .get    = [&e, steps, field] {
+                u16 best = 0;
+                for(u16 i = 1; i < steps.size(); i++)
+                    if(std::abs(steps[i] - field(e)) < std::abs(steps[best] - field(e)))
+                        best = i;
+                return best;
+            },
+            .set = [&e, steps, field](u16 value) {
+                field(e) = steps.at(std::min<size_t>(value, steps.size() - 1));
+                save_settings(e);
+            },
+        };
+    };
+    auto params = [](compo::EntityContainer& e) -> RenderingParameters& {
+        return e.subsystem_cast<RenderingParameters>();
+    };
+    auto shadows = [&] {
+        return toggle(u"SHADOWS", [params](compo::EntityContainer& e) -> bool& { return params(e).shadows; });
+    };
+    auto occlusion = [&] {
+        return toggle(u"AMBIENT OCCLUSION", [params](compo::EntityContainer& e) -> bool& { return params(e).ssao; });
+    };
+    auto reflections = [&] {
+        return toggle(u"REFLECTIONS", [params](compo::EntityContainer& e) -> bool& { return params(e).ssr; });
+    };
+    /* LOD scale: larger keeps finer models further out */
+    auto model_detail = [&] {
+        return levels(u"MODEL DETAIL", {.5f, 1.f, 2.f},
+                      [params](compo::EntityContainer& e) -> float& { return params(e).lod_scale; });
+    };
+    /* Mip bias: positive blurs */
+    auto texture_detail = [&] {
+        return levels(u"TEXTURE DETAIL", {2.f, 1.f, 0.f},
+                      [params](compo::EntityContainer& e) -> float& { return params(e).tex_res; });
+    };
+    auto cut_dialogue = [&] {
+        return toggle(u"CUT DIALOGUE", [](compo::EntityContainer& e) -> bool& {
+            return e.subsystem_cast<SoundPreferences>().cut_lines;
+        });
+    };
+
+    /* Xbox: all of them below the advanced controls */
+    std::vector<row_t> xbox;
+    xbox.push_back(shadows());
+    xbox.push_back(occlusion());
+    xbox.push_back(reflections());
+    xbox.push_back(model_detail());
+    xbox.push_back(texture_detail());
+    xbox.push_back(cut_dialogue());
+    data.bind_extra_rows("advanced_controls_menu", std::move(xbox));
+
+    /* PC/CE: its video screen's own shadow and texture spinners, the rest
+     * below the video and audio screens' rows */
+    auto bind_row = [&data](std::string_view widget, row_t row) {
+        data.bind_value(widget, std::move(row.get), std::move(row.set));
+    };
+    bind_row("shadows_spinner", shadows());
+    bind_row("texture_quality_spinner", texture_detail());
+    std::vector<row_t> video;
+    video.push_back(occlusion());
+    video.push_back(reflections());
+    video.push_back(model_detail());
+    data.bind_extra_rows("video_options_menu", std::move(video));
+    std::vector<row_t> audio;
+    audio.push_back(cut_dialogue());
+    data.bind_extra_rows("audio_options_menu", std::move(audio));
 }
