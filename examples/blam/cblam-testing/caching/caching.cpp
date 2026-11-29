@@ -6,6 +6,7 @@
 #include "render/materials.h"
 #include "selected_version.h"
 #include <blam/common/vertex_pack.h>
+#include <blam/volta/blam_globals.h>
 #include <blam/volta/blam_antr_sample.h>
 #include <coffee/graphics/apis/gleam/rhi_texture_atlas.h>
 
@@ -418,6 +419,27 @@ BSPItem BSPCache<V>::predict_impl(const blam::bsp::info& bsp)
             out.coll_edges = edges.value();
         if(auto verts = coll.vertices.data(bsp_magic); verts.has_value())
             out.coll_vertices = verts.value();
+        Span<blam::globals::material const> kinds;
+        if(auto globals = index.tag_of("globals\\globals"); globals.has_value())
+            if(auto data = (*globals)->template data<blam::globals::globals>(magic); data.has_value())
+                if(auto list = data.value()[0].materials.data(magic); list.has_value())
+                    kinds = list.value();
+        if(auto materials = section.collision_materials.data(bsp_magic); materials.has_value())
+            for(auto const& material : materials.value())
+            {
+                f32  scale  = 1.f;
+                auto shader = index.find(material.shader);
+                if(material.shader.valid() && shader != index.end())
+                    if(auto surface = (*shader).template data<blam::shader::radiosity_properties>(magic);
+                       surface.has_value())
+                        if(auto const kind = static_cast<size_t>(surface.value()[0].physics);
+                           kind < kinds.size() && kinds[kind].ground_friction_scale > 0.f)
+                            scale = kinds[kind].ground_friction_scale;
+                out.coll_ground_friction.push_back(scale);
+            }
+        if(auto const slick = std::count_if(
+               out.coll_ground_friction.begin(), out.coll_ground_friction.end(), [](f32 f) { return f != 1.f; }))
+            cDebug("BSP: {} of {} collision materials change vehicle traction", slick, out.coll_ground_friction.size());
         cDebug(
             "BSP tree: {} nodes, {} planes, {} render leaves",
             coll.nodes_3d.count,
