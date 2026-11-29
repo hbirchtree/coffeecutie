@@ -670,6 +670,61 @@ static_assert(offsetof(light_volume, frame_animation_source) == 0xb8);
 static_assert(offsetof(light_volume, frames) == 0x120);
 static_assert(sizeof(light_volume) == 332);
 
+/*! Jagged bolts strung between an object's markers, aka elec */
+struct lightning
+{
+    static constexpr tag_class_t tag_class = tag_class_t::elec;
+
+    struct marker_t
+    {
+        bl_string attachment_marker;
+        u16       flags; // 0x1 = not connected to the next marker
+        u16       padding;
+        i16       octaves_to_next_marker;
+        u16       padding2;
+        u32       padding3[19];
+        Vecf3     random_position_bounds;
+        f32       random_jitter;
+        f32       thickness;
+        Vecf4     tint; // argb
+        u32       padding4[19];
+    };
+
+    struct shader_t
+    {
+        u32                                    padding[9];
+        u32                                    make_it_work;
+        particle_shader_t::flags_t             flags;
+        framebuffer_blending                   blend_function;
+        shader::chicago::framebuffer_fade_mode fade_mode;
+        u16                                    map_flags;
+        u32                                    padding2[33];
+    };
+
+    u16                               flags;
+    i16                               count;
+    u32                               padding[4];
+    f32                               near_fade_distance;
+    f32                               far_fade_distance;
+    u32                               padding2[4];
+    shader::animation_src             jitter_scale_source;
+    shader::animation_src             thickness_scale_source;
+    shader::animation_src             tint_modulation_source;
+    shader::animation_src             brightness_scale_source;
+    tagref_typed_t<tag_class_t::bitm> bitmap;
+    u32                               padding3[21];
+    reference<marker_t>               markers;
+    reference<shader_t>               shader;
+    u32                               padding4[22];
+};
+
+static_assert(sizeof(lightning::marker_t) == 228);
+static_assert(offsetof(lightning::marker_t, random_jitter) == 0x80);
+static_assert(sizeof(lightning::shader_t) == 180);
+static_assert(offsetof(lightning, bitmap) == 0x34);
+static_assert(offsetof(lightning, markers) == 0x98);
+static_assert(sizeof(lightning) == 264);
+
 /*! Screen-space glare from a bright point, aka lens */
 struct lens_flare
 {

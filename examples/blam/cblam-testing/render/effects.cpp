@@ -58,6 +58,7 @@ using blam::scn::effect;
 using blam::scn::lens_flare;
 using blam::scn::light;
 using blam::scn::light_volume;
+using blam::scn::lightning;
 using blam::scn::particle;
 using blam::scn::particle_system;
 using blam::scn::point_physics;
@@ -299,6 +300,15 @@ struct EffectSystem
         std::deque<contrail_point_t> points; /* newest first */
     };
 
+    struct lightning_instance_t
+    {
+        lightning const* tag{nullptr};
+        u64              parent{0};
+        scale_t          scale{};
+        u32              seed{0}; /* the bolts' shape, new every flicker */
+        f32              flicker{0.f};
+    };
+
     struct volume_instance_t
     {
         light_volume const* tag{nullptr};
@@ -332,6 +342,7 @@ struct EffectSystem
             m_systems.clear();
             m_contrails.clear();
             m_volumes.clear();
+            m_lightning.clear();
             m_particles.clear();
             m_attached.clear();
             m_requests.clear();
@@ -370,6 +381,7 @@ struct EffectSystem
         step_particles(p, scene, dt);
         step_contrails(p, scene, dt);
         draw_volumes(p, scene);
+        step_lightning(p, scene, dt);
         step_flares(p, scene, dt);
         step_weather(p, scene, dt);
         step_decals(p, scene, dt);
@@ -1373,6 +1385,10 @@ struct EffectSystem
                 m_lights.back().scale = scale;
             }
             break;
+        case tag_class_t::elec:
+            if(auto const* tag = tag_data<lightning>(ref, tag_class_t::elec))
+                m_lightning.push_back({.tag = tag, .parent = entity, .scale = scale, .seed = m_rng()});
+            break;
         case tag_class_t::flag:
             if(auto const* tag = tag_data<blam::scn::flag>(ref, tag_class_t::flag))
                 m_flags.push_back({.tag = tag, .parent = entity});
@@ -2335,6 +2351,98 @@ struct EffectSystem
             scene.ribbons.push_back(std::move(ribbon));
     }
 
+    /* ---- Lightning ---- */
+
+    /* Bolts between each marker and the next, split in half octave by
+     * octave with each midpoint thrown sideways by the jitter */
+    void step_lightning(Proxy& p, EffectScene& scene, f32 dt)
+    {
+        constexpr f32 flicker_period = 1.f / 30.f;
+        for(auto it = m_lightning.begin(); it != m_lightning.end();)
+        {
+            auto& bolt = *it;
+            if(!p.template get<Model>(bolt.parent))
+            {
+                it = m_lightning.erase(it);
+                continue;
+            }
+            ++it;
+            if(bolt.flicker += dt; bolt.flicker >= flicker_period)
+            {
+                bolt.flicker = std::fmod(bolt.flicker, flicker_period);
+                bolt.seed++;
+            }
+            f32 const level = scale_of(p, bolt.parent, bolt.scale) *
+                              scale_of(p, bolt.parent, bolt.tag->brightness_scale_source);
+            auto markers = bolt.tag->markers.data(*m_magic);
+            if(level <= 0.f || !markers.has_value() || markers.value().size() < 2)
+                continue;
+            auto       shaders = bolt.tag->shader.data(*m_magic);
+            auto const blend   = shaders.has_value() && !shaders.value().empty()
+                                     ? shaders.value()[0].blend_function
+                                     : blend_t::add;
+            f32 const jitter = scale_of(p, bolt.parent, bolt.tag->jitter_scale_source);
+            f32 const width  = scale_of(p, bolt.parent, bolt.tag->thickness_scale_source);
+            auto const& list = markers.value();
+            for(i32 copy = 0; copy < std::max<i32>(bolt.tag->count, 1); copy++)
+            {
+                std::minstd_rand rng(bolt.seed * 7919u + static_cast<u32>(copy) + 1u);
+                std::uniform_real_distribution<f32> unit(-1.f, 1.f);
+                for(size_t i = 0; i + 1 < list.size(); i++)
+                {
+                    auto const& from = list[i];
+                    auto const& to   = list[i + 1];
+                    if(from.flags & 0x1)
+                        continue;
+                    auto a = marker_place(p, bolt.parent, std::string(from.attachment_marker.str()));
+                    auto b = marker_place(p, bolt.parent, std::string(to.attachment_marker.str()));
+                    if(!a || !b)
+                        continue;
+                    auto bounded = [&](Vecf3 const& at, Vecf3 const& bounds) {
+                        return at + bounds * Vecf3(unit(rng), unit(rng), unit(rng));
+                    };
+                    std::vector<Vecf3> line{
+                        bounded(a->position, from.random_position_bounds),
+                        bounded(b->position, to.random_position_bounds)};
+                    i32 const octaves = std::clamp<i32>(from.octaves_to_next_marker, 0, 6);
+                    for(i32 o = 0; o < octaves; o++)
+                    {
+                        std::vector<Vecf3> finer{line.front()};
+                        for(size_t k = 0; k + 1 < line.size(); k++)
+                        {
+                            Vecf3 const span = line[k + 1] - line[k];
+                            Vecf3 const along =
+                                glm::length(span) > 1e-6f ? glm::normalize(span) : Vecf3(1.f, 0.f, 0.f);
+                            Vecf3 side(unit(rng), unit(rng), unit(rng));
+                            side -= along * glm::dot(side, along);
+                            finer.push_back(
+                                (line[k] + line[k + 1]) * .5f +
+                                side * from.random_jitter * jitter * glm::length(span));
+                            finer.push_back(line[k + 1]);
+                        }
+                        line = std::move(finer);
+                    }
+                    EffectScene::ribbon_t ribbon{
+                        .bitmap = &static_cast<blam::tagref_t const&>(bolt.tag->bitmap),
+                        .blend  = blend,
+                    };
+                    for(size_t k = 0; k < line.size(); k++)
+                    {
+                        f32 const t = static_cast<f32>(k) / static_cast<f32>(line.size() - 1);
+                        ribbon.points.push_back({
+                            .position = line[k],
+                            .width    = glm::mix(from.thickness, to.thickness, t) * width,
+                            .color    = glm::mix(rgba(from.tint), rgba(to.tint), t) * level,
+                            .v        = t,
+                        });
+                    }
+                    ribbon.audience = audience_of(p, bolt.parent);
+                    scene.ribbons.push_back(std::move(ribbon));
+                }
+            }
+        }
+    }
+
     /* ---- Light volumes ---- */
 
     void draw_volumes(Proxy& p, EffectScene& scene)
@@ -2867,6 +2975,7 @@ struct EffectSystem
     std::optional<std::vector<hills::hill_t>> m_hills; /* built once a map is loaded */
     f32                                       m_hill_slide{0.f};
     std::vector<volume_instance_t>   m_volumes;
+    std::vector<lightning_instance_t> m_lightning;
     std::vector<sprite_particle_t>   m_particles;
     std::set<u64>                    m_attached;
     u64                              m_light_ids{0};
