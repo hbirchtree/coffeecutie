@@ -51,14 +51,17 @@ struct ProjectileSystem
         m_blast_queue->poll();
         for(auto const& blast : std::exchange(m_blasts, {}))
             thrown(p, blast);
+        /* Spent last frame */
         std::set<u64> spent;
+        for(auto ent : p.template select<Projectile>())
+            if(ent.template get<Projectile>().spent)
+                spent.insert(ent.id());
         for(auto const& tick : m_ticks->take())
             for(auto ent : p.template select<Projectile, Model>())
             {
                 auto [flight, model] = ent.components();
-                if(!spent.contains(ent.id()) &&
-                   (!flight.tag || !fly(p, flight, model, tick.seconds)))
-                    spent.insert(ent.id());
+                if(!flight.spent && (!flight.tag || !fly(p, flight, model, tick.seconds)))
+                    flight.spent = true;
             }
         if(spent.empty())
             return;
@@ -77,6 +80,7 @@ struct ProjectileSystem
     {
         proj_t const& tag = *flight.tag;
         flight.age += dt;
+        flight.end = model.position;
         /* Its functions drive its animation and change colours, by its age */
         if(tag.anim_graph.valid() || tag.change_colors.count > 0)
             if(auto functions = tag.functions.data(files(p).container.magic); functions.has_value())
@@ -133,6 +137,7 @@ struct ProjectileSystem
         p.template subsystem<PhysicsBus>().process(ev, &ray);
 
         fly_by(p, flight, from, ray.hit ? ray.point : to);
+        flight.end = ray.hit ? ray.point : to;
         if(!ray.hit)
         {
             flight.travelled += glm::distance(from, to);
@@ -453,7 +458,7 @@ struct ProjectileSystem
         for(auto ent : p.template select<Projectile, Model>())
         {
             auto [flight, model] = ent.components();
-            if(!flight.tag || flight.attached || flight.tag->air_gravity_scale <= 0.f)
+            if(!flight.tag || flight.spent || flight.attached || flight.tag->air_gravity_scale <= 0.f)
                 continue;
             Vecf3 const away = model.position - blast.position;
             f32 const   d    = glm::length(away);
