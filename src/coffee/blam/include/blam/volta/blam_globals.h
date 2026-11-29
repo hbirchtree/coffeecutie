@@ -98,14 +98,24 @@ static_assert(offsetof(falling_damage, falling) == 0x10);
 static_assert(offsetof(falling_damage, vehicle_collision) == 0x5c);
 static_assert(sizeof(falling_damage) == 152);
 
-/*! Per material type, in its order; only the melee sound is decoded */
+/*! Per material type, in its order: how vehicles meet ground of it, and
+ *  the melee sound */
 struct material
 {
-    u32                              padding[868 / 4];
+    u32 padding0[148 / 4];
+    /* Vehicle terrain: scales on a vehicle's own ground parameters,
+     * 0 = unscaled (only ice sets one, friction .125) */
+    f32                              ground_friction_scale;
+    f32                              ground_friction_normal_k1_scale;
+    f32                              ground_friction_normal_k0_scale;
+    f32                              ground_depth_scale;
+    f32                              ground_damp_fraction_scale;
+    u32                              padding1[(868 - 168) / 4];
     tagref_typed_t<tag_class_t::snd> melee_hit_sound;
 };
 
 static_assert(sizeof(material) == 884);
+static_assert(offsetof(material, ground_friction_scale) == 148);
 
 /*! What each difficulty level scales, easy to legendary: what enemies and
  *  friends take and deal, and how actors shoot */

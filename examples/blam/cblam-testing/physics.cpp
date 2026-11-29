@@ -12,6 +12,7 @@
 
 #include <coffee/core/debug/formatting.h>
 #include <magic_enum/magic_enum.hpp>
+#include <functional>
 
 #if defined(FEATURE_ENABLE_BULLET3)
 
@@ -55,6 +56,21 @@ using namespace std::chrono;
 class MassPointAction : public btActionInterface
 {
   public:
+    /* A point's ground: how deep, which way out, and the world triangle */
+    struct contact_t
+    {
+        f32                      depth;
+        btVector3                normal;
+        int                      triangle{-1};
+        btCollisionObject const* object{nullptr};
+    };
+
+    /* What a ground triangle's material does to ground friction */
+    void ground_scale(std::function<f32(btCollisionObject const*, int triangle)> scale)
+    {
+        m_ground_scale = std::move(scale);
+    }
+
     MassPointAction(
         btRigidBody&                      body,
         std::shared_ptr<MassPoints const> data,
@@ -155,6 +171,7 @@ class MassPointAction : public btActionInterface
             btVector3 at;
             f32       depth;
             btVector3 normal;
+            f32       ground{1.f}; /*!< The surface's friction scale */
         };
         std::vector<touch_t> touches;
         m_depths.assign(data.points.size(), 0.f);
@@ -167,7 +184,7 @@ class MassPointAction : public btActionInterface
              * the wheel so a hanging one knows how far the ground is; the
              * rest by sphere, to catch walls too */
             f32 const radius = data.points[i].radius;
-            std::optional<std::pair<f32, btVector3>> touch;
+            std::optional<contact_t> touch;
             if(traction(data.points[i]))
             {
                 auto ground = wheel_contact(
@@ -175,15 +192,18 @@ class MassPointAction : public btActionInterface
                     at,
                     radius + suspension_reach,
                     body.getBasis() * btVector3(0, 0, -1));
-                m_heights[i] = ground ? ground->first : -1.f;
-                if(ground && ground->first < radius)
-                    touch = std::pair{radius - ground->first, ground->second};
+                m_heights[i] = ground ? ground->depth : -1.f;
+                if(ground && ground->depth < radius)
+                    touch = contact_t{radius - ground->depth, ground->normal, ground->triangle, ground->object};
             } else
                 touch = deepest_contact(world, i, at);
             if(touch)
-                touches.push_back({i, at, touch->first, touch->second});
+                touches.push_back({
+                    i, at, touch->depth, touch->normal,
+                    m_ground_scale ? m_ground_scale(touch->object, touch->triangle) : 1.f});
         }
 
+        m_ground_impulse = btVector3(0, 0, 0);
         if(!touches.empty() && data.ground_depth > 0.f)
         {
             /* A spring per supporting point, each carrying its share and
@@ -212,12 +232,13 @@ class MassPointAction : public btActionInterface
                 f32 const most = share * (std::max(-vn, 0.f) + touch.depth / dt) / dt;
                 push = std::clamp(push, 0.f, most);
                 m_body.applyImpulse(touch.normal * (push * dt), rel);
+                m_ground_impulse += touch.normal * (push * dt);
 
                 /* ground_friction: slide fraction removed per 30 Hz tick */
                 f32 const grip =
                     slope(touch.normal.z(), data.ground_normal_k0,
                           data.ground_normal_k1) *
-                    (1.f - std::pow(1.f - std::clamp(data.ground_friction, 0.f, 1.f),
+                    (1.f - std::pow(1.f - std::clamp(data.ground_friction * touch.ground, 0.f, 1.f),
                                     halo_tick_rate * dt));
                 bool const drives = traction(point);
                 m_depths[touch.point] = touch.depth;
@@ -233,19 +254,32 @@ class MassPointAction : public btActionInterface
                         m_slip,
                         f32((slide - axis * slide.dot(axis)).length()));
                 }
+                /* A hull point grips by the load on it, as friction goes:
+                 * one grazing a slope as the body pitches doesn't drag
+                 * like a wheel carrying its share */
+                f32 const load = drives ? 1.f : std::clamp(push / (share * gravity), 0.f, 1.f);
                 friction(
                     point,
                     body,
                     touch.normal,
                     v,
                     rel,
-                    grip,
+                    grip * load,
                     mass / count,
                     drives && steered(point) ? m_steering : 0.f,
                     (drives || m_lifting > 0) && rolling);
             }
         }
 
+        /* The ground rolls it as if its weight sat ballast_drop lower: the
+         * tag's mass points put a jeep high enough to topple on any bump */
+        if(wheeled)
+        {
+            btVector3 const ahead = body.getBasis() * btVector3(1, 0, 0);
+            btVector3 const turn =
+                (body.getBasis() * btVector3(0, 0, ballast_drop)).cross(m_ground_impulse);
+            m_body.applyTorqueImpulse(ahead * ahead.dot(turn));
+        }
         if(driven)
             drive(touches, body, mass, gravity, dt);
         else
@@ -276,6 +310,7 @@ class MassPointAction : public btActionInterface
     }
 
   private:
+    std::function<f32(btCollisionObject const*, int)> m_ground_scale;
     template<typename Touches>
     void drive(
         Touches const&     touches,
@@ -389,12 +424,21 @@ class MassPointAction : public btActionInterface
         size_t          pushing  = 0;
         for(auto const& touch : touches)
             pushing += traction(m_data->points[touch.point]);
+        /* Pushed at the height of the centre of mass: from the axles below
+         * it, the push up a hill would lift the nose into a wheelie. A wheel
+         * on ground too steep to grip pushes no better than it grips */
+        btVector3 const up = body.getBasis() * btVector3(0, 0, 1);
         if(accel != 0.f)
             for(auto const& touch : touches)
                 if(pushing && traction(m_data->points[touch.point]))
+                {
+                    btVector3 const rel = touch.at - body.getOrigin();
+                    f32 const grip = slope(
+                        touch.normal.z(), m_data->ground_normal_k0, m_data->ground_normal_k1);
                     m_body.applyImpulse(
-                        forward * (mass * accel * dt / pushing),
-                        touch.at - body.getOrigin());
+                        forward * (mass * accel * grip * dt / pushing),
+                        rel - up * rel.dot(up));
+                }
 
         if(d.type == VehicleDrive::human_jeep)
         {
@@ -583,6 +627,7 @@ class MassPointAction : public btActionInterface
     static constexpr f32 suspension_reach       = .5f;
     /* Steepest slope, as rise over run, an engine climbs at its pace */
     static constexpr f32 climb_grade            = .7f;
+    static constexpr f32 ballast_drop           = .2f; /* wu, see updateAction */
     static constexpr f32 ground_rest_fraction   = 1.f / 4.f;
 
   public:
@@ -637,7 +682,7 @@ class MassPointAction : public btActionInterface
 
     /* How far below `at` the ground is along `down`, within `reach`, and
      * its normal */
-    std::optional<std::pair<f32, btVector3>> wheel_contact(
+    std::optional<contact_t> wheel_contact(
         btCollisionWorld* world,
         btVector3 const&  at,
         f32               reach,
@@ -649,11 +694,17 @@ class MassPointAction : public btActionInterface
         struct ray_t : btCollisionWorld::ClosestRayResultCallback
         {
             btRigidBody const* self{};
+            int                triangle{-1};
             using ClosestRayResultCallback::ClosestRayResultCallback;
             bool needsCollision(btBroadphaseProxy* proxy) const override
             {
                 return ClosestRayResultCallback::needsCollision(proxy) &&
                        self->checkCollideWith(static_cast<btCollisionObject const*>(proxy->m_clientObject));
+            }
+            btScalar addSingleResult(btCollisionWorld::LocalRayResult& hit, bool normal_in_world) override
+            {
+                triangle = hit.m_localShapeInfo ? hit.m_localShapeInfo->m_triangleIndex : -1;
+                return ClosestRayResultCallback::addSingleResult(hit, normal_in_world);
             }
         } ground(at, to);
         ground.self                  = &m_body;
@@ -661,14 +712,16 @@ class MassPointAction : public btActionInterface
         world->rayTest(at, to, ground);
         if(!ground.hasHit())
             return std::nullopt;
-        return std::pair{
+        return contact_t{
             reach * ground.m_closestHitFraction,
-            ground.m_hitNormalWorld.normalized()};
+            ground.m_hitNormalWorld.normalized(),
+            ground.triangle,
+            ground.m_collisionObject};
     }
 
     /* Deepest overlap of point i with the static world: depth and the
      * normal out of the world */
-    std::optional<std::pair<f32, btVector3>> deepest_contact(
+    std::optional<contact_t> deepest_contact(
         btCollisionWorld* world, size_t i, btVector3 const& at)
     {
         struct deepest_t : btCollisionWorld::ContactResultCallback
@@ -677,6 +730,8 @@ class MassPointAction : public btActionInterface
             btRigidBody const*       owner{};
             f32                      depth{0.f};
             btVector3                normal{0, 0, 1};
+            int                      triangle{-1};
+            btCollisionObject const* object{nullptr};
 
             /* Not riders, which sit in the hull taking no contacts */
             bool needsCollision(btBroadphaseProxy* proxy) const override
@@ -690,18 +745,19 @@ class MassPointAction : public btActionInterface
                 btManifoldPoint&                cp,
                 btCollisionObjectWrapper const* a,
                 int,
+                int index0,
+                btCollisionObjectWrapper const* b,
                 int,
-                btCollisionObjectWrapper const*,
-                int,
-                int) override
+                int index1) override
             {
                 f32 const d = -cp.getDistance();
                 if(d <= depth)
                     return 0;
                 depth  = d;
-                normal = a->getCollisionObject() == self
-                             ? cp.m_normalWorldOnB
-                             : -cp.m_normalWorldOnB;
+                bool const ours = a->getCollisionObject() == self;
+                normal   = ours ? cp.m_normalWorldOnB : -cp.m_normalWorldOnB;
+                triangle = ours ? index1 : index0;
+                object   = (ours ? b : a)->getCollisionObject();
                 return 0;
             }
         } deepest;
@@ -716,7 +772,7 @@ class MassPointAction : public btActionInterface
         world->contactTest(m_probes[i].get(), deepest);
         if(deepest.depth <= 0.f)
             return std::nullopt;
-        return std::pair{deepest.depth, deepest.normal.normalized()};
+        return contact_t{deepest.depth, deepest.normal.normalized(), deepest.triangle, deepest.object};
     }
 
     /* Coulomb friction, split along the point's friction axis */
@@ -742,6 +798,7 @@ class MassPointAction : public btActionInterface
                 return;
             m_body.applyImpulse(
                 component * (-share * std::min(fraction, 1.f)), rel);
+            m_ground_impulse += component * (-share * std::min(fraction, 1.f));
         };
         if(point.friction == MassPoints::point_t::friction_t::point && !rolling)
         {
@@ -831,6 +888,7 @@ class MassPointAction : public btActionInterface
     std::vector<f32>                                m_depths;
     static constexpr f32                            min_point_radius = .15f; /* wu; stock tags have .22 and up */
     size_t                                          m_supporting{0};
+    btVector3                                       m_ground_impulse{0, 0, 0};
     std::vector<f32>                                m_heights;
     f32                                             m_slip{0.f};
 };
@@ -2738,6 +2796,9 @@ struct PhysicsSystem
             rigid.setDamping(air, air);
             entity_body.action = std::make_unique<MassPointAction>(
                 rigid, points, body_create.drive);
+            entity_body.action->ground_scale([this](btCollisionObject const* ground, int triangle) {
+                return ground && ground == m_world_body.get() ? ground_friction(triangle) : 1.f;
+            });
             m_world->addAction(entity_body.action.get());
             /* The coll hull sits just above the springs' rest (its tires are
              * smaller than the mass points'), so it meets the ground on every
@@ -3256,6 +3317,19 @@ struct PhysicsSystem
                 vel.setZ(std::min(vel.z(), std::max(f32(before->second.z()), 0.f)));
             rigid.setLinearVelocity(vel);
         }
+    }
+
+    /* A world triangle's ground friction scale for vehicles */
+    f32 ground_friction(int triangle) const
+    {
+        if(!m_world_item || triangle < 0 || static_cast<size_t>(triangle) >= m_tri_surface.size())
+            return 1.f;
+        u32 const surface = m_tri_surface[triangle];
+        if(surface >= m_world_item->coll_surfaces.size())
+            return 1.f;
+        i16 const material = m_world_item->coll_surfaces[surface].material;
+        auto const& scales = m_world_item->coll_ground_friction;
+        return material >= 0 && static_cast<size_t>(material) < scales.size() ? scales[material] : 1.f;
     }
 
     blam::tagref_t const* surface_shader(int triangle) const
