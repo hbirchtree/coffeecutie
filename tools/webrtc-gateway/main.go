@@ -533,6 +533,7 @@ func main() {
 	masterGateway := flag.String("master-gateway", "", "address of the master gateway to peer with as a regional gateway (ws[s]://host[:port], or a bare host for wss); identifies with -admin-private-key")
 	masterGatewayKey := flag.String("master-gateway-key", "", "the master gateway's public key (authorized_keys line or base64 Ed25519); without it any key answering at -master-gateway is accepted")
 	peerGatewayKeys := flag.String("peer-gateway-keys", "", "authorized_keys-format file of regional gateway keys allowed to peer with this gateway at /gateway-signal (empty = peering refused)")
+	stunProbeRate := flag.Int("stun-probe-rate", 10, "STUN Binding replies per address per second on the challenge UDP port, for clients timing this gateway before connecting (0 = no STUN replies)")
 	gatewayName := flag.String("gateway-name", "", "name this gateway gives itself when peering (empty = hostname)")
 
 	allowedOrigins := flag.String("allowed-origins", "", "comma-separated browser origins (scheme://host[:port]; no port = any port on that host) allowed to open signaling sockets. Empty = only pages served from the host this gateway is reached as; * = any origin")
@@ -625,6 +626,8 @@ func main() {
 	if *masterGateway != "" || *peerGatewayKeys != "" {
 		startPeering(*adminPrivateKey, *masterGateway, *masterGatewayKey, *peerGatewayKeys, *gatewayName)
 	}
+
+	stunProbe.perAddr = *stunProbeRate
 
 	go sweepExpiredRegistrations()
 	go challengeListener()
@@ -1619,6 +1622,9 @@ func challengeListener() {
 		n, addr, err := challengeSock.ReadFromUDP(buf)
 		if err != nil {
 			log.Printf("challenge listener read failed: %v", err)
+			continue
+		}
+		if stunProbe.answer(challengeSock, buf[:n], addr) {
 			continue
 		}
 		msg := string(buf[:n])
