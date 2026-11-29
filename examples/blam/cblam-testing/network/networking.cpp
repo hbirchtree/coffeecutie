@@ -3,6 +3,7 @@
 #include "world/devices.h"
 #include "ui/ui_profile.h"
 #include "network/networking.h"
+#include "game/save_state.h"
 #include "network/relevance.h"
 #include "network/network_events.h"
 
@@ -6420,6 +6421,17 @@ void alloc_networking(
         std::ref(e.subsystem_cast<NetworkState>()),
         gateway_auth_key);
     networking.m_journal = &e.subsystem_cast<Journal>();
+    /* A checkpoint on disk brings its objects' net ids: new ones go past them */
+    e.subsystem_cast<SaveState>().persist(
+        "network",
+        [&networking](compo::EntityContainer&) {
+            return nlohmann::json{{"next_net_id", networking.m_next_net_id.load()}};
+        },
+        [&networking](compo::EntityContainer&, nlohmann::json const& j) {
+            u32 const next = j.value("next_net_id", 0u);
+            if(next > networking.m_next_net_id.load())
+                networking.m_next_net_id = next;
+        });
     e.register_subsystem_inplace<ObjectFollower>();
     alloc_network_relevance(e);
     networking.m_impact_queue =
