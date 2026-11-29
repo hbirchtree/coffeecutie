@@ -136,12 +136,14 @@ float plasma_noise(vec2 p, uvec4 extra)
     vec2 scale  = unpackHalf2x16(extra.z);
     vec2 offset = unpackHalf2x16(extra.w);
     vec2 uv     = fract(p) * scale + offset;
-    return texture(source_bc2, vec3(uv, float(extra.y & 0xFFFFFFu))).a;
+    vec3 c      = vec3(uv, float(extra.y & 0xFFFFFFu));
+    /* Decoded into the RGBA8 bucket where there is no hardware BCn */
+    return (extra.y >> 24) == TEX_RGBA8 ? texture(source_rgba8, c).a : texture(source_bc2, c).a;
 }
 
 vec3 plasma(uvec4 extra)
 {
-    if((extra.y >> 24) != TEX_BC2)
+    if((extra.y >> 24) != TEX_BC2 && (extra.y >> 24) != TEX_RGBA8)
         return vec3(0.0);
     /* One wrap of the clock moves each layer a whole number of tiles */
     float t  = float(extra.x >> 16) / 65536.0;

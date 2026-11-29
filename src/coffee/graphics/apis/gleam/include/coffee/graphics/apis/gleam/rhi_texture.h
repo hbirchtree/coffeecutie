@@ -105,6 +105,18 @@ struct texture_t : std::enable_shared_from_this<texture_t>
     bool                   software_decode_is_passthrough() const;
     std::optional<PixDesc> software_decode_format() const;
 
+#if defined(GLEAM_ENABLE_SOFTWARE_BCN)
+    using soft_swizzle_t = std::array<std::optional<textures::swizzle_t>, 4>;
+
+    /* `data` laid out in `source` (BCn), as RGBA8 texels for this RGBA8
+     * texture; `swizzle` reorders the decoded channels */
+    std::vector<libc_types::u8> transcode(
+        PixDesc const&                       source,
+        semantic::Span<const libc_types::u8> data,
+        size_3d<i32>                         size,
+        soft_swizzle_t const&                swizzle = {}) const;
+#endif
+
     std::future<std::vector<char>> software_decode(
         semantic::Span<const char>&& data, size_3d<i32> size, i32 mipmap);
 

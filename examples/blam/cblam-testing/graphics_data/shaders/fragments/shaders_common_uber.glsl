@@ -52,6 +52,8 @@ layout(location = 37) uniform vec4 mirror_screen;
 /* Off where the mirror and SSR samplers would not fit beside the rest; a
  * constant so the driver drops them and they do not count */
 layout(constant_id = 2) const bool SCREEN_SAMPLERS = true;
+/* Off where BC1-3 are decoded into the RGBA8 bucket */
+layout(constant_id = 3) const bool BC_SAMPLERS = true;
 layout(location = 35, binding = 18) uniform sampler2D mirror_map;
 /* Screen-space reflections from the last frame's opaque world: its colour,
  * depth and view-projection; x of ssr_params turns them on, y is 1 for
@@ -375,11 +377,11 @@ vec4 get_color_explicit_with_offset(in uint map_id, in int tex_id, in vec2 offse
 
     uint     source = uint(tex_id) >> 24;
     MapCoord c      = map_coord(map_id, tex_id, offset, mat);
-    if(source == TEX_BC1)
+    if(BC_SAMPLERS && source == TEX_BC1)
         return fetch_map(source_bc1, c);
-    else if(source == TEX_BC2)
+    else if(BC_SAMPLERS && source == TEX_BC2)
         return fetch_map(source_bc2, c);
-    else if(source == TEX_BC3)
+    else if(BC_SAMPLERS && source == TEX_BC3)
         return fetch_map(source_bc3, c);
     else if(source == TEX_R8)
         return fetch_map(source_r8, c);
@@ -485,7 +487,7 @@ vec4 get_cube_color(in vec3 world_dir, in Material mat)
 #if USE_ARRAY_CUBEMAP == 1
     int tex_id = mat.lightmap.reflection;
     uint source = tex_id >> 24;
-    if(source == TEX_BC1)
+    if(BC_SAMPLERS && source == TEX_BC1)
         return get_cube_map(source_cube_bc1, tex_coord, mat);
     else if(source == TEX_RGB565)
         return get_cube_map(source_cube_rgb565, tex_coord, mat);
