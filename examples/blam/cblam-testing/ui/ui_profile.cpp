@@ -4,6 +4,7 @@
 #include "audio/sounds.h"
 #include "caching/resource_creation.h"
 #include "data.h"
+#include "selected_version.h"
 
 #include <coffee/core/CDebug>
 #include <coffee/core/files/cfiles.h>
@@ -335,11 +336,29 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto shadows = [&] {
         return toggle(u"SHADOWS", [params](compo::EntityContainer& e) -> bool& { return params(e).shadows; });
     };
-    auto occlusion = [&] {
+    /* A setting the GPU cannot run shows as such and does not change */
+    auto unavailable = [](std::u16string label) {
+        return row_t{
+            .label  = std::move(label),
+            .values = {u"N/A"},
+            .get    = [] { return u16(0); },
+            .set    = [](u16) {},
+        };
+    };
+    auto& gpu       = e.subsystem_cast<gfx::system>();
+    auto  occlusion = [&] {
+        /* Its normals are a second colour target */
+        if(!gpu.feature_info().rendertarget.readdraw_buffers)
+            return unavailable(u"AMBIENT OCCLUSION");
         return toggle(u"AMBIENT OCCLUSION", [params](compo::EntityContainer& e) -> bool& { return params(e).ssao; });
     };
     auto reflections = [&] {
+        if(!screen_samplers(gpu))
+            return unavailable(u"REFLECTIONS");
         return toggle(u"REFLECTIONS", [params](compo::EntityContainer& e) -> bool& { return params(e).ssr; });
+    };
+    auto bump_maps = [&] {
+        return toggle(u"BUMP MAPS", [params](compo::EntityContainer& e) -> bool& { return params(e).bump_maps; });
     };
     /* LOD scale: larger keeps finer models further out */
     auto model_detail = [&] {
@@ -351,21 +370,59 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return levels(u"TEXTURE DETAIL", {2.f, 1.f, 0.f},
                       [params](compo::EntityContainer& e) -> float& { return params(e).tex_res; });
     };
+    /* Off where clip distances misbehave (Adreno) */
+    auto legs = [&] {
+        return toggle(u"FIRST-PERSON LEGS",
+                      [params](compo::EntityContainer& e) -> bool& { return params(e).first_person_legs; });
+    };
+    auto relay_only = [&] {
+        return toggle(u"RELAY ONLY", [](compo::EntityContainer& e) -> bool& {
+            return e.subsystem_cast<NetworkConfig>().relay_only;
+        });
+    };
+    /* What the server list asks; set with --gateway */
+    auto gateway = [&] {
+        auto const& url = e.subsystem_cast<NetworkConfig>().gateway_url;
+        std::u16string shown;
+        for(char c : url.empty() ? std::string("NONE") : url)
+            shown.push_back(static_cast<char16_t>(c));
+        return row_t{
+            .label  = u"GATEWAY",
+            .values = {std::move(shown)},
+            .get    = [] { return u16(0); },
+            .set    = [](u16) {},
+        };
+    };
     auto cut_dialogue = [&] {
         return toggle(u"CUT DIALOGUE", [](compo::EntityContainer& e) -> bool& {
             return e.subsystem_cast<SoundPreferences>().cut_lines;
         });
     };
 
-    /* Xbox: all of them below the advanced controls */
-    std::vector<row_t> xbox;
-    xbox.push_back(shadows());
-    xbox.push_back(occlusion());
-    xbox.push_back(reflections());
-    xbox.push_back(model_detail());
-    xbox.push_back(texture_detail());
-    xbox.push_back(cut_dialogue());
-    data.bind_extra_rows("advanced_controls_menu", std::move(xbox));
+    /* Xbox: pages of them off the profile edit list, each on the advanced
+     * controls screen's layout */
+    if constexpr(std::is_same_v<halo_version, blam::xbox_version_t>)
+    {
+        static constexpr std::string_view screen =
+            "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\advanced_controls\\advanced_"
+            "controls_screen";
+        auto page = [&data](std::string name, std::u16string title, std::vector<row_t> rows) {
+            data.bind_page(name, {.title = title, .screen = std::string(screen), .list = "advanced_controls_menu", .rows = std::move(rows)});
+            return row_t{
+                .label  = std::move(title),
+                .values = {},
+                .get    = [] { return u16(0); },
+                .set    = [](u16) {},
+                .page   = std::move(name),
+            };
+        };
+        std::vector<row_t> pages;
+        pages.push_back(page("graphics", u"GRAPHICS",
+                             {shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()}));
+        pages.push_back(page("audio", u"AUDIO", {cut_dialogue()}));
+        pages.push_back(page("network", u"NETWORK", {gateway(), relay_only()}));
+        data.bind_extra_rows("profile_edit_select_list", std::move(pages));
+    }
 
     /* PC/CE: its video screen's own shadow and texture spinners, the rest
      * below the video and audio screens' rows */
@@ -377,8 +434,14 @@ void alloc_profile_provider(compo::EntityContainer& e)
     std::vector<row_t> video;
     video.push_back(occlusion());
     video.push_back(reflections());
+    video.push_back(bump_maps());
     video.push_back(model_detail());
+    video.push_back(legs());
     data.bind_extra_rows("video_options_menu", std::move(video));
+    std::vector<row_t> network;
+    network.push_back(gateway());
+    network.push_back(relay_only());
+    data.bind_extra_rows("network_options_menu", std::move(network));
     std::vector<row_t> audio;
     audio.push_back(cut_dialogue());
     data.bind_extra_rows("audio_options_menu", std::move(audio));

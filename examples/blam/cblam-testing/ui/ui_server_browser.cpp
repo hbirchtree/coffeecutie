@@ -1,4 +1,5 @@
 #include "ui/ui_server_browser.h"
+#include "data.h"
 
 #include "game_events.h"
 #include "ui/ui_data.h"
@@ -128,6 +129,7 @@ struct ServerBrowser : compo::SubsystemBase
             .type   = ServerConnectEvent::Server,
             .remote = std::move(remote),
         };
+        connect.relay_only = e.subsystem_cast<NetworkConfig>().relay_only;
         e.subsystem_cast<GameEventBus>().inject(ev, &connect);
     }
 };
