@@ -94,12 +94,15 @@ TouchOverlay::TouchOverlay()
 
 void TouchOverlay::start_restricted(Proxy& proxy, const time_point&)
 {
-    in_game = false;
+    in_game     = false;
+    in_menu     = true; /* No player yet: the main menu */
     for(auto player : proxy.select<PlayerInfo, PlayerInput>())
     {
         auto [info, input] = player.components();
-        if(info.seat_idx == 0)
-            in_game = input.input_mode == PlayerInput::input_mode_t::game;
+        if(info.seat_idx != 0)
+            continue;
+        in_game = input.input_mode == PlayerInput::input_mode_t::game;
+        in_menu = input.input_mode == PlayerInput::input_mode_t::menu;
     }
     /* On a pad being picked up, so a resting stick off-centre doesn't
      * hide the controls again after a touch */
@@ -109,7 +112,7 @@ void TouchOverlay::start_restricted(Proxy& proxy, const time_point&)
     if(pad_used && !pad_was_used)
         hidden = true;
     pad_was_used = pad_used;
-    active       = in_game && !hidden;
+    active       = (in_game || in_menu) && !hidden;
     if(!active)
     {
         fingers.clear();
@@ -230,7 +233,8 @@ void TouchOverlay::draw(ScreenClear& screen, f32 height) const
 
     auto const now = pulse_clock::now();
     for(auto const& button : buttons)
-        quad(
+        if(shown(button))
+            quad(
             button.center,
             button.size,
             button.atlas,
@@ -251,7 +255,7 @@ void TouchOverlay::operator()(CIEvent& ev, CITouchMotionEvent* event)
     if(event->hover)
         return;
     /* Touching the screen brings the controls back */
-    if(in_game && hidden && event->current == event->origin)
+    if((in_game || in_menu) && hidden && event->current == event->origin)
     {
         hidden = false;
         active = true;
@@ -272,10 +276,18 @@ void TouchOverlay::operator()(CIEvent& ev, CITouchMotionEvent* event)
             });
         };
         auto const button = std::find_if(buttons.begin(), buttons.end(), [&](button_t const& b) {
-            return hit(b, event->origin);
+            return shown(b) && hit(b, event->origin);
         });
         bool const look_side = event->origin.x >= screen_size.x * .5f;
-        if(button != buttons.end())
+        if(button != buttons.end() && in_menu)
+        {
+            /* Menus have no sticks: every button holds while touched */
+            finger.button = static_cast<size_t>(button - buttons.begin());
+            ++button->held;
+            finger.role = role_t::button;
+        } else if(in_menu)
+            finger.role = role_t::none;
+        else if(button != buttons.end())
         {
             finger.button = static_cast<size_t>(button - buttons.begin());
             /* Face buttons press on their tap, so only triggers hold here */
@@ -304,7 +316,7 @@ void TouchOverlay::operator()(CIEvent& ev, CITouchMotionEvent* event)
 
 void TouchOverlay::operator()(CIEvent& ev, CITouchTapEvent* event)
 {
-    if(!active || !event->pressed)
+    if(!active || in_menu || !event->pressed)
         return;
     for(auto& button : buttons)
         if(button.kind == kind_t::button && button.overlaps_look && hit(button, event->pos))
@@ -324,7 +336,7 @@ TouchOverlay::controller_map TouchOverlay::touch_state() const
     auto const now = pulse_clock::now();
     for(auto const& button : buttons)
     {
-        bool const pressed = button.held || now < button.pulse_until;
+        bool const pressed = shown(button) && (button.held || now < button.pulse_until);
         if(!pressed)
             continue;
         switch(button.kind)
@@ -354,6 +366,25 @@ TouchOverlay::controller_map TouchOverlay::touch_state() const
         }
     }
     return out;
+}
+
+/* In menus only what moves through them and picks or backs out */
+bool TouchOverlay::shown(button_t const& button) const
+{
+    if(!in_menu)
+        return true;
+    switch(button.mapping)
+    {
+    case CK_BUTTON_POV_UP:
+    case CK_BUTTON_POV_DOWN:
+    case CK_BUTTON_POV_LEFT:
+    case CK_BUTTON_POV_RIGHT:
+    case CK_BUTTON_A:
+    case CK_BUTTON_B:
+        return button.kind == kind_t::button;
+    default:
+        return false;
+    }
 }
 
 libc_types::u32 TouchOverlay::count() const
