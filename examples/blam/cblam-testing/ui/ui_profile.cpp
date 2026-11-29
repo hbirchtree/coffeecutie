@@ -332,17 +332,49 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto params = [](compo::EntityContainer& e) -> RenderingParameters& {
         return e.subsystem_cast<RenderingParameters>();
     };
-    std::vector<row_t> rows;
-    rows.push_back(toggle(u"SHADOWS", [params](compo::EntityContainer& e) -> bool& { return params(e).shadows; }));
-    rows.push_back(toggle(u"AMBIENT OCCLUSION", [params](compo::EntityContainer& e) -> bool& { return params(e).ssao; }));
+    auto shadows = [&] {
+        return toggle(u"SHADOWS", [params](compo::EntityContainer& e) -> bool& { return params(e).shadows; });
+    };
+    auto occlusion = [&] {
+        return toggle(u"AMBIENT OCCLUSION", [params](compo::EntityContainer& e) -> bool& { return params(e).ssao; });
+    };
     /* LOD scale: larger keeps finer models further out */
-    rows.push_back(levels(u"MODEL DETAIL", {.5f, 1.f, 2.f},
-                          [params](compo::EntityContainer& e) -> float& { return params(e).lod_scale; }));
+    auto model_detail = [&] {
+        return levels(u"MODEL DETAIL", {.5f, 1.f, 2.f},
+                      [params](compo::EntityContainer& e) -> float& { return params(e).lod_scale; });
+    };
     /* Mip bias: positive blurs */
-    rows.push_back(levels(u"TEXTURE DETAIL", {2.f, 1.f, 0.f},
-                          [params](compo::EntityContainer& e) -> float& { return params(e).tex_res; }));
-    rows.push_back(toggle(u"CUT DIALOGUE", [](compo::EntityContainer& e) -> bool& {
-        return e.subsystem_cast<SoundPreferences>().cut_lines;
-    }));
-    data.bind_extra_rows("advanced_controls_menu", std::move(rows));
+    auto texture_detail = [&] {
+        return levels(u"TEXTURE DETAIL", {2.f, 1.f, 0.f},
+                      [params](compo::EntityContainer& e) -> float& { return params(e).tex_res; });
+    };
+    auto cut_dialogue = [&] {
+        return toggle(u"CUT DIALOGUE", [](compo::EntityContainer& e) -> bool& {
+            return e.subsystem_cast<SoundPreferences>().cut_lines;
+        });
+    };
+
+    /* Xbox: all of them below the advanced controls */
+    std::vector<row_t> xbox;
+    xbox.push_back(shadows());
+    xbox.push_back(occlusion());
+    xbox.push_back(model_detail());
+    xbox.push_back(texture_detail());
+    xbox.push_back(cut_dialogue());
+    data.bind_extra_rows("advanced_controls_menu", std::move(xbox));
+
+    /* PC/CE: its video screen's own shadow and texture spinners, the rest
+     * below the video and audio screens' rows */
+    auto bind_row = [&data](std::string_view widget, row_t row) {
+        data.bind_value(widget, std::move(row.get), std::move(row.set));
+    };
+    bind_row("shadows_spinner", shadows());
+    bind_row("texture_quality_spinner", texture_detail());
+    std::vector<row_t> video;
+    video.push_back(occlusion());
+    video.push_back(model_detail());
+    data.bind_extra_rows("video_options_menu", std::move(video));
+    std::vector<row_t> audio;
+    audio.push_back(cut_dialogue());
+    data.bind_extra_rows("audio_options_menu", std::move(audio));
 }

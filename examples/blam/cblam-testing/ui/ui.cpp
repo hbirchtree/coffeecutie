@@ -805,12 +805,17 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             auto const* rows = m_data->extra_rows(path[depth]->tag_name);
             if(!rows || rows->empty() || depth >= frame.focus.size() || path[depth]->children.empty())
                 continue;
+            u16 const last = template_row(*path[depth]);
+            /* The child after the rows, a PC screen's button bar */
+            bool const after = last + 1u < path[depth]->children.size();
             if(!frame.extra)
             {
-                if(nav.action != UINavigation::down ||
-                   frame.focus[depth] + 1u != path[depth]->children.size())
+                if(nav.action == UINavigation::down && frame.focus[depth] == last)
+                    frame.extra = 0;
+                else if(nav.action == UINavigation::up && after && frame.focus[depth] == last + 1u)
+                    frame.extra = static_cast<u16>(rows->size() - 1);
+                else
                     return false;
-                frame.extra = 0;
                 return true;
             }
             u16& at = *frame.extra;
@@ -823,7 +828,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     --at;
                 return true;
             case UINavigation::down:
-                at = std::min<u16>(at + 1, static_cast<u16>(rows->size() - 1));
+                if(at + 1u < rows->size())
+                    ++at;
+                else if(after)
+                {
+                    frame.extra.reset();
+                    frame.focus.resize(depth + 1);
+                    frame.focus[depth] = last + 1;
+                }
                 return true;
             case UINavigation::left:
             case UINavigation::right: {
@@ -838,6 +850,16 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             }
         }
         return false;
+    }
+
+    /* The column list's last own row, which provider rows follow and look
+     * like: its last "op_" child, else its last child */
+    u16 template_row(UIElementItem const& host)
+    {
+        for(size_t i = host.children.size(); i-- > 0;)
+            if(auto const* item = find_item(host.children[i]); item && item->tag_name.starts_with("op_"))
+                return static_cast<u16>(i);
+        return static_cast<u16>(host.children.size() - 1);
     }
 
     /* A provider's binding wins over the screen's own copy */
@@ -2167,11 +2189,11 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             auto        children = host->ui_element->child_widgets.data(bitm_cache.magic);
             if(!children.has_value() || children.value().empty() || host->children.empty())
                 continue;
-            auto const& last    = children.value().back();
-            i16 const   spacing = children.value().size() >= 2
-                                      ? static_cast<i16>(last.vertical_offset - children.value()[children.value().size() - 2].vertical_offset)
-                                      : i16(30);
-            UIElementItem* row_item = find_item(host->children.back());
+            u16 const   at      = template_row(*host);
+            auto const& last    = children.value()[at];
+            i16 const   spacing = at >= 1 ? static_cast<i16>(last.vertical_offset - children.value()[at - 1].vertical_offset)
+                                          : i16(30);
+            UIElementItem* row_item = find_item(host->children[at]);
             for(auto const& [i, row] : stl_types::const_enumerate(*rows))
             {
                 bool const focused = screen && !screen->stack.empty() && screen->stack.back().extra == i;
@@ -2179,7 +2201,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 if(row_item)
                     row_item->focused = focused;
                 traverse_widget(
-                    host->children.back(),
+                    host->children[at],
                     layout_data_t{
                         .origin = root,
                         .frame  = frame + Vecf2(last.horizontal_offset,
