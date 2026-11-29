@@ -1,3 +1,4 @@
+#include "audio/sounds.h"
 #include "game/game_mode.h"
 #include "caching/resource_creation.h"
 
@@ -116,6 +117,13 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         config["userPreferences"] = prefs;
         config["graphics"] = {
             {"debugMeshes", render_params.debug_markers},
+            {"shadows", render_params.shadows},
+            {"ssao", render_params.ssao},
+            {"modelDetail", render_params.lod_scale},
+            {"textureDetail", render_params.tex_res},
+        };
+        config["sound"] = {
+            {"cutLines", e.subsystem_cast<SoundPreferences>().cut_lines},
         };
         config["network"] = {
             {"gateway", current_gateway},
@@ -142,6 +150,15 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {
                 render_params.debug_markers = graphics["debugMeshes"];
             }
+            render_params.shadows   = graphics.value("shadows", render_params.shadows);
+            render_params.ssao      = graphics.value("ssao", render_params.ssao);
+            render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
+            render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
+        }
+        if(config.contains("sound") && config["sound"].is_object())
+        {
+            auto& sound     = e.subsystem_cast<SoundPreferences>();
+            sound.cut_lines = config["sound"].value("cutLines", sound.cut_lines);
         }
         if(config.contains("userPreferences"))
         {
