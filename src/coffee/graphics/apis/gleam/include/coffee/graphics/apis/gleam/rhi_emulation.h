@@ -1079,6 +1079,7 @@ inline auto adreno_702()
                 .textures =
                     {
                         .texture_units = 48,
+                        .fragment_units = 16,
                         .d2_size       = 16384,
                         .d3_size       = 2048,
                         .d2_max_layers = 2048,
