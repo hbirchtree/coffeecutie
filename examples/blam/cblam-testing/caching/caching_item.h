@@ -181,6 +181,27 @@ struct BSPItem
     {
         blam::scn::fog const* tag{nullptr};
         std::vector<Vecf4>    planes; /*!< normal, distance */
+        /*! Where the planes' outlines lie, xy min and max: none of it past */
+        Vecf4 bounds{-1e9f, -1e9f, 1e9f, 1e9f};
+        std::vector<std::vector<Vecf2>> outlines; /*!< Level planes' edges, across */
+
+        /*! Over or under one of its outlines; everywhere when it has none */
+        bool covers(Vecf2 p) const
+        {
+            if(outlines.empty())
+                return true;
+            for(auto const& edge : outlines)
+            {
+                bool in = false;
+                for(size_t i = 0, j = edge.size() - 1; i < edge.size(); j = i++)
+                    if((edge[i].y > p.y) != (edge[j].y > p.y) &&
+                       p.x < (edge[j].x - edge[i].x) * (p.y - edge[i].y) / (edge[j].y - edge[i].y) + edge[i].x)
+                        in = !in;
+                if(in)
+                    return true;
+            }
+            return false;
+        }
     };
 
     std::vector<Cluster>                                    clusters;

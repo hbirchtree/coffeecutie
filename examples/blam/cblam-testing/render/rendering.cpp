@@ -3076,6 +3076,13 @@ struct MeshRenderer
             depth = std::min(depth, plane.w - glm::dot(Vecf3(plane), eye));
         if(depth <= 0.f)
             return std::nullopt;
+        /* Under the plane's height but beside its pool (d20's canyon floor
+         * by the coolant): no fog to be in, nor to look into */
+        if(!volume.covers(Vecf2(eye)))
+        {
+            m_eye_fog = -1;
+            return std::nullopt;
+        }
         f32 const amount = volume.tag->maximum_density *
                            std::min(depth / std::max(volume.tag->opaque_depth, 1e-3f), 1.f);
         return std::pair{volume.tag->color, amount};
@@ -3103,6 +3110,7 @@ struct MeshRenderer
                 static_cast<f32>(static_cast<u32>(volume.tag->flags)));
             for(size_t j = 0; j < volume.planes.size() && j < materials::max_fog_planes; j++)
                 fogs[i].planes[j] = volume.planes[j];
+            fogs[i].bounds = volume.bounds;
         }
         bool changed = false;
         for(size_t i = 0; i < fogs.size(); i++)

@@ -4426,7 +4426,13 @@ void dump_sbsp(blam::tag_index_view<Ver> const& index, blam::tag_t const& tag)
                 p.material_type,
                 p.normal,
                 p.offset);
-            print_nonzero("padding2", p.padding2);
+            if(auto verts = p.vertices.data(magic); verts.has_value())
+            {
+                Vecf3 lo(std::numeric_limits<f32>::max()), hi(std::numeric_limits<f32>::lowest());
+                for(auto const& v : verts.value())
+                    lo = glm::min(lo, v), hi = glm::max(hi, v);
+                fmt::print("    vertices={} bounds={}..{}\n", verts.value().size(), lo, hi);
+            }
         });
 
         each(magic, h.weather_palettes, [&](size_t i, auto const& w) {

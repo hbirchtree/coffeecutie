@@ -288,10 +288,31 @@ BSPItem BSPCache<V>::predict_impl(const blam::bsp::info& bsp)
                     if(auto data = (*it).template data<blam::scn::fog>(magic); data.has_value())
                         volume.tag = data.value();
             }
+            Vecf2 lo(std::numeric_limits<f32>::max()), hi(std::numeric_limits<f32>::lowest());
+            bool  outlined = true;
             if(planes.has_value())
                 for(auto const& plane : planes.value())
                     if(plane.front_region == static_cast<i16>(ri))
+                    {
                         volume.planes.push_back(Vecf4(plane.normal, plane.offset));
+                        auto verts = plane.vertices.data(bsp_magic);
+                        /* Only a level plane's outline bounds it across */
+                        if(!verts.has_value() || verts.value().empty() || std::abs(plane.normal.z) < .7f)
+                        {
+                            outlined = false;
+                            continue;
+                        }
+                        auto& edge = volume.outlines.emplace_back();
+                        for(auto const& v : verts.value())
+                        {
+                            lo = glm::min(lo, Vecf2(v)), hi = glm::max(hi, Vecf2(v));
+                            edge.push_back(Vecf2(v));
+                        }
+                    }
+            if(outlined && !volume.planes.empty())
+                volume.bounds = Vecf4(lo, hi);
+            else
+                volume.outlines.clear();
             out.fogs.push_back(std::move(volume));
         }
     }

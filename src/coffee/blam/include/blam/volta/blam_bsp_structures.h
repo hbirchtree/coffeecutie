@@ -508,7 +508,7 @@ struct fog_plane
     i16   material_type;
     Vecf3 normal;
     f32   offset;
-    u32   padding2[3];
+    bsp_reference<Vecf3> vertices; /*!< Its outline on the plane */
 };
 
 static_assert(sizeof(fog_plane) == 32);

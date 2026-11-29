@@ -258,6 +258,7 @@ struct alignas(16) fog_volume
     Vecf4 color;  /* rgb, max density */
     Vecf4 params; /* opaque distance, opaque depth, plane count, flags */
     Vecf4 planes[max_fog_planes]; /* normal, distance */
+    Vecf4 bounds;                 /* xy min, xy max of the planes' outlines */
 
     bool operator==(fog_volume const&) const = default;
 };
@@ -280,6 +281,6 @@ struct alignas(16) world_data
     fog_volume       fogs[max_fog_volumes];
 };
 
-static_assert(sizeof(world_data) == 1120);
+static_assert(sizeof(world_data) == 1184);
 
 } // namespace materials
