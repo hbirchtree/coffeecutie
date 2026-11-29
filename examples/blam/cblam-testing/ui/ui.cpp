@@ -51,6 +51,8 @@ struct UIScreen
         std::vector<u16> focus{};
         /* Text entry the engine overlays on name screens */
         std::optional<VirtualKeyboard> keyboard{};
+        /* The provider's row below a column list's own that has focus */
+        std::optional<u16> extra{};
         /* replace_self_with_widget on a child swaps only that slot; slots
          * are child indices from the root. Quadrants share one tag, so this
          * can't live in the cache. */
@@ -279,6 +281,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     generation_idx_t                m_default_font; /*!< for text with none */
     generation_idx_t                m_hud_font;     /*!< hudg's, for messages */
     VirtualKeyboardData             m_keyboard;
+    /* The provider row being drawn in place of the widgets' own text */
+    UIDataSource::extra_row_t const* m_row_override{nullptr};
 
     /* hudg's button icons, drawn for "%a-button" style tokens in text */
     struct button_icon_t
@@ -421,8 +425,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             focused = layout.focus.front();
 
         /* Its bounds are screen-absolute, and its images follow the list's
-         * focused item */
-        if(el.extended_description.valid())
+         * focused item; provider rows below the list take its place */
+        if(el.extended_description.valid() && !(m_data && m_data->extra_rows(el.tag_name)))
         {
             /* A column list's rows also name the focused item for it */
             auto const* described = column_rows(el).empty() ? nullptr : rows_of(el);
@@ -787,6 +791,53 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         if(goes_back)
             go_back(screen);
         return handled;
+    }
+
+    /* A column list's provider rows: down past its last row goes into them,
+     * up from the first back out; left and right step their values */
+    template<typename Path>
+    bool extra_rows(UIScreen::frame_t& frame, Path const& path, UINavigation const& nav)
+    {
+        if(!m_data)
+            return false;
+        for(size_t depth = path.size(); depth-- > 0;)
+        {
+            auto const* rows = m_data->extra_rows(path[depth]->tag_name);
+            if(!rows || rows->empty() || depth >= frame.focus.size() || path[depth]->children.empty())
+                continue;
+            if(!frame.extra)
+            {
+                if(nav.action != UINavigation::down ||
+                   frame.focus[depth] + 1u != path[depth]->children.size())
+                    return false;
+                frame.extra = 0;
+                return true;
+            }
+            u16& at = *frame.extra;
+            switch(nav.action)
+            {
+            case UINavigation::up:
+                if(at == 0)
+                    frame.extra.reset();
+                else
+                    --at;
+                return true;
+            case UINavigation::down:
+                at = std::min<u16>(at + 1, static_cast<u16>(rows->size() - 1));
+                return true;
+            case UINavigation::left:
+            case UINavigation::right: {
+                auto const& row  = (*rows)[at];
+                i32 const   last = std::max<i32>(static_cast<i32>(row.values.size()) - 1, 0);
+                i32 const   step = nav.action == UINavigation::left ? -1 : 1;
+                row.set(static_cast<u16>(std::clamp(static_cast<i32>(row.get()) + step, 0, last)));
+                return true;
+            }
+            default:
+                return false;
+            }
+        }
+        return false;
     }
 
     /* A provider's binding wins over the screen's own copy */
@@ -1161,6 +1212,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     shown.empty() ? frame.focus[depth] : rows_of(*path[depth])->get();
                 break;
             }
+
+        if(extra_rows(frame, path, nav))
+            return;
 
         bool const vertical =
             nav.action == UINavigation::up || nav.action == UINavigation::down;
@@ -1909,20 +1963,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         using widget_type = blam::ui_element::widget_type_t;
 
         Vecf2 const root(data.box.x, data.box.y);
-        traverse_widget(
-            item,
-            layout_data_t{
-                .origin      = root,
-                .frame       = root,
-                .focus       = focus,
-                .stack_frame = screen && !screen->stack.empty()
-                                   ? &screen->stack.back()
-                                   : nullptr,
-            },
-            [&](UIElementItem& el,
+        /* Column lists the provider adds rows to, and where they sit */
+        std::vector<std::pair<UIElementItem const*, Vecf2>> hosts;
+        auto visit = [&](UIElementItem& el,
                 Vecf2                min,
                 Vecf2                max,
                 layout_data_t const& layout) -> bool {
+                if(m_data && !m_row_override && m_data->extra_rows(el.tag_name))
+                    hosts.emplace_back(&el, layout.frame);
                 if(!el.background.empty())
                 {
                     /* Description images hold one image per list item, as
@@ -2045,6 +2093,15 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                         text     = provided;
                     }
                 }
+                if(m_row_override)
+                {
+                    auto const& row = *m_row_override;
+                    u16 const   at  = row.get();
+                    provided        = !is_spinner              ? row.label
+                                      : at < row.values.size() ? row.values[at]
+                                                               : std::u16string{};
+                    text            = provided;
+                }
                 if(text.empty())
                     return false;
                 std::u16string const expanded = expand_tokens(text);
@@ -2089,7 +2146,51 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     push_text(data, font_item, line, start_x, baseline_y, color);
                 }
                 return false;
-            });
+            };
+        traverse_widget(
+            item,
+            layout_data_t{
+                .origin      = root,
+                .frame       = root,
+                .focus       = focus,
+                .stack_frame = screen && !screen->stack.empty()
+                                   ? &screen->stack.back()
+                                   : nullptr,
+            },
+            visit);
+
+        /* Each provider row, in the look of the list's last own row and
+         * spaced as its rows are */
+        for(auto const& [host, frame] : hosts)
+        {
+            auto const* rows     = m_data->extra_rows(host->tag_name);
+            auto        children = host->ui_element->child_widgets.data(bitm_cache.magic);
+            if(!children.has_value() || children.value().empty() || host->children.empty())
+                continue;
+            auto const& last    = children.value().back();
+            i16 const   spacing = children.value().size() >= 2
+                                      ? static_cast<i16>(last.vertical_offset - children.value()[children.value().size() - 2].vertical_offset)
+                                      : i16(30);
+            UIElementItem* row_item = find_item(host->children.back());
+            for(auto const& [i, row] : stl_types::const_enumerate(*rows))
+            {
+                bool const focused = screen && !screen->stack.empty() && screen->stack.back().extra == i;
+                m_row_override     = &row;
+                if(row_item)
+                    row_item->focused = focused;
+                traverse_widget(
+                    host->children.back(),
+                    layout_data_t{
+                        .origin = root,
+                        .frame  = frame + Vecf2(last.horizontal_offset,
+                                               last.vertical_offset + spacing * static_cast<i32>(i + 1)),
+                    },
+                    visit);
+                if(row_item)
+                    row_item->focused = false;
+                m_row_override = nullptr;
+            }
+        }
     }
 
     /* Split on line breaks, then wrap words to `width` */
@@ -2553,7 +2654,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                         leaf = path[depth + 1];
                         break;
                     }
-                if(leaf)
+                if(leaf && !screen.stack.back().extra)
                     leaf->focused = true;
                 process_render(
                     screen.stack.back().widget,

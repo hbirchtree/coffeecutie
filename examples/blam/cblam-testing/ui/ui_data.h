@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 /* What a provider's function did with a handler's run_function */
 enum class ui_result_t
@@ -69,6 +70,16 @@ struct UIDataSource : compo::SubsystemBase
     };
     using data_function_t = blam::ui_element::data_function_t;
 
+    /* A row the map has no widgets for, drawn below a column list's own
+     * rows in the look of its last one: a label and a spinner's values */
+    struct extra_row_t
+    {
+        std::u16string              label;
+        std::vector<std::u16string> values;
+        getter_t                    get;
+        setter_t                    set;
+    };
+
     void on_function(blam::ui_element::function_t function, function_t&& handler)
     {
         m_functions[function] = std::move(handler);
@@ -106,6 +117,18 @@ struct UIDataSource : compo::SubsystemBase
     {
         auto it = m_shown.find(std::string(widget));
         return it == m_shown.end() || it->second();
+    }
+
+    /* Keyed by the column list's tag name */
+    void bind_extra_rows(std::string_view widget, std::vector<extra_row_t>&& rows)
+    {
+        m_extra_rows[std::string(widget)] = std::move(rows);
+    }
+
+    std::vector<extra_row_t> const* extra_rows(std::string_view widget) const
+    {
+        auto it = m_extra_rows.find(std::string(widget));
+        return it != m_extra_rows.end() ? &it->second : nullptr;
     }
 
     /* Keyed by the list widget's game data input */
@@ -166,5 +189,6 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<data_function_t, index_t>    m_indices;
     std::unordered_map<data_function_t, list_t>     m_lists;
     std::unordered_map<std::string, std::function<bool()>> m_shown;
+    std::unordered_map<std::string, std::vector<extra_row_t>> m_extra_rows;
     libc_types::u64                                 m_token{0};
 };
