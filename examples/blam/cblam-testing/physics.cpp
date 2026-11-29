@@ -184,6 +184,7 @@ class MassPointAction : public btActionInterface
                 touches.push_back({i, at, touch->first, touch->second});
         }
 
+        m_ground_impulse = btVector3(0, 0, 0);
         if(!touches.empty() && data.ground_depth > 0.f)
         {
             /* A spring per supporting point, each carrying its share and
@@ -212,6 +213,7 @@ class MassPointAction : public btActionInterface
                 f32 const most = share * (std::max(-vn, 0.f) + touch.depth / dt) / dt;
                 push = std::clamp(push, 0.f, most);
                 m_body.applyImpulse(touch.normal * (push * dt), rel);
+                m_ground_impulse += touch.normal * (push * dt);
 
                 /* ground_friction: slide fraction removed per 30 Hz tick */
                 f32 const grip =
@@ -250,6 +252,15 @@ class MassPointAction : public btActionInterface
             }
         }
 
+        /* The ground rolls it as if its weight sat ballast_drop lower: the
+         * tag's mass points put a jeep high enough to topple on any bump */
+        if(wheeled)
+        {
+            btVector3 const ahead = body.getBasis() * btVector3(1, 0, 0);
+            btVector3 const turn =
+                (body.getBasis() * btVector3(0, 0, ballast_drop)).cross(m_ground_impulse);
+            m_body.applyTorqueImpulse(ahead * ahead.dot(turn));
+        }
         if(driven)
             drive(touches, body, mass, gravity, dt);
         else
@@ -393,12 +404,21 @@ class MassPointAction : public btActionInterface
         size_t          pushing  = 0;
         for(auto const& touch : touches)
             pushing += traction(m_data->points[touch.point]);
+        /* Pushed at the height of the centre of mass: from the axles below
+         * it, the push up a hill would lift the nose into a wheelie. A wheel
+         * on ground too steep to grip pushes no better than it grips */
+        btVector3 const up = body.getBasis() * btVector3(0, 0, 1);
         if(accel != 0.f)
             for(auto const& touch : touches)
                 if(pushing && traction(m_data->points[touch.point]))
+                {
+                    btVector3 const rel = touch.at - body.getOrigin();
+                    f32 const grip = slope(
+                        touch.normal.z(), m_data->ground_normal_k0, m_data->ground_normal_k1);
                     m_body.applyImpulse(
-                        forward * (mass * accel * dt / pushing),
-                        touch.at - body.getOrigin());
+                        forward * (mass * accel * grip * dt / pushing),
+                        rel - up * rel.dot(up));
+                }
 
         if(d.type == VehicleDrive::human_jeep)
         {
@@ -587,6 +607,7 @@ class MassPointAction : public btActionInterface
     static constexpr f32 suspension_reach       = .5f;
     /* Steepest slope, as rise over run, an engine climbs at its pace */
     static constexpr f32 climb_grade            = .7f;
+    static constexpr f32 ballast_drop           = .2f; /* wu, see updateAction */
     static constexpr f32 ground_rest_fraction   = 1.f / 4.f;
 
   public:
@@ -746,6 +767,7 @@ class MassPointAction : public btActionInterface
                 return;
             m_body.applyImpulse(
                 component * (-share * std::min(fraction, 1.f)), rel);
+            m_ground_impulse += component * (-share * std::min(fraction, 1.f));
         };
         if(point.friction == MassPoints::point_t::friction_t::point && !rolling)
         {
@@ -835,6 +857,7 @@ class MassPointAction : public btActionInterface
     std::vector<f32>                                m_depths;
     static constexpr f32                            min_point_radius = .15f; /* wu; stock tags have .22 and up */
     size_t                                          m_supporting{0};
+    btVector3                                       m_ground_impulse{0, 0, 0};
     std::vector<f32>                                m_heights;
     f32                                             m_slip{0.f};
 };
