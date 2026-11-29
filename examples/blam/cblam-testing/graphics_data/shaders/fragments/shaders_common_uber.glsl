@@ -1341,17 +1341,24 @@ vec4 shader_glass(in Material mat)
     float NdotV      = clamp(dot(frag.normal, view_world), 0.0, 1.0);
     float fresnel    = 1.0 - NdotV;
 
-    vec3 color = diffuse.rgb * bg_tint;
+    /* What is behind is kept by the background tint; the reflection,
+     * masked by the diffuse alpha, and the diffuse colour are added. As
+     * alpha blending: dst * (1 - a) + src * a */
+    float keep = dot(bg_tint, vec3(1.0 / 3.0));
+    bool  has  = mat.material.input2.a > 0.5;
+    vec3  add  = has ? diffuse.rgb : vec3(0.0);
 
 #if USE_REFLECTIONS == 1
     vec3  reflect_dir = reflect(-view_world, frag.normal);
     vec3  refl        = get_cube_color(reflect_dir, mat).rgb;
     vec3  refl_tint   = mix(para.rgb, perp.rgb, fresnel);
     float refl_str    = mix(para.a, perp.a, fresnel);
-    color             = mix(color, refl * refl_tint, refl_str);
+    add += refl * refl_tint * refl_str * (has ? diffuse.a : 1.0);
 #endif
 
-    return vec4(color, diffuse.a);
+    add         = min(add, vec3(1.0));
+    float alpha = max(1.0 - keep, max(add.r, max(add.g, add.b)));
+    return vec4(add / max(alpha, 1.0 / 255.0), alpha);
 }
 
 vec4 shader_meter(in Material mat)
