@@ -430,7 +430,12 @@ struct BlamScript
             {"timer", {{"ticks", timer.ticks}, {"warning", timer.warning}, {"corner", timer.corner},
                        {"x", timer.x}, {"y", timer.y}, {"shown", timer.shown}, {"paused", timer.paused}}},
             {"scene", {{"letterbox", scene.letterbox}, {"playing", scene.playing}, {"input", scene.input},
-                       {"show_hud", scene.show_hud}, {"camera", scene.camera}}},
+                       {"show_hud", scene.show_hud}, {"camera", scene.camera},
+                       {"camera_point", scene.camera_point}, {"camera_relative", object_of(scene.camera_relative)},
+                       {"first_person", object_of(scene.first_person)},
+                       {"fade", {{"color", {scene.fade.color.x, scene.fade.color.y, scene.fade.color.z}},
+                                 {"from", scene.fade.from}, {"to", scene.fade.to},
+                                 {"seconds", scene.fade.seconds}, {"elapsed", scene.fade.elapsed}}}}},
         };
     }
 
@@ -549,7 +554,19 @@ struct BlamScript
             out.scene.playing   = sc.value("playing", false);
             out.scene.input     = sc.value("input", true);
             out.scene.show_hud  = sc.value("show_hud", true);
-            out.scene.camera    = sc.value("camera", false);
+            out.scene.camera          = sc.value("camera", false);
+            out.scene.camera_point    = sc.value("camera_point", std::string());
+            out.scene.camera_relative = object_at(sc.value("camera_relative", json()));
+            out.scene.first_person    = object_at(sc.value("first_person", json()));
+            if(auto const& f = sc.value("fade", json::object()); f.is_object())
+            {
+                if(f.contains("color"))
+                    save_read(f.at("color"), out.scene.fade.color);
+                out.scene.fade.from    = f.value("from", 0.f);
+                out.scene.fade.to      = f.value("to", 0.f);
+                out.scene.fade.seconds = f.value("seconds", 0.f);
+                out.scene.fade.elapsed = f.value("elapsed", 0.f);
+            }
         }
         /* Recordings start over and run on to where they were */
         for(auto const& r : j.value("recordings", json::array()))
@@ -639,6 +656,8 @@ struct BlamScript
         for(auto& nav : saved.nav_points)
             if(nav.object)
                 nav.object = now(nav.object);
+        saved.scene.camera_relative = saved.scene.camera_relative ? now(saved.scene.camera_relative) : 0;
+        saved.scene.first_person    = saved.scene.first_person ? now(saved.scene.first_person) : 0;
         /* And the objects the threads and globals hold */
         auto const remap = [&](value_t& v) {
             for(auto& id : v.objects)
@@ -1170,7 +1189,9 @@ struct BlamScript
             });
             return {};
         case op::camera_set:
-            m_first_person = 0;
+            m_first_person    = 0;
+            m_camera_point    = std::string(text_of(arg(0)));
+            m_camera_relative = 0;
             m_camera_gen++;
             m_camera_end = m_vm.now() + static_cast<libc_types::i64>(arg(1).as_real());
             camera_set(p, text_of(arg(0)), arg(1).as_real(), 0);
@@ -1178,6 +1199,7 @@ struct BlamScript
         case op::camera_set_first_person: {
             /* Often of a unit created the line before */
             m_first_person = 0;
+            m_camera_point.clear();
             with_objects(p, arg(0), [this, gen = ++m_camera_gen](Proxy&, u64 id) {
                 if(gen == m_camera_gen && !m_first_person)
                     m_first_person = id;
@@ -1188,6 +1210,8 @@ struct BlamScript
             m_first_person     = 0;
             m_camera_gen++;
             auto const objects = objects_of(p, arg(2));
+            m_camera_point     = std::string(text_of(arg(0)));
+            m_camera_relative  = objects.empty() ? 0 : objects.front();
             m_camera_end       = m_vm.now() + static_cast<libc_types::i64>(arg(1).as_real());
             camera_set(p, text_of(arg(0)), arg(1).as_real(), objects.empty() ? 0 : objects.front());
             return {};
@@ -3397,6 +3421,11 @@ struct BlamScript
         bool show_hud{true};
         bool camera{false}; /*!< The local seats' camera is the script's */
         CinematicState::fade_t fade{};
+        /* Its shot: a cutscene camera point, maybe relative to an object, or
+         * through a unit's eyes */
+        std::string camera_point{};
+        u64         camera_relative{0};
+        u64         first_person{0};
     };
 
     scene_t scene_of(Proxy& p) const
@@ -3408,6 +3437,9 @@ struct BlamScript
                 .input     = state.input,
                 .show_hud  = state.show_hud,
                 .fade      = state.fade,
+                .camera_point    = m_camera_point,
+                .camera_relative = m_camera_relative,
+                .first_person    = m_first_person,
         };
         for(auto player : p.template select<PlayerInfo, PlayerCamera>())
             if(!player.template get<PlayerInfo>().is_remote() && player.template get<PlayerCamera>().cinematic)
@@ -3430,6 +3462,15 @@ struct BlamScript
             CinematicCameraEvent control{.seat_idx = seat, .control = scene.camera};
             p.template subsystem<GameEventBus>().inject(ev, &control);
         });
+        /* Straight to its shot; a move under way ends where it was going */
+        m_camera_point    = scene.camera_point;
+        m_camera_relative = scene.camera_relative;
+        if(!scene.camera)
+            return;
+        if(scene.first_person)
+            m_first_person = scene.first_person;
+        else if(!scene.camera_point.empty())
+            camera_set(p, scene.camera_point, 0.f, scene.camera_relative);
     }
 
     /* Every frame, so no press slips between ticks */
@@ -5744,6 +5785,8 @@ struct BlamScript
     std::vector<std::pair<u32, std::function<void(Proxy&, u64)>>> m_deferred;
     std::set<u64>                           m_hovering;
     u64                                     m_first_person{0};
+    std::string                             m_camera_point;      /*!< The last camera_set's point */
+    u64                                     m_camera_relative{0}; /*!< And what it was relative to */
     u32                                     m_camera_gen{0}; /*!< Bumped as the camera is set */
     libc_types::i64                         m_camera_end{0}; /*!< Tick the last camera_set arrives */
     std::map<u64, custom_t>                 m_custom;
