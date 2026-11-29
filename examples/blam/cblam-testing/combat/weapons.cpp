@@ -67,6 +67,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         bool fired{false};      /* shot this frame */
         f32  reloading{0.f};    /* seconds left */
         f32  striking{0.f};     /* melee, seconds left */
+        f32  strike_queued{0.f}; /* a melee press waiting for the last to end */
         f32  charge{-1.f};      /* held while charging, s; <0 when not */
         f32  spin{0.f};         /* rate of fire wound up, 0 to 1 */
         f32  error{0.f};        /* held fire's spread, 0 to 1 of its error angles */
@@ -102,7 +103,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             f32 dt = 0.f;
             for(auto const& tick : ticks)
                 dt += tick.seconds;
-            tidy_litter(p, dt);
+            tidy_litter(p, dt, magic);
         }
 
         std::set<u64> live;
@@ -168,9 +169,15 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 !riding && grenade(p, ent.id(), info, cam, *equip, ticks, toss && !no_grenades, cycle);
             /* A strike on foot stops the gun until it is done */
             for(auto const& tick : ticks)
-                state.striking = std::max(state.striking - tick.seconds, 0.f);
-            if(strike && !riding && !throwing && state.striking <= 0.f)
             {
+                state.striking      = std::max(state.striking - tick.seconds, 0.f);
+                state.strike_queued = std::max(state.strike_queued - tick.seconds, 0.f);
+            }
+            if(strike)
+                state.strike_queued = press_buffer;
+            if(state.strike_queued > 0.f && !riding && !throwing && state.striking <= 0.f)
+            {
+                state.strike_queued = 0.f;
                 state.striking  = melee_time;
                 state.reloading = 0.f;
                 pull(p, ent.id(), info, cam, *weapon_tag, true);
@@ -307,6 +314,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     trigger_t const& pulled = triggers.value()[fires];
                     if(rate > 0.f)
                         state.cooldown += 1.f / rate;
+                    if(!ammo)
+                        state.cooldown = std::max(state.cooldown, chamber_time(gun_tag, pulled, magic));
                     state.fired = true;
                     /* A battery run low misfires some of its pulls */
                     bool const misfires =
@@ -352,6 +361,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     {
                         if(rate2 > 0.f)
                             state.cooldown2 += 1.f / rate2;
+                        state.cooldown2 = std::max(state.cooldown2, chamber_time(gun_tag, second, magic));
                         state.fired        = true;
                         state.illumination = 1.f;
                         pull(p, ent.id(), info, cam, *weapon_tag, false, 1);
@@ -458,6 +468,9 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                         return ammo_pack_rounds(w, tag->tag_id, files.container.magic) > 0;
                     });
                 if(!grenade && !powerup && !ammo && !tag->matches(blam::tag_class_t::weap))
+                    continue;
+                /* A dropped weapon about to go off is not to be had */
+                if(model.litter && armed_drop(tag, files.container.magic))
                     continue;
                 if(!within_pickup_reach(info, cam, model.position))
                     continue;
@@ -918,7 +931,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     /* Each step in or out of a scope is heard from its body, local or not */
     /* What units dropped goes once it has lain a while, unless a player is
      * right by it */
-    void tidy_litter(Proxy& p, f32 dt)
+    void tidy_litter(Proxy& p, f32 dt, blam::map_ptr const& magic)
     {
         std::set<u64> held;
         std::vector<Vecf3> players;
@@ -936,6 +949,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(!model.litter || net.instance_id == 0 || held.contains(ent.id()))
                 continue;
             lying.insert(ent.id());
+            if(fuse(p, ent.id(), model, net, dt, magic))
+                continue;
             if((m_litter[ent.id()] += dt) < litter_time)
                 continue;
             if(std::any_of(players.begin(), players.end(), [&](Vecf3 const& at) {
@@ -948,6 +963,62 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             lying.erase(ent.id());
         }
         std::erase_if(m_litter, [&](auto const& kv) { return !lying.contains(kv.first); });
+        std::erase_if(m_fuses, [&](auto const& kv) { return !lying.contains(kv.first); });
+    }
+
+    /* A weapon that detonates when dropped (a grunt's fuel rod): it fizzes
+     * for its detonation delay, then goes off and is gone. True while it
+     * is one, so it isn't tidied away as litter */
+    bool fuse(Proxy& p, u64 id, Model const& model, NetworkInfo const& net, f32 dt, blam::map_ptr const& magic)
+    {
+        auto const* weapon = model.litter ? armed_drop(model.origin_object, magic) : nullptr;
+        if(!weapon)
+            return false;
+        auto& game = p.template subsystem<GameEventBus>();
+        auto [it, lit] = m_fuses.try_emplace(id, 0.f);
+        if(lit)
+        {
+            it->second = glm::mix(weapon->detonation_delay.x, weapon->detonation_delay.y, chance());
+            if(weapon->detonating_effect.valid())
+            {
+                SpawnEffectEvent spawn{
+                    .effect   = weapon->detonating_effect,
+                    .position = model.position,
+                    .parent   = id,
+                };
+                GameEvent ev{.type = GameEvent::SpawnEffect};
+                game.inject(ev, &spawn);
+            }
+        }
+        if((it->second -= dt) > 0.f)
+            return true;
+        if(weapon->detonated_effect.valid())
+        {
+            SpawnEffectEvent spawn{
+                .effect   = weapon->detonated_effect,
+                .position = model.position,
+            };
+            GameEvent ev{.type = GameEvent::SpawnEffect};
+            game.inject(ev, &spawn);
+        }
+        GameEvent          ev{.type = GameEvent::DespawnObject};
+        DespawnObjectEvent gone{.net_id = net.instance_id};
+        game.inject(ev, &gone);
+        m_fuses.erase(it);
+        return true;
+    }
+
+    /* The weapon tag's data when it detonates once dropped */
+    static blam::scn::weapon const* armed_drop(blam::tag_t const* tag, blam::map_ptr const& magic)
+    {
+        using weapon_flags_t = blam::scn::weapon::weapon_flags_t;
+        if(!tag || !tag->matches(blam::tag_class_t::weap))
+            return nullptr;
+        auto weapon = tag->template data<blam::scn::weapon>(magic);
+        if(!weapon.has_value() ||
+           (weapon.value()[0].weapon_flags & weapon_flags_t::detonates_when_dropped) == weapon_flags_t::none)
+            return nullptr;
+        return &weapon.value()[0];
     }
 
     /* What each reticle rests on, by the shot's own reach and autoaim,
@@ -1210,6 +1281,17 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         return magazine.rounds_loaded_maximum > 0 ? &magazine : nullptr;
     }
 
+    /* A mounted gun loads no rounds, but one whose magazine chambers each
+     * round (the tank's shell, the banshee's fuel rod) waits that long */
+    static f32 chamber_time(weapon_t const& weapon, trigger_t const& trigger, blam::map_ptr const& magic)
+    {
+        using flags_t        = weapon_t::magazine_t::flags_t;
+        auto const* magazine = magazine_of(weapon, trigger, magic);
+        return magazine && (magazine->flags & flags_t::every_round_must_be_chambered) != flags_t::none
+                   ? magazine->chamber_time
+                   : 0.f;
+    }
+
     /* Heat bleeds off; a vented weapon fires again once cool enough */
     static void cool(BipedEquipment::weapon_t& gun, weapon_t const& tag, f32 dt)
     {
@@ -1328,6 +1410,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     {
         f32 windup{-1.f}; /* seconds to the release, negative when not throwing */
         f32 recover{0.f}; /* seconds until the hand is free again */
+        f32 queued{0.f};  /* a press waiting for the hand, seconds left */
         blam::tagref_t const* projectile{nullptr};
     };
 
@@ -1403,10 +1486,21 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     equip.grenade = static_cast<u16>((equip.grenade + i) % kinds.size());
                     break;
                 }
-        if(toss && state.windup < 0.f && state.recover <= 0.f && !equip.reloading &&
+        /* A press held over a busy hand throws once it is free; a reload
+         * is cut short for it */
+        if(toss)
+            state.queued = press_buffer;
+        if(state.queued > 0.f && equip.reloading && equip.grenade < kinds.size() &&
+           kinds[equip.grenade].left > 0)
+        {
+            m_states[player].reloading = 0.f;
+            equip.reloading            = false;
+        }
+        if(state.queued > 0.f && state.windup < 0.f && state.recover <= 0.f && !equip.reloading &&
            equip.grenade < kinds.size() && kinds[equip.grenade].left > 0)
             if(auto const* type = grenade_of(kinds[equip.grenade].equip))
             {
+                state.queued = 0.f;
                 kinds[equip.grenade].left--;
                 state.projectile = type->projectile;
                 state.windup     = release_time(p, player);
@@ -1415,6 +1509,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             }
         for(auto const& tick : ticks)
         {
+            state.queued  = std::max(state.queued - tick.seconds, 0.f);
             state.recover = std::max(state.recover - tick.seconds, 0.f);
             if(state.windup < 0.f || (state.windup -= tick.seconds) > 0.f)
                 continue;
@@ -1919,6 +2014,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     /* Ahead of the eye, clear of the body that fires */
     static constexpr f32 muzzle_distance = WeaponFireEvent::muzzle_distance;
     static constexpr f32 melee_time      = .8f;  /* s, a strike to the next */
+    static constexpr f32 press_buffer    = .3f;  /* s a press waits for a busy hand */
     static constexpr f32 melee_reach     = 1.2f; /* wu, from the eye */
     static constexpr f32 unit_melee_reach = 3.f; /* wu, an NPC's longest blow */
     static constexpr f32 melee_spread    = .15f; /* rad, the side rays */
@@ -1927,6 +2023,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     static constexpr f32 litter_time     = 45.f;  /* s a dropped item lies before it goes */
     static constexpr f32 litter_clear_distance = 3.f; /* wu: never taken from under a player's feet */
     std::map<u64, f32>   m_litter; /*!< s each dropped item has lain */
+    std::map<u64, f32>   m_fuses;  /*!< s until each armed drop goes off */
     static constexpr f32 autoaim_height  = .6f;   /* wu above a unit's origin */
     static constexpr f32 behind_cos      = .5f;  /* within 60 deg of its facing */
     /* Vehicle guns: where they fire from, and how far the crosshair looks */
