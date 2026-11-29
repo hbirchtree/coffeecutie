@@ -92,6 +92,7 @@ struct features
         bool base_instance{false};
         bool shader_base_instance{false};
         bool clip_control{false};
+        bool clip_distance{false}; /* gl_ClipDistance, on ES by extension */
         bool indexed{false};
 
         struct
@@ -330,6 +331,7 @@ struct features
                     "\"base_instance\":{},"
                     "\"shader_base_instance\":{},"
                     "\"clip_control\":{},"
+                    "\"clip_distance\":{},"
                     "\"indexed\":{},"
                     "\"arb\":{{"
                         "\"shader_draw_parameters\":{}"
@@ -468,6 +470,7 @@ struct features
             draw.base_instance,
             draw.shader_base_instance,
             draw.clip_control,
+            draw.clip_distance,
             draw.indexed,
             draw.arb.shader_draw_parameters,
             program.dsa,
