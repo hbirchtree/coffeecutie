@@ -369,9 +369,9 @@ struct SaveState : compo::SubsystemBase
     void put(compo::EntityContainer& e, u32 generation);
     void settle(compo::EntityContainer& e);
 
-    /* Frames after a map loads before a checkpoint from disk goes in, for
-     * the scenario's own start to have run */
-    static constexpr u32 file_settle_frames = 90;
+    /* Frames after a map loads before a checkpoint from disk goes in: the
+     * scenario's start has run, its player not yet fallen far */
+    static constexpr u32 file_settle_frames = 5;
 
     /* How many frames a saved object may take to be spawned again */
     static constexpr u32 pending_frames = 300;
