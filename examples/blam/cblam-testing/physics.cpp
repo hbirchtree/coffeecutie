@@ -2446,6 +2446,7 @@ struct PhysicsSystem
             entity_body.world_body.reset();
             entity_body.world_shape.reset();
             entity_body.child_shapes.clear();
+            entity_body.child_meshes.clear();
             entity_body.mesh_iface.reset();
         }
         entity_body.child_bones.clear();
@@ -2479,6 +2480,41 @@ struct PhysicsSystem
             auto compound = std::make_unique<btCompoundShape>();
             for(auto const& node : body_create.hulls->nodes)
             {
+                /* What doesn't move under its own power keeps a hollow
+                 * node hollow, as a mesh */
+                if(!node.concave.empty() && body_create.group != Physics::BodyCreationShape::Character &&
+                   (body_create.kinematic || body_create.mass <= 0.f))
+                {
+                    auto mesh = std::make_unique<btTriangleMesh>();
+                    for(size_t i = 0; i + 2 < node.concave.size(); i += 3)
+                    {
+                        auto pt = [&](Vecf3 const& v) {
+                            Vecf3 const at = v + body_create.offset;
+                            return btVector3(at.x, at.y, at.z);
+                        };
+                        mesh->addTriangle(pt(node.concave[i]), pt(node.concave[i + 1]), pt(node.concave[i + 2]));
+                    }
+                    auto shape = std::make_unique<btBvhTriangleMeshShape>(mesh.get(), true);
+                    btTransform identity;
+                    identity.setIdentity();
+                    compound->addChildShape(identity, shape.get());
+                    entity_body.child_shapes.push_back(std::move(shape));
+                    entity_body.child_meshes.push_back(std::move(mesh));
+                    if(body_create.posed)
+                    {
+                        Vecf3 lo(std::numeric_limits<f32>::max());
+                        Vecf3 hi(std::numeric_limits<f32>::lowest());
+                        for(auto const& pt : node.points)
+                        {
+                            lo = glm::min(lo, pt + body_create.offset);
+                            hi = glm::max(hi, pt + body_create.offset);
+                        }
+                        entity_body.child_bones.push_back(node.bone);
+                        entity_body.child_bounds.push_back({lo, hi});
+                        entity_body.child_heads.push_back(node.head);
+                    }
+                    continue;
+                }
                 auto hull = std::make_unique<btConvexHullShape>();
                 for(auto const& pt : node.points)
                 {
@@ -3766,6 +3802,7 @@ struct PhysicsSystem
         std::unique_ptr<btTriangleIndexVertexArray> mesh_iface;
         std::vector<u16> triangle_materials; /*!< An exact surface's, per triangle */
         /* Children of a compound world_shape */
+        std::vector<std::unique_ptr<btTriangleMesh>>   child_meshes; /* under hollow children */
         std::vector<std::unique_ptr<btCollisionShape>> child_shapes;
         std::unique_ptr<btCollisionShape>              foot; /* past the hull children */
         std::unique_ptr<btCollisionShape>               world_shape;
