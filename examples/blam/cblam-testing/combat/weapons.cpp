@@ -307,6 +307,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     trigger_t const& pulled = triggers.value()[fires];
                     if(rate > 0.f)
                         state.cooldown += 1.f / rate;
+                    if(!ammo)
+                        state.cooldown = std::max(state.cooldown, chamber_time(gun_tag, pulled, magic));
                     state.fired = true;
                     /* A battery run low misfires some of its pulls */
                     bool const misfires =
@@ -352,6 +354,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     {
                         if(rate2 > 0.f)
                             state.cooldown2 += 1.f / rate2;
+                        state.cooldown2 = std::max(state.cooldown2, chamber_time(gun_tag, second, magic));
                         state.fired        = true;
                         state.illumination = 1.f;
                         pull(p, ent.id(), info, cam, *weapon_tag, false, 1);
@@ -1269,6 +1272,17 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         /* Energy weapons name one that loads no rounds: they fire on charge */
         auto const& magazine = magazines.value()[trigger.magazine];
         return magazine.rounds_loaded_maximum > 0 ? &magazine : nullptr;
+    }
+
+    /* A mounted gun loads no rounds, but one whose magazine chambers each
+     * round (the tank's shell, the banshee's fuel rod) waits that long */
+    static f32 chamber_time(weapon_t const& weapon, trigger_t const& trigger, blam::map_ptr const& magic)
+    {
+        using flags_t        = weapon_t::magazine_t::flags_t;
+        auto const* magazine = magazine_of(weapon, trigger, magic);
+        return magazine && (magazine->flags & flags_t::every_round_must_be_chambered) != flags_t::none
+                   ? magazine->chamber_time
+                   : 0.f;
     }
 
     /* Heat bleeds off; a vented weapon fires again once cool enough */
