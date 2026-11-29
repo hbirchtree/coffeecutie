@@ -142,6 +142,7 @@ struct BlamScript
         m_walk_speeds.clear();
         m_conversations.clear();
         m_tests = {};
+        m_skip  = {};
         m_loops.clear();
         m_one_shots.clear();
         m_impulses.clear();
@@ -238,6 +239,7 @@ struct BlamScript
             return;
         }
         watch_player(p);
+        skip_cinematic(p);
         for(size_t i = 0; i < ticks.size(); i++)
         {
             settle_despawns(p);
@@ -1381,8 +1383,6 @@ struct BlamScript
         case op::time_code_start:
         case op::cinematic_set_near_clip_distance:
         case op::cinematic_suppress_bsp_object_creation:
-        case op::cinematic_skip_start_internal:
-        case op::cinematic_skip_stop_internal:
         case op::ai_force_active:
         case op::ai_allow_dormant:
         case op::ai_renew:
@@ -1699,6 +1699,13 @@ struct BlamScript
         case op::game_safe_to_save:
         case op::game_all_quiet:
             return value_t::boolean(p.template subsystem<GameState>().quiet);
+        /* A press from here back to the save that follows skips the rest */
+        case op::cinematic_skip_start_internal:
+            m_skip = {.open = true, .saves = p.template subsystem<GameState>().saves};
+            return {};
+        case op::cinematic_skip_stop_internal:
+            m_skip = {};
+            return {};
         case op::game_reverted:
             return value_t::boolean(p.template subsystem<GameState>().reverted_since_save);
         /* No dialogue system to wait on: lines may always start */
@@ -3101,6 +3108,21 @@ struct BlamScript
         return false;
     }
 
+    /* A skip pressed during a skippable cinematic goes back to the save its
+     * script made at the start, where game_reverted passes over the rest */
+    void skip_cinematic(Proxy& p)
+    {
+        auto& state = p.template subsystem<GameState>();
+        if(!m_skip.open || !m_skip.pressed || state.saving || state.saves == m_skip.saves)
+            return;
+        m_skip = {};
+        GameEvent         ev{.type = GameEvent::WorldRestore};
+        WorldRestoreEvent restore{};
+        p.template subsystem<GameEventBus>().inject(ev, &restore);
+        state.reverts++;
+        state.reverted_since_save = true;
+    }
+
     /* Every frame, so no press slips between ticks */
     void watch_player(Proxy& p)
     {
@@ -3125,6 +3147,7 @@ struct BlamScript
             m_accept_button = input.accept.previous;
             m_back_button   = input.back.previous || input.melee.previous;
             m_tests.accept |= static_cast<bool>(m_accept_button);
+            m_skip.pressed = m_skip.pressed || (m_skip.open && static_cast<bool>(m_accept_button));
             m_tests.back |= static_cast<bool>(m_back_button);
             m_accept_button.frame_end();
             m_back_button.frame_end();
@@ -5470,6 +5493,12 @@ struct BlamScript
     action_tests_t                          m_tests;
     std::map<u32, libc_types::i64>          m_impulses; /* tag, tick started */
     std::set<u32>                           m_loops;
+    struct
+    {
+        bool open{false};    /*!< Between the skip ops */
+        u32  saves{0};       /*!< Checkpoints when it opened */
+        bool pressed{false}; /*!< Asked to skip */
+    } m_skip;
     std::map<u32, libc_types::i64>          m_one_shots; /*!< Loops played once, by the tick each began */
     std::set<u32>                           m_unhandled;
 
