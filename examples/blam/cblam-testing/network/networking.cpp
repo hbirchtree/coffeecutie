@@ -351,6 +351,23 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         invite(connection);
     }
 
+    /* A spectator's view and its loading; nothing that acts on the game */
+    static bool spectator_may_send(MessageBase::Type type)
+    {
+        switch(type)
+        {
+        case MessageBase::CameraSync:
+        case MessageBase::GameLoadState:
+        case MessageBase::MapVerify:
+        case MessageBase::ObjectRequest:
+        case MessageBase::SpawnRequest: /* answered with a rejection */
+        case MessageBase::SyncPoint:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     /* Connections that never gave the password */
     void expire_unauthorized()
     {
@@ -461,7 +478,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     {
         size_t count = 0;
         for(auto const& [_, state] : m_connections)
-            count += state.players.size();
+            for(auto const& [seat, player] : state.players)
+                count += !player.player_info.exists() || !(*player.player_info).permissions.spectator;
         return count;
     }
 
@@ -890,7 +908,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         for(auto const& [_, state] : m_connections)
             for(auto const& [seat, player] : state.players)
             {
-                if(!player.player_info.exists())
+                if(!player.player_info.exists() || (*player.player_info).permissions.spectator)
                     continue;
                 auto const& info = (*player.player_info);
                 entries.push_back({
@@ -1405,6 +1423,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     m_server_password = connect->password;
                 else
                     m_join_password = connect->password;
+                if(connect->type == ServerConnectEvent::Server)
+                    m_spectate = connect->spectator;
                 if(connect->type == ServerConnectEvent::Listen)
                     m_net_state.allow_freecam = connect->allow_freecam;
                 if(connect->type == ServerConnectEvent::Peer)
@@ -2650,6 +2670,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     message->Release();
                     continue;
                 }
+                if(peer->second.spectating() && !spectator_may_send(payload.type))
+                {
+                    message->Release();
+                    continue;
+                }
                 server_receive_payload(p, message->m_conn, payload, message->GetSize());
                 message->Release();
             }
@@ -2768,7 +2793,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     auto const sync = camera_sync_of(p, entity.id(), info, cam, tick_now(p));
                     /* Our own seats go out as send_streams schedules them;
                      * a remote player we moved is told, and everyone, at once */
-                    if(info.is_remote())
+                    if(info.is_remote() && info.permissions.spectator)
+                    {
+                        /* Nobody else knows a spectator is there */
+                        for(auto& [conn, state] : m_connections)
+                            if(state.own(info.player_idx))
+                                send_single(conn, Message<CameraSync>(CameraSync(sync)));
+                    } else if(info.is_remote())
                     {
                         send_all(Message<CameraSync>(CameraSync(sync)));
                         m_moves.erase(info.player_idx);
@@ -2786,8 +2817,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                         if(state.own(info.player_idx))
                         {
                             info.permissions.freecam = m_net_state.allow_freecam;
+                            /* Forge goes with the free camera */
+                            info.permissions.spawn = info.permissions.freecam && !info.permissions.spectator;
                             send_permission(conn, info.player_idx, UpdatePermission::Freecam,
                                             info.permissions.freecam ? 1 : 0);
+                            send_permission(conn, info.player_idx, UpdatePermission::Spawn,
+                                            info.permissions.spawn ? 1 : 0);
                             break;
                         }
 
@@ -2969,6 +3004,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     .player_name = *blam::bl_string::from(info.name),
                     .seat        = info.seat_idx,
                     .color       = info.color,
+                    .flags       = m_spectate ? PlayerJoin::spectator : 0u,
                 }));
         }
     }
@@ -3650,7 +3686,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             for(auto const& [idx, latest] : m_latest_cameras)
             {
                 auto net = player_nets.find(idx);
-                if(state.own(idx) || net == player_nets.end())
+                if(state.own(idx) || net == player_nets.end() || m_spectators.contains(idx))
                     continue;
                 auto const sent = state.cameras_sent.find(idx);
                 if(sent != state.cameras_sent.end() && sent->second.tick >= latest.tick)
@@ -3692,7 +3728,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 return a.score > b.score;
             });
 
-            size_t                  budget = tick_budget_of(connection);
+            /* Spectators get what is left over, never a player's share */
+            size_t budget = tick_budget_of(connection) / (state.spectating() ? 4 : 1);
             std::vector<ObjectSync> objects;
             for(auto const& d : due)
             {
@@ -4409,7 +4446,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         for(auto const& say : std::exchange(m_says, {}))
         {
             auto text = chat_text(say.text);
-            if(!text)
+            if(!text || m_spectate)
                 continue;
             if(is_server())
                 relay_chat(say.player_idx, std::move(*text));
@@ -4694,7 +4731,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             bool const simulated = sync.flags & CameraSync::simulated;
             bool const walked    = info.mode.simulated && info.mode.physics;
             /* Out of its body only where the server allows it */
-            info.mode.physics    = (sync.flags & CameraSync::physics) || !info.permissions.freecam;
+            info.mode.physics    = ((sync.flags & CameraSync::physics) || !info.permissions.freecam) &&
+                                !info.permissions.spectator;
             info.mode.simulated  = simulated;
             /* Only a body on its feet crouches */
             info.crouched = (sync.flags & CameraSync::crouched) && info.mode.physics && !info.riding.vehicle;
@@ -4876,6 +4914,17 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
             (*player.player_info).name  = player_join.player_name.str();
             (*player.player_info).color = static_cast<u16>(player_join.color);
+            /* A spectator watches from the free camera and acts on nothing */
+            if(player_join.flags & PlayerJoin::spectator)
+            {
+                auto& info                 = *player.player_info;
+                info.permissions.spectator = true;
+                info.permissions.action    = false;
+                info.permissions.spawn     = false;
+                m_spectators.insert(player.idx);
+                info.mode.physics          = false;
+                journal("net_spectator", {{"player_idx", player.idx}});
+            }
 
             send_single(
                 connection,
@@ -4883,6 +4932,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     .player_idx = player.idx,
                     .seat       = player_join.seat,
                 }));
+            if((*player.player_info).permissions.spectator)
+                send_permission(connection, player.idx, UpdatePermission::Spectator, 1);
             update_player_counts();
             send_player_roster();
             send_positions(p, connection);
@@ -4912,6 +4963,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             auto               request = payload.value<SpawnRequest>();
             blam::tag_t const* tag     = nullptr;
             auto reason = check_spawn_request(player_info.verified, request, tag);
+            if(reason.empty() && !player_info.may_spawn())
+                reason = "not allowed to spawn";
             if(reason.empty())
                 reason = check_drop(p, player_info, request, *tag);
             journal(
@@ -5501,6 +5554,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 Message<PlayerJoin>({
                     .player_name = *blam::bl_string::from(player_name),
                     .color       = p.subsystem<PlayerProfile>().at(p.subsystem<LocalLobby>().profile_of(0)).color,
+                    .flags       = m_spectate ? PlayerJoin::spectator : 0u,
                 }));
             m_pending_seats = {0};
             break;
@@ -5749,7 +5803,18 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 case UpdatePermission::Freecam:
                     info.permissions.freecam = perm.mode != 0;
                     if(!info.permissions.freecam)
-                        info.mode.physics = true;
+                        info.permissions.spawn = false, info.mode.physics = true;
+                    break;
+                case UpdatePermission::Action:
+                    info.permissions.action = perm.mode != 0;
+                    break;
+                case UpdatePermission::Spectator:
+                    info.permissions.spectator = perm.mode != 0;
+                    if(info.permissions.spectator)
+                        info.permissions.action = false, info.permissions.spawn = false, info.mode.physics = false;
+                    break;
+                case UpdatePermission::Spawn:
+                    info.permissions.spawn = perm.mode != 0;
                     break;
                 }
                 break;
@@ -5861,6 +5926,22 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         u64 streams_held{0};
         u64 streams_over_budget{0};
 
+        /*! Some player it seats may spawn objects */
+        bool may_spawn() const
+        {
+            return std::any_of(players.begin(), players.end(), [](auto const& seat) {
+                return seat.second.player_info.exists() && (*seat.second.player_info).permissions.spawn;
+            });
+        }
+
+        /*! Every player it seats only watches */
+        bool spectating() const
+        {
+            return !players.empty() && std::all_of(players.begin(), players.end(), [](auto const& seat) {
+                       return seat.second.player_info.exists() && (*seat.second.player_info).permissions.spectator;
+                   });
+        }
+
         /*! Its own player that `player_idx` names; messages about anyone
          *  else are ignored */
         remote_player_t* own(u32 player_idx)
@@ -5964,6 +6045,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         f32                                   tokens{0.f};
         std::chrono::steady_clock::time_point at{};
     };
+    std::set<u32>                m_spectators; /*!< Players who only watch */
     std::map<u32, drop_budget_t> m_drop_budget; /*!< By connection's seat 0 player */
     static constexpr f32 max_drops        = 8.f;
     static constexpr f32 drops_per_second = 2.f;
@@ -6124,6 +6206,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     webrtc_signaling::WebrtcAuth m_client_auth;
     std::string m_server_password; /*!< Listening: what clients must give */
     std::string m_join_password;   /*!< Joining: what to give the server */
+    bool        m_spectate{false}; /*!< Joining: watch, not play */
     std::string                  m_expected_server_identity;
     /* Base64 of the key pinned for the next connection. SetString keeps the
      * pointer rather than copying, so this has to outlive the connect call. */
