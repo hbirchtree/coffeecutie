@@ -1197,6 +1197,7 @@ void create_resources(compo::EntityContainer& e)
                                        : ServerConnectEvent::Server,
                          .remote = address,
                      };
+                     connect.spectator = ev.data.value("spectate", false);
                      gbus.process(event, &connect);
                      if(ev.event == "net_connect")
                      {

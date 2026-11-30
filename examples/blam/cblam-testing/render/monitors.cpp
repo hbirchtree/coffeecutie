@@ -76,7 +76,7 @@ struct CameraMonitors
             if(!info.is_remote() && !cam.is_active())
                 continue;
             // Skip monitor render when physics mode is on for player
-            if(info.mode.physics)
+            if(info.mode.physics || info.permissions.spectator)
                 continue;
             /* Same basis graphics.cpp folds into the view matrix */
             static const Matf4 bsp_basis{

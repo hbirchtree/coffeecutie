@@ -1061,6 +1061,8 @@ struct PlayerInfo
         bool move{true};
         bool camera{true};
         bool freecam{true}; /*!< May leave the body for the free camera */
+        bool action{true};  /*!< May act on the world: fire, grab, use, chat */
+        bool spectator{false}; /*!< Watches only: no body, unseen, unscored */
     } permissions;
 
     biped_shape_t biped{};

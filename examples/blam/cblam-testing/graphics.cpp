@@ -144,6 +144,8 @@ i32 blam_main()
              "ws://host[:port], so browser clients can be routed to it",
              cxxopts::value<std::string>())
             //
+            ("spectate", "With --server, join as a spectator: watch only, unseen")
+            //
             ("password",
              "With --listen, the password clients must give to join; with "
              "--server, the one to give (only sent to a server whose key the "
@@ -908,6 +910,7 @@ i32 blam_main()
                     .remote = arguments["server"].as<std::string>(),
                 };
                 connect.relay_only = arguments["relay-only"].as<bool>();
+                connect.spectator  = arguments.count("spectate") > 0;
                 if(arguments.count("password"))
                     connect.password = arguments["password"].as<std::string>();
                 if(arguments.count("server-key"))
