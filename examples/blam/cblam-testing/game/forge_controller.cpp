@@ -332,7 +332,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     }
 
     void navigate(
-        Proxy& p, menu_t& menu, buttons_t const& pressed, PlayerCamera const& camera)
+        Proxy& p, menu_t& menu, buttons_t const& pressed, PlayerCamera const& camera, bool may_spawn)
     {
         u32 const rows = rows_of(menu);
         if(pressed.up && menu.row > 0)
@@ -345,7 +345,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 menu = {.group = static_cast<i32>(menu.row)};
         } else if(pressed.left || pressed.cancel)
             menu = {.row = static_cast<u32>(menu.group)};
-        else if(pressed.accept && rows)
+        else if(pressed.accept && rows && may_spawn)
             spawn(p, m_groups[menu.group].entries[menu.row], camera);
         if(menu.row < menu.scroll)
             menu.scroll = menu.row;
@@ -389,7 +389,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     {
         refresh_catalog(p.subsystem<BlamFiles<halo_version>>(), p.subsystem<LoadingStatus>());
         auto& menu = m_menus[player];
-        navigate(p, menu, pressed, camera);
+        auto const* info = p.template get<PlayerInfo>(player);
+        navigate(p, menu, pressed, camera, info && info->permissions.spawn);
 
         auto& extra_quads = p.subsystem<ScreenClear>().extra_quads;
         auto& text        = p.subsystem<ScreenText>().lines;

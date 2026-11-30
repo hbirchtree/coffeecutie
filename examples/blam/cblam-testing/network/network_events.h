@@ -317,6 +317,8 @@ struct UpdatePermission
         Camera,
         Action,
         Freecam,
+        Spectator,
+        Spawn,
     } permission;
 
     u16 mode{0};
@@ -329,6 +331,9 @@ struct PlayerJoin
     blam::bl_string player_name;
     u32             seat{0}; /*!< Which of the client's own seats */
     u32             color{0xFFFF}; /*!< Their profile's armour colour */
+    u32             flags{0};
+
+    static constexpr u32 spectator = 0x1; /*!< Asks to watch, not play */
 };
 
 struct PlayerJoinConfirm
@@ -931,7 +936,7 @@ static_assert(sizeof(EntityTag) == 12);
 static_assert(sizeof(EntitySpawn) == 96);
 static_assert(sizeof(SpawnRequest) == 64);
 static_assert(sizeof(Message<ClockSync>) == 48);
-static_assert(sizeof(Message<PlayerJoin>) == 56);
+static_assert(sizeof(Message<PlayerJoin>) == 60);
 static_assert(sizeof(Message<CameraSync>) == 72);
 static_assert(sizeof(ObjectSync) == 88);
 static_assert(sizeof(SeatSync) == 16);
