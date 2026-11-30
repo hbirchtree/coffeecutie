@@ -90,12 +90,17 @@ void save_settings(compo::EntityContainer& e)
     graphics["ssao"]          = rp.ssao;
     graphics["ssr"]           = rp.ssr;
     graphics["bumpMaps"]      = rp.bump_maps;
+    graphics["firstPersonLegs"] = rp.first_person_legs;
     graphics["modelDetail"]   = rp.lod_scale;
     graphics["textureDetail"] = rp.tex_res;
     auto& sound = config["sound"];
     if(!sound.is_object())
         sound = json::object();
     sound["cutLines"] = e.subsystem_cast<SoundPreferences>().cut_lines;
+    auto& network = config["network"];
+    if(!network.is_object())
+        network = json::object();
+    network["relayOnly"] = e.subsystem_cast<NetworkConfig>().relay_only;
 
     auto text = config.dump(2);
     auto out  = "config.json"_config;
@@ -159,6 +164,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"ssao", render_params.ssao},
             {"ssr", render_params.ssr},
             {"bumpMaps", render_params.bump_maps},
+            {"firstPersonLegs", render_params.first_person_legs},
             {"modelDetail", render_params.lod_scale},
             {"textureDetail", render_params.tex_res},
         };
@@ -167,6 +173,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         };
         config["network"] = {
             {"gateway", current_gateway},
+            {"relayOnly", e.subsystem_cast<NetworkConfig>().relay_only},
             {"key", *platform::url::constructors::MkUrl("server.pem", RSCA::ConfigFile)},
         };
         auto config_serialized = config.dump(2);
@@ -194,8 +201,14 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.ssao      = graphics.value("ssao", render_params.ssao);
             render_params.ssr       = graphics.value("ssr", render_params.ssr);
             render_params.bump_maps = graphics.value("bumpMaps", render_params.bump_maps);
+            render_params.first_person_legs = graphics.value("firstPersonLegs", render_params.first_person_legs);
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
             render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
+        }
+        if(config.contains("network") && config["network"].is_object())
+        {
+            auto& network      = e.subsystem_cast<NetworkConfig>();
+            network.relay_only = config["network"].value("relayOnly", network.relay_only);
         }
         if(config.contains("sound") && config["sound"].is_object())
         {

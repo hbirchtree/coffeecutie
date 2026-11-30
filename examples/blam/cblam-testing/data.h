@@ -272,6 +272,7 @@ struct RenderingParameters : compo::SubsystemBase
     bool ssr{false};
     /* Bump maps shade BSP surfaces; off for drivers that sample them wrong */
     bool bump_maps{true};
+    bool first_person_legs{true}; /*!< A player's own body below the view */
 
     libc_types::u32 current_bsp_cluster{
         std::numeric_limits<libc_types::u32>::max()};
@@ -307,8 +308,11 @@ struct RenderingParameters : compo::SubsystemBase
 
 struct NetworkConfig : compo::SubsystemBase
 {
+    using type = NetworkConfig;
+
     std::string        gateway_url;
     platform::url::Url key_location;
+    bool relay_only{false}; /*!< Hosting: reached only through the gateway's relay */
 };
 
 struct LoadingStatus : compo::SubsystemBase

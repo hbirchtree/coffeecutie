@@ -364,6 +364,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             .type   = ServerConnectEvent::Listen,
             .remote = "0.0.0.0:2302",
         };
+        connect.relay_only = e.subsystem_cast<NetworkConfig>().relay_only;
         e.subsystem_cast<GameEventBus>().inject(ev, &connect);
         return ui_result_t::ok;
     });

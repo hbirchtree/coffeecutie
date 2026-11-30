@@ -1422,7 +1422,8 @@ struct DrawListBuilder
     {
         if(dead(p, entity))
             return false;
-        if(!m_api->feature_info().draw.clip_distance)
+        if(!m_api->feature_info().draw.clip_distance ||
+           !p.template subsystem<RenderingParameters>().first_person_legs)
             return false;
         auto const* info = p.template get<PlayerInfo>(entity);
         auto const* cam  = p.template get<PlayerCamera>(entity);

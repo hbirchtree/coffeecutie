@@ -369,6 +369,29 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return levels(u"TEXTURE DETAIL", {2.f, 1.f, 0.f},
                       [params](compo::EntityContainer& e) -> float& { return params(e).tex_res; });
     };
+    /* Off where clip distances misbehave (Adreno) */
+    auto legs = [&] {
+        return toggle(u"FIRST-PERSON LEGS",
+                      [params](compo::EntityContainer& e) -> bool& { return params(e).first_person_legs; });
+    };
+    auto relay_only = [&] {
+        return toggle(u"RELAY ONLY", [](compo::EntityContainer& e) -> bool& {
+            return e.subsystem_cast<NetworkConfig>().relay_only;
+        });
+    };
+    /* What the server list asks; set with --gateway */
+    auto gateway = [&] {
+        auto const& url = e.subsystem_cast<NetworkConfig>().gateway_url;
+        std::u16string shown;
+        for(char c : url.empty() ? std::string("NONE") : url)
+            shown.push_back(static_cast<char16_t>(c));
+        return row_t{
+            .label  = u"GATEWAY",
+            .values = {std::move(shown)},
+            .get    = [] { return u16(0); },
+            .set    = [](u16) {},
+        };
+    };
     auto cut_dialogue = [&] {
         return toggle(u"CUT DIALOGUE", [](compo::EntityContainer& e) -> bool& {
             return e.subsystem_cast<SoundPreferences>().cut_lines;
@@ -383,7 +406,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
     xbox.push_back(bump_maps());
     xbox.push_back(model_detail());
     xbox.push_back(texture_detail());
+    xbox.push_back(legs());
     xbox.push_back(cut_dialogue());
+    xbox.push_back(relay_only());
     data.bind_extra_rows("advanced_controls_menu", std::move(xbox));
 
     /* PC/CE: its video screen's own shadow and texture spinners, the rest
@@ -398,7 +423,12 @@ void alloc_profile_provider(compo::EntityContainer& e)
     video.push_back(reflections());
     video.push_back(bump_maps());
     video.push_back(model_detail());
+    video.push_back(legs());
     data.bind_extra_rows("video_options_menu", std::move(video));
+    std::vector<row_t> network;
+    network.push_back(gateway());
+    network.push_back(relay_only());
+    data.bind_extra_rows("network_options_menu", std::move(network));
     std::vector<row_t> audio;
     audio.push_back(cut_dialogue());
     data.bind_extra_rows("audio_options_menu", std::move(audio));
