@@ -23,6 +23,9 @@ struct ChatState : compo::SubsystemBase
     };
 
     std::optional<typing_t> typing;
+
+    /*! Streamer mode: no chat either way, players shown as "Player N" */
+    bool streamer_mode{false};
 };
 
 /* T opens chat for the keyboard's seat in multiplayer, Enter sends it,

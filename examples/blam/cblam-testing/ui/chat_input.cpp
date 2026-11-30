@@ -79,7 +79,7 @@ struct ChatInput : compo::RestrictedSubsystem<ChatInput, ChatInputManifest>
                     continue;
                 if(!state.typing)
                 {
-                    if(key->key == CK_t && !repeat && input && multiplayer &&
+                    if(key->key == CK_t && !repeat && input && multiplayer && !state.streamer_mode &&
                        input->input_mode == mode_t::game)
                     {
                         state.typing      = ChatState::typing_t{.seat = info->seat_idx};

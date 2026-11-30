@@ -1,4 +1,5 @@
 #include "audio/sounds.h"
+#include "ui/chat_input.h"
 #include "game/game_mode.h"
 #include "caching/resource_creation.h"
 #include "game/save_state.h"
@@ -147,6 +148,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         // TODO: Find a solution for stashing H2, H3 directories
         json prefs{
             {"directory", current_dir},
+            {"streamerMode", e.subsystem_cast<ChatState>().streamer_mode},
         };
         json config;
         config["userPreferences"] = prefs;
@@ -200,6 +202,9 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         if(config.contains("userPreferences"))
         {
             auto prefs = config["userPreferences"];
+            if(prefs.is_object())
+                e.subsystem_cast<ChatState>().streamer_mode =
+                    prefs.value("streamerMode", e.subsystem_cast<ChatState>().streamer_mode);
             while(prefs.contains("directory") && !map_selected)
             {
                 using namespace platform::url::constructors;
