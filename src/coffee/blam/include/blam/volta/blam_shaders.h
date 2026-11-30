@@ -725,8 +725,9 @@ struct alignas(4) shader_model : radiosity_properties /* aka soso */
         no_random_phase = 0x1,
     };
 
+    u32         padding_0;
     model_flags flags;
-    u32         padding_1[4];
+    u32         padding_1[3];
     f32         translucency;
 
     u32 padding_2[4];
