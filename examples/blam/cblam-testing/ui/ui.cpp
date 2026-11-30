@@ -285,6 +285,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     VirtualKeyboardData             m_keyboard;
     /* The provider row being drawn in place of the widgets' own text */
     UIDataSource::extra_row_t const* m_row_override{nullptr};
+    UIScreen::frame_t const*         m_drawn_frame{nullptr}; /*!< Top of the screen being drawn */
 
     /* hudg's button icons, drawn for "%a-button" style tokens in text */
     struct button_icon_t
@@ -427,8 +428,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             focused = layout.focus.front();
 
         /* Its bounds are screen-absolute, and its images follow the list's
-         * focused item; provider rows below the list take its place */
-        if(el.extended_description.valid() && !(m_data && m_data->extra_rows(el.tag_name)))
+         * focused item; a provider row or page focused has none */
+        bool const provided = rows_for(m_drawn_frame, el.tag_name) && m_drawn_frame &&
+                              (m_drawn_frame->extra || page_on(m_drawn_frame, el.tag_name));
+        if(el.extended_description.valid() && !provided)
         {
             /* A column list's rows also name the focused item for it */
             auto const* described = column_rows(el).empty() ? nullptr : rows_of(el);
@@ -2023,6 +2026,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         std::vector<std::pair<UIElementItem const*, Vecf2>> hosts;
         std::set<UIElementItem const*> hidden; /* A page's list's own rows */
         UIScreen::frame_t const* top = screen && !screen->stack.empty() ? &screen->stack.back() : nullptr;
+        m_drawn_frame                = top;
         std::vector<f32> tops; /* Every widget's top, for what lies below a list */
         auto visit = [&](UIElementItem& el,
                 Vecf2                min,
