@@ -4766,6 +4766,13 @@ i32 coffee_main(i32, cstring_w*)
     };
     if(stage != 0)
     {
+#if defined(GEXXO_SCREEN_LOG)
+        // Leave the log up long enough to read off the capture
+        LOG("load failed at stage %d", stage);
+        for(int i = 0; i < 60 * 60; i++)
+            VIDEO_WaitVSync();
+        return 1;
+#endif
         for(int i = 0; i < 180; i++)
         {
             rt->clear(fail_colors[stage], 1.f, 0);
@@ -4973,6 +4980,7 @@ i32 coffee_main(i32, cstring_w*)
 
     compo::EntityContainer frames;
     game.add_stages(frames);
+    gexxo::showConsole(false);
     for(;;)
         frames.exec();
 #endif
