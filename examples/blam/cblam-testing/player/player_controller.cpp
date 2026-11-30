@@ -748,6 +748,8 @@ struct PlayerController
         net.changes.transform = net.changes.viewport = true;
         if(playing && input.back && info.permissions.freecam)
             info.mode.physics = false;
+        if(info.permissions.spectator)
+            info.mode.physics = false;
 
         /* Flatten so looking down doesn't push into the floor */
         auto planar = [](Vecf3 v) {
