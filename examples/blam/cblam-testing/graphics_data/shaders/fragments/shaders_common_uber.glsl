@@ -1233,18 +1233,20 @@ const uint SOSO_FLAG_DETAIL_MASK_SELF_ILLUM       =  0x80;
 const uint SOSO_FLAG_DETAIL_MASK_SELF_ILLUM_INV   = 0x100;
 const uint SOSO_FLAG_DETAIL_MASK_MULTI_ALPHA      = 0x200;
 const uint SOSO_FLAG_DETAIL_MASK_MULTI_ALPHA_INV  = 0x400;
+const uint SOSO_FLAG_NO_ALPHA_TEST                = 0x800;
 
 vec4 shader_model(in Material mat)
 {
     const uint multi_map_id  = 1u;
     const uint detail_map_id = 2u;
 
+    const int flags = mat.material.flags;
+
     float alpha_ref = 0.5;
     vec4 color = get_color(base_map_id, mat);
-    if(color.a < alpha_ref)
+    if((uint(flags) & SOSO_FLAG_NO_ALPHA_TEST) == 0u && color.a < alpha_ref)
         discard;
 
-    const int flags = mat.material.flags;
     bool detail_mask_reflection = (flags & SOSO_FLAG_DETAIL_MASK_REFLECTION) != 0;
     bool detail_mask_reflection_inv = (flags & SOSO_FLAG_DETAIL_MASK_REFLECTION_INV) != 0;
     bool detail_mask_change_color = (flags & SOSO_FLAG_DETAIL_MASK_CHANGE_COLOR) != 0;
