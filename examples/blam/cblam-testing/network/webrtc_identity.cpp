@@ -4,6 +4,8 @@
 
 #include <coffee/core/debug/formatting.h>
 #include <fmt/format.h>
+#include <algorithm>
+#include <cctype>
 #include <nlohmann/json.hpp>
 #include <peripherals/stl/base64.h>
 #include <peripherals/semantic/chunk.h>
@@ -198,6 +200,44 @@ ParsedWebRtcUrl parse_webrtc_url(std::string const& url)
     if(semi != std::string::npos)
         result.auth = parse_auth_param(fragment.substr(semi + 1));
     return result;
+}
+
+std::string join_string_from_uri(std::string_view uri)
+{
+    constexpr std::string_view scheme = "blam://";
+    if(uri.size() < scheme.size() ||
+       !std::equal(scheme.begin(), scheme.end(), uri.begin(), [](char a, char b) {
+           return a == std::tolower(static_cast<unsigned char>(b));
+       }))
+        return std::string(uri);
+    std::string out;
+    for(size_t i = scheme.size(); i < uri.size(); i++)
+    {
+        auto const hex = [](char c) -> int {
+            if(c >= '0' && c <= '9')
+                return c - '0';
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        };
+        if(uri[i] == '%' && i + 2 < uri.size() && hex(uri[i + 1]) >= 0 && hex(uri[i + 2]) >= 0)
+        {
+            out.push_back(static_cast<char>(hex(uri[i + 1]) * 16 + hex(uri[i + 2])));
+            i += 2;
+        } else
+            out.push_back(uri[i]);
+    }
+    while(out.ends_with('/'))
+        out.pop_back();
+    if(auto at = out.find(";auth:"); at != std::string::npos)
+        out[at + 5] = '=';
+    if(out.starts_with("ws://") || out.starts_with("wss://"))
+        return out;
+    if(out.find('#') != std::string::npos)
+        return "wss://" + out;
+    /* The direct form keeps its parameters after a '#' */
+    if(auto semi = out.find(';'); semi != std::string::npos)
+        out[semi] = '#';
+    return out;
 }
 
 WebrtcAuth parse_auth_param(std::string_view param)

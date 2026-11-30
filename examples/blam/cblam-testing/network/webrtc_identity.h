@@ -44,6 +44,14 @@ ParsedWebRtcUrl parse_webrtc_url(std::string const& url);
  * type or key is malformed. */
 WebrtcAuth parse_auth_param(std::string_view param);
 
+/*! A join string as the transports take it, from one in a blam:// link:
+ *   blam://<ip:port>[;auth=ed25519:<key>]          -> ip:port#auth=...
+ *   blam://<gateway host>#<serverId>[;auth=...]     -> wss://host#serverId;auth=...
+ *   blam://ws://<gateway host>#<serverId>[;auth=...] (explicit scheme)
+ * Percent escapes are decoded and "auth:" is taken for "auth=". Anything
+ * without the blam:// scheme is returned as it is. */
+std::string join_string_from_uri(std::string_view uri);
+
 /*! Inverse of parse_auth_param. Empty for AuthType::None. */
 std::string format_auth_param(WebrtcAuth const& auth);
 

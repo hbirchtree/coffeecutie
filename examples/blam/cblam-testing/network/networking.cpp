@@ -1414,6 +1414,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
         m_game_bus.addEventFunction<ServerConnectEvent>(
             0, [this](GameEvent&, ServerConnectEvent* connect) {
+                connect->remote = join_string_from_uri(connect->remote);
                 cDebug("Connection requested to server: {}", connect->remote);
                 m_relay_only = connect->relay_only;
                 if(connect->password.size() > ClientAuth::max_length)
