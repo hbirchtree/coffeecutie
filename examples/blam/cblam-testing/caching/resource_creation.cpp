@@ -323,6 +323,8 @@ void create_resources(compo::EntityContainer& e)
                         .position  = teleport->position,
                     };
                     pbus.process(ev, &translate);
+                    /* A body rebuilt before the next step (a section switch) starts here */
+                    cam.camera.position = teleport->position;
                     if(teleport->rotation)
                     {
                         cam.camera.rotation  = *teleport->rotation;
