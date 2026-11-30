@@ -146,6 +146,8 @@ i32 blam_main()
             //
             ("spectate", "With --server, join as a spectator: watch only, unseen")
             //
+            ("streamer-mode", "No chat, and other players shown as \"Player N\" (saved to the config)")
+            //
             ("password",
              "With --listen, the password clients must give to join; with "
              "--server, the one to give (only sent to a server whose key the "
@@ -960,6 +962,8 @@ i32 blam_main()
             }
 
             setup_config(e, map_was_selected);
+            if(arguments.count("streamer-mode"))
+                e.subsystem_cast<ChatState>().streamer_mode = true;
 
 #if defined(COFFEE_EMSCRIPTEN) && defined(FEATURE_ENABLE_Net)
             platform::env::set_var("COFFEE_REPORT_URL", EMBEDDED_REPORT_URL);

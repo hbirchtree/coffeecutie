@@ -1432,10 +1432,10 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         if((m_feed.empty() && !typing) || !m_hudg)
             return;
         auto const& game    = p.template subsystem<GameState>();
-        auto const  name_of = [&p](u32 player_idx) {
+        auto const  name_of = [&p, &chat](u32 player_idx) {
             for(auto player : p.template select<PlayerInfo>())
                 if(auto const& info = player.template get<PlayerInfo>();
-                   info.player_idx == player_idx && !info.name.empty())
+                   info.player_idx == player_idx && !info.name.empty() && !chat.streamer_mode)
                     return wide(info.name);
             return wide(fmt::format("Player {}", player_idx + 1));
         };
@@ -1448,6 +1448,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         std::vector<std::vector<run_t>> lines;
         for(auto const& entry : m_feed)
         {
+            if(entry.chat && chat.streamer_mode)
+                continue;
             if(entry.chat)
             {
                 std::string name;
@@ -1599,9 +1601,10 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             lines.push_back({.text = wide(text), .baseline = at, .color = color, .align = align});
         };
         auto name_of = [&p](u32 player_idx) {
+            bool const generic = p.template subsystem<ChatState>().streamer_mode;
             for(auto player : p.template select<PlayerInfo>())
                 if(auto const& info = player.template get<PlayerInfo>();
-                   info.player_idx == player_idx && !info.name.empty())
+                   info.player_idx == player_idx && !info.name.empty() && !generic)
                     return std::string(info.name);
             return fmt::format("Player {}", player_idx + 1);
         };
@@ -1685,9 +1688,10 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             });
         };
         auto name_of = [&p](u32 player_idx) {
+            bool const generic = p.template subsystem<ChatState>().streamer_mode;
             for(auto player : p.template select<PlayerInfo>())
                 if(auto const& info = player.template get<PlayerInfo>();
-                   info.player_idx == player_idx && !info.name.empty())
+                   info.player_idx == player_idx && !info.name.empty() && !generic)
                     return std::string(info.name);
             return fmt::format("Player {}", player_idx + 1);
         };
