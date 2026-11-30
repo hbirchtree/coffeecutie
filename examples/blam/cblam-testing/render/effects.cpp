@@ -2557,13 +2557,41 @@ struct EffectSystem
         auto& physics = p.template subsystem<PhysicsBus>();
         f32 const step = std::min(1.f, dt * flare_fade_rate);
         m_flare_frame++;
-        for(auto const& src : sources)
+        /* Rays are dear: the on-screen flares that waited longest get the frame's few */
+        struct look_t
         {
-            auto [entry, fresh] = m_flare_seen.try_emplace(src.key);
-            auto& seen          = entry->second;
-            /* Rays are dear: each flare looks again every few frames */
-            bool const look =
-                fresh || (src.key + m_flare_frame) % flare_ray_interval == 0;
+            u64 last;
+            u32 source;
+            u32 viewer;
+        };
+        std::vector<flare_seen_t*> seen_of(sources.size());
+        std::vector<look_t>        due;
+        for(auto const& [i, src] : stl_types::const_enumerate(sources))
+        {
+            auto& seen = m_flare_seen[src.key];
+            seen_of[i] = &seen;
+            for(auto const& [vi, v] : stl_types::const_enumerate(viewers))
+                if(!on_screen(v.view, src))
+                    seen.target[v.seat] = 0.f;
+                else
+                    due.push_back({seen.looked[v.seat], static_cast<u32>(i), static_cast<u32>(vi)});
+        }
+        if(due.size() > flare_rays_per_frame)
+        {
+            std::nth_element(due.begin(), due.begin() + flare_rays_per_frame, due.end(), [](auto const& a, auto const& b) {
+                return a.last < b.last;
+            });
+            due.resize(flare_rays_per_frame);
+        }
+        for(auto const& d : due)
+        {
+            auto const& v                  = viewers[d.viewer];
+            seen_of[d.source]->target[v.seat] = flare_target(physics, sources[d.source], v.eye, v.body);
+            seen_of[d.source]->looked[v.seat] = m_flare_frame;
+        }
+        for(auto const& [i, src] : stl_types::const_enumerate(sources))
+        {
+            auto& seen = *seen_of[i];
             EffectScene::flare_t flare{
                 .tag      = src.tag,
                 .position = src.infinite ? src.direction : src.position,
@@ -2573,13 +2601,8 @@ struct EffectSystem
             bool any = false;
             for(auto const& v : viewers)
             {
-                f32& target = seen.target[v.seat];
-                if(!on_screen(v.view, src))
-                    target = 0.f;
-                else if(look)
-                    target = flare_target(physics, src, v.eye, v.body);
                 f32& vis = seen.visibility[v.seat];
-                vis += (target - vis) * step;
+                vis += (seen.target[v.seat] - vis) * step;
                 flare.visibility[v.seat] = vis;
                 any = any || vis > .002f;
             }
@@ -2965,7 +2988,7 @@ struct EffectSystem
     static constexpr f32    default_light_life   = .25f;
     static constexpr f32    ticks_per_second     = 30.f;
     static constexpr f32    debris_lifetime      = 30.f; /* seconds */
-    static constexpr u64    flare_ray_interval   = 4;    /* frames */
+    static constexpr size_t flare_rays_per_frame = 96;   /* occlusion looks */
     static constexpr f32    flare_surface_slop   = .1f;  /* wu */
     static constexpr u32    flare_ray_passes     = 4;
     static constexpr f32    flare_ray_step       = .01f; /* wu past an invisible hit */
@@ -3007,6 +3030,7 @@ struct EffectSystem
     {
         std::array<f32, 4> visibility{};
         std::array<f32, 4> target{}; /* as of its last occlusion ray */
+        std::array<u64, 4> looked{}; /* frame of that ray */
     };
 
     std::unordered_map<u64, flare_seen_t> m_flare_seen;
