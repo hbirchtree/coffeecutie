@@ -326,19 +326,23 @@ struct BSPCache
     std::vector<blam::bsp::info const*> sections;
 
     /* Which section's tree holds the point */
-    std::optional<libc_types::i16> section_of_point(Vecf3 const& point) const
+    /* Overlapping sections resolve to `prefer` when it holds the point */
+    std::optional<libc_types::i16> section_of_point(
+        Vecf3 const& point, std::optional<libc_types::i16> prefer = std::nullopt) const
     {
-        for(auto const& [i, info] : stl_types::const_enumerate(sections))
-        {
+        auto const holds = [&](blam::bsp::info const* info) {
             auto bsp_magic = info->bsp_magic(magic);
             auto header    = info->to_bsp(bsp_magic)
                               .to_header()
                               .data(bsp_magic, blam::single_value);
-            if(header.has_error())
-                continue;
-            if(header.value()->cluster_for_point(point, bsp_magic))
+            return !header.has_error() && header.value()->cluster_for_point(point, bsp_magic);
+        };
+        if(prefer && *prefer >= 0 && static_cast<size_t>(*prefer) < sections.size() &&
+           holds(sections[static_cast<size_t>(*prefer)]))
+            return prefer;
+        for(auto const& [i, info] : stl_types::const_enumerate(sections))
+            if(holds(info))
                 return static_cast<libc_types::i16>(i);
-        }
         return std::nullopt;
     }
 
