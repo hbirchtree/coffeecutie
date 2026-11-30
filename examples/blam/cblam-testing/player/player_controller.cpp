@@ -116,6 +116,8 @@ struct PlayerController
                 f32 const            scale = static_cast<f32>(controls.sensitivity + 1) / default_sensitivity;
                 cam.controller.opts.sens.look.x = base.sens.look.x * scale;
                 cam.controller.opts.sens.look.y = base.sens.look.y * scale * (controls.invert_look == 0 ? 1.f : -1.f);
+                if(auto* input = p.template get<PlayerInput>(player.id()))
+                    input->crouch_toggle = controls.crouch != 0;
             }
         }
         for(auto player : p.select<
@@ -449,6 +451,11 @@ struct PlayerController
         /* Not in freecam or forge, where the d-pad and keys do other things */
         input.scores = physics && ((pad && b.p_up) || (keyboard && key(CK_F1)));
         input.crouch = (pad && b.s_l) || (keyboard && key(CK_LCtrl));
+        input.crouch_press |= input.crouch;
+        if(!input.crouch_toggle || !physics)
+            input.crouch_latched = false;
+        else if(input.crouch_press)
+            input.crouch_latched = !input.crouch_latched;
 
         auto& intent = input.intent;
         if(input.jump)
@@ -493,7 +500,7 @@ struct PlayerController
             move /= std::sqrt(len2);
         intent.move = move;
         intent.use  = (pad && b.x) || (keyboard && key(CK_e));
-        intent.crouch = input.crouch && physics;
+        intent.crouch = (input.crouch_toggle ? input.crouch_latched : input.crouch) && physics;
         intent.grab = (pad && state.axes.e.t_r > trigger_pressed) ||
                       (keyboard &&
                        (input.mouse_buttons & CIMouseButtonEvent::RightButton));

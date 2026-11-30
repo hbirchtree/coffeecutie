@@ -97,4 +97,7 @@ struct GameSetup : compo::SubsystemBase
 /*! The campaign level after `map`, none after the last */
 std::optional<std::string_view> next_campaign_map(std::string_view map);
 
+/*! A ui.map string list's strings, by tag path */
+std::vector<std::u16string> ui_strings(compo::EntityContainer& e, std::string_view tag_name);
+
 void alloc_game_setup_provider(compo::EntityContainer& e);
