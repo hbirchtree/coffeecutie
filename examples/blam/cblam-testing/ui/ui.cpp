@@ -53,6 +53,8 @@ struct UIScreen
         std::optional<VirtualKeyboard> keyboard{};
         /* The provider's row below a column list's own that has focus */
         std::optional<u16> extra{};
+        /* The provider's page this screen shows, if any */
+        std::string page{};
         /* replace_self_with_widget on a child swaps only that slot; slots
          * are child indices from the root. Quadrants share one tag, so this
          * can't live in the cache. */
@@ -795,20 +797,40 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
     /* A column list's provider rows: down past its last row goes into them,
      * up from the first back out; left and right step their values */
+    /* The page a frame shows on `list`, if it shows one there */
+    UIDataSource::page_t const* page_on(UIScreen::frame_t const* frame, std::string_view list) const
+    {
+        if(!m_data || !frame || frame->page.empty())
+            return nullptr;
+        auto const* page = m_data->page(frame->page);
+        return page && page->list == list ? page : nullptr;
+    }
+
+    /* A list's provider rows: a page's in place of its own, else below them */
+    std::vector<UIDataSource::extra_row_t> const* rows_for(UIScreen::frame_t const* frame, std::string_view list) const
+    {
+        if(auto const* page = page_on(frame, list))
+            return &page->rows;
+        return m_data ? m_data->extra_rows(list) : nullptr;
+    }
+
     template<typename Path>
-    bool extra_rows(UIScreen::frame_t& frame, Path const& path, UINavigation const& nav)
+    bool extra_rows(UIScreen& screen, UIScreen::frame_t& frame, Path const& path, UINavigation const& nav)
     {
         if(!m_data)
             return false;
         for(size_t depth = path.size(); depth-- > 0;)
         {
-            auto const* rows = m_data->extra_rows(path[depth]->tag_name);
+            bool const  paged = page_on(&frame, path[depth]->tag_name) != nullptr;
+            auto const* rows  = rows_for(&frame, path[depth]->tag_name);
             if(!rows || rows->empty() || depth >= frame.focus.size() || path[depth]->children.empty())
                 continue;
             u16 const last = template_row(*path[depth]);
             /* The child after the rows, a PC screen's button bar */
             bool const after = last + 1u < path[depth]->children.size();
-            if(!frame.extra)
+            if(!frame.extra && paged)
+                frame.extra = 0;
+            else if(!frame.extra)
             {
                 if(nav.action == UINavigation::down && frame.focus[depth] == last)
                     frame.extra = 0;
@@ -822,15 +844,15 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             switch(nav.action)
             {
             case UINavigation::up:
-                if(at == 0)
-                    frame.extra.reset();
-                else
+                if(at > 0)
                     --at;
+                else if(!paged)
+                    frame.extra.reset();
                 return true;
             case UINavigation::down:
                 if(at + 1u < rows->size())
                     ++at;
-                else if(after)
+                else if(after && !paged)
                 {
                     frame.extra.reset();
                     frame.focus.resize(depth + 1);
@@ -843,6 +865,18 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 i32 const   last = std::max<i32>(static_cast<i32>(row.values.size()) - 1, 0);
                 i32 const   step = nav.action == UINavigation::left ? -1 : 1;
                 row.set(static_cast<u16>(std::clamp(static_cast<i32>(row.get()) + step, 0, last)));
+                return true;
+            }
+            case UINavigation::accept: {
+                auto const* page   = (*rows)[at].page.empty() ? nullptr : m_data->page((*rows)[at].page);
+                auto const  widget = page ? find_widget(page->screen) : generation_idx_t{};
+                /* On a page, the hidden rows under the focus act on nothing */
+                if(!widget.valid())
+                    return paged;
+                std::string name = (*rows)[at].page;
+                open_widget(screen, widget, false);
+                screen.stack.back().page  = std::move(name);
+                screen.stack.back().extra = 0;
                 return true;
             }
             default:
@@ -1235,7 +1269,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 break;
             }
 
-        if(extra_rows(frame, path, nav))
+        if(extra_rows(screen, frame, path, nav))
             return;
 
         bool const vertical =
@@ -1987,14 +2021,40 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         Vecf2 const root(data.box.x, data.box.y);
         /* Column lists the provider adds rows to, and where they sit */
         std::vector<std::pair<UIElementItem const*, Vecf2>> hosts;
+        std::set<UIElementItem const*> hidden; /* A page's list's own rows */
+        UIScreen::frame_t const* top = screen && !screen->stack.empty() ? &screen->stack.back() : nullptr;
         std::vector<f32> tops; /* Every widget's top, for what lies below a list */
         auto visit = [&](UIElementItem& el,
                 Vecf2                min,
                 Vecf2                max,
                 layout_data_t const& layout) -> bool {
+                if(!m_row_override && hidden.contains(&el))
+                    return false;
                 tops.push_back(min.y);
-                if(m_data && !m_row_override && m_data->extra_rows(el.tag_name))
+                if(top && !top->page.empty() && !m_row_override)
+                {
+                    /* The screen's help speaks of its own rows */
+                    if(el.tag_name.ends_with("_help"))
+                        return false;
+                    /* Headers are pictures of their screen's name */
+                    if(el.tag_name.starts_with("header_") && !el.background.empty())
+                    {
+                        auto const* page = m_data ? m_data->page(top->page) : nullptr;
+                        auto        font = font_cache.find(m_default_font);
+                        if(page && font != font_cache.end() && !font->second.glyph_map.empty())
+                            push_text(data, font->second, page->title, min.x, max.y - 4.f, Vecf4{0.2f, 0.55f, 1.f, 1.f});
+                        return false;
+                    }
+                }
+                if(m_data && !m_row_override && rows_for(top, el.tag_name))
+                {
                     hosts.emplace_back(&el, layout.frame);
+                    /* A page's rows stand where the list's own were */
+                    if(page_on(top, el.tag_name))
+                        for(auto child : el.children)
+                            if(auto const* item = find_item(child); item && item->tag_name.starts_with("op_"))
+                                hidden.insert(item);
+                }
                 if(!el.background.empty())
                 {
                     /* Description images hold one image per list item, as
@@ -2187,17 +2247,30 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
          * spaced as its rows are */
         for(auto const& [host, frame] : hosts)
         {
-            auto const* rows     = m_data->extra_rows(host->tag_name);
+            auto const* rows     = rows_for(top, host->tag_name);
+            bool const  paged    = page_on(top, host->tag_name) != nullptr;
             auto        children = host->ui_element->child_widgets.data(bitm_cache.magic);
             if(!children.has_value() || children.value().empty() || host->children.empty())
                 continue;
             u16 const   at      = template_row(*host);
             auto const& last    = children.value()[at];
-            i16         spacing = at >= 1 ? static_cast<i16>(last.vertical_offset - children.value()[at - 1].vertical_offset)
-                                          : i16(30);
+            /* The first two rows' pitch; a separator may sit above the last */
+            i16 spacing = at >= 1 ? static_cast<i16>(children.value()[1].vertical_offset - children.value()[0].vertical_offset)
+                                  : i16(30);
+            if(spacing <= 0)
+                spacing = 30;
+            /* A page's rows start where the list's first own row is */
+            u16 first = at;
+            for(u16 c = 0; paged && c < at; c++)
+                if(auto const* item = find_item(host->children[c]); item && item->tag_name.starts_with("op_"))
+                {
+                    first = c;
+                    break;
+                }
+            i32 const base = paged ? children.value()[first].vertical_offset - spacing : last.vertical_offset;
             /* Closer together where they would run into what is below the
              * list, a screen's button bar */
-            f32 const row_top = frame.y + last.vertical_offset;
+            f32 const row_top = frame.y + base;
             f32       below   = std::numeric_limits<f32>::max();
             for(f32 top : tops)
                 if(top > row_top + spacing / 2)
@@ -2216,7 +2289,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     layout_data_t{
                         .origin = root,
                         .frame  = frame + Vecf2(last.horizontal_offset,
-                                               last.vertical_offset + spacing * static_cast<i32>(i + 1)),
+                                               base + spacing * static_cast<i32>(i + 1)),
                     },
                     visit);
                 if(row_item)

@@ -78,7 +78,29 @@ struct UIDataSource : compo::SubsystemBase
         std::vector<std::u16string> values;
         getter_t                    get;
         setter_t                    set;
+        std::string                 page{}; /*!< Accepting it opens this page */
     };
+
+    /* Rows of their own on a screen the map has: its list's own rows give
+     * way to them and its header reads `title` */
+    struct page_t
+    {
+        std::u16string           title;
+        std::string              screen; /*!< The screen widget's tag path */
+        std::string              list;   /*!< Its column list's tag name */
+        std::vector<extra_row_t> rows;
+    };
+
+    void bind_page(std::string name, page_t&& page)
+    {
+        m_pages[std::move(name)] = std::move(page);
+    }
+
+    page_t const* page(std::string_view name) const
+    {
+        auto it = m_pages.find(std::string(name));
+        return it != m_pages.end() ? &it->second : nullptr;
+    }
 
     void on_function(blam::ui_element::function_t function, function_t&& handler)
     {
@@ -190,5 +212,6 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<data_function_t, list_t>     m_lists;
     std::unordered_map<std::string, std::function<bool()>> m_shown;
     std::unordered_map<std::string, std::vector<extra_row_t>> m_extra_rows;
+    std::unordered_map<std::string, page_t>         m_pages;
     libc_types::u64                                 m_token{0};
 };

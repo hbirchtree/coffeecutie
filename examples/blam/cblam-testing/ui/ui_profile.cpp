@@ -4,6 +4,7 @@
 #include "audio/sounds.h"
 #include "caching/resource_creation.h"
 #include "data.h"
+#include "selected_version.h"
 
 #include <coffee/core/CDebug>
 #include <coffee/core/files/cfiles.h>
@@ -398,18 +399,30 @@ void alloc_profile_provider(compo::EntityContainer& e)
         });
     };
 
-    /* Xbox: all of them below the advanced controls */
-    std::vector<row_t> xbox;
-    xbox.push_back(shadows());
-    xbox.push_back(occlusion());
-    xbox.push_back(reflections());
-    xbox.push_back(bump_maps());
-    xbox.push_back(model_detail());
-    xbox.push_back(texture_detail());
-    xbox.push_back(legs());
-    xbox.push_back(cut_dialogue());
-    xbox.push_back(relay_only());
-    data.bind_extra_rows("advanced_controls_menu", std::move(xbox));
+    /* Xbox: pages of them off the profile edit list, each on the advanced
+     * controls screen's layout */
+    if constexpr(std::is_same_v<halo_version, blam::xbox_version_t>)
+    {
+        static constexpr std::string_view screen =
+            "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\advanced_controls\\advanced_"
+            "controls_screen";
+        auto page = [&data](std::string name, std::u16string title, std::vector<row_t> rows) {
+            data.bind_page(name, {.title = title, .screen = std::string(screen), .list = "advanced_controls_menu", .rows = std::move(rows)});
+            return row_t{
+                .label  = std::move(title),
+                .values = {},
+                .get    = [] { return u16(0); },
+                .set    = [](u16) {},
+                .page   = std::move(name),
+            };
+        };
+        std::vector<row_t> pages;
+        pages.push_back(page("graphics", u"GRAPHICS",
+                             {shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()}));
+        pages.push_back(page("audio", u"AUDIO", {cut_dialogue()}));
+        pages.push_back(page("network", u"NETWORK", {gateway(), relay_only()}));
+        data.bind_extra_rows("profile_edit_select_list", std::move(pages));
+    }
 
     /* PC/CE: its video screen's own shadow and texture spinners, the rest
      * below the video and audio screens' rows */
