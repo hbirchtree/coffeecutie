@@ -558,6 +558,8 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
             return std::make_tuple(
                 error::failed, std::string_view{"display list alloc failed"});
 
+        // The list is written past the cache; stale lines would land on it later
+        DCInvalidateRange(buf, cap);
         GX_BeginDispList(buf, cap);
         GX_Begin(detail::prim_to_gx(cmd.call.mode), GX_VTXFMT0, count);
         if(cmd.call.indexed)
@@ -566,7 +568,6 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
             detail::iterate_arrays(data, vao);
         GX_End();
         u32 const used = GX_EndDispList();
-        DCFlushRange(buf, used); /* make the recorded list visible to the GP */
 
         dl_it =
             m_display_lists.emplace(dl_key, display_list_t{buf, used}).first;

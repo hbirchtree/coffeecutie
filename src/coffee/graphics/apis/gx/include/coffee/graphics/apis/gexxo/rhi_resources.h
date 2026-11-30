@@ -131,8 +131,11 @@ struct buffer_t : std::enable_shared_from_this<buffer_t>
 
     inline void flush()
     {
-        if(!m_data.empty())
-            DCFlushRange(m_data.data(), m_data.size());
+        if(m_data.empty())
+            return;
+        DCFlushRange(m_data.data(), m_data.size());
+        // The GP caches indexed vertices by address; rewritten ones go stale
+        GX_InvVtxCache();
     }
 
     inline void setState(buffers::property, int)
@@ -222,9 +225,12 @@ struct texture_t : std::enable_shared_from_this<texture_t>
             return;
         u16 const w = static_cast<u16>(size.w);
         u16 const h = static_cast<u16>(size.h);
-        m_storage = memalign(32, GX_GetTexBufferSize(w, h, gxfmt, GX_FALSE, 0));
+        u32 const bytes = GX_GetTexBufferSize(w, h, gxfmt, GX_FALSE, 0);
+        m_storage       = memalign(32, bytes);
         if(!m_storage)
             return;
+        // Filled by EFB copies; stale cache lines would land on them later
+        DCInvalidateRange(m_storage, bytes);
         m_gxfmt = gxfmt;
         init_raw(m_storage, w, h, gxfmt);
     }
@@ -265,6 +271,7 @@ struct texture_t : std::enable_shared_from_this<texture_t>
             return false;
         if(TPL_GetTexture(&m_tpl, 0, &m_obj) != 0)
             return false;
+        DCFlushRange(m_tpl_data.data(), m_tpl_data.size());
         m_loaded = true;
         return true;
     }
