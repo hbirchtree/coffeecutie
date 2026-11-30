@@ -715,6 +715,18 @@ void create_resources(compo::EntityContainer& e)
                                   model.rotation.z,
                               }},
                          };
+                         if(auto const* physics = e.get<ObjectPhysics>(entity.id()))
+                         {
+                             auto const* data = e.get<PhysicsData>(entity.id());
+                             objects[net.instance_id]["physics"] = {
+                                 {"scripted", physics->scripted},
+                                 {"seated", physics->seated},
+                                 {"sleeping", physics->sleeping},
+                                 {"follower", physics->authority == ObjectPhysics::Follower},
+                                 {"enabled", data && data->enabled},
+                                 {"kinematic", data && data->kinematic},
+                             };
+                         }
                      }
                      auto vitality = [](BipedStatus const& status) {
                          return nlohmann::json{
