@@ -167,7 +167,7 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
         bool const released = std::exchange(was_scripted, scripted);
         if(camera_jump > 5.f && !scripted && !released)
         {
-            if(auto section = bsp_cache->section_of_point(seat0_cam.pos);
+            if(auto section = bsp_cache->section_of_point(seat0_cam.pos, bsp_cache->active_section);
                section && *section != bsp_cache->active_section)
             {
                 cDebug(
