@@ -1,6 +1,7 @@
 #include "ui/ui_profile.h"
 
 #include "ui/ui_data.h"
+#include "ui/ui_game_setup.h"
 #include "audio/sounds.h"
 #include "caching/resource_creation.h"
 #include "data.h"
@@ -9,6 +10,8 @@
 #include <coffee/core/CDebug>
 #include <coffee/core/files/cfiles.h>
 #include <nlohmann/json.hpp>
+
+#include <filesystem>
 
 using namespace Coffee::resource_literals;
 
@@ -90,6 +93,8 @@ void PlayerProfile::load()
         profile_t profile;
         profile.name  = from_utf8(entry.value("name", std::string("Player")));
         profile.color = static_cast<libc_types::u16>(std::min<int>(entry.value("color", 0), colors.size() - 1));
+        profile.level      = entry.value("level", profile.level);
+        profile.difficulty = entry.value("difficulty", profile.difficulty);
         if(auto controls = entry.find("controls"); controls != entry.end() && controls->is_object())
         {
             profile.controls.invert_look   = controls->value("invert_look", profile.controls.invert_look);
@@ -97,6 +102,7 @@ void PlayerProfile::load()
             profile.controls.vibration     = controls->value("vibration", profile.controls.vibration);
             profile.controls.invert_flight = controls->value("invert_flight", profile.controls.invert_flight);
             profile.controls.auto_center   = controls->value("auto_center", profile.controls.auto_center);
+            profile.controls.crouch        = controls->value("crouch", profile.controls.crouch);
         }
         loaded.push_back(std::move(profile));
     }
@@ -111,6 +117,8 @@ void PlayerProfile::save() const
         doc["profiles"].push_back({
             {"name", to_utf8(profile.name)},
             {"color", profile.color},
+            {"level", profile.level},
+            {"difficulty", profile.difficulty},
             {"controls",
              {
                  {"invert_look", profile.controls.invert_look},
@@ -118,10 +126,14 @@ void PlayerProfile::save() const
                  {"vibration", profile.controls.vibration},
                  {"invert_flight", profile.controls.invert_flight},
                  {"auto_center", profile.controls.auto_center},
+                 {"crouch", profile.controls.crouch},
              }},
         });
     auto       text = doc.dump(2);
     auto       file = "profiles.json"_config;
+    /* A first run's config directory may not exist yet */
+    std::error_code ignored;
+    std::filesystem::create_directories(std::filesystem::path(file.resource()).parent_path(), ignored);
     file.data_ro    = semantic::SpanOver(text);
     if(!Coffee::FileCommit(file))
         Coffee::Logging::cWarning("Failed to save profiles to {}", file.resource());
@@ -222,7 +234,32 @@ void alloc_profile_provider(compo::EntityContainer& e)
             },
         };
     };
-    data.bind_list(input_t::player_profile_list_update_3wide, profile_list());
+    /* The 3-wide list's items are a template: the name, and the profile's
+     * campaign level, difficulty and controls under the tag's own labels */
+    auto wide = profile_list();
+    wide.text = [&e, &profile](std::string_view widget, u16 item) {
+        if(item >= profile.profiles.size())
+            return std::u16string{};
+        auto const& at   = profile.profiles[item];
+        auto const  pick = [&e](std::string_view list, size_t index) {
+            auto const strings = ui_strings(e, list);
+            return index < strings.size() ? strings[index] : std::u16string{};
+        };
+        if(widget.ends_with("_name"))
+            return at.name;
+        if(widget == "current_level")
+            return pick("ui\\shell\\main_menu\\map_list", at.level);
+        if(widget == "skill_level")
+            return pick("ui\\shell\\main_menu\\player_profiles_select\\difficulty_names", at.difficulty);
+        /* Profiles only have the default controller set */
+        if(widget == "joystick_controls")
+            return pick("ui\\shell\\main_menu\\player_profiles_select\\joystick_set_short_descriptions", 0);
+        return std::u16string{};
+    };
+    wide.keeps = [&profile](std::string_view widget, u16 item) {
+        return item < profile.profiles.size() && widget.ends_with("_label");
+    };
+    data.bind_list(input_t::player_profile_list_update_3wide, std::move(wide));
     data.bind_list(input_t::player_profile_small_menu_update, profile_list());
 
     /* The edited profile's colour */
@@ -438,6 +475,17 @@ void alloc_profile_provider(compo::EntityContainer& e)
     video.push_back(model_detail());
     video.push_back(legs());
     data.bind_extra_rows("video_options_menu", std::move(video));
+    /* The edited profile's, like the map's own control rows */
+    auto crouch = [&profile] {
+        return row_t{
+            .label  = u"CROUCH",
+            .values = {u"HOLD", u"TOGGLE"},
+            .get    = [&profile] { return profile.edited().controls.crouch; },
+            .set    = [&profile](u16 value) { profile.edited().controls.crouch = value; },
+        };
+    };
+    data.bind_extra_rows("advanced_controls_menu", {crouch()});
+    data.bind_extra_rows("controls_options_menu", {crouch()});
     std::vector<row_t> network;
     network.push_back(gateway());
     network.push_back(relay_only());

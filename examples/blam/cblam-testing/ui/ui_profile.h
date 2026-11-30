@@ -22,6 +22,7 @@ struct PlayerProfile : compo::SubsystemBase
         libc_types::u16 vibration{0};     /* YES */
         libc_types::u16 invert_flight{1}; /* NO */
         libc_types::u16 auto_center{1};   /* NO */
+        libc_types::u16 crouch{0};        /* HOLD */
     };
 
     struct profile_t
@@ -29,6 +30,8 @@ struct PlayerProfile : compo::SubsystemBase
         std::u16string  name{u"Player"};
         libc_types::u16 color{0}; /*!< Into colors */
         controls_t      controls;
+        libc_types::u16 level{0};      /*!< Campaign level last started, as map_list orders them */
+        libc_types::u16 difficulty{1}; /*!< It was played on: normal */
     };
 
     std::vector<profile_t> profiles{profile_t{}};

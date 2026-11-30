@@ -67,6 +67,8 @@ struct UIDataSource : compo::SubsystemBase
         std::function<std::u16string(std::string_view widget, libc_types::u16 item)>
                                                           text;
         std::function<libc_types::u16(libc_types::u16 item)> image;
+        /* Widgets that keep the tag's own text, e.g. labels in the template */
+        std::function<bool(std::string_view widget, libc_types::u16 item)> keeps;
     };
     using data_function_t = blam::ui_element::data_function_t;
 

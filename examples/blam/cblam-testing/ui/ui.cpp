@@ -2172,7 +2172,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                         provided = (*bound)(text, screen ? screen->seat : UIScreen::any_seat);
                         text     = provided;
                     }
-                if(layout.list && layout.item && layout.list->text)
+                if(layout.list && layout.item && layout.list->text &&
+                   !(layout.list->keeps && layout.list->keeps(el.tag_name, *layout.item)))
                 {
                     auto given = layout.list->text(el.tag_name, *layout.item);
                     if(!layout.row || !given.empty())
