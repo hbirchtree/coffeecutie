@@ -24,6 +24,10 @@ extern void infiniteLoop();
 /* Copy EFB -> XFB (applying the copy-clear color) and flip. */
 extern void swapBuffers();
 
+/* With GEXXO_SCREEN_LOG, the console's framebuffer stays on screen until
+ * this is called with false; otherwise a no-op */
+extern void showConsole(bool show);
+
 /* Current external framebuffer dimensions. */
 extern typing::geometry::size_2d<libc_types::i32> framebufferSize();
 

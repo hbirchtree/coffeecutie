@@ -3,6 +3,7 @@
 #include <gccore.h>
 #include <malloc.h>
 #include <ogc/lwp_watchdog.h> // gettime / millisecs_to_ticks (GP-stall watchdog)
+#include <sys/iosupport.h>
 
 #include <array>
 #include <cstdio>
@@ -24,9 +25,22 @@ struct Context
     GXRModeObj*          rmode   = nullptr;
     void*                gxFifo  = nullptr;
     bool                 gxReady = false;
+    bool                 console = false; // framebuffer[0] held for the log
 };
 
 Context* g_context = nullptr;
+
+#if defined(GEXXO_SCREEN_LOG)
+devoptab_t const* g_screen_out = nullptr;
+devoptab_t const* g_report_out = nullptr;
+devoptab_t        g_tee_out;
+
+ssize_t tee_write(_reent* r, void* fd, char const* ptr, size_t len)
+{
+    g_report_out->write_r(r, fd, ptr, len);
+    return g_screen_out->write_r(r, fd, ptr, len);
+}
+#endif
 
 } // namespace
 
@@ -67,7 +81,30 @@ void initialize()
      * OSReport (visible in Dolphin's log) instead of rendering into the XFB,
      * which both provides logging and stops the on-screen console from
      * flashing over the GX framebuffer. No-ops on real hardware. */
+#if defined(GEXXO_SCREEN_LOG)
+    // Both on screen and to OSReport
+    g_screen_out = devoptab_list[STD_OUT];
     SYS_STDIO_Report(true);
+    g_report_out            = devoptab_list[STD_OUT];
+    g_tee_out               = *g_screen_out;
+    g_tee_out.write_r       = tee_write;
+    devoptab_list[STD_OUT]  = &g_tee_out;
+    devoptab_list[STD_ERR]  = &g_tee_out;
+    g_context->console      = true;
+    g_context->currentFb    = 1;
+#else
+    SYS_STDIO_Report(true);
+#endif
+}
+
+void showConsole(bool show)
+{
+#if defined(GEXXO_SCREEN_LOG)
+    if(g_context)
+        g_context->console = show;
+#else
+    (void)show;
+#endif
 }
 
 void gxInitialize()
@@ -145,6 +182,13 @@ void swapBuffers()
         GX_CopyDisp(g_context->framebuffer[g_context->currentFb], GX_TRUE);
     }
 
+    if(g_context->console)
+    {
+        // Rendering goes on in the other framebuffer, out of sight
+        VIDEO_WaitVSync();
+        g_context->currentFb = 1;
+        return;
+    }
     VIDEO_SetNextFramebuffer(g_context->framebuffer[g_context->currentFb]);
     VIDEO_Flush();
     VIDEO_WaitVSync();

@@ -12,3 +12,9 @@ coffee_library(
   HEADER_DIRS $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
               $<INSTALL_INTERFACE:include>
 )
+
+# Hardware diagnostics: log on screen, and keep it up until the app says so
+option(GEXXO_SCREEN_LOG "Show stdout on screen until gexxo::showConsole(false)" OFF)
+if(GEXXO_SCREEN_LOG)
+  target_compile_definitions(Gexxo PUBLIC GEXXO_SCREEN_LOG=1)
+endif()
