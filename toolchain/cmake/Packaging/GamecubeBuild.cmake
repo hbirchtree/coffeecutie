@@ -2,6 +2,9 @@ set(ELF2DOL
     ""
     CACHE STRING ""
 )
+# The disc's region (jpn, usa, pal): loaders such as Swiss boot it in a video
+# mode of that region
+set(GAMECUBE_DISC_REGION "usa" CACHE STRING "Region written into GameCube discs")
 
 # Freestanding apploader used to make GAMECUBE_PACKAGE's .gcm output a real, directly
 # bootable disc (see toolchain/desktop/gc_apploader/apploader.c for why this is needed:
@@ -90,6 +93,7 @@ macro(GAMECUBE_PACKAGE)
         --dol "$<TARGET_FILE:${GC_TARGET}>.dol"
         --files "${CMAKE_CURRENT_BINARY_DIR}/${GC_TARGET}_assets"
         --out "${CMAKE_BINARY_DIR}/packaged/gamecube/${GC_TARGET}"
+        --region "${GAMECUBE_DISC_REGION}"
   )
   if(NOT WII)
     # gc_apploader and make_gcm.py's disc layout only implement the GameCube offset
@@ -106,6 +110,7 @@ macro(GAMECUBE_PACKAGE)
           --files "${CMAKE_CURRENT_BINARY_DIR}/${GC_TARGET}_assets"
           --apploader "$<TARGET_FILE:gc_apploader>.img"
           --out "${CMAKE_BINARY_DIR}/packaged/gamecube/${GC_TARGET}.gcm"
+          --region "${GAMECUBE_DISC_REGION}"
     )
   endif()
   install(FILES "$<TARGET_FILE:${GC_TARGET}>.elf" "$<TARGET_FILE:${GC_TARGET}>.dol"

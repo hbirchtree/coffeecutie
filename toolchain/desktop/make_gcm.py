@@ -12,7 +12,7 @@ Swiss) accept trimmed images fine.
 
 Layout:
   0x00000000  boot.bin        (0x440,  disc header: game id, magic, dol/fst offsets)
-  0x00000440  bi2.bin         (0x2000, zeroed -- unused by BS2 HLE)
+  0x00000440  bi2.bin         (0x2000, zeroed but for the region at 0x18)
   0x00002440  apploader.img   (from gc_apploader)
   <32-aligned> main.dol
   <32-aligned> FST (root dir entry + one entry per file, flat, + string table)
@@ -26,6 +26,20 @@ import sys
 
 GC_MAGIC = 0xC2339F3D  # disc header offset 0x1C
 APPLOADER_OFFSET = 0x2440
+
+# bi2.bin's region at 0x18, and the matching country letter of the game id:
+# loaders such as Swiss pick the video mode from it
+REGIONS = {"jpn": (0, "J"), "usa": (1, "E"), "pal": (2, "P")}
+
+
+def region_game_id(game_id: str, region: str) -> str:
+    return game_id[:3] + REGIONS[region][1] + game_id[4:] if len(game_id) >= 4 else game_id
+
+
+def make_bi2_bin(region: str) -> bytes:
+    bi2 = bytearray(0x2000)
+    struct.pack_into(">I", bi2, 0x18, REGIONS[region][0])
+    return bytes(bi2)
 
 
 def align_up(value: int, align: int) -> int:
@@ -83,6 +97,7 @@ def main() -> int:
     ap.add_argument("--out", required=True, help="output .gcm path")
     ap.add_argument("--game-id", default="COFE01")
     ap.add_argument("--game-name", default="coffeecutie")
+    ap.add_argument("--region", choices=sorted(REGIONS), default="usa")
     args = ap.parse_args()
 
     with open(args.apploader, "rb") as f:
@@ -119,12 +134,13 @@ def main() -> int:
                      [os.path.getsize(p) for _, p in file_paths])
     assert len(fst) == len(placeholder), "FST size changed between passes"
 
-    boot_bin = make_boot_bin(args.game_id, args.game_name, dol_offset, fst_offset, len(fst))
+    boot_bin = make_boot_bin(region_game_id(args.game_id, args.region), args.game_name,
+                             dol_offset, fst_offset, len(fst))
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
     with open(args.out, "wb") as f:
         f.write(boot_bin)
-        f.write(b"\0" * (APPLOADER_OFFSET - f.tell()))  # bi2.bin region, zeroed
+        f.write(make_bi2_bin(args.region))
         f.write(apploader)
         f.write(b"\0" * (dol_offset - f.tell()))
         f.write(dol)

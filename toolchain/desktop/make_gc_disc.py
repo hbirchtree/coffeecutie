@@ -10,7 +10,7 @@ FST offset/size, so boot.bin only needs the magic word + a game id.
 
 Layout produced:
   <out>/sys/boot.bin        disc header (game id + magic 0xC2339F3D)
-  <out>/sys/bi2.bin         boot info 2 (zeros)
+  <out>/sys/bi2.bin         boot info 2 (zeros but the region at 0x18)
   <out>/sys/apploader.img   empty -> Dolphin substitutes a non-running stub
   <out>/sys/main.dol        copy of the DOL (only needed for a valid blob)
   <out>/files/...           flattened contents of every --files dir
@@ -23,6 +23,20 @@ import struct
 import sys
 
 GC_MAGIC = 0xC2339F3D  # disc header offset 0x1C
+
+# bi2.bin's region at 0x18, and the matching country letter of the game id:
+# loaders such as Swiss pick the video mode from it
+REGIONS = {"jpn": (0, "J"), "usa": (1, "E"), "pal": (2, "P")}
+
+
+def region_game_id(game_id: str, region: str) -> str:
+    return game_id[:3] + REGIONS[region][1] + game_id[4:] if len(game_id) >= 4 else game_id
+
+
+def make_bi2_bin(region: str) -> bytes:
+    bi2 = bytearray(0x2000)
+    struct.pack_into(">I", bi2, 0x18, REGIONS[region][0])
+    return bytes(bi2)
 
 
 def make_boot_bin(game_id: str, game_name: str) -> bytes:
@@ -43,6 +57,7 @@ def main() -> int:
     ap.add_argument("--out", required=True, help="output disc root directory")
     ap.add_argument("--game-id", default="COFE01")
     ap.add_argument("--game-name", default="coffeecutie")
+    ap.add_argument("--region", choices=sorted(REGIONS), default="usa")
     args = ap.parse_args()
 
     sys_dir = os.path.join(args.out, "sys")
@@ -54,9 +69,9 @@ def main() -> int:
     os.makedirs(files_dir)
 
     with open(os.path.join(sys_dir, "boot.bin"), "wb") as f:
-        f.write(make_boot_bin(args.game_id, args.game_name))
+        f.write(make_boot_bin(region_game_id(args.game_id, args.region), args.game_name))
     with open(os.path.join(sys_dir, "bi2.bin"), "wb") as f:
-        f.write(b"\0" * 0x2000)
+        f.write(make_bi2_bin(args.region))
     open(os.path.join(sys_dir, "apploader.img"), "wb").close()
     shutil.copyfile(args.dol, os.path.join(sys_dir, "main.dol"))
 
