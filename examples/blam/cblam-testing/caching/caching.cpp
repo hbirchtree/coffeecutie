@@ -2044,7 +2044,8 @@ void ShaderCache<V>::populate_material(
             (info->maps.detail.mask ==
                      detail_mask_t::multipurpose_map_alpha_inverse
                  ? 0x400
-                 : 0);
+                 : 0) |
+            (feval(info->flags & flags_t::no_alpha_test) ? 0x800 : 0);
 
         auto* soso_base =
             bitm_cache.assign_atlas_data(mat.maps[0], shader.soso.base_bitm);
