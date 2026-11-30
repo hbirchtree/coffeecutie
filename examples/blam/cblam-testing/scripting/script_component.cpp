@@ -3765,6 +3765,8 @@ struct BlamScript
             .at     = glm::inverse(own.value_or(Matf4(1.f))),
         });
         carry(p, child, true);
+        /* Placed now: scripts attach and detach at once to snap to a marker */
+        place(p, m_attached.back());
     }
 
     /* Every attachment of `child`, or only the one on `parent` */
@@ -3786,24 +3788,27 @@ struct BlamScript
     void place_attached(Proxy& p)
     {
         for(auto const& a : m_attached)
-        {
-            auto const* parent = p.template get<Model>(a.parent);
-            auto*       child  = p.template get<Model>(a.child);
-            if(!parent || !child)
-                continue;
-            Matf4       at   = parent->transform;
-            auto const* anim = p.template get<AnimationPlayback>(a.parent);
-            auto const  node = static_cast<size_t>(a.marker.node);
-            if(anim && a.marker.node >= 0 && node < anim->pose.size())
-                at = at * anim->pose[node];
-            at              = at * a.marker.transform * a.at;
-            /* Scaled with its parent, turned as the marker is */
-            Matf3 const turn(glm::normalize(Vecf3(at[0])), glm::normalize(Vecf3(at[1])), glm::normalize(Vecf3(at[2])));
-            child->position = Vecf3(at[3]);
-            child->rotation = glm::normalize(Quatf(turn));
-            child->scale    = parent->scale;
-            child->update_matrix();
-        }
+            place(p, a);
+    }
+
+    void place(Proxy& p, attached_t const& a)
+    {
+        auto const* parent = p.template get<Model>(a.parent);
+        auto*       child  = p.template get<Model>(a.child);
+        if(!parent || !child)
+            return;
+        Matf4       at   = parent->transform;
+        auto const* anim = p.template get<AnimationPlayback>(a.parent);
+        auto const  node = static_cast<size_t>(a.marker.node);
+        if(anim && a.marker.node >= 0 && node < anim->pose.size())
+            at = at * anim->pose[node];
+        at              = at * a.marker.transform * a.at;
+        /* Scaled with its parent, turned as the marker is */
+        Matf3 const turn(glm::normalize(Vecf3(at[0])), glm::normalize(Vecf3(at[1])), glm::normalize(Vecf3(at[2])));
+        child->position = Vecf3(at[3]);
+        child->rotation = glm::normalize(Quatf(turn));
+        child->scale    = parent->scale;
+        child->update_matrix();
     }
 
     /* An effe (or snd!) tag the script names, played at a point */
