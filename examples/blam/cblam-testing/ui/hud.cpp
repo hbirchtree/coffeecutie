@@ -500,7 +500,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     }
 
     /* Blips for what moves within the sensor's range, the view's forward
-     * up: foes red, friends yellow, a vehicle's larger */
+     * up: foes red, friends yellow, a vehicle's larger. Like a phosphor
+     * screen, each sweep lights them where they are and they fade after */
     void motion_sensor(Proxy& p, u64 self, unit_hud_interface const& hud)
     {
         auto const* info = p.template get<PlayerInfo>(self);
@@ -516,15 +517,28 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             return;
         Vecf2 const size   = frame->size * scale_of(fg);
         Vecf2 const corner = place(anchor_t::bottom_left, fg.anchor_offset, size);
-        Vecf2 const centre = corner + size * .5f;
         m_sensor_top[m_view->seat] = corner.y;
-        f32 const   radius = std::min(size.x, size.y) * .5f * sensor_ring;
+        /* The dial's centre, from the frame's bottom left; its radius is as far */
+        Vecf2 const at_dial = Vecf2(hud.motion_sensor_center.anchor_offset.x, hud.motion_sensor_center.anchor_offset.y) *
+                              scale_of(hud.motion_sensor_center);
+        bool const  known  = at_dial.x > 0.f && at_dial.y > 0.f;
+        Vecf2 const centre = known ? Vecf2(corner.x + at_dial.x, corner.y + size.y - at_dial.y) : corner + size * .5f;
+        f32 const   dial   = known ? std::min(at_dial.x, at_dial.y) : std::min(size.x, size.y) * .5f;
+        f32 const   radius = dial * sensor_ring;
         f32 const   range  = m_hudg->motion_sensor_range > 0.f ? m_hudg->motion_sensor_range : 20.f;
 
         Vecf3 const view    = glm::transpose(Matf3(cam->rotation)) * Vecf3{0.f, 0.f, -1.f};
         Vecf2 const forward = glm::dot(Vecf2(view), Vecf2(view)) > 1e-6f ? glm::normalize(Vecf2(view))
                                                                            : Vecf2{1.f, 0.f};
         Vecf2 const right{forward.y, -forward.x};
+        auto&       sensor = m_sensors[std::min<u32>(m_view->seat, m_sensors.size() - 1)];
+        if(sweep(sensor, centre, Vecf2(dial * 2.f)))
+            sensor.blips.clear();
+        else
+        {
+            draw_blips(sensor, *blip, centre, radius, range, forward, right, cam->camera.position);
+            return;
+        }
         auto const& game   = p.template subsystem<GameState>();
         auto const  my_team = [&]() -> i16 {
             if(game.kind != GameState::kind_t::multiplayer || !game.teams)
@@ -570,13 +584,63 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                 foe = hostile(actor->team);
             else if(!vehicle)
                 continue;
-            Vecf2 const at = centre + Vecf2(glm::dot(rel, right), -glm::dot(rel, forward)) * (radius / range);
-            f32 const   half = (vehicle ? blip_vehicle : blip_unit) * .5f;
-            auto        dot  = *blip;
-            dot.sprite.min   = at - Vecf2(half);
-            dot.sprite.max   = at + Vecf2(half);
-            dot.sprite.color = foe ? blip_foe : blip_friend;
-            m_view->sprites.push_back(dot.sprite);
+            sensor.blips.push_back({Vecf2(model.position), vehicle, foe});
+        }
+        draw_blips(sensor, *blip, centre, radius, range, forward, right, cam->camera.position);
+    }
+
+    struct sensor_t
+    {
+        struct blip_t
+        {
+            Vecf2 at; /*!< World position when the sweep lit it */
+            bool  vehicle;
+            bool  foe;
+        };
+        f32                 phase{1.f}; /*!< Through the sweep, 0..1 */
+        std::vector<blip_t> blips;
+    };
+
+    /* The sweep's glow grows out over the dial; true when a new one starts */
+    bool sweep(sensor_t& sensor, Vecf2 centre, Vecf2 size)
+    {
+        sensor.phase += m_dt / sweep_seconds;
+        bool const fresh = sensor.phase >= 1.f;
+        if(fresh)
+            sensor.phase = std::fmod(sensor.phase, 1.f);
+        if(auto glow = frame_of(m_sweep, 0, 0))
+        {
+            f32 const fade = 1.f - sensor.phase;
+            auto      ring = glow->sprite;
+            Vecf2 const half = size * .5f * sensor.phase;
+            ring.min   = centre - half;
+            ring.max   = centre + half;
+            /* No alpha: added to what is below, as light */
+            ring.color = Vecf4(sweep_tint * (sweep_glow * fade * fade), 0.f);
+            m_view->sprites.push_back(ring);
+        }
+        return fresh;
+    }
+
+    template<typename Frame>
+    void draw_blips(
+        sensor_t const& sensor, Frame const& blip, Vecf2 centre, f32 radius, f32 range,
+        Vecf2 forward, Vecf2 right, Vecf3 const& eye)
+    {
+        f32 const glow = std::exp(-blip_decay * sensor.phase);
+        for(auto const& b : sensor.blips)
+        {
+            Vecf2 const rel = b.at - Vecf2(eye);
+            if(glm::length(rel) > range)
+                continue;
+            Vecf2 const at   = centre + Vecf2(glm::dot(rel, right), -glm::dot(rel, forward)) * (radius / range);
+            f32 const   half = (b.vehicle ? blip_vehicle : blip_unit) * .5f;
+            auto        dot  = blip.sprite;
+            dot.min          = at - Vecf2(half);
+            dot.max          = at + Vecf2(half);
+            Vecf4 const tint = b.foe ? blip_foe : blip_friend;
+            dot.color        = Vecf4(Vecf3(tint) * glow, 0.f);
+            m_view->sprites.push_back(dot);
         }
     }
 
@@ -694,6 +758,10 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     static constexpr f32   blip_vehicle = 8.f;
     static inline Vecf4 const blip_foe{1.f, .15f, .1f, 1.f};
     static inline Vecf4 const blip_friend{1.f, .9f, .2f, 1.f};
+    static constexpr f32   sweep_seconds = 1.f;  /* one sweep, and a blip's life */
+    static constexpr f32   blip_decay    = 2.5f; /* e-folds over a sweep */
+    static constexpr f32   sweep_glow    = .35f;
+    static inline Vecf3 const sweep_tint{.45f, .75f, 1.f};
 
     /* ---- Weapon ---- */
 
@@ -2044,7 +2112,10 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         auto const& g = *globals.value();
 
         if(auto bitmaps = g.interface.data(*m_magic); bitmaps.has_value() && !bitmaps.value().empty())
-            m_blip = bitmaps.value()[0].motion_sensor_blip_bitmap;
+        {
+            m_blip  = bitmaps.value()[0].motion_sensor_blip_bitmap;
+            m_sweep = bitmaps.value()[0].motion_sensor_sweep_bitmap;
+        }
         if(auto bitmaps = g.interface.data(*m_magic); bitmaps.has_value() && !bitmaps.value().empty())
             if((m_hudg = data_of<blam::hud_globals>(bitmaps.value()[0].hud_globals)))
                 if(auto hmt = located_of<blam::hud_message_text>(m_hudg->hud_messages); hmt)
@@ -2130,6 +2201,8 @@ if(auto bitmaps = g.interface.data(*m_magic); bitmaps.has_value() && !bitmaps.va
     blam::hud_number const*              m_digits{nullptr};
     blam::hud_globals const*             m_hudg{nullptr};
     blam::tagref_t                       m_blip{}; /*!< matg's motion sensor blip */
+    blam::tagref_t                       m_sweep{}; /*!< and its sweep's glow */
+    std::array<sensor_t, 4>              m_sensors{};
     blam::hud_message_text const*        m_messages{nullptr};        /*!< The scenario's */
     blam::hud_message_text const*        m_global_messages{nullptr}; /*!< The hudg's */
     blam::map_ptr                        m_global_magic{};           /*!< What it resolves with */
