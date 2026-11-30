@@ -22,6 +22,7 @@ struct PlayerProfile : compo::SubsystemBase
         libc_types::u16 vibration{0};     /* YES */
         libc_types::u16 invert_flight{1}; /* NO */
         libc_types::u16 auto_center{1};   /* NO */
+        libc_types::u16 crouch{0};        /* HOLD */
     };
 
     struct profile_t
