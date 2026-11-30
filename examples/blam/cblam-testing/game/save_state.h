@@ -372,6 +372,8 @@ struct SaveState : compo::SubsystemBase
     /* Frames after a map loads before a checkpoint from disk goes in: the
      * scenario's start has run, its player not yet fallen far */
     static constexpr u32 file_settle_frames = 5;
+    /* And then until a plug may go on from it */
+    static constexpr u32 release_frames = 60;
 
     /* How many frames a saved object may take to be spawned again */
     static constexpr u32 pending_frames = 300;
@@ -391,6 +393,7 @@ struct SaveState : compo::SubsystemBase
     std::vector<part_t> m_parts;
     std::optional<std::string> m_write_path, m_read_path;
     u32                        m_write_wait{0}, m_read_after{0};
+    u32                        m_release_wait{0}; /*!< Frames until a plug's "checkpoint" sync goes */
 
     friend SaveState& alloc_save_state(compo::EntityContainer& e);
 

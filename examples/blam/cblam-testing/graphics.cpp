@@ -26,6 +26,9 @@
 #include "audio/impact_sounds.h"
 #include "game/checkpoint.h"
 #include "game/save_state.h"
+#include <nlohmann/json.hpp>
+#include <fstream>
+#include <filesystem>
 #include "game/game_mode.h"
 #include "game/variants.h"
 #include "ai/actors.h"
@@ -358,6 +361,18 @@ i32 blam_main()
                 if(file == "last")
                     file = SaveState::checkpoint_path();
                 save.load_file(file, SaveState::file_settle_frames);
+            } else if(auto plug = platform::env::var("DUMMY_PLUG_CONFIG"))
+            {
+                /* A plug's own checkpoint, beside the plug file */
+                std::ifstream in(*plug);
+                auto const    config = nlohmann::json::parse(in, nullptr, false);
+                if(config.is_object() && config.contains("checkpoint"))
+                {
+                    std::filesystem::path file = config["checkpoint"].get<std::string>();
+                    if(file.is_relative())
+                        file = std::filesystem::path(*plug).parent_path() / file;
+                    save.load_file(file.string(), SaveState::file_settle_frames);
+                }
             }
 
             alloc_resource_loader(e);

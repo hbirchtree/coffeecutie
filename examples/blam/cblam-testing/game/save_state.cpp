@@ -195,6 +195,14 @@ SaveState& alloc_save_state(compo::EntityContainer& e)
             cDebug("save state: wrote {}", *state.m_write_path);
             state.m_write_path.reset();
         }
+        /* A plug's events after a "checkpoint" sync point start once the
+         * world is back, its respawns and scripts settled */
+        if(state.m_release_wait && --state.m_release_wait == 0)
+        {
+            GameEvent      ev{.type = GameEvent::SyncPoint};
+            SyncPointEvent sync{.name = "checkpoint", .released = true};
+            game.inject(ev, &sync);
+        }
         if(state.m_read_path && state.m_read_after > 0)
             state.m_read_after--;
         else if(state.m_read_path)
@@ -215,6 +223,7 @@ SaveState& alloc_save_state(compo::EntityContainer& e)
                 GameEvent         ev{.type = GameEvent::WorldRestore};
                 WorldRestoreEvent world{};
                 game.inject(ev, &world);
+                state.m_release_wait = SaveState::release_frames;
             }
             state.m_read_path.reset();
         }
