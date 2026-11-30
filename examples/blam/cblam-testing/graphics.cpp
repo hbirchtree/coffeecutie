@@ -199,7 +199,8 @@ i32 blam_main()
              "Server to connect to on startup. Pass the join string the "
              "server prints, which carries its key so the connection is "
              "authenticated: ip:port#auth=ed25519:<key>, or "
-             "ws://gateway#<id>;auth=ed25519:<key>",
+             "ws://gateway#<id>;auth=ed25519:<key>. A blam:// link works too: "
+             "blam://ip:port;auth=ed25519:<key> or blam://gateway#<id>;auth=...",
              cxxopts::value<std::string>())
             //
             ("server-key",
