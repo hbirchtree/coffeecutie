@@ -308,6 +308,7 @@ struct BlamScript
             .timer       = p.template subsystem<CinematicState>().timer,
             .nav_points  = p.template subsystem<GameState>().nav_points,
             .scene       = scene_of(p),
+            .skip_open   = m_skip.open,
         };
         auto const name = [&](u64 id) {
             if(auto const* net = p.template get<NetworkInfo>(id); net && net->instance_id)
@@ -423,6 +424,7 @@ struct BlamScript
             {"globals", globals},
             {"actors", m_saved->actors},
             {"next_actor", m_saved->next_actor},
+            {"skip_open", m_saved->skip_open},
             {"slots", slots},
             {"impulses", impulses},
             {"loops", m_saved->loops},
@@ -447,6 +449,7 @@ struct BlamScript
             return;
         using json = nlohmann::json;
         saved_t out{.vm = m_vm, .next_actor = j.value("next_actor", m_next_actor)};
+        out.skip_open = j.value("skip_open", false);
         auto const object_at = [&](json const& o) -> u64 {
             if(!o.is_object())
                 return 0;
@@ -694,6 +697,10 @@ struct BlamScript
 
         m_vm         = std::move(saved.vm);
         p.template subsystem<CinematicState>().objective = saved.objective;
+        /* A save made inside the skip window is the one a skip returns to */
+        m_skip = {};
+        if(saved.skip_open)
+            m_skip = {.open = true, .saves = std::numeric_limits<u32>::max()};
         p.template subsystem<CinematicState>().timer     = saved.timer;
         stage(p, saved.scene);
         p.template subsystem<GameState>().nav_points    = saved.nav_points;
@@ -5891,6 +5898,7 @@ struct BlamScript
         CinematicState::timer_t                 timer;
         std::vector<GameState::nav_point_t>     nav_points;
         scene_t                                 scene;
+        bool                                    skip_open{false};
     };
     std::optional<saved_t> m_saved;
     bool                   m_save_now{false};
