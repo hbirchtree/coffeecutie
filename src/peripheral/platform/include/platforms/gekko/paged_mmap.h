@@ -383,6 +383,18 @@ inline void fill_and_map(region_t const& r, u32 va)
     g_frame_va[idx]  = va;
 }
 
+/* The kernel's exception entry touches the FPU, which saves the owner's
+ * registers and leaves the FPU ownerless; the registers are still the
+ * interrupted thread's if it had the FPU on, so hand ownership back or a later
+ * switch reloads that thread from a stale save */
+inline void restore_fpu_owner(PPCContext const* ctx)
+{
+    if(!(ctx->msr & MSR_FP))
+        return;
+    u32 current;
+    asm volatile("mfsprg %0,2\n mtsprg 3,%0" : "=r"(current));
+}
+
 inline void dsi_handler(unsigned exid, PPCContext* ctx)
 {
     if(exid == PPC_EXCPT_DSI)
@@ -401,9 +413,11 @@ inline void dsi_handler(unsigned exid, PPCContext* ctx)
                 {
                     g_failed = true;
                     ctx->pc += 4;
+                    restore_fpu_owner(ctx);
                     return;
                 }
                 fill_and_map(r, dar & ~(kPageSize - 1));
+                restore_fpu_owner(ctx);
                 return;
             }
         }
