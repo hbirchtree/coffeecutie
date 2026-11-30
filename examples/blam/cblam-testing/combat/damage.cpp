@@ -337,6 +337,16 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 leak          = m.shield_leak_percentage;
                 struck        = m.material_type;
             }
+        /* A blast strikes no part: the shield covers it only as far as it
+         * covers the body (a jackal's gate, held out front, does not) */
+        if(part < 0)
+            if(auto materials = coll.materials.data(*m_magic); materials.has_value() && !materials.value().empty())
+            {
+                shield_mult = 0.f;
+                for(auto const& m : materials.value())
+                    if(m.body_damage_multiplier > 0.f)
+                        shield_mult = std::max(shield_mult, m.shield_damage_multiplier);
+            }
         /* Up, the shield is what is struck: the damage is modified for its
          * material, not the part's behind it */
         bool const shielded = status->shield > 0.f && status->maximum_shield() > 0.f &&
@@ -465,8 +475,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     }
 
     /* Shield first, with `leak` of the blow passing through it, then
-     * whatever gets past it into the body. Unshielded, a headshot from a
-     * weapon that can make one kills */
+     * whatever gets past it into the body. A headshot from a weapon that
+     * can make one kills once the shield is down, this blow's included */
     void apply(
         BipedStatus& status,
         f32          amount,
@@ -495,10 +505,11 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             status.shield    = std::max(status.shield - amount * shield_mult / max_shield, 0.f);
             amount           = std::max(amount - soak, 0.f) + leaked;
         }
-        if(amount <= 0.f || body_mult <= 0.f ||
+        bool const exposed = !shielded || status.shield <= 0.f;
+        if((amount <= 0.f && !(headshot && exposed)) || body_mult <= 0.f ||
            (flags & flag_t::only_hurts_shields) != flag_t::none)
             return;
-        status.body = headshot && !shielded
+        status.body = headshot && exposed
                           ? 0.f
                           : status.body - amount * body_mult / max_body;
         if(status.body < dead_below)
