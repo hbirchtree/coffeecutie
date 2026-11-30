@@ -64,6 +64,9 @@ struct CinematicState : compo::SubsystemBase
         f32         elapsed{0.f}; /* since it was set */
     } help;
 
+    /*! A press now skips the cinematic: the prompt for it shows */
+    bool skippable{false};
+
     /* hud_set_objective_text: a message of the scenario's hud messages,
      * shown in the pause menu */
     std::string objective;

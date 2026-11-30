@@ -3401,6 +3401,8 @@ struct BlamScript
     void skip_cinematic(Proxy& p)
     {
         auto& state = p.template subsystem<GameState>();
+        p.template subsystem<CinematicState>().skippable =
+            m_skip.open && !m_skip.pressed && !state.saving && state.saves != m_skip.saves;
         if(!m_skip.open || !m_skip.pressed || state.saving || state.saves == m_skip.saves)
             return;
         m_skip = {};
