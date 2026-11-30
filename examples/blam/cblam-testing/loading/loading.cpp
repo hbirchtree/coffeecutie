@@ -3190,8 +3190,9 @@ struct ResourceLoader
             p.template select<PlayerCamera, PlayerInfo, NetworkInfo>())
         {
             auto [cam, info, net] = player.components();
-            /* Riders too, where their seat lets them shoot */
-            bool const armed = info.riding.vehicle && info.riding.armed && biped_shown(info, cam, net);
+            /* Riders too, where their seat lets them shoot from their own eyes */
+            bool const armed = info.riding.vehicle && info.riding.armed && !info.riding.chase &&
+                               biped_shown(info, cam, net);
             if(menu || !biped_model.hands.valid() || info.is_remote() ||
                !info.mode.physics || !(biped_in_play(info, cam, net) || armed))
                 continue;
