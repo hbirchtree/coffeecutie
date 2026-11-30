@@ -97,6 +97,7 @@ void PlayerProfile::load()
             profile.controls.vibration     = controls->value("vibration", profile.controls.vibration);
             profile.controls.invert_flight = controls->value("invert_flight", profile.controls.invert_flight);
             profile.controls.auto_center   = controls->value("auto_center", profile.controls.auto_center);
+            profile.controls.crouch        = controls->value("crouch", profile.controls.crouch);
         }
         loaded.push_back(std::move(profile));
     }
@@ -118,6 +119,7 @@ void PlayerProfile::save() const
                  {"vibration", profile.controls.vibration},
                  {"invert_flight", profile.controls.invert_flight},
                  {"auto_center", profile.controls.auto_center},
+                 {"crouch", profile.controls.crouch},
              }},
         });
     auto       text = doc.dump(2);
@@ -438,6 +440,17 @@ void alloc_profile_provider(compo::EntityContainer& e)
     video.push_back(model_detail());
     video.push_back(legs());
     data.bind_extra_rows("video_options_menu", std::move(video));
+    /* The edited profile's, like the map's own control rows */
+    auto crouch = [&profile] {
+        return row_t{
+            .label  = u"CROUCH",
+            .values = {u"HOLD", u"TOGGLE"},
+            .get    = [&profile] { return profile.edited().controls.crouch; },
+            .set    = [&profile](u16 value) { profile.edited().controls.crouch = value; },
+        };
+    };
+    data.bind_extra_rows("advanced_controls_menu", {crouch()});
+    data.bind_extra_rows("controls_options_menu", {crouch()});
     std::vector<row_t> network;
     network.push_back(gateway());
     network.push_back(relay_only());

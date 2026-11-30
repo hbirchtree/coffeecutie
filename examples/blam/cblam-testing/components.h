@@ -1338,6 +1338,9 @@ struct PlayerInput
     debounced_button_t zoom{};
     debounced_button_t flashlight{}; /*!< Toggle; no flashlight yet */
     bool               crouch{false}; /*!< Held */
+    debounced_button_t crouch_press{};
+    bool               crouch_toggle{false}; /*!< The profile's: a press crouches until the next */
+    bool               crouch_latched{false};
     bool               scores{false}; /*!< Held: the scoreboard */
 
     /*! What the player wants, for whatever their input is routed to */
@@ -1384,6 +1387,7 @@ struct PlayerInput
         melee.frame_end();
         zoom.frame_end();
         flashlight.frame_end();
+        crouch_press.frame_end();
     }
 };
 
