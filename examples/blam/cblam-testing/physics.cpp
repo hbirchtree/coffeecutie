@@ -1833,6 +1833,15 @@ struct PhysicsSystem
             auto* rb = body.world_body.get();
             if(!rb || rb->getInvMass() <= 0.f || !rb->isActive())
                 continue;
+            /* Carried by a seat or a script, where it is says nothing of
+             * where it may be put back to */
+            if(m_scripted.contains(id) || m_seated.contains(id) ||
+               (rb->getCollisionFlags() & btCollisionObject::CF_NO_CONTACT_RESPONSE))
+            {
+                body.has_open    = false;
+                body.solid_steps = 0;
+                continue;
+            }
             btVector3 const at = rb->getCenterOfMassPosition();
             Vecf3 const     point{at.x(), at.y(), at.z()};
             /* Past open bounds (the RS2 world) no cluster is ever around:
@@ -2004,7 +2013,9 @@ struct PhysicsSystem
            (deck->isStaticObject() && !deck->isKinematicObject()) ||
            deck->getActivationState() == ISLAND_SLEEPING ||
            (deck->getBroadphaseHandle()->m_collisionFilterGroup &
-            filter::CharacterFilter))
+            filter::CharacterFilter) ||
+           /* Let out inside it, it falls through rather than rides */
+           !body.checkCollideWith(deck))
             return nullptr;
         return deck;
     }
@@ -2440,9 +2451,12 @@ struct PhysicsSystem
     {
         cDebug("create_body({})", body_create.entity_id);
         entity_body& entity_body = m_bodies[body_create.entity_id];
+        /* A new body stands; the old one's address may come back for it */
+        m_corpses.erase(body_create.entity_id);
 
         if(entity_body.world_body)
         {
+            forget_apart(entity_body);
             m_world->removeRigidBody(entity_body.world_body.get());
             entity_body.world_body.reset();
             entity_body.world_shape.reset();
@@ -2500,13 +2514,20 @@ struct PhysicsSystem
             magic_enum::enum_name(body_create.shape),
             body_create.position);
         entity_body& entity_body = m_bodies[body_create.entity_id];
+        /* Placed anew, out of a seat or teleported: where the old one was
+         * last in the open says nothing of where this one stands */
+        entity_body.has_open    = false;
+        entity_body.solid_steps = 0;
+        entity_body.rescues     = 0;
 
         /* Same teardown as the mesh path above: the previous body must
          * leave the world before its unique_ptr is overwritten, otherwise
          * the broadphase keeps a dangling pointer and the next
          * stepSimulation() crashes. */
+        m_corpses.erase(body_create.entity_id);
         if(entity_body.world_body)
         {
+            forget_apart(entity_body);
             detach(entity_body);
             entity_body.world_body.reset();
             entity_body.world_shape.reset();
@@ -2846,7 +2867,6 @@ struct PhysicsSystem
             auto const* status = p.template get<BipedStatus>(id);
             bool const  dead   = status && status->dead;
             auto const  laid   = m_corpses.find(id);
-            /* A body made again since was added standing */
             bool const lying = laid != m_corpses.end() && laid->second.body == rigid;
             if(dead && lying && !laid->second.frozen && rigid->getInvMass() > 0.f &&
                on_ground(*rigid, true) &&
@@ -2911,6 +2931,11 @@ struct PhysicsSystem
     {
         using filter = btBroadphaseProxy::CollisionFilterGroups;
         int constexpr all = filter::AllFilter;
+        /* A kinematic body's speed is how far it went since its last step:
+         * from where it is put, not from the origin it was made at */
+        body.setInterpolationWorldTransform(body.getWorldTransform());
+        body.setInterpolationLinearVelocity(btVector3(0, 0, 0));
+        body.setInterpolationAngularVelocity(btVector3(0, 0, 0));
         /* Only the level holds a corpse up, however it comes back */
         if(std::any_of(m_corpses.begin(), m_corpses.end(), [&body](auto const& c) {
                return c.second.body == &body;
@@ -2993,13 +3018,7 @@ struct PhysicsSystem
         m_passing.erase(entity_id);
         m_scripted.erase(entity_id);
         m_recorded.erase(entity_id);
-        if(auto* gone = it->second.world_body.get())
-            std::erase_if(m_apart, [gone](auto const& pair) {
-                if(pair.first != gone && pair.second != gone)
-                    return false;
-                (pair.first == gone ? pair.second : pair.first)->setIgnoreCollisionCheck(gone, false);
-                return true;
-            });
+        forget_apart(it->second);
         detach(it->second);
         /* Give the debug-marker slot back so repeated join/leave (netcode
          * testing) or body rebuilds don't permanently eat buffer space. */
@@ -4011,7 +4030,9 @@ struct PhysicsSystem
         btVector3 const drift = frame * body.deck_spot - at;
         if(standing && body.deck == id && drift.length2() < deck_reach * deck_reach)
             v += drift * deck_hold;
-        else if(standing && body.deck == id)
+        /* Further than a deck leaps (its body rebuilt, flown off by a
+         * recording): it stands where it is, on the deck as it is now */
+        else if(standing && body.deck == id && drift.length2() < deck_leap * deck_leap)
         {
             /* Too far to be pulled back: put back on its spot */
             btTransform transform = body.world_body->getWorldTransform();
@@ -4264,6 +4285,24 @@ struct PhysicsSystem
     };
     std::vector<hull_marker_t> m_hull_markers;
 
+    /* Its body goes: what it was letting pass through it is released
+     * again, to pass through the one that replaces it */
+    void forget_apart(entity_body& body)
+    {
+        auto* gone = body.world_body.get();
+        if(!gone)
+            return;
+        std::erase_if(m_apart, [this, gone](auto const& pair) {
+            if(pair.first != gone && pair.second != gone)
+                return false;
+            auto* other = pair.first == gone ? pair.second : pair.first;
+            other->setIgnoreCollisionCheck(gone, false);
+            if(auto const id = reinterpret_cast<uintptr_t>(other->getUserPointer()))
+                m_released.push_back(id);
+            return true;
+        });
+    }
+
     /* Out of the world, ahead of the body and its shapes going */
     void detach(entity_body& body)
     {
@@ -4419,6 +4458,15 @@ struct PhysicsSystem
             /* The ignore hides the pair from the test too */
             a->setIgnoreCollisionCheck(b, false);
             m_world->contactPairTest(a, b, touch);
+            /* Inside a moving hull (a Pelican's bay) the test can miss it:
+             * apart from one only once outside its bounds */
+            if(!touch.hit && (!b->isStaticObject() || b->isKinematicObject()) && a->getBroadphaseHandle() &&
+               b->getBroadphaseHandle())
+            {
+                auto const* ha = a->getBroadphaseHandle();
+                auto const* hb = b->getBroadphaseHandle();
+                touch.hit = TestAabbAgainstAabb2(ha->m_aabbMin, ha->m_aabbMax, hb->m_aabbMin, hb->m_aabbMax);
+            }
             a->setIgnoreCollisionCheck(b, touch.hit);
             if(!touch.hit)
                 b->setIgnoreCollisionCheck(a, false);
