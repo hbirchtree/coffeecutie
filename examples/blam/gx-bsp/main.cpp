@@ -69,6 +69,7 @@
 #include "netlog.h"
 #include "reflection.h"
 #include "skinning.h"
+#include "text.h"
 #include "sotr.h"
 #endif
 
@@ -314,6 +315,7 @@ struct object_inst
     u32   net_id{0};
     bool              hidden{false}; // despawned by the server
     bool              offline{false}; // only shown without a server
+    blam::tag_index<> tag{blam::tag_index<>::none()}; // what the server spawned
 };
 
 static std::map<blam::tag_index<>, model_t> g_models; // by mod2 tag id
@@ -345,6 +347,7 @@ struct catalog_entry
     bool bounces{false};                                 // proj: off the ground
     f32  keep_along{1.f}, keep_across{1.f};  // proj: speed a bounce keeps
     std::vector<gx_hud::reticle_t> reticles; // weap: its aiming crosshairs
+    std::optional<u32> pickup_icon; // weap: its icon in the hudg's message icons
 };
 
 static std::map<blam::tag_index<>, catalog_entry> g_catalog;
@@ -1531,6 +1534,223 @@ static void load_digits(blam::map_container<map_version> const& c)
     }
 }
 
+/* HUD messages: the hudg's font, icons and message text, drawn from its
+ * anchor as BlamGraphics lays them out */
+struct hud_icon_t
+{
+    u32   frame{0};
+    Vecf2 size{0.f}, offset{0.f}; // offset from the top of the line
+    f32   advance{0.f};
+    std::optional<Vecf3> color;   // its own, else the icon colour
+};
+
+struct hud_text_t
+{
+    blam::hud_message_text const* messages{nullptr};
+    blam::map_ptr                 magic{};
+    std::vector<hud_icon_t>       icons; // made at load, indexed below
+    std::vector<i32>              buttons; // hudg button -> icons, -1 none
+    Vecf2                         at{0.f}; // canvas
+    Vecf3                         text_color{1.f}, icon_color{1.f};
+    blam::tagref_typed_t<blam::tag_class_t::bitm> icon_bitmap{};
+};
+
+static hud_text_t                g_hud_text;
+static gx_text::font_t           g_font;
+static std::map<char16_t, u32>   g_glyph_frames; // in g_fx_lib.frames
+
+/* A sprite of the hudg's message icons, placed and spaced as it says */
+static std::optional<hud_icon_t> hud_icon(
+    blam::map_container<map_version> const& c,
+    i16                                     sequence,
+    i16                                     width_offset,
+    blam::vec2i16                           offset,
+    blam::argb8_t                           color,
+    u8                                      flags)
+{
+    using flags_t = blam::hud_globals::button_icon_t::flags_t;
+    i16 const seq = from_le(sequence);
+    if(seq < 0)
+        return std::nullopt;
+    auto const frames = g_fx_lib.sheet(c, g_hud_text.icon_bitmap, seq, 1);
+    if(!frames.count)
+        return std::nullopt;
+    u32 const   frame = frames.first;
+    auto const& uv    = g_fx_lib.frames[frame].uv;
+    auto const* img   = g_fx_lib.images[frame];
+    Vecf2 const size  = Vecf2(uv.z - uv.x, uv.w - uv.y) *
+                       Vecf2(from_le(img->isize.x), from_le(img->isize.y));
+    auto has = [flags](flags_t f) { return (flags & static_cast<u8>(f)) != 0; };
+    f32 const width = from_le(width_offset);
+    hud_icon_t out{
+        .frame   = frame,
+        .size    = size,
+        .offset  = {from_le(offset.x), from_le(offset.y)},
+        .advance = has(flags_t::width_offset_is_absolute_icon_width) ? width : size.x + width,
+    };
+    if(has(flags_t::override_default_color))
+        out.color = color_of(color);
+    return out;
+}
+
+static void load_hud_text(blam::map_container<map_version> const& c)
+{
+    u32 const   cnt = from_le(c.tags->tag_count);
+    auto const* tg  = c.tags->tags(c.map);
+    for(u32 i = 0; i < cnt; i++)
+    {
+        if(!tg[i].matches(blam::tag_class_t::matg))
+            continue;
+        auto g = tg[i].template data<blam::globals::globals>(c.magic);
+        if(g.has_error())
+            return;
+        auto bitmaps = g.value()->interface.data(c.magic);
+        if(bitmaps.has_error() || bitmaps.value().empty())
+            return;
+        auto const* t = blam::tag_at(c, bitmaps.value()[0].hud_globals.tag_id);
+        if(!t || !t->matches(blam::tag_class_t::hudg))
+            return;
+        auto h = t->template data<blam::hud_globals>(c.magic);
+        if(h.has_error())
+            return;
+        auto const& hudg = *h.value();
+        bool const  mp   = from_le(c.map->map_type) == blam::maptype_t::multiplayer;
+        if(!g_font.build(c, (mp ? hudg.multi_player_font : hudg.single_player_font).tag_id))
+            return;
+        auto const argb = [](Vecf4 const& v) {
+            return Vecf3(from_le(v.y), from_le(v.z), from_le(v.w));
+        };
+        g_hud_text.text_color  = argb(hudg.text_color);
+        g_hud_text.icon_color  = argb(hudg.icon_color);
+        g_hud_text.icon_bitmap = hudg.icon_bitmap;
+        g_hud_text.at          = hud_corner(
+            static_cast<blam::unit_hud_interface::anchor_t>(from_le(static_cast<u16>(hudg.anchor))),
+            hudg.placement.anchor_offset,
+            Vecf2(0.f));
+        if(auto const* m = blam::tag_at(c, hudg.hud_messages.tag_id);
+           m && m->matches(blam::tag_class_t::hmt))
+            if(auto hmt = m->template data<blam::hud_message_text>(c.magic); !hmt.has_error())
+            {
+                g_hud_text.messages = hmt.value();
+                g_hud_text.magic    = c.magic;
+            }
+        if(auto buttons = hudg.button_icons.data(c.magic); !buttons.has_error())
+            for(auto const& b : buttons.value())
+            {
+                auto icon = hud_icon(
+                    c, b.sequence_index, b.width_offset, b.offset, b.color, static_cast<u8>(b.flags));
+                g_hud_text.buttons.push_back(icon ? static_cast<i32>(g_hud_text.icons.size()) : -1);
+                if(icon)
+                    g_hud_text.icons.push_back(*icon);
+            }
+        LOG("hud: font of %d px lines, %u button icons, messages %d",
+            static_cast<int>(g_font.line),
+            static_cast<unsigned>(g_hud_text.icons.size()),
+            g_hud_text.messages != nullptr);
+        return;
+    }
+}
+
+/* Its glyphs into the effects library, once its texture is made */
+static void register_glyphs()
+{
+    if(!g_font.texture)
+        return;
+    for(char16_t ch = 32; ch < 127; ch++)
+        if(auto const* g = g_font.glyph(ch))
+        {
+            g_glyph_frames[ch] = static_cast<u32>(g_fx_lib.frames.size());
+            g_fx_lib.frames.push_back({g_font.texture, g->uv});
+        }
+}
+
+/* A message of the hud's, as glyphs and icons from its anchor; values fill
+ * the icons past the game actions */
+static void message_pieces(
+    std::string_view                  name,
+    std::span<hud_icon_t const>       values,
+    std::vector<gx_hud::reticle_t>&   out)
+{
+    // Icons past the hudg's buttons are game actions, then given values
+    constexpr i32 first_action = 18, first_value = 32;
+    static constexpr std::array<i8, 14> action_buttons{
+        2, 6, 7, 5, 0, 1, 3, -1, -1, 14, -1, -1, 16, 17};
+    auto const* hmt = g_hud_text.messages;
+    if(!hmt)
+        return;
+    auto const& magic    = g_hud_text.magic;
+    auto        messages = hmt->messages.data(magic);
+    auto        elements = hmt->elements.data(magic);
+    auto        text     = hmt->text(magic);
+    if(messages.has_error() || elements.has_error() || text.has_error())
+        return;
+    auto const message = std::find_if(
+        messages.value().begin(), messages.value().end(),
+        [name](auto const& m) { return m.name.str() == name; });
+    if(message == messages.value().end())
+        return;
+    using type_t = blam::hud_message_text::element_t::type_t;
+    Vecf2 pen = g_hud_text.at + Vecf2(0.f, g_font.ascend);
+    auto  put = [&](u32 frame, Vecf2 min, Vecf2 size, Vecf3 color) {
+        out.push_back({
+            .frame  = frame,
+            .size   = size,
+            .offset = min + size * .5f - Vecf2(320.f, 240.f),
+            .color  = color,
+        });
+    };
+    size_t at = static_cast<size_t>(std::max<i16>(from_le(message->text_start), 0));
+    for(i32 i = 0; i < message->element_count; i++)
+    {
+        size_t const e = static_cast<size_t>(from_le(message->element_start)) + i;
+        if(e >= elements.value().size())
+            break;
+        auto const& element = elements.value()[e];
+        if(element.type == type_t::text)
+        {
+            size_t const n = static_cast<size_t>(std::max<i8>(element.data, 0));
+            for(size_t k = 0; k < n && at + k < text.value().size(); k++)
+            {
+                char16_t const ch = from_le(text.value()[at + k]);
+                if(ch == u'\0')
+                    break;
+                if(auto const* g = g_font.glyph(ch))
+                {
+                    if(auto f = g_glyph_frames.find(ch); f != g_glyph_frames.end() && g->size.x > 0)
+                        put(f->second, pen - g->origin, g->size, g_hud_text.text_color);
+                    pen.x += g->advance;
+                }
+            }
+            at += n;
+            continue;
+        }
+        i32 const          icon = element.data;
+        hud_icon_t const*  run  = nullptr;
+        if(icon >= first_value)
+        {
+            if(static_cast<size_t>(icon - first_value) < values.size())
+                run = &values[icon - first_value];
+        } else
+        {
+            i32 const button = icon >= first_action
+                                   ? (static_cast<size_t>(icon - first_action) < action_buttons.size()
+                                          ? action_buttons[icon - first_action]
+                                          : -1)
+                                   : icon;
+            if(button >= 0 && static_cast<size_t>(button) < g_hud_text.buttons.size() &&
+               g_hud_text.buttons[button] >= 0)
+                run = &g_hud_text.icons[g_hud_text.buttons[button]];
+        }
+        if(!run)
+            continue;
+        put(run->frame,
+            Vecf2(pen.x, pen.y - g_font.ascend) + run->offset,
+            run->size,
+            run->color.value_or(g_hud_text.icon_color));
+        pen.x += run->advance;
+    }
+}
+
 /* A weapon's HUD: what stays, meters and numbers of its rounds, down its
  * chain of HUDs */
 struct weapon_hud_t
@@ -1781,6 +2001,22 @@ static void build_catalog(blam::map_container<map_version> const& c)
                 }
                 e.label    = std::string(w.value()->label.str());
                 e.reticles = reticles_of(c, w.value()->hud_interface.tag_id);
+                if(auto const* ht = blam::tag_at(c, w.value()->hud_interface.tag_id);
+                   ht && ht->matches(blam::tag_class_t::wphi))
+                    if(auto wphi = ht->template data<blam::weapon_hud_interface>(c.magic);
+                       !wphi.has_error())
+                        if(auto const& mi = wphi.value()->messaging_information;
+                           auto icon = hud_icon(
+                               c,
+                               mi.sequence_index,
+                               mi.width_offset,
+                               mi.offset_from_reference_corner,
+                               mi.override_icon_color,
+                               static_cast<u8>(mi.flags)))
+                        {
+                            e.pickup_icon = static_cast<u32>(g_hud_text.icons.size());
+                            g_hud_text.icons.push_back(*icon);
+                        }
                 auto hud   = weapon_hud_of(c, w.value()->hud_interface.tag_id);
                 if(auto tr = w.value()->triggers.data(c.magic);
                    !tr.has_error() && !tr.value().empty())
@@ -2465,6 +2701,7 @@ static void build_objects(
         }
     load_digits(c);
     load_grenade_huds(c);
+    load_hud_text(c);
     build_catalog(c);
     load_biped_clips(c, player_biped_id(c));
     load_seats(c);
@@ -4668,6 +4905,44 @@ static std::optional<size_t> add_object(object_inst const& obj)
     return g_objects.size() - 1;
 }
 
+/* The weapon a press of use would swap the one in hand for, as the server
+ * picks it: within arm's reach of the body, looked at most squarely, a kind
+ * not carried, once both hands are full. Its icon, for the prompt */
+static std::optional<hud_icon_t> offered_weapon()
+{
+    constexpr f32 kReach = .8f, kHeight = 1.f; // wu
+    auto const&   own    = g_own_equipment;
+    if(!own.slung.valid())
+        return std::nullopt; // a free hand picks it up by walking over it
+    Vecf3 const body = g_cam_pos - Vecf3{0.f, 0.f, kEyeHeight * .5f};
+    Vecf3 const view = cam_forward();
+    std::optional<hud_icon_t> best;
+    f32                       best_facing = -2.f;
+    for(auto const& [net_id, index] : g_net_objects)
+    {
+        auto const& obj = g_objects[index];
+        if(obj.hidden || !obj.tag.valid() || obj.tag == own.held || obj.tag == own.slung)
+            continue;
+        auto entry = g_catalog.find(obj.tag);
+        if(entry == g_catalog.end() || !entry->second.pickup_icon)
+            continue;
+        Vecf3 const at = Vecf3(obj.xform[3]);
+        Vecf3 const to = at - body;
+        if(glm::length(Vecf2(to)) > kReach || std::abs(to.z) > kHeight)
+            continue;
+        Vecf3 const eye_to = at - g_cam_pos;
+        f32 const   facing = glm::dot(eye_to, eye_to) > 1e-6f
+                                 ? glm::dot(view, glm::normalize(eye_to))
+                                 : 1.f;
+        if(facing > best_facing)
+        {
+            best_facing = facing;
+            best        = g_hud_text.icons[*entry->second.pickup_icon];
+        }
+    }
+    return best;
+}
+
 static void poll_network(u32 frame)
 {
     gx_net::fingerprint_t const fp{
@@ -4749,6 +5024,7 @@ static void poll_network(u32 frame)
             if(!slot)
                 return;
             it = g_net_objects.emplace(e.net_id, *slot).first;
+            g_objects[*slot].tag = e.tag_id;
         }
         g_objects[it->second].hidden = false;
         place_instance(
@@ -5633,6 +5909,8 @@ struct game_t
         std::vector<gx_hud::reticle_t> pieces;
         unit_hud_pieces(g_vitality.x, g_vitality.y, pieces);
         weapon_hud_pieces(pieces);
+        if(auto const offer = offered_weapon())
+            message_pieces("swap_weapon", std::span(&*offer, 1), pieces);
         if(auto held = g_held.find(g_net.player_idx()); held != g_held.end())
             if(auto e = g_catalog.find(held->second); e != g_catalog.end())
                 pieces.insert(
@@ -5982,6 +6260,7 @@ i32 coffee_main(i32, cstring_w*)
                                                  ? load_diffuse(g_fx_lib.images[i])
                                                  : g_sprites.glow();
         g_fx_lib.images.clear();
+        register_glyphs();
     } catch(std::bad_alloc const&)
     {
         // Out of MEM1: render whatever resources were built (the rest stay
