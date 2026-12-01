@@ -46,6 +46,16 @@ struct TickClock : compo::RestrictedSubsystem<TickClock, TickManifest>
         return m_tick;
     }
 
+    /*! A loaded checkpoint's tick: an offline clock goes on from it, so a
+     *  world put back keeps the tick numbers it was saved with */
+    void resume_at(libc_types::u64 tick)
+    {
+        if(m_base != time_base_t::frame)
+            return;
+        m_tick   = tick;
+        m_resume = tick;
+    }
+
     /*! Ticks actually raised so far: unlike tick(), a peer that skipped
      *  ahead does not count what it dropped */
     libc_types::u64 simulated() const
@@ -114,6 +124,7 @@ struct TickClock : compo::RestrictedSubsystem<TickClock, TickManifest>
     std::optional<libc_types::u64>  m_pause_at;
 
     libc_types::u64 m_tick{0};
+    std::optional<libc_types::u64> m_resume; /*!< resume_at() for the next frame */
 
     libc_types::u64 m_simulated{0};
     libc_types::f32 m_alpha{0.f};

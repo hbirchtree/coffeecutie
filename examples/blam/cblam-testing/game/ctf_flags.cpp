@@ -1,4 +1,5 @@
 #include "game/ctf.h"
+#include "game/random.h"
 
 #include "components.h"
 #include "data.h"
@@ -23,7 +24,7 @@ using FlagManifest = compo::SubsystemManifest<
         const PlayerCamera,
         const BipedEquipment,
         const BipedStatus>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         GameState,
         GameEventBus,
         const NetworkState,
@@ -48,6 +49,7 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        p.template subsystem<GameRandom>().sync(m_random, m_random_seen, "ctf");
         f32 dt = 0.f;
         for(auto const& tick : m_ticks->take())
             dt += tick.seconds;
@@ -433,6 +435,7 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
     std::vector<Vecf3>                                          m_ball_spawns;
     std::set<u64>                                               m_arming; /*!< Infected handed their ball */
     std::mt19937                                                m_random{std::random_device{}()};
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
 };
 
 void alloc_ctf_flags(compo::EntityContainer& e)

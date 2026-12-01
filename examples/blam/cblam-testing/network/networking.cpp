@@ -3,6 +3,7 @@
 #include "world/devices.h"
 #include "ui/ui_profile.h"
 #include "network/networking.h"
+#include "game/random.h"
 #include "game/save_state.h"
 #include "network/relevance.h"
 #include "network/network_events.h"
@@ -1105,13 +1106,15 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             break;
         }
 
+        /* From the session seed, so a film starts everyone where they were */
         auto spawn_loc =
-            [this]() -> std::optional<blam::scn::player_starting_location> {
+            [this, &e, &player]() -> std::optional<blam::scn::player_starting_location> {
             auto spawns = player_spawn_locs();
             if(spawns.empty())
                 return std::nullopt;
-            auto spawn_idx = m_local_random.rand<u32>(0, spawns.size() - 1);
-            return spawns[spawn_idx];
+            std::mt19937 pick(
+                e.subsystem_cast<GameRandom>().seed_for("initial_spawn/" + std::to_string(player.player_idx)));
+            return spawns[std::uniform_int_distribution<size_t>(0, spawns.size() - 1)(pick)];
         }();
 
         auto pidx = player.player_idx;

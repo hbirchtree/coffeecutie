@@ -174,6 +174,7 @@ struct Velocity
     f32 jump{0.f}; /*!< If non-zero, set Z velocity to this value — but only
                     * with ground just under the body. Applied on top of
                     * preserve_z. */
+    libc_types::u32 tick{0}; /*!< Of the frame's ticks, the one it takes effect at */
 };
 
 struct Translate

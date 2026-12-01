@@ -1,4 +1,5 @@
 #include "combat/damage.h"
+#include "game/random.h"
 
 #include "loading/blam_files.h"
 #include "ai/allegiance.h"
@@ -35,7 +36,7 @@ using DamageManifest = compo::SubsystemManifest<
         const PhysicsData,
         const Actor,
         const NetworkInfo>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         GameEventBus,
         PhysicsBus,
         const GameState,
@@ -61,6 +62,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        p.template subsystem<GameRandom>().sync(m_random, m_random_seen, "damage");
         f32 dt = 0.f;
         for(auto const& tick : m_ticks->take())
             dt += tick.seconds;
@@ -1602,6 +1604,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     blam::map_ptr const*                              m_magic{nullptr};
     std::optional<blam::tag_index_view<halo_version>> m_index;
     std::mt19937                                      m_random{std::random_device{}()};
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
 };
 
 void alloc_damage(compo::EntityContainer& e)

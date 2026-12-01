@@ -1,4 +1,5 @@
 #include "combat/projectiles.h"
+#include "game/random.h"
 
 #include <glm/gtx/rotate_vector.hpp>
 
@@ -24,7 +25,7 @@
 
 using ProjectileManifest = compo::SubsystemManifest<
     type_list_t<Projectile, Model, const ObjectPhysics, const PlayerInfo, const PlayerCamera, const BipedStatus>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         PhysicsBus,
         GameEventBus,
         const NetworkState,
@@ -48,6 +49,7 @@ struct ProjectileSystem
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        p.template subsystem<GameRandom>().sync(m_rng, m_random_seen, "projectiles");
         m_blast_queue->poll();
         for(auto const& blast : std::exchange(m_blasts, {}))
             thrown(p, blast);
@@ -551,6 +553,8 @@ struct ProjectileSystem
     static constexpr f32 blast_lean       = .7071f; /* sin 45 */
 
     std::minstd_rand           m_rng{std::random_device{}()};
+
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
     std::unique_ptr<TickQueue> m_ticks;
     std::shared_ptr<PhysicsBus::queue_type<Physics::Blast>> m_blast_queue;
     std::vector<Physics::Blast>                             m_blasts;
