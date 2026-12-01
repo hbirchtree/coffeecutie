@@ -20,6 +20,7 @@
 
 #include <network.h>
 
+#include <array>
 #include <cstring>
 #include <deque>
 
@@ -67,6 +68,16 @@ struct camera_sync_t
     u32       deck; /* net id of the vehicle stood on, 0 on the ground */
 };
 
+/* A player's body and shield, and whether it died or came back */
+struct player_vitality_t
+{
+    u32       player_idx;
+    f32       body, shield; // 0..1, shield past 1 when overcharged
+    bool      dead;
+    bool      respawned;
+    glm::vec4 respawn; // where, facing w (radians), when respawned
+};
+
 /* A unit in a vehicle's seat, or out of it (vehicle 0) */
 struct seat_t
 {
@@ -86,8 +97,11 @@ struct entity_spawn_t
  * like the map's own), so they compare with the map's directly */
 struct equipment_t
 {
-    u32               player_idx;
-    blam::tag_index<> held, slung;
+    u32                 player_idx;
+    blam::tag_index<>   held, slung;
+    std::array<u16, 2>  reserve{}, loaded{}; // held, then slung
+    std::array<u8, 4>   grenades{};          // of each kind the globals list
+    u8                  grenade_type{0};     // the kind thrown next
 };
 
 struct shot_t
@@ -123,6 +137,7 @@ struct handlers_t
     /* A unit that isn't a player died, or was brought back */
     std::function<void(u32 net_id, bool dead)> vitality;
     std::function<void(u32 player_idx, seat_t const&)> player_seat;
+    std::function<void(player_vitality_t const&)>      player_vitality;
     std::function<void(u32 net_id, seat_t const&)>     rider_seat;
 };
 
@@ -565,7 +580,15 @@ class client_t
             values.template operator()<nm::EquipmentSync>(
                 [&](nm::EquipmentSync const& m) {
                     if(on.equipment)
-                        on.equipment({le(m.player_idx), m.weapon, m.slung});
+                        on.equipment({
+                            le(m.player_idx),
+                            m.weapon,
+                            m.slung,
+                            {le(m.reserve[0]), le(m.reserve[1])},
+                            {le(m.loaded[0]), le(m.loaded[1])},
+                            m.grenades,
+                            m.grenade_type,
+                        });
                 });
             break;
         case msg::WeaponFire:
@@ -601,8 +624,19 @@ class client_t
         case msg::UnitVitality:
             values.template operator()<nm::UnitVitality>(
                 [&](nm::UnitVitality const& m) {
-                    if(on.vitality && le(m.target) != 0)
-                        on.vitality(le(m.target), le(m.dead) != 0);
+                    if(le(m.target) != 0)
+                    {
+                        if(on.vitality)
+                            on.vitality(le(m.target), le(m.dead) != 0);
+                    } else if(on.player_vitality)
+                        on.player_vitality({
+                            le(m.target_player),
+                            le(m.body),
+                            le(m.shield),
+                            le(m.dead) != 0,
+                            le(m.respawned) != 0,
+                            glm::vec4(le(m.respawn)),
+                        });
                 });
             break;
         case msg::SeatSync:

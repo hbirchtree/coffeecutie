@@ -347,6 +347,14 @@ class library_t
         return out;
     }
 
+    /* A frame of part of an image already in the library */
+    u32 add_frame(blam::bitm::image_t const* image, glm::vec4 uv)
+    {
+        frames.push_back({nullptr, uv});
+        images.push_back(image);
+        return static_cast<u32>(frames.size() - 1);
+    }
+
     /* One image of a bitmap, by its index */
     template<typename V, typename Ref>
     std::optional<u32> image(

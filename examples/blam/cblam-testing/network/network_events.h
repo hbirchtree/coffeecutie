@@ -428,6 +428,9 @@ struct alignas(8) EquipmentSync
     blam::tag_index<>  slung{};
     std::array<libc_types::u8, 4> grenades{}; /*!< Of each kind the globals list */
     std::array<libc_types::u16, 2> reserve{}; /*!< Rounds in reserve, held then slung */
+    std::array<libc_types::u16, 2> loaded{}; /*!< Rounds in the magazine, held then slung */
+    libc_types::u8                 grenade_type{0}; /*!< The kind thrown next */
+    std::array<libc_types::u8, 3>  padding{};
 
     bool operator==(EquipmentSync const&) const = default;
 };
@@ -933,7 +936,7 @@ static_assert(sizeof(Message<CameraSync>) == 72);
 static_assert(sizeof(ObjectSync) == 88);
 static_assert(sizeof(SeatSync) == 16);
 static_assert(sizeof(RiderSync) == 16);
-static_assert(sizeof(EquipmentSync) == 24);
+static_assert(sizeof(EquipmentSync) == 32);
 static_assert(sizeof(WeaponPickup) == 24);
 static_assert(sizeof(ObjectDespawn) == 4);
 static_assert(sizeof(ObjectCensus) == 8);
