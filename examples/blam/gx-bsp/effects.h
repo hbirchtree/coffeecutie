@@ -347,6 +347,25 @@ class library_t
         return out;
     }
 
+    /* One image of a bitmap, by its index */
+    template<typename V, typename Ref>
+    std::optional<u32> image(
+        blam::map_container<V> const& c, Ref const& ref, i32 index)
+    {
+        auto const* t = blam::tag_at(c, ref.tag_id);
+        if(!t || index < 0)
+            return std::nullopt;
+        auto hdr = t->template data<blam::bitm::header_t>(c.magic);
+        if(hdr.has_error())
+            return std::nullopt;
+        auto imgs = hdr.value()->images.data(c.magic);
+        if(imgs.has_error() || static_cast<size_t>(index) >= imgs.value().size())
+            return std::nullopt;
+        frames.push_back({nullptr, {0, 0, 1, 1}});
+        images.push_back(&imgs.value()[index]);
+        return static_cast<u32>(frames.size() - 1);
+    }
+
   private:
     std::map<u32, u32> m_effects, m_volumes, m_particles; // by tag id
 };
