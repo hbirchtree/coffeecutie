@@ -136,15 +136,18 @@ void emit(session_t& s, u8 const* data, u32 size, bool reliable)
 /* Send what the window allows, resend what went unacknowledged too long */
 void pump_reliable(session_t& s)
 {
-    auto const now = clock_type::now();
-    u32        n   = 0;
+    // A few a pump: a whole window at once overruns the console's buffers
+    constexpr u32 per_pump = 8;
+    auto const    now      = clock_type::now();
+    u32           n = 0, sent = 0;
     for(auto& p : s.out)
     {
-        if(n++ == gw::reliable_window)
+        if(n++ == gw::reliable_window || sent == per_pump)
             break;
         if(p.sent != clock_type::time_point{} &&
            now - p.sent < std::chrono::milliseconds(gw::resend_ms))
             continue;
+        sent++;
         s.tx++;
         sendto(
             g_socket,

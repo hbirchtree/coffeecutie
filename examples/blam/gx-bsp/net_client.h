@@ -21,6 +21,7 @@
 #include <network.h>
 
 #include <array>
+#include <map>
 #include <cstring>
 #include <deque>
 
@@ -271,11 +272,12 @@ class client_t
         }
         if(frame % stats_frames == 0)
             cDebug(
-                "net: rx={} tx={} tx_failed={} (last error {})",
+                "net: rx={} tx={} tx_failed={} (last error {}) held={}",
                 m_rx,
                 m_tx,
                 m_tx_failed,
-                m_tx_error);
+                m_tx_error,
+                m_rx_skipped);
         if(frame % 50 == 0)
         {
             if(m_state == state_t::waiting_gateway)
@@ -462,6 +464,7 @@ class client_t
         // A hello starts the gateway's sequences over, and ours with it
         m_rx_seq = m_tx_seq = 0;
         m_pending.clear();
+        m_held.clear();
         m_player_idx = no_player;
         gc_gateway::hello_t hello{};
         std::strncpy(hello.server, m_server.c_str(), sizeof(hello.server) - 1);
@@ -531,16 +534,33 @@ class client_t
         if(kind == gc_gateway::reliable_message &&
            psize >= sizeof(gc_gateway::reliable_t))
         {
-            // Only the next one; anything else is answered with where we are
+            // In order: ones ahead of a gap wait for it rather than being
+            // dropped, so one lost datagram costs one resend, not the window
             m_ack_due     = true;
             u32 const seq = le(read<gc_gateway::reliable_t>(payload).seq);
+            u8 const* msg  = payload + sizeof(gc_gateway::reliable_t);
+            u32 const size = psize - sizeof(gc_gateway::reliable_t);
             if(seq != m_rx_seq)
+            {
+                u32 const ahead = seq - m_rx_seq;
+                if(ahead < held_window && !m_held.contains(seq))
+                {
+                    m_rx_skipped++;
+                    m_held.emplace(seq, std::vector<u8>(msg, msg + size));
+                }
                 return;
+            }
             m_rx_seq++;
-            return handle_message(
-                payload + sizeof(gc_gateway::reliable_t),
-                psize - sizeof(gc_gateway::reliable_t),
-                on);
+            handle_message(msg, size, on);
+            for(auto next = m_held.find(m_rx_seq); next != m_held.end();
+                next      = m_held.find(m_rx_seq))
+            {
+                auto const held = std::move(next->second);
+                m_held.erase(next);
+                m_rx_seq++;
+                handle_message(held.data(), static_cast<u32>(held.size()), on);
+            }
+            return;
         }
         if(kind == gc_gateway::message)
             handle_message(payload, psize, on);
@@ -744,6 +764,9 @@ class client_t
 
     u32 m_frame{0}, m_last_rx{0};
     u32 m_rx{0}, m_tx{0}, m_tx_failed{0};
+    u32 m_rx_skipped{0}; // reliable ones out of order, held for the gap
+    static constexpr u32 held_window = 64;
+    std::map<u32, std::vector<u8>> m_held; // by sequence
     s32 m_tx_error{0};
 };
 
