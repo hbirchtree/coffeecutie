@@ -66,6 +66,7 @@
 #include "hud.h"
 #include "loading_screen.h"
 #include "net_client.h"
+#include "netlog.h"
 #include "reflection.h"
 #include "skinning.h"
 #include "sotr.h"
@@ -89,12 +90,13 @@ static u32            g_models_lowered = 0;
 // Player bipeds stood on the first spawn points, MP maps place none
 static constexpr u32 kSpawnBipeds = 4;
 
-#define LOG(...)                     \
-    do                               \
-    {                                \
-        printf("bsp: " __VA_ARGS__); \
-        printf("\n");                \
-        fflush(stdout);              \
+// printf-style, through the logger so every sink sees it
+#define LOG(...)                                                  \
+    do                                                            \
+    {                                                             \
+        char log_line_[256];                                      \
+        std::snprintf(log_line_, sizeof(log_line_), __VA_ARGS__); \
+        Coffee::Logging::cBasicPrint("bsp: {}", log_line_);       \
     } while(0)
 
 /* Interleaved GX vertex: position + diffuse UV + lightmap UV + detail UV
@@ -4724,6 +4726,7 @@ i32 coffee_main(i32, cstring_w*)
 #if defined(FEATURE_ENABLE_Gexxo)
     gexxo::api gfx;
     gfx.load({});
+    netlog::begin();
     auto rt       = gfx.default_rendertarget();
     auto free_mem = [] {
         return static_cast<u32>(
