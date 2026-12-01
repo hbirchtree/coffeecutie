@@ -313,6 +313,19 @@ struct NetworkConfig : compo::SubsystemBase
     std::string        gateway_url;
     platform::url::Url key_location;
     bool relay_only{false}; /*!< Hosting: reached only through the gateway's relay */
+    std::string gateway_server_id; /*!< Hosting: the id to register under; else assigned */
+    std::string gateway_auth_key;  /*!< Hosting: the key PEM's path */
+
+    /*! A hosted game registers with the gateway its join screen lists */
+    template<typename Connect>
+    void register_with_gateway(Connect& connect) const
+    {
+        if(gateway_url.empty())
+            return;
+        connect.gateway_register_url = gateway_url;
+        connect.gateway_server_id    = gateway_server_id;
+        connect.gateway_auth_key     = gateway_auth_key;
+    }
 };
 
 struct LoadingStatus : compo::SubsystemBase

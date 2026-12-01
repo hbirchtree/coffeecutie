@@ -275,7 +275,7 @@ def run_net(args, engine=None):
                 server_args = ["--listen", target, *route]
             else:
                 server_args = ["--listen", f"127.0.0.1:{args.server_udp_port}",
-                               "--gateway-register", gw_url,
+                               "--gateway", gw_url,
                                "--gateway-server-id", args.server_id, *route]
             boot_marker = f"registration active for serverId={args.server_id}"
             if relay_only:

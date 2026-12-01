@@ -139,9 +139,10 @@ i32 blam_main()
             ;
         options.add_options("Networking (shared)")
             //
-            ("gateway-register",
-             "webrtc-gateway to register this --listen server with, "
-             "ws://host[:port], so browser clients can be routed to it",
+            ("gateway",
+             "webrtc-gateway, ws://host[:port] or wss://host[:port]: the join "
+             "screen lists its servers, and a hosted game (--listen or the "
+             "menus) registers with it so browser clients can be routed to it",
              cxxopts::value<std::string>())
             //
             ("spectate", "With --server, join as a spectator: watch only, unseen")
@@ -171,8 +172,12 @@ i32 blam_main()
              "Interface to start a server on",
              cxxopts::value<std::string>())
             //
+            ("max-clients",
+             "With --listen, how many connections it takes (default 3)",
+             cxxopts::value<libc_types::u32>())
+            //
             ("gateway-server-id",
-             "Server ID to register under with --gateway-register",
+             "Server ID to register under with the --gateway",
              cxxopts::value<std::string>())
             //
             ("gateway-auth-key",
@@ -189,11 +194,6 @@ i32 blam_main()
              "Keep clients in their bodies: no free camera, and no forge",
              cxxopts::value<bool>()->default_value("false"));
         options.add_options("Networking (client)")
-            //
-            ("gateway",
-             "webrtc-gateway whose servers the join screen lists, "
-             "ws://host[:port] or wss://host[:port]",
-             cxxopts::value<std::string>())
             //
             ("server",
              "Server to connect to on startup. Pass the join string the "
@@ -682,8 +682,15 @@ i32 blam_main()
             create_shaders(e);
             set_resource_labels(e);
             alloc_renderer(e);
-            e.register_subsystem_inplace<NetworkConfig>().gateway_url =
-                arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string();
+            {
+                auto& network       = e.register_subsystem_inplace<NetworkConfig>();
+                network.gateway_url = arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string();
+                /* Without one, the gateway assigns it */
+                if(arguments.count("gateway-server-id"))
+                    network.gateway_server_id = arguments["gateway-server-id"].as<std::string>();
+                if(arguments.count("gateway-auth-key"))
+                    network.gateway_auth_key = arguments["gateway-auth-key"].as<std::string>();
+            }
             alloc_ui_system(e);
             alloc_profile_provider(e);
             alloc_game_setup_provider(e);
@@ -948,18 +955,9 @@ i32 blam_main()
                     connect.allow_freecam = !arguments["no-freecam"].as<bool>();
                     if(arguments.count("password"))
                         connect.password = arguments["password"].as<std::string>();
-                    if(arguments.count("gateway-register"))
-                    {
-                        connect.gateway_register_url =
-                            arguments["gateway-register"].as<std::string>();
-                        /* Without one, the gateway assigns it */
-                        if(arguments.count("gateway-server-id"))
-                            connect.gateway_server_id =
-                                arguments["gateway-server-id"].as<std::string>();
-                        if(arguments.count("gateway-auth-key"))
-                            connect.gateway_auth_key =
-                                arguments["gateway-auth-key"].as<std::string>();
-                    }
+                    if(arguments.count("max-clients"))
+                        connect.max_clients = arguments["max-clients"].as<libc_types::u32>();
+                    e.subsystem_cast<NetworkConfig>().register_with_gateway(connect);
                     gbus.inject(event, &connect);
                 }
             }
