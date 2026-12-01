@@ -62,8 +62,16 @@ struct object_sync_t
 struct camera_sync_t
 {
     u32       player_idx;
-    glm::vec3 position; /* the eye, Halo world space */
+    glm::vec3 position; /* the eye: Halo world space, or the deck's frame */
     glm::vec3 forward;
+    u32       deck; /* net id of the vehicle stood on, 0 on the ground */
+};
+
+/* A unit in a vehicle's seat, or out of it (vehicle 0) */
+struct seat_t
+{
+    u32             vehicle;
+    libc_types::i16 seat;
 };
 
 struct entity_spawn_t
@@ -114,6 +122,8 @@ struct handlers_t
     std::function<void(u32 net_id)>           despawn;
     /* A unit that isn't a player died, or was brought back */
     std::function<void(u32 net_id, bool dead)> vitality;
+    std::function<void(u32 player_idx, seat_t const&)> player_seat;
+    std::function<void(u32 net_id, seat_t const&)>     rider_seat;
 };
 
 /* BlamGraphics cameras rotate a Y-up basis; this maps it onto Halo's world */
@@ -529,7 +539,8 @@ class client_t
                     camera_sync_t const sync{
                         le(m.target_player),
                         glm::vec3(le(m.position)),
-                        camera_forward(le(m.rotation))};
+                        camera_forward(le(m.rotation)),
+                        le(m.deck)};
                     auto const& handler = sync.player_idx == m_player_idx
                                               ? on.teleport
                                               : on.camera;
@@ -592,6 +603,20 @@ class client_t
                 [&](nm::UnitVitality const& m) {
                     if(on.vitality && le(m.target) != 0)
                         on.vitality(le(m.target), le(m.dead) != 0);
+                });
+            break;
+        case msg::SeatSync:
+            values.template operator()<nm::SeatSync>([&](nm::SeatSync const& m) {
+                if(on.player_seat)
+                    on.player_seat(
+                        le(m.player_idx), {le(m.vehicle), le(m.seat)});
+            });
+            break;
+        case msg::RiderSync:
+            values.template operator()<nm::RiderSync>(
+                [&](nm::RiderSync const& m) {
+                    if(on.rider_seat)
+                        on.rider_seat(le(m.unit), {le(m.vehicle), le(m.seat)});
                 });
             break;
         case msg::PlayerSpawn: {

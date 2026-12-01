@@ -1328,21 +1328,23 @@ static std::vector<gx_hud::reticle_t> reticles_of(
     return out;
 }
 
-/* Where a biped's "right hand" marker sits in its bind pose: the marker in
- * its node, up the node's parents */
-static void load_hand_marker(
-    blam::map_container<map_version> const& c, blam::tag_index<> mod2_id)
+/* Where a model's marker sits in its bind pose, model space: the marker in
+ * its node, up the node's parents. Also the node it hangs off */
+static std::optional<std::pair<Matf4, i32>> bind_marker(
+    blam::map_container<map_version> const& c,
+    blam::tag_index<>                       mod2_id,
+    std::string_view                        marker)
 {
     auto const* t = blam::tag_at(c, mod2_id);
     if(!t)
-        return;
+        return std::nullopt;
     auto hdr = t->template data<blam::mod2::header<map_version>>(c.magic);
     if(hdr.has_error())
-        return;
+        return std::nullopt;
     auto markers = hdr.value()->markers.data(c.magic);
     auto bones   = hdr.value()->bones.data(c.magic);
     if(markers.has_error() || bones.has_error())
-        return;
+        return std::nullopt;
     auto v3 = [](Vecf3 const& v) {
         return Vecf3{from_le(v.x), from_le(v.y), from_le(v.z)};
     };
@@ -1357,11 +1359,11 @@ static void load_hand_marker(
         std::string_view const name(
             m.name.data.data(),
             strnlen(m.name.data.data(), m.name.data.size()));
-        if(name != "right hand")
+        if(name != marker)
             continue;
         auto inst = m.instances.data(c.magic);
         if(inst.has_error() || inst.value().empty())
-            return;
+            return std::nullopt;
         auto const& in = inst.value()[0];
         Matf4       xf =
             glm::translate(Matf4{1.f}, v3(in.position)) *
@@ -1378,14 +1380,63 @@ static void load_hand_marker(
             u16 const parent = from_le(b.parent);
             node = parent == blam::mod2::bone::invalid_bone ? -1 : parent;
         }
-        g_hand      = xf;
-        g_hand_node = in.node_idx;
-        LOG("hand marker at %d,%d,%d cm",
-            int(xf[3].x * 100),
-            int(xf[3].y * 100),
-            int(xf[3].z * 100));
-        return;
+        return std::pair{xf, static_cast<i32>(in.node_idx)};
     }
+    return std::nullopt;
+}
+
+/* Where the player biped's "right hand" marker sits in its bind pose */
+static void load_hand_marker(
+    blam::map_container<map_version> const& c, blam::tag_index<> mod2_id)
+{
+    auto const hand = bind_marker(c, mod2_id, "right hand");
+    if(!hand)
+        return;
+    std::tie(g_hand, g_hand_node) = *hand;
+    LOG("hand marker at %d,%d,%d cm",
+        int(g_hand[3].x * 100),
+        int(g_hand[3].y * 100),
+        int(g_hand[3].z * 100));
+}
+
+/* A vehicle's seats: the label picking the rider's animations, and where
+ * the rider's body goes, vehicle space */
+struct seat_place_t
+{
+    std::string label;
+    Matf4       at{1.f};
+};
+
+static std::map<blam::tag_index<>, std::vector<seat_place_t>> g_vehicle_seats;
+static std::set<std::string> g_seat_labels;
+
+static void load_seats(blam::map_container<map_version> const& c)
+{
+    for(auto const& [id, entry] : g_catalog)
+    {
+        auto const* t = blam::tag_at(c, id);
+        if(!t || !t->matches(blam::tag_class_t::vehi) ||
+           g_vehicle_seats.contains(entry.model))
+            continue;
+        auto u = t->template data<blam::scn::unit>(c.magic);
+        if(u.has_error())
+            continue;
+        auto seats = u.value()[0].seats.data(c.magic);
+        if(seats.has_error())
+            continue;
+        auto& out = g_vehicle_seats[entry.model];
+        for(auto const& s : seats.value())
+        {
+            seat_place_t place{std::string(s.label.str())};
+            if(auto at = bind_marker(c, entry.model, s.marker_name.str()))
+                place.at = at->first;
+            g_seat_labels.insert(place.label);
+            out.push_back(std::move(place));
+        }
+    }
+    LOG("vehicles: %u with seats, %u seat kinds",
+        static_cast<unsigned>(g_vehicle_seats.size()),
+        static_cast<unsigned>(g_seat_labels.size()));
 }
 
 /* A model's nodes in their bind pose, for posing it */
@@ -1544,6 +1595,7 @@ static void load_biped_clips(
 struct npc_poses_t
 {
     std::vector<Matf4> idle, dead;
+    std::map<std::string, std::vector<Matf4>> seated; // by seat label
 };
 
 static std::map<blam::tag_index<>, npc_poses_t> g_npc_poses;
@@ -1559,9 +1611,10 @@ static void load_npc_poses(blam::map_container<map_version> const& c)
     {
         auto const* t = blam::tag_at(c, id);
         if(!t || !t->matches(blam::tag_class_t::bipd) ||
-           entry.model == g_player_model || g_npc_poses.contains(entry.model) ||
-           !g_models.contains(entry.model))
+           g_npc_poses.contains(entry.model) || !g_models.contains(entry.model))
             continue;
+        // Players are posed from their clips, but sit like the others
+        bool const player = entry.model == g_player_model;
         auto obj = t->template data<blam::scn::object>(c.magic);
         if(obj.has_error())
             continue;
@@ -1579,7 +1632,7 @@ static void load_npc_poses(blam::map_container<map_version> const& c)
         for(auto const& u : units.value())
             if(u.label.str() == "stand")
                 stand = &u;
-        if(!stand)
+        if(!stand && g_seat_labels.empty())
             continue;
         if(g_models[entry.model].skeleton.bones.empty())
             load_skeleton(c, entry.model);
@@ -1619,15 +1672,26 @@ static void load_npc_poses(blam::map_container<map_version> const& c)
                 out = gx_skin::skin(skeleton, rot, trans);
             return out;
         };
+        auto idle_of = [&](unit const& u) {
+            auto weapons = u.weapons.data(c.magic);
+            if(!weapons.has_value() || weapons.value().empty())
+                return std::vector<Matf4>{};
+            auto refs = weapons.value()[0].animations.data(c.magic);
+            return refs.has_value() ? pose(refs.value(), unit_weapon::idle, false)
+                                    : std::vector<Matf4>{};
+        };
         npc_poses_t out;
-        if(auto weapons = stand->weapons.data(c.magic);
-           weapons.has_value() && !weapons.value().empty())
-            if(auto refs = weapons.value()[0].animations.data(c.magic);
-               refs.has_value())
-                out.idle = pose(refs.value(), unit_weapon::idle, false);
-        if(auto refs = stand->animations.data(c.magic); refs.has_value())
-            out.dead = pose(refs.value(), unit::landing_dead, true);
-        if(!out.idle.empty() || !out.dead.empty())
+        if(stand && !player)
+        {
+            out.idle = idle_of(*stand);
+            if(auto refs = stand->animations.data(c.magic); refs.has_value())
+                out.dead = pose(refs.value(), unit::landing_dead, true);
+        }
+        for(auto const& u : units.value())
+            if(g_seat_labels.contains(std::string(u.label.str())))
+                if(auto sat = idle_of(u); !sat.empty())
+                    out.seated[std::string(u.label.str())] = std::move(sat);
+        if(!out.idle.empty() || !out.dead.empty() || !out.seated.empty())
             g_npc_poses[entry.model] = std::move(out);
     }
     LOG("npcs: %u bipeds posed", static_cast<unsigned>(g_npc_poses.size()));
@@ -1806,6 +1870,7 @@ static void build_objects(
         }
     build_catalog(c);
     load_biped_clips(c, player_biped_id(c));
+    load_seats(c);
     load_npc_poses(c);
     load_first_person(c);
 
@@ -3156,6 +3221,87 @@ static gx_net::client_t      g_net;
 static std::map<u32, size_t> g_net_objects;    // net id -> g_objects
 static std::map<u32, size_t> g_remote_players; // player idx -> g_objects
 
+/* Riders, by their g_objects index: which object they sit in, which seat */
+struct rider_t
+{
+    size_t vehicle;
+    i16    seat;
+};
+static std::map<size_t, rider_t> g_riders;
+
+/* A rider's place this frame, off its vehicle as that stands here */
+static std::optional<Matf4> seat_place(rider_t const& rider)
+{
+    if(rider.vehicle >= g_objects.size() || g_objects[rider.vehicle].hidden)
+        return std::nullopt;
+    auto const& vehicle = g_objects[rider.vehicle];
+    auto        seats   = g_vehicle_seats.find(vehicle.model_id);
+    if(seats == g_vehicle_seats.end() || rider.seat < 0 ||
+       static_cast<size_t>(rider.seat) >= seats->second.size())
+        return std::nullopt;
+    return vehicle.xform * seats->second[rider.seat].at;
+}
+
+/* The sitting pose of a rider, if its graph has one for the seat */
+static std::vector<Matf4> const* seated_pose(size_t index)
+{
+    auto rider = g_riders.find(index);
+    if(rider == g_riders.end() || rider->second.vehicle >= g_objects.size())
+        return nullptr;
+    auto seats = g_vehicle_seats.find(g_objects[rider->second.vehicle].model_id);
+    auto poses = g_npc_poses.find(g_objects[index].model_id);
+    if(seats == g_vehicle_seats.end() || poses == g_npc_poses.end() ||
+       rider->second.seat < 0 ||
+       static_cast<size_t>(rider->second.seat) >= seats->second.size())
+        return nullptr;
+    auto sat = poses->second.seated.find(
+        seats->second[rider->second.seat].label);
+    return sat == poses->second.seated.end() ? nullptr : &sat->second;
+}
+
+static void seat_rider(size_t index, gx_net::seat_t const& seat)
+{
+    auto vehicle = g_net_objects.find(seat.vehicle);
+    if(seat.vehicle == 0 || vehicle == g_net_objects.end())
+    {
+        if(g_riders.erase(index))
+            LOG("net: object %u got out", static_cast<unsigned>(index));
+        return;
+    }
+    g_riders[index] = {vehicle->second, seat.seat};
+    LOG("net: object %u sits in %08x seat %d%s",
+        static_cast<unsigned>(index),
+        seat.vehicle,
+        seat.seat,
+        seated_pose(index) ? "" : ", no pose for it");
+}
+
+static void place_instance(object_inst& inst, Matf4 const& xform);
+
+/* Riders sit where their seats are: the vehicle may have moved since */
+static void place_riders()
+{
+    for(auto it = g_riders.begin(); it != g_riders.end();)
+        if(auto const at = seat_place(it->second))
+        {
+            place_instance(g_objects[it->first], *at);
+            ++it;
+        } else
+            it = g_riders.erase(it);
+}
+
+/* A camera on a deck comes in the deck's frame; nothing if that's unknown */
+static std::optional<gx_net::camera_sync_t> off_deck(gx_net::camera_sync_t c)
+{
+    if(!c.deck)
+        return c;
+    auto it = g_net_objects.find(c.deck);
+    if(it == g_net_objects.end())
+        return std::nullopt;
+    c.position = Vecf3(g_objects[it->second].xform * Vecf4(c.position, 1.f));
+    return c;
+}
+
 /* What a remote player's biped is doing, from where the server puts it */
 struct posed_t
 {
@@ -3678,6 +3824,9 @@ static std::optional<size_t> add_object(object_inst const& obj)
         g_objects[slot] = obj;
         g_posed.erase(slot);
         g_dead_npcs.erase(slot);
+        g_riders.erase(slot);
+        std::erase_if(
+            g_riders, [slot](auto const& r) { return r.second.vehicle == slot; });
         return slot;
     }
     if(g_objects.size() == g_objects.capacity())
@@ -3727,6 +3876,14 @@ static void poll_network(u32 frame)
             g_objects[it->second],
             glm::translate(Matf4{1.f}, o.position) *
                 glm::mat4_cast(o.rotation));
+    };
+    on.rider_seat = [](u32 net_id, gx_net::seat_t const& seat) {
+        if(auto it = g_net_objects.find(net_id); it != g_net_objects.end())
+            seat_rider(it->second, seat);
+    };
+    on.player_seat = [](u32 player, gx_net::seat_t const& seat) {
+        if(auto it = g_remote_players.find(player); it != g_remote_players.end())
+            seat_rider(it->second, seat);
     };
     on.vitality = [](u32 net_id, bool dead) {
         auto it = g_net_objects.find(net_id);
@@ -3844,9 +4001,11 @@ static void poll_network(u32 frame)
             g_net_objects.erase(it);
         }
     };
-    on.camera = [](gx_net::camera_sync_t const& c) {
-        if(g_models.find(g_player_model) == g_models.end())
+    on.camera = [](gx_net::camera_sync_t const& sent) {
+        auto const on_deck = off_deck(sent);
+        if(!on_deck || g_models.find(g_player_model) == g_models.end())
             return;
+        auto const& c = *on_deck;
         auto it = g_remote_players.find(c.player_idx);
         if(it == g_remote_players.end())
         {
@@ -3863,6 +4022,9 @@ static void poll_network(u32 frame)
         f32 const yaw = std::atan2(c.forward.y, c.forward.x);
         if(glm::length(c.forward) > 0.f)
             g_aim[c.player_idx] = glm::normalize(c.forward);
+        // A rider's body is the seat's; its camera is elsewhere
+        if(g_riders.contains(it->second))
+            return;
         // Its speed, from successive positions
         auto&       pose = g_posed[it->second];
         Vecf3 const feet = c.position - Vecf3{0.f, 0.f, kEyeHeight};
@@ -3887,7 +4049,11 @@ static void poll_network(u32 frame)
                 yaw,
                 Vecf3{0.f, 0.f, 1.f}));
     };
-    on.teleport = [](gx_net::camera_sync_t const& c) {
+    on.teleport = [](gx_net::camera_sync_t const& sent) {
+        auto const on_deck = off_deck(sent);
+        if(!on_deck)
+            return;
+        auto const& c = *on_deck;
         if(g_walking)
         {
             g_cam_pos = c.position; // where our body took us; the look is ours
@@ -4318,6 +4484,7 @@ struct game_t
     void poses()
     {
 #if defined(COFFEE_GEKKO)
+        place_riders();
         update_poses(dt, fr);
         held_view = g_walking ? update_first_person(dt) : nullptr;
 #endif
@@ -4473,8 +4640,10 @@ struct game_t
             drawn++;
             std::vector<Matf4> const* skin = nullptr;
 #if defined(COFFEE_GEKKO)
-            if(auto pose = g_posed.find(&inst - g_objects.data());
-               pose != g_posed.end() && !pose->second.skin.empty())
+            if(auto const* sat = seated_pose(&inst - g_objects.data()))
+                skin = sat;
+            else if(auto pose = g_posed.find(&inst - g_objects.data());
+                    pose != g_posed.end() && !pose->second.skin.empty())
                 skin = &pose->second.skin;
             else if(auto npc = g_npc_poses.find(inst.model_id);
                     npc != g_npc_poses.end())
