@@ -789,6 +789,9 @@ static shader_info resolve_shader(
 static std::vector<blam::collision::bsp_3d> g_coll_nodes;
 static std::vector<blam::collision::plane>  g_coll_planes;
 static std::vector<i16>                     g_leaf_cluster;
+// Planes only invisible or sky surfaces lie on: never drawn, so they hide
+// nothing (the level's sealed shell)
+static std::vector<bool>                    g_unseen_plane;
 
 /* The scenario's skies: drawn around the camera, with their fog and light.
  * Which one shows is the camera's cluster's choice. */
@@ -805,6 +808,47 @@ struct sky_t
 
 static std::vector<sky_t> g_skies;
 static std::vector<i16>   g_cluster_sky; // of the loaded BSP's clusters
+
+/* Lens flares: a tag's reflections, strung along the line from the flare
+ * through the screen's centre */
+struct flare_reflection_t
+{
+    u32   frame{0};     // in the effects library's frames
+    f32   position{0};  // 0 on the flare, 1 mirrored through the centre
+    f32   radius{0};    // screen fraction, or world units at the flare
+    bool  fixed{false}; // not scaled by distance
+    Vecf3 tint{1.f};
+    f32   tint_mix{0.f};
+    f32   brightness{1.f};
+};
+
+struct flare_def_t
+{
+    f32  near_fade{0}, far_fade{0};
+    f32  cos_cutoff{-2.f}, cos_falloff{-2.f}; // -2: shines all ways
+    f32  occlusion_radius{0};
+    bool occludes{true};
+    std::vector<flare_reflection_t> reflections;
+};
+
+struct flare_t
+{
+    u16   def{0};
+    Vecf3 position{};  // or the direction to it, when infinite
+    Vecf3 direction{}; // the way it shines, zero = all ways
+    bool  infinite{false};
+    Vecf3 color{1.f};
+    f32   target{0.f}, seen{0.f};
+};
+
+static std::vector<flare_def_t>         g_flare_defs;
+static std::map<u32, u16>               g_flare_def_of; // lens tag id
+static std::vector<flare_t>             g_flares;       // the BSP's markers
+static std::vector<std::vector<flare_t>> g_sky_flares;  // by sky
+
+template<typename Ref>
+static std::optional<u16> flare_def(
+    blam::map_container<map_version> const& c, Ref const& ref);
 static std::vector<i16>   g_cluster_background; // into g_backgrounds
 
 /* The BSP's background sound palette, decoded once the catalogue is */
@@ -825,6 +869,22 @@ static void build_cluster_lookup(
         return;
     g_coll_nodes.assign(nodes.value().begin(), nodes.value().end());
     g_coll_planes.assign(planes.value().begin(), planes.value().end());
+    if(auto surfaces = coll.value()->surfaces.data(bm); !surfaces.has_error())
+    {
+        std::vector<u8> drawn(g_coll_planes.size(), 0); // 1 unseen, 2 seen
+        for(auto const& s : surfaces.value())
+        {
+            u32 const plane = static_cast<u32>(from_le(s.plane)) & 0x7FFFFFFFu;
+            if(plane >= drawn.size())
+                continue;
+            bool const seen = !(s.flags & blam::collision::surface::invisible) &&
+                              from_le(s.material) >= 0;
+            drawn[plane]    = std::max<u8>(drawn[plane], seen ? 2 : 1);
+        }
+        g_unseen_plane.assign(drawn.size(), false);
+        for(size_t i = 0; i < drawn.size(); i++)
+            g_unseen_plane[i] = drawn[i] == 1;
+    }
     for(auto const& l : leaves.value())
         g_leaf_cluster.push_back(from_le(l.cluster));
     if(auto portals = hdr.cluster_portals.data(bm); !portals.has_error())
@@ -2078,8 +2138,124 @@ static void load_skies(
                 load_model_cpu(c, sky.model);
         }
         g_skies.push_back(sky);
+        // Its lights' flares, the sun among them
+        auto& flares = g_sky_flares.emplace_back();
+        if(sb && !sb->has_error())
+            if(auto lights = sb->value()->lights.data(c.magic);
+               !lights.has_error())
+                for(auto const& l : lights.value())
+                    if(auto def = flare_def(c, l.lens_flare))
+                    {
+                        f32 const yaw   = from_le(l.radiosity.direction.x);
+                        f32 const pitch = from_le(l.radiosity.direction.y);
+                        flares.push_back({
+                            .def      = *def,
+                            .position = {std::cos(pitch) * std::cos(yaw),
+                                         std::cos(pitch) * std::sin(yaw),
+                                         std::sin(pitch)},
+                            .infinite = true,
+                            .color    = v3(l.radiosity.color),
+                        });
+                    }
     }
-    LOG("skies: %u", static_cast<unsigned>(g_skies.size()));
+    size_t sky_flares = 0;
+    for(auto const& f : g_sky_flares)
+        sky_flares += f.size();
+    LOG("skies: %u, with %u flares",
+        static_cast<unsigned>(g_skies.size()),
+        static_cast<unsigned>(sky_flares));
+}
+
+template<typename Ref>
+static std::optional<u16> flare_def(
+    blam::map_container<map_version> const& c, Ref const& ref)
+{
+    if(auto it = g_flare_def_of.find(ref.tag_id.value());
+       it != g_flare_def_of.end())
+        return it->second;
+    auto const* t = blam::tag_at(c, ref.tag_id);
+    if(!t || !t->matches(blam::tag_class_t::lens))
+        return std::nullopt;
+    auto lens = t->template data<blam::scn::lens_flare>(c.magic);
+    if(lens.has_error())
+        return std::nullopt;
+    using lens_flags = blam::scn::lens_flare::flags_t;
+    using refl_flags = blam::scn::lens_flare::reflection_t::flags_t;
+    auto const& l = *lens.value();
+    flare_def_t def{
+        .near_fade        = from_le(l.near_fade_distance),
+        .far_fade         = from_le(l.far_fade_distance),
+        .occlusion_radius = from_le(l.occlusion_radius),
+        .occludes =
+            (static_cast<lens_flags>(from_le(static_cast<u16>(l.flags))) &
+             lens_flags::no_occlusion_test) == lens_flags::none,
+    };
+    if(f32 const cutoff = from_le(l.cutoff_angle); cutoff > 0.f)
+    {
+        def.cos_cutoff  = std::cos(cutoff);
+        def.cos_falloff = std::cos(from_le(l.falloff_angle));
+    }
+    if(auto refl = l.reflections.data(c.magic); !refl.has_error())
+        for(auto const& r : refl.value())
+        {
+            auto const frame =
+                g_fx_lib.image(c, l.bitmap, from_le(r.bitmap_index));
+            if(!frame)
+                continue;
+            auto const flags =
+                static_cast<refl_flags>(from_le(static_cast<u16>(r.flags)));
+            def.reflections.push_back({
+                .frame    = *frame,
+                .position = from_le(r.position),
+                .radius   = std::max(from_le(r.radius.x), from_le(r.radius.y)),
+                .fixed    = (flags & refl_flags::radius_not_scaled_by_distance) !=
+                         refl_flags::none,
+                .tint     = {from_le(r.tint_color.y),
+                             from_le(r.tint_color.z),
+                             from_le(r.tint_color.w)},
+                .tint_mix = from_le(r.tint_color.x),
+                .brightness =
+                    std::max(from_le(r.brightness.x), from_le(r.brightness.y)),
+            });
+        }
+    if(def.reflections.empty())
+        return std::nullopt;
+    g_flare_defs.push_back(std::move(def));
+    u16 const index = static_cast<u16>(g_flare_defs.size() - 1);
+    g_flare_def_of[ref.tag_id.value()] = index;
+    return index;
+}
+
+/* The BSP's flare markers: lamps and the like */
+static void load_bsp_flares(
+    blam::map_container<map_version> const& c,
+    blam::bsp::header const&                hdr,
+    blam::bsp_ptr const&                    bm)
+{
+    auto palette = hdr.lens_flares.data(bm);
+    auto markers = hdr.lens_flare_markers.data(bm);
+    if(palette.has_error() || markers.has_error())
+        return;
+    std::vector<std::optional<u16>> defs;
+    for(auto const& ref : palette.value())
+        defs.push_back(flare_def(c, ref));
+    for(auto const& m : markers.value())
+    {
+        if(m.lens_flare < 0 || static_cast<size_t>(m.lens_flare) >= defs.size() ||
+           !defs[m.lens_flare])
+            continue;
+        g_flares.push_back({
+            .def       = *defs[m.lens_flare],
+            .position  = {from_le(m.position.x),
+                          from_le(m.position.y),
+                          from_le(m.position.z)},
+            .direction = Vecf3(m.direction[0], m.direction[1], m.direction[2]) /
+                         127.f,
+        });
+    }
+    LOG("flares: %u markers, %u kinds",
+        static_cast<unsigned>(g_flares.size()),
+        static_cast<unsigned>(g_flare_defs.size()));
 }
 
 /* BlamGraphics' MapFingerprint: FNV-1a 64 over every tag's classes, id and
@@ -2207,6 +2383,7 @@ static int extract_map(semantic::BytesConst const& bytes)
             static_cast<unsigned>(g_leaf_cluster.size()));
         auto const* bitm = resolve_bitm(container, hdr->lightmap_);
 
+        load_bsp_flares(container, *hdr, bm);
         auto lms = hdr->lightmaps.data(bm);
         if(lms.has_error())
             continue;
@@ -3346,6 +3523,8 @@ static constexpr f32 kTick           = 1.f / 30.f; // its longest step
 static gx_effects::system_t      g_fx{g_fx_lib, g_audio};
 static gx_sprites::batcher_t     g_sprites;
 static gx_hud::hud_t             g_hud;
+static gx_hud::hud_t             g_flare_hud;
+static constexpr u16             kFlareQuads = 48;
 static constexpr f32         kEyeHeight = 0.62f;
 /* From the bind pose's hanging hand up to where an aiming one is */
 static Vecf4 const kAimingHand{0.1f, 0.f, 0.15f, 0.f};
@@ -3470,6 +3649,110 @@ static std::optional<std::pair<Vecf3, Vecf3>> structure_ray(
     if(!hit)
         return std::nullopt;
     return std::pair{glm::mix(a, b, hit->t), hit->normal};
+}
+
+/* How much of a flare there should be: its fades, then nothing in the way */
+static f32 flare_target(flare_t const& f, flare_def_t const& def, Vecf3 const& eye)
+{
+    constexpr f32 kSunDistance = 1000.f; // wu: past any level
+    f32           out          = 1.f;
+    Vecf3         to;
+    if(f.infinite)
+        to = eye + f.position * kSunDistance;
+    else
+    {
+        Vecf3 to_eye   = eye - f.position;
+        f32   distance = glm::length(to_eye);
+        if(distance < 1e-3f)
+            return 0.f;
+        to_eye /= distance;
+        if(def.far_fade > def.near_fade)
+            out *= 1.f - std::clamp(
+                             (distance - def.near_fade) /
+                                 (def.far_fade - def.near_fade),
+                             0.f,
+                             1.f);
+        if(def.cos_cutoff > -1.5f && glm::length(f.direction) > 0.f)
+            out *= glm::smoothstep(
+                def.cos_cutoff,
+                def.cos_falloff,
+                glm::dot(glm::normalize(f.direction), to_eye));
+        to = f.position + to_eye * std::min(def.occlusion_radius, distance * .5f);
+    }
+    if(out <= 0.f || !def.occludes)
+        return out;
+    // Through what is never drawn, as far as a few surfaces
+    Vecf3 from = eye;
+    for(u32 pass = 0; pass < 4; pass++)
+    {
+        auto const hit = blam::collision_bsp::raycast<blam::collision::traits>(
+            g_coll_nodes, g_coll_planes, from, to);
+        if(!hit)
+            return out;
+        bool const unseen = hit->plane >= 0 &&
+                            static_cast<size_t>(hit->plane) < g_unseen_plane.size() &&
+                            g_unseen_plane[hit->plane];
+        if(!unseen)
+            return 0.f;
+        from = glm::mix(from, to, hit->t) + glm::normalize(to - from) * .05f;
+    }
+    return out;
+}
+
+/* Fade each flare towards what it should be, a few rays a frame, and
+ * string its reflections across the screen */
+static void draw_flares(Matf4 const& mv, f32 dt, u32 frame)
+{
+    constexpr u32 kRayInterval = 4; // frames between a flare's looks
+    std::vector<flare_t*> flares;
+    for(auto& f : g_flares)
+        flares.push_back(&f);
+    if(auto const cluster = cluster_at(g_cam_pos);
+       cluster && *cluster < g_cluster_sky.size())
+        if(i16 const sky = g_cluster_sky[*cluster];
+           sky >= 0 && static_cast<size_t>(sky) < g_sky_flares.size())
+            for(auto& f : g_sky_flares[sky])
+                flares.push_back(&f);
+
+    Matf4 const   vp   = g_proj * mv;
+    f32 const     step = std::min(1.f, dt * 8.f);
+    auto const    fb   = gexxo::framebufferSize();
+    f32 const     w = static_cast<f32>(fb.w), h = static_cast<f32>(fb.h);
+    f32 const     hud_px = h / 480.f;
+    std::vector<gx_hud::reticle_t> quads;
+    for(size_t i = 0; i < flares.size(); i++)
+    {
+        auto&       f   = *flares[i];
+        auto const& def = g_flare_defs[f.def];
+        Vecf4 const clip =
+            vp * (f.infinite ? Vecf4(f.position, 0.f) : Vecf4(f.position, 1.f));
+        bool const on_screen = clip.w > 1e-4f &&
+                               std::abs(clip.x) < clip.w * 1.2f &&
+                               std::abs(clip.y) < clip.w * 1.2f;
+        if(!on_screen)
+            f.target = 0.f;
+        else if((i + frame) % kRayInterval == 0)
+            f.target = flare_target(f, def, g_cam_pos);
+        f.seen += (f.target - f.seen) * step;
+        if(!on_screen || f.seen <= .002f)
+            continue;
+        Vecf2 const at = Vecf2(clip) / clip.w;
+        for(auto const& r : def.reflections)
+        {
+            f32 const half = r.fixed || f.infinite ? r.radius
+                                                   : r.radius * g_proj[1][1] / clip.w;
+            Vecf2 const centre = at * (1.f - 2.f * r.position);
+            Vecf3 const rgb =
+                glm::mix(f.color, r.tint, r.tint_mix) * r.brightness * f.seen;
+            quads.push_back({
+                .frame  = r.frame,
+                .size   = Vecf2(half * h / hud_px),
+                .offset = Vecf2(centre.x * w, -centre.y * h) * .5f / hud_px,
+                .color  = rgb,
+            });
+        }
+    }
+    g_flare_hud.draw(quads, g_fx_lib.frames, w, h);
 }
 
 static void start_fuse(projectile_t& p, catalog_entry const& e)
@@ -4310,6 +4593,7 @@ struct game_t
         GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
         g_sprites.begin(gfx);
         g_hud.begin(gfx);
+        g_flare_hud.begin(gfx, kFlareQuads);
     }
 
     /* A model's parts at a modelview; lit models take the sun, chicago
@@ -4750,6 +5034,13 @@ struct game_t
         }
     }
 
+    void draw_flares()
+    {
+#if defined(COFFEE_GEKKO)
+        ::draw_flares(mv, dt, frame);
+#endif
+    }
+
     void draw_sprites()
     {
         g_sprites.flush(mv);
@@ -4884,6 +5175,7 @@ inline void game_t::add_stages(compo::EntityContainer& frames)
     add.template operator()<&game_t::draw_shots>();
     add.template operator()<&game_t::draw_water>();
     add.template operator()<&game_t::draw_sprites>();
+    add.template operator()<&game_t::draw_flares>();
     add.template operator()<&game_t::draw_first_person>();
     add.template operator()<&game_t::draw_hud>();
     add.template operator()<&game_t::present>();

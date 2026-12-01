@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <vector>
 
 namespace gx_hud {
 
@@ -36,18 +37,18 @@ struct reticle_t
 class hud_t
 {
   public:
-    static constexpr u16 max_quads = 8;
-
-    void begin(gexxo::api& gfx)
+    /* max_quads: how many it can draw a frame */
+    void begin(gexxo::api& gfx, u16 max_quads = 8)
     {
         using namespace gexxo;
         using stage_t = program_t::stage_t;
 
         m_gfx = &gfx;
+        m_max = max_quads;
         m_vbo = gfx.alloc_buffer(buffers::vertex, semantic::RSCA::ReadWrite);
         m_ebo = gfx.alloc_buffer(buffers::element, semantic::RSCA::ReadOnly);
         m_vbo->commit(max_quads * 4 * sizeof(vertex));
-        std::array<u16, max_quads * 6> indices;
+        std::vector<u16> indices(max_quads * 6u);
         for(u16 q = 0; q < max_quads; q++)
             for(u16 i = 0; i < 6; i++)
                 indices[q * 6 + i] =
@@ -100,11 +101,11 @@ class hud_t
             return;
         f32 const       scale = height / 480.f;
         glm::vec2 const centre{width * .5f, height * .5f};
-        std::array<std::shared_ptr<gexxo::texture_t>, max_quads> textures;
+        std::vector<std::shared_ptr<gexxo::texture_t>> textures(m_max);
         u16                                                      q = 0;
         for(auto const& r : reticles)
         {
-            if(q >= max_quads || r.frame >= frames.size() ||
+            if(q >= m_max || r.frame >= frames.size() ||
                !frames[r.frame].texture)
                 continue;
             auto const&     f  = frames[r.frame];
@@ -168,6 +169,7 @@ class hud_t
     }
 
     gexxo::api*                            m_gfx{nullptr};
+    u16                                    m_max{0};
     std::shared_ptr<gexxo::buffer_t>       m_vbo, m_ebo;
     std::shared_ptr<gexxo::vertex_array_t> m_vao;
     std::shared_ptr<gexxo::program_t>      m_program;
