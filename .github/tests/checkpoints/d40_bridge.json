@@ -1,4 +1,1506 @@
 {
+ "actors": {
+  "2147483663": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 0,
+   "follow_players": false,
+   "grenades": -1,
+   "idle_state": 0,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -37.54149627685547,
+    30.891122817993164,
+    0.16411618888378143
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "2147483664": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 0,
+   "follow_players": false,
+   "grenades": -1,
+   "idle_state": 0,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -38.01390075683594,
+    31.547286987304688,
+    0.16411618888378143
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "2147483670": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 0,
+   "follow_players": false,
+   "grenades": -1,
+   "idle_state": 0,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -42.182281494140625,
+    32.03578567504883,
+    0.05319639667868614
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "2147483691": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 0,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -26.46609115600586,
+    20.318584442138672,
+    0.09140843152999878
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096385": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 22,
+   "follow_players": false,
+   "grenades": 1,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -46.87859344482422,
+    -16.536067962646484,
+    2.0334949493408203
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 10
+  },
+  "3758096386": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 22,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -52.600730895996094,
+    -17.127086639404297,
+    2.0334949493408203
+   ],
+   "squad": 3,
+   "team": 4,
+   "toughened": true,
+   "variant": 11
+  },
+  "3758096387": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 22,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -50.63398361206055,
+    -15.76902961730957,
+    3.314358949661255
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096388": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 22,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -49.74898910522461,
+    -16.27662467956543,
+    3.2814953327178955
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096389": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 22,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -48.92529296875,
+    -16.266082763671875,
+    3.2814953327178955
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096393": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -27.663698196411133,
+    21.677093505859375,
+    1.122254729270935
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096395": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 36,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 10,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -51.61629104614258,
+    43.124183654785156,
+    -1.7417651414871216
+   ],
+   "squad": 0,
+   "team": 5,
+   "toughened": true,
+   "variant": 30
+  },
+  "3758096396": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 36,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 10,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -46.55796813964844,
+    42.59750747680664,
+    -1.9227702617645264
+   ],
+   "squad": 1,
+   "team": 5,
+   "toughened": true,
+   "variant": 30
+  },
+  "3758096397": {
+   "actv": 3945597369,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 36,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 10,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -51.61629104614258,
+    43.124183654785156,
+    -1.7417651414871216
+   ],
+   "squad": 0,
+   "team": 5,
+   "toughened": true,
+   "variant": 30
+  },
+  "3758096398": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 36,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 10,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -46.55796813964844,
+    42.59750747680664,
+    -1.9227702617645264
+   ],
+   "squad": 1,
+   "team": 5,
+   "toughened": true,
+   "variant": 30
+  },
+  "3758096427": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 2,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -28.5972900390625,
+    34.29750442504883,
+    0.0009980866452679038
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 3
+  },
+  "3758096428": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 2,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -27.24576759338379,
+    34.32375717163086,
+    0.000998105388134718
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 19
+  },
+  "3758096429": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 2,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -28.265356063842773,
+    33.54950714111328,
+    0.0009981050388887525
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 10
+  },
+  "3758096430": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 2,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -27.53243064880371,
+    33.58161926269531,
+    0.0009981209877878428
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 16
+  },
+  "3758096431": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 3,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -34.19249725341797,
+    38.92909240722656,
+    0.595435619354248
+   ],
+   "squad": 0,
+   "team": 5,
+   "toughened": true,
+   "variant": 30
+  },
+  "3758096432": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.789348602294922,
+    27.86756706237793,
+    0.0012421971186995506
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 1
+  },
+  "3758096433": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.40281867980957,
+    24.62824821472168,
+    0.000998112722299993
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 8
+  },
+  "3758096434": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.275264739990234,
+    26.33504295349121,
+    0.0009980727918446064
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 16
+  },
+  "3758096435": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.87750816345215,
+    27.411773681640625,
+    1.3989977836608887
+   ],
+   "squad": 3,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096436": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.692331314086914,
+    27.357685089111328,
+    1.3989977836608887
+   ],
+   "squad": 3,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096437": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.631444931030273,
+    27.70639991760254,
+    1.3989977836608887
+   ],
+   "squad": 3,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096438": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.794511795043945,
+    27.849266052246094,
+    1.3931938409805298
+   ],
+   "squad": 3,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096447": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -27.207508087158203,
+    21.896987915039063,
+    0.0009980846662074327
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 19
+  },
+  "3758096450": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -27.663698196411133,
+    21.677093505859375,
+    1.122254729270935
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096452": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.789348602294922,
+    27.86756706237793,
+    0.0012421971186995506
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 1
+  },
+  "3758096453": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.40281867980957,
+    24.62824821472168,
+    0.000998112722299993
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 8
+  },
+  "3758096454": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.275264739990234,
+    26.33504295349121,
+    0.0009980727918446064
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 16
+  },
+  "3758096456": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.692331314086914,
+    27.357685089111328,
+    1.3989977836608887
+   ],
+   "squad": 3,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096458": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 5,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -30.794511795043945,
+    27.849266052246094,
+    1.3931938409805298
+   ],
+   "squad": 3,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096478": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 7,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -22.964841842651367,
+    13.171984672546387,
+    1.4739974737167358
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096479": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 8,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -15.799199104309082,
+    11.77739143371582,
+    0.0009942128090187907
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 9
+  },
+  "3758096480": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 8,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -16.26917266845703,
+    13.416224479675293,
+    0.0012383502908051014
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 19
+  },
+  "3758096481": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 8,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -24.400169372558594,
+    12.948193550109863,
+    0.000994232133962214
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 13
+  },
+  "3758096482": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 8,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -26.53924560546875,
+    12.644051551818848,
+    0.0009942315518856049
+   ],
+   "squad": 1,
+   "team": 4,
+   "toughened": true,
+   "variant": 4
+  },
+  "3758096483": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 8,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -12.237452507019043,
+    11.115625381469727,
+    0.001238343771547079
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 5
+  },
+  "3758096484": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 8,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -11.845386505126953,
+    11.717062950134277,
+    0.0009942436590790749
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 8
+  },
+  "3758096486": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 8,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -11.926535606384277,
+    12.58161735534668,
+    0.0009942400502040982
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 10
+  },
+  "3758096487": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 9,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -25.26115608215332,
+    3.984863758087158,
+    0.0012382690329104662
+   ],
+   "squad": 0,
+   "team": 3,
+   "toughened": true,
+   "variant": 24
+  },
+  "3758096488": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 9,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": true,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -24.83841896057129,
+    2.407510995864868,
+    0.0012382636778056622
+   ],
+   "squad": 2,
+   "team": 3,
+   "toughened": true,
+   "variant": 22
+  },
+  "3758096489": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 9,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -23.724781036376953,
+    2.4361579418182373,
+    0.000994218629784882
+   ],
+   "squad": 0,
+   "team": 3,
+   "toughened": true,
+   "variant": 22
+  },
+  "3758096490": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 9,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -17.87889289855957,
+    4.385710716247559,
+    0.001238340511918068
+   ],
+   "squad": 1,
+   "team": 3,
+   "toughened": true,
+   "variant": 24
+  },
+  "3758096491": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 9,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -17.325544357299805,
+    9.75611400604248,
+    0.001238257042132318
+   ],
+   "squad": 3,
+   "team": 3,
+   "toughened": true,
+   "variant": 21
+  },
+  "3758096492": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 9,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -26.474441528320313,
+    9.906637191772461,
+    0.0012382704298943281
+   ],
+   "squad": 4,
+   "team": 3,
+   "toughened": true,
+   "variant": 21
+  },
+  "3758096493": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 8,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -24.844919204711914,
+    9.075333595275879,
+    1.1809183359146118
+   ],
+   "squad": 2,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096505": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 10,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -13.871793746948242,
+    -5.737917423248291,
+    0.0012383117573335767
+   ],
+   "squad": 0,
+   "team": 3,
+   "toughened": true,
+   "variant": 24
+  },
+  "3758096506": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 10,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -13.862017631530762,
+    -5.2460761070251465,
+    0.0012383352732285857
+   ],
+   "squad": 0,
+   "team": 3,
+   "toughened": true,
+   "variant": 24
+  },
+  "3758096507": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 10,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -13.2199125289917,
+    -6.296636581420898,
+    0.0012383306166157126
+   ],
+   "squad": 0,
+   "team": 3,
+   "toughened": true,
+   "variant": 22
+  },
+  "3758096508": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 10,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -14.654825210571289,
+    -5.775266170501709,
+    0.0012382976710796356
+   ],
+   "squad": 1,
+   "team": 3,
+   "toughened": true,
+   "variant": 28
+  },
+  "3758096509": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 10,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 9,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -14.683575630187988,
+    -5.277151107788086,
+    0.0012383479624986649
+   ],
+   "squad": 1,
+   "team": 3,
+   "toughened": true,
+   "variant": 28
+  },
+  "3758096510": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 11,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -6.639457702636719,
+    2.7607693672180176,
+    0.0012382697314023972
+   ],
+   "squad": 0,
+   "team": 3,
+   "toughened": true,
+   "variant": 28
+  },
+  "3758096511": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 11,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -3.2203192710876465,
+    -2.3326828479766846,
+    0.0012383442372083664
+   ],
+   "squad": 1,
+   "team": 3,
+   "toughened": true,
+   "variant": 22
+  },
+  "3758096512": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 11,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -2.5314252376556396,
+    -0.026400206610560417,
+    -0.39029625058174133
+   ],
+   "squad": 1,
+   "team": 3,
+   "toughened": true,
+   "variant": 22
+  },
+  "3758096513": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 11,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 2,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -0.2217729389667511,
+    -2.1201233863830566,
+    0.041595980525016785
+   ],
+   "squad": 2,
+   "team": 3,
+   "toughened": true,
+   "variant": 24
+  },
+  "3758096515": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 12,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 0,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    1.70078444480896,
+    0.848744809627533,
+    -0.22454333305358887
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 0
+  },
+  "3758096520": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 12,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 0,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    -3.0037434101104736,
+    0.37814825773239136,
+    -0.3991551101207733
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 8
+  },
+  "3758096521": {
+   "actv": 0,
+   "blind": false,
+   "braindead": false,
+   "deaf": false,
+   "encounter": 12,
+   "follow_players": false,
+   "grenades": 0,
+   "idle_state": 0,
+   "maneuver": -1,
+   "migrated": false,
+   "no_maneuver": false,
+   "no_melee": false,
+   "no_ranged": false,
+   "order": 0,
+   "post": [
+    0.40038588643074036,
+    -2.107867956161499,
+    0.04986264929175377
+   ],
+   "squad": 0,
+   "team": 4,
+   "toughened": true,
+   "variant": 20
+  }
+ },
  "bindings": [
   {
    "100663296": [
@@ -37,34 +1539,44 @@
     2.0334954261779785
    ],
    "100665088": [
-    -22.77031707763672,
-    10.108922004699707,
-    0.009408937767148018
+    -22.770347595214844,
+    10.10892391204834,
+    0.00927519891411066
    ],
    "100665344": [
     -20.96552276611328,
     10.209266662597656,
-    0.007100523449480534
+    0.007034893147647381
    ],
    "100665600": [
-    -22.52312660217285,
-    10.593938827514648,
-    0.010276682674884796
+    -22.503265380859375,
+    10.60596752166748,
+    0.004291362129151821
    ],
    "100665856": [
-    -22.072357177734375,
+    -22.07244300842285,
     5.063847064971924,
-    0.01647215150296688
+    0.016308454796671867
    ],
    "100666112": [
-    -22.332366943359375,
-    5.479233264923096,
-    0.06328625231981277
+    -22.33555793762207,
+    5.366511344909668,
+    0.06387360394001007
    ],
    "100666368": [
-    -17.625587463378906,
-    1.2524844408035278,
-    0.05033183470368385
+    -17.796274185180664,
+    1.1789436340332031,
+    0.016292475163936615
+   ],
+   "100666624": [
+    -46.09903335571289,
+    -1.798873782157898,
+    1.490007758140564
+   ],
+   "100666880": [
+    -48.491397857666016,
+    -22.709463119506836,
+    2.1966071128845215
    ],
    "100668672": [
     -111.2226333618164,
@@ -96,15 +1608,20 @@
     -4.188800811767578,
     5.686168670654297
    ],
+   "117441280": [
+    -22.605783462524414,
+    10.642226219177246,
+    0.009993918240070343
+   ],
    "117441536": [
-    -17.464723587036133,
-    1.152962327003479,
-    0.04474271461367607
+    -17.612096786499023,
+    1.1316248178482056,
+    0.043044645339250565
    ],
    "117441792": [
-    -17.489524841308594,
-    1.070008397102356,
-    0.04615107178688049
+    -17.546653747558594,
+    1.055801272392273,
+    0.04238050803542137
    ],
    "117442048": [
     -60.214839935302734,
@@ -457,9 +1974,9 @@
     2.8084943294525146
    ],
    "117459968": [
-    -29.233243942260742,
-    -5.290921688079834,
-    0.00999417807906866
+    -29.233320236206055,
+    -5.290337085723877,
+    0.009996254928410053
    ],
    "117460224": [
     -91.38970184326172,
@@ -521,15 +2038,20 @@
     4.254006385803223,
     108.18547821044922
    ],
+   "117463296": [
+    -21.667911529541016,
+    10.755253791809082,
+    0.28485196828842163
+   ],
    "117463552": [
-    -27.092723846435547,
-    4.375995635986328,
-    0.2425781786441803
+    -27.093183517456055,
+    4.375968933105469,
+    0.24261358380317688
    ],
    "117463808": [
-    -27.07145118713379,
-    4.47350549697876,
-    0.24256958067417145
+    -27.07227897644043,
+    4.473593711853027,
+    0.24260319769382477
    ],
    "117464064": [
     -51.0915641784668,
@@ -537,9 +2059,9 @@
     0.010242361575365067
    ],
    "117464320": [
-    -10.155582427978516,
-    -3.414966106414795,
-    0.009994165040552616
+    -10.155691146850586,
+    -3.415269136428833,
+    0.009994180873036385
    ],
    "117464576": [
     -59.211753845214844,
@@ -607,14 +2129,14 @@
     2.03349232673645
    ],
    "134217728": [
-    -25.34749412536621,
-    -13.449629783630371,
-    0.02514822967350483
+    -25.347335815429688,
+    -13.449712753295898,
+    0.025148382410407066
    ],
    "134217984": [
-    -25.178585052490234,
-    -14.204550743103027,
-    0.027452867478132248
+    -25.17826271057129,
+    -14.205994606018066,
+    0.02745266817510128
    ],
    "134218240": [
     -58.46505355834961,
@@ -642,119 +2164,119 @@
     2.418764114379883
    ],
    "134219520": [
-    -21.628026962280273,
-    -14.260496139526367,
-    0.025148367509245872
+    -21.62588119506836,
+    -14.261117935180664,
+    0.02514617331326008
    ],
    "134219776": [
-    -19.802751541137695,
-    -15.228379249572754,
-    0.03419891372323036
+    -19.802106857299805,
+    -15.225702285766602,
+    0.0352972038090229
    ],
    "134220032": [
-    -18.87982177734375,
-    -13.747756004333496,
-    0.025148382410407066
+    -18.877443313598633,
+    -13.752053260803223,
+    0.025148343294858932
    ],
    "134220288": [
-    -20.41625213623047,
-    -13.335916519165039,
-    0.025148166343569756
+    -20.417768478393555,
+    -13.335794448852539,
+    0.025148382410407066
    ],
    "134220544": [
-    -21.30000877380371,
-    -15.522310256958008,
-    0.025148406624794006
-   ],
-   "134220800": [
-    -19.082040786743164,
-    -14.019384384155273,
+    -21.30306625366211,
+    -15.520112037658691,
     0.02514837495982647
    ],
+   "134220800": [
+    -19.08240509033203,
+    -14.026615142822266,
+    0.025148382410407066
+   ],
    "134221056": [
-    -18.240066528320313,
-    -15.434233665466309,
-    0.02514839731156826
+    -18.238229751586914,
+    -15.435260772705078,
+    0.025148382410407066
    ],
    "134221312": [
-    -18.389484405517578,
-    -10.850773811340332,
-    0.02514837123453617
+    -18.38949966430664,
+    -10.850738525390625,
+    0.025148387998342514
    ],
    "134221568": [
-    -18.97113037109375,
-    -10.520951271057129,
-    0.025148436427116394
+    -18.973514556884766,
+    -10.520659446716309,
+    0.025148455053567886
    ],
    "134221824": [
-    -19.353931427001953,
-    -10.745776176452637,
-    0.0251457616686821
+    -19.354110717773438,
+    -10.746021270751953,
+    0.025148313492536545
    ],
    "134222080": [
-    -20.20487403869629,
-    -10.098650932312012,
-    0.025148171931505203
+    -20.20432472229004,
+    -10.104546546936035,
+    0.025145327672362328
    ],
    "134222336": [
-    -23.217172622680664,
-    -9.642992973327637,
-    0.03056570328772068
+    -23.219636917114258,
+    -9.642027854919434,
+    0.031103791669011116
    ],
    "134222592": [
-    -25.685237884521484,
-    -10.230705261230469,
-    0.02514176443219185
+    -25.686634063720703,
+    -10.231553077697754,
+    0.025143776088953018
    ],
    "134222848": [
-    -27.67353057861328,
-    -14.771039009094238,
-    0.02514839358627796
+    -27.67902946472168,
+    -14.77045726776123,
+    0.025145061314105988
    ],
    "134223104": [
-    -27.189586639404297,
-    -16.345685958862305,
-    0.02514835260808468
+    -27.19415855407715,
+    -16.341697692871094,
+    0.02514725737273693
    ],
    "134223360": [
-    -27.49901008605957,
-    -15.064122200012207,
-    0.025148378685116768
+    -27.499290466308594,
+    -15.064833641052246,
+    0.025146642699837685
    ],
    "134223616": [
-    -25.5852108001709,
-    -13.792243957519531,
-    0.027453206479549408
-   ],
-   "134223872": [
-    -25.49581527709961,
-    -10.491782188415527,
-    0.027453206479549408
-   ],
-   "134224128": [
-    -23.11420440673828,
-    -9.908413887023926,
+    -25.58197593688965,
+    -13.791609764099121,
     0.027453161776065826
    ],
+   "134223872": [
+    -25.491270065307617,
+    -10.490212440490723,
+    0.027449004352092743
+   ],
+   "134224128": [
+    -23.105867385864258,
+    -9.91326904296875,
+    0.027453096583485603
+   ],
    "134224384": [
-    -22.67354965209961,
-    -9.72176742553711,
-    0.027453197166323662
+    -22.675817489624023,
+    -9.720948219299316,
+    0.027453167364001274
    ],
    "134224640": [
-    -21.42656135559082,
-    -11.381142616271973,
-    0.02745317481458187
+    -21.42521095275879,
+    -11.379268646240234,
+    0.027453141286969185
    ],
    "134224896": [
-    -20.827274322509766,
-    -16.17943000793457,
-    0.027453189715743065
+    -20.82695960998535,
+    -16.177478790283203,
+    0.027453197166323662
    ],
    "134225152": [
-    -21.123096466064453,
-    -15.809150695800781,
-    0.02745203487575054
+    -21.11598777770996,
+    -15.806920051574707,
+    0.027452567592263222
    ],
    "134225408": [
     -57.651092529296875,
@@ -967,9 +2489,9 @@
     2.418766975402832
    ],
    "134236160": [
-    -20.99356460571289,
-    9.885963439941406,
-    0.049987535923719406
+    -20.995136260986328,
+    9.88333797454834,
+    0.049993809312582016
    ],
    "134236416": [
     -47.50358581542969,
@@ -1206,85 +2728,60 @@
     -0.5050444006919861,
     -0.2828599214553833
    ],
-   "2147483659": [
-    -42.564735412597656,
-    31.915725708007813,
-    0.055335432291030884
-   ],
-   "2147483662": [
-    -42.20822525024414,
-    32.65003967285156,
-    0.055335432291030884
-   ],
    "2147483663": [
-    -42.420753479003906,
-    31.596296310424805,
-    0.055335432291030884
+    -37.82084274291992,
+    32.236812591552734,
+    0.042325884103775024
    ],
    "2147483664": [
-    -41.762794494628906,
-    32.72547149658203,
-    0.055335432291030884
+    -37.82783889770508,
+    28.654146194458008,
+    0.024813607335090637
    ],
-   "2147483665": [
-    -38.69535827636719,
-    32.542545318603516,
-    0.04999805614352226
+   "2147483670": [
+    -42.182281494140625,
+    32.03578567504883,
+    0.05319639667868614
    ],
-   "2147483667": [
-    -38.546104431152344,
-    32.541900634765625,
-    0.04999805614352226
-   ],
-   "2147483668": [
-    -38.45935821533203,
-    28.691606521606445,
-    0.024441000074148178
-   ],
-   "2147483671": [
-    -37.01397705078125,
-    28.244766235351563,
-    0.26930001378059387
-   ],
-   "2147483672": [
-    -41.11854553222656,
-    28.497074127197266,
-    0.05407983809709549
-   ],
-   "2147483674": [
-    -40.36831283569336,
-    28.032047271728516,
-    0.05407983809709549
+   "2147483691": [
+    -26.46609115600586,
+    20.318584442138672,
+    0.09140843152999878
    ],
    "2147483720": [
-    -2.3836731910705566,
-    1.465372920036316,
-    0.07909214496612549
+    -1.258567214012146,
+    -1.8831641674041748,
+    0.06962066888809204
    ],
    "2147483721": [
-    -2.377377986907959,
-    -0.1738198697566986,
-    -0.2922942340373993
+    -3.041651487350464,
+    -1.356824517250061,
+    0.012250876054167747
+   ],
+   "2147483722": [
+    -4.13840389251709,
+    2.2880210876464844,
+    0.04999421909451485
+   ],
+   "2147483723": [
+    -3.705329656600952,
+    0.5730627775192261,
+    -0.3505052626132965
    ],
    "2147483724": [
-    -6.224833011627197,
-    3.861807346343994,
-    0.05568251013755798
+    -5.968769073486328,
+    0.20016136765480042,
+    0.06901096552610397
    ],
    "2147483725": [
-    -0.6164852380752563,
-    -2.1684391498565674,
-    0.06058793514966965
+    -1.9650598764419556,
+    -1.297051191329956,
+    0.0441240556538105
    ],
    "2147483726": [
-    2.521466016769409,
-    -0.5910900831222534,
-    -0.3503323197364807
-   ],
-   "2147483727": [
-    2.2387330532073975,
-    -2.612992763519287,
-    0.21810662746429443
+    -3.387233018875122,
+    0.219529926776886,
+    -0.3750009536743164
    ],
    "3758096385": [
     -46.87859344482422,
@@ -1292,8 +2789,8 @@
     2.0334949493408203
    ],
    "3758096386": [
-    -45.89181137084961,
-    -16.521883010864258,
+    -52.600730895996094,
+    -17.127086639404297,
     2.0334949493408203
    ],
    "3758096387": [
@@ -1311,250 +2808,260 @@
     -16.266082763671875,
     3.2814953327178955
    ],
-   "3758096390": [
-    -26.356569290161133,
-    21.75284767150879,
-    0.009420989081263542
+   "3758096393": [
+    -27.994531631469727,
+    21.761171340942383,
+    1.0997931957244873
    ],
    "3758096395": [
-    -40.40534591674805,
-    38.691898345947266,
-    1.1067942380905151
+    -52.11688232421875,
+    37.465240478515625,
+    3.2021002769470215
    ],
    "3758096396": [
-    -39.968753814697266,
-    37.431095123291016,
-    1.1527799367904663
+    -46.038658142089844,
+    39.13561248779297,
+    2.828139066696167
    ],
    "3758096397": [
-    -39.68065643310547,
-    38.784847259521484,
-    1.1618645191192627
+    -51.57147979736328,
+    37.465248107910156,
+    3.1856532096862793
    ],
-   "3758096416": [
-    -52.04709243774414,
-    37.03973388671875,
-    2.865978717803955
-   ],
-   "3758096417": [
-    -46.31679153442383,
-    37.334556579589844,
-    2.7451188564300537
-   ],
-   "3758096418": [
-    -52.20622634887695,
-    37.43059158325195,
-    3.210263729095459
-   ],
-   "3758096419": [
-    -45.705806732177734,
-    37.580467224121094,
-    3.079514741897583
+   "3758096398": [
+    -45.39289855957031,
+    37.47364807128906,
+    3.135277032852173
    ],
    "3758096427": [
-    -28.927820205688477,
-    35.47232437133789,
-    0.02488725446164608
+    -29.362154006958008,
+    34.86418533325195,
+    0.007698650937527418
    ],
    "3758096428": [
-    -29.452442169189453,
-    34.697750091552734,
-    0.006744184531271458
+    -29.518585205078125,
+    33.92987060546875,
+    0.14512082934379578
    ],
    "3758096429": [
-    -29.371889114379883,
-    34.058990478515625,
-    0.013724842108786106
+    -29.424983978271484,
+    34.37745666503906,
+    0.05012153461575508
    ],
    "3758096430": [
-    -29.57166862487793,
-    35.01609802246094,
-    0.01967383362352848
+    -29.44918441772461,
+    35.05342483520508,
+    0.09041722118854523
    ],
    "3758096431": [
-    -33.73632049560547,
-    37.51191711425781,
-    1.1527799367904663
+    -33.90186309814453,
+    37.77404022216797,
+    0.867213249206543
    ],
    "3758096432": [
-    -30.780242919921875,
-    27.81032371520996,
-    0.008771766908466816
+    -30.53683090209961,
+    27.79936408996582,
+    -0.0032034523319453
    ],
    "3758096433": [
-    -30.832698822021484,
-    27.2338809967041,
-    0.008866778574883938
+    -31.300172805786133,
+    25.076007843017578,
+    0.0070731621235609055
    ],
    "3758096434": [
-    -30.133655548095703,
-    27.01272964477539,
-    0.0069010620936751366
+    -30.16144561767578,
+    27.009796142578125,
+    0.00975471269339323
+   ],
+   "3758096435": [
+    -30.80358123779297,
+    27.842153549194336,
+    1.4249083995819092
+   ],
+   "3758096436": [
+    -30.390666961669922,
+    26.855209350585938,
+    1.0998042821884155
+   ],
+   "3758096437": [
+    -30.475263595581055,
+    27.846839904785156,
+    1.2850518226623535
+   ],
+   "3758096438": [
+    -30.422571182250977,
+    28.133899688720703,
+    1.0998001098632813
    ],
    "3758096447": [
-    -31.334177017211914,
-    20.43241310119629,
-    0.006614741403609514
+    -27.713544845581055,
+    21.90601348876953,
+    0.019660405814647675
+   ],
+   "3758096450": [
+    -27.519899368286133,
+    21.79004669189453,
+    1.0995128154754639
    ],
    "3758096452": [
-    -31.232994079589844,
-    28.11382484436035,
-    0.009407141245901585
+    -31.37871742248535,
+    27.33775520324707,
+    0.053461115807294846
    ],
    "3758096453": [
-    -30.46830177307129,
-    27.55733299255371,
-    0.009155169129371643
+    -30.31357765197754,
+    22.917882919311523,
+    -0.0020442656241357327
    ],
    "3758096454": [
-    -30.83091926574707,
-    23.60202980041504,
-    0.006892542354762554
+    -30.062824249267578,
+    24.468772888183594,
+    0.2868809700012207
    ],
-   "3758096467": [
-    -28.324621200561523,
-    22.037092208862305,
-    0.00870298407971859
+   "3758096456": [
+    -30.36018943786621,
+    27.289579391479492,
+    1.0998317003250122
    ],
-   "3758096476": [
-    -21.749670028686523,
-    14.27409553527832,
-    1.0801818370819092
+   "3758096458": [
+    -30.59975814819336,
+    27.969654083251953,
+    1.2249350547790527
+   ],
+   "3758096478": [
+    -22.699838638305664,
+    13.380664825439453,
+    1.2745702266693115
    ],
    "3758096479": [
-    -22.687618255615234,
-    13.37448501586914,
-    1.2816624641418457
+    -15.690951347351074,
+    11.604321479797363,
+    -6.222138472367078e-05
    ],
    "3758096480": [
-    -16.466182708740234,
-    12.45425033569336,
-    0.006678223609924316
+    -16.663589477539063,
+    12.832640647888184,
+    0.0021781823597848415
    ],
    "3758096481": [
-    -17.105592727661133,
-    13.570804595947266,
-    0.0015243848320096731
+    -15.408243179321289,
+    13.43670654296875,
+    0.04853158816695213
    ],
    "3758096482": [
-    -23.67838478088379,
-    13.13375186920166,
-    -1.3085791579214856e-05
+    -21.102008819580078,
+    12.9533109664917,
+    0.005803113337606192
    ],
    "3758096483": [
-    -22.777536392211914,
-    13.509237289428711,
-    0.006612843368202448
+    -14.6403226852417,
+    11.600207328796387,
+    0.005021523684263229
    ],
    "3758096484": [
-    -16.177017211914063,
-    12.48792552947998,
-    0.009417123161256313
+    -16.38469696044922,
+    11.222073554992676,
+    0.024187332019209862
    ],
-   "3758096485": [
-    -13.825020790100098,
-    12.840373992919922,
-    0.004472354426980019
+   "3758096486": [
+    -14.191412925720215,
+    12.521366119384766,
+    0.0008251908584497869
    ],
    "3758096487": [
-    -14.59543514251709,
-    13.576315879821777,
-    -0.00028744887094944715
+    -27.868316650390625,
+    5.134615898132324,
+    0.019625669345259666
    ],
    "3758096488": [
-    -21.207456588745117,
-    -1.6559664011001587,
-    0.13633546233177185
+    -26.352855682373047,
+    -2.03104305267334,
+    0.010908931493759155
    ],
    "3758096489": [
-    -22.486377716064453,
-    4.7630205154418945,
-    0.011733879335224628
+    -22.23310661315918,
+    4.928609848022461,
+    0.011695580556988716
    ],
    "3758096490": [
-    -21.369152069091797,
-    2.29653000831604,
-    0.011854742653667927
+    -17.34426498413086,
+    9.892183303833008,
+    0.01935485377907753
    ],
    "3758096491": [
-    -25.52170181274414,
-    3.9504575729370117,
-    -9.4672841441934e-06
+    -105.27816772460938,
+    13.084927558898926,
+    -1008.8267211914063
    ],
    "3758096492": [
-    -105.30941772460938,
-    13.0486478805542,
-    -1430.87060546875
+    -105.22786712646484,
+    13.191591262817383,
+    -970.8601684570313
    ],
    "3758096493": [
-    -105.28021240234375,
-    12.884199142456055,
-    -1394.47119140625
+    -19.549928665161133,
+    9.013797760009766,
+    0.025128765031695366
+   ],
+   "3758096505": [
+    -14.611815452575684,
+    -5.018449783325195,
+    -0.03934629634022713
    ],
    "3758096506": [
-    -14.087655067443848,
-    -7.575191020965576,
-    0.019527321681380272
+    -13.912360191345215,
+    -4.975882530212402,
+    0.018967919051647186
    ],
    "3758096507": [
-    -11.23196029663086,
-    -2.6947505474090576,
-    0.019051233306527138
+    -11.584198951721191,
+    -3.637695074081421,
+    0.019388139247894287
    ],
    "3758096508": [
-    -14.278417587280273,
-    -5.134039878845215,
-    -0.0002299217157997191
+    -12.34262466430664,
+    -7.269083023071289,
+    0.0027042587753385305
    ],
    "3758096509": [
-    -13.62734603881836,
-    -5.483017921447754,
-    -2.372626113356091e-05
+    -12.125006675720215,
+    -5.403016090393066,
+    0.019396068528294563
    ],
    "3758096510": [
-    -18.470138549804688,
-    -5.548780918121338,
-    -0.00025236845249310136
+    -5.267159461975098,
+    -0.38135308027267456,
+    0.002620438812300563
    ],
    "3758096511": [
-    -6.381349563598633,
-    2.7294225692749023,
-    0.002611160511150956
+    -3.4697837829589844,
+    0.5416692495346069,
+    -0.33484092354774475
    ],
    "3758096512": [
-    -3.489945888519287,
-    -0.4469624161720276,
-    -0.4006664752960205
+    -3.6082537174224854,
+    -0.7539666295051575,
+    -0.2325325310230255
    ],
    "3758096513": [
-    -2.4429845809936523,
-    0.8094598650932312,
-    -0.3584495484828949
+    -2.5799436569213867,
+    -0.8110665678977966,
+    -0.34410855174064636
    ],
-   "3758096514": [
-    -2.6262502670288086,
-    -0.6558734178543091,
-    -0.37773093581199646
+   "3758096515": [
+    1.0435012578964233,
+    0.8483646512031555,
+    0.13058622181415558
    ],
-   "3758096516": [
-    1.5862950086593628,
-    1.1635075807571411,
-    -0.02030775137245655
+   "3758096520": [
+    -2.889493465423584,
+    -1.5227493047714233,
+    0.006535108666867018
    ],
    "3758096521": [
-    2.0008957386016846,
-    -2.731038808822632,
-    0.1195090264081955
-   ],
-   "3758096522": [
-    0.2734881639480591,
-    -1.8226077556610107,
-    0.04922374710440636
-   ],
-   "3758096523": [
-    -0.43047603964805603,
-    1.2552993297576904,
-    0.1435271054506302
+    -3.4164867401123047,
+    1.3621549606323242,
+    0.0014202531892806292
    ],
    "50331648": [
     -55.68159866333008,
@@ -2476,6 +3983,18 @@
     0.0,
     0.9557433128356934
    ],
+   "100666624": [
+    0.4775616228580475,
+    0.0,
+    0.0,
+    0.8785982728004456
+   ],
+   "100666880": [
+    0.36813783645629883,
+    0.0,
+    0.0,
+    0.9297712445259094
+   ],
    "100668672": [
     1.0,
     0.0,
@@ -2512,17 +4031,23 @@
     0.0,
     0.0
    ],
+   "117441280": [
+    0.9984431266784668,
+    -1.5721211639174726e-06,
+    1.2018653251288924e-05,
+    0.05577900633215904
+   ],
    "117441536": [
-    0.7861000299453735,
-    -0.132250115275383,
-    0.41723331809043884,
-    -0.4364321529865265
+    0.9993259906768799,
+    -0.01092362217605114,
+    0.0007565980195067823,
+    0.03503774106502533
    ],
    "117441792": [
-    -0.24727411568164825,
-    -0.1849922090768814,
-    -0.4643315374851227,
-    0.8300780653953552
+    0.9994636178016663,
+    0.017159786075353622,
+    0.02789122238755226,
+    -0.00039696349995210767
    ],
    "117442048": [
     1.0,
@@ -2945,10 +4470,10 @@
     0.0
    ],
    "117459968": [
-    0.9179253578186035,
-    4.9659269279800355e-05,
-    5.62640934731462e-06,
-    0.3967530429363251
+    0.9175493717193604,
+    2.654940362845082e-05,
+    -9.578040589985903e-06,
+    0.39762187004089355
    ],
    "117460224": [
     0.5000000596046448,
@@ -3022,17 +4547,23 @@
     0.8433914184570313,
     -1.0423927676583844e-07
    ],
+   "117463296": [
+    0.6723398566246033,
+    -5.510541996045504e-07,
+    -2.1748999756709964e-07,
+    -0.7402426600456238
+   ],
    "117463552": [
-    0.9996827840805054,
-    -0.007081609684973955,
-    0.023395253345370293,
-    -0.0060676876455545425
+    0.9997092485427856,
+    -0.008044691756367683,
+    0.02157263457775116,
+    -0.007162538822740316
    ],
    "117463808": [
-    0.9994139671325684,
-    -0.013327921740710735,
-    0.029216857627034187,
-    -0.011850493960082531
+    0.9994659423828125,
+    -0.0133557990193367,
+    0.026786692440509796,
+    -0.013113443739712238
    ],
    "117464064": [
     0.9358051419258118,
@@ -3041,10 +4572,10 @@
     0.35251766443252563
    ],
    "117464320": [
-    0.9131760001182556,
-    -1.1757069842133205e-06,
-    1.7534046037326334e-07,
-    0.4075654447078705
+    0.9131669402122498,
+    1.5666891783894243e-08,
+    -1.9858423172536277e-07,
+    0.4075857400894165
    ],
    "117464576": [
     1.0,
@@ -3125,16 +4656,16 @@
     -0.8526401519775391
    ],
    "134217728": [
-    0.9096440672874451,
-    -1.587647261658276e-06,
-    -1.6634321582387201e-06,
-    0.4153885841369629
+    0.9109582304954529,
+    -6.928022600050099e-08,
+    1.0819930729155658e-08,
+    0.4124985933303833
    ],
    "134217984": [
-    0.9999982714653015,
-    -1.6617133951513097e-05,
-    4.0279465451931173e-07,
-    -0.0018661762587726116
+    0.9999929666519165,
+    -2.556340223236475e-05,
+    4.822243226954015e-07,
+    0.003753776429221034
    ],
    "134218240": [
     0.9238797426223755,
@@ -3167,142 +4698,142 @@
     0.0
    ],
    "134219520": [
-    -0.13342981040477753,
-    8.082319169488983e-08,
-    -1.2202534094285511e-08,
-    0.9910582900047302
+    -0.12300952523946762,
+    2.3696563289377082e-07,
+    4.092336166650057e-05,
+    0.9924054741859436
    ],
    "134219776": [
-    0.99837726354599,
-    0.001002242905087769,
-    -0.05432187393307686,
-    0.01705765165388584
+    0.9963313937187195,
+    -0.054951027035713196,
+    -0.035414665937423706,
+    0.05522672459483147
    ],
    "134220032": [
-    0.8226659297943115,
-    -1.1924871756718858e-08,
-    -3.2424420481902416e-08,
-    0.5685250163078308
+    0.8337598443031311,
+    -6.781224328733515e-07,
+    -3.013238938365248e-07,
+    0.5521272420883179
    ],
    "134220288": [
-    0.1772267371416092,
-    2.9080752028676216e-07,
-    7.456328148691682e-06,
-    0.9841700792312622
+    0.17798200249671936,
+    3.027637029973107e-10,
+    -3.840138873556498e-08,
+    0.9840337038040161
    ],
    "134220544": [
-    0.9941256642341614,
-    -1.4222947584130452e-06,
-    6.259443239287066e-07,
-    0.10823208093643188
+    0.9938832521438599,
+    4.717819592769956e-07,
+    2.19917168919892e-08,
+    0.11043573915958405
    ],
    "134220800": [
-    0.6990570425987244,
-    -5.836940317749395e-07,
-    5.327721623871184e-07,
-    0.7150659561157227
+    0.6875512599945068,
+    2.6415337472940337e-08,
+    6.970620081148127e-09,
+    0.7261358499526978
    ],
    "134221056": [
-    0.7286586165428162,
-    3.573254900857137e-07,
-    2.0698576008726377e-07,
-    0.6848770976066589
+    0.7285336256027222,
+    4.0363016040600996e-08,
+    5.6076276955252524e-09,
+    0.6850100159645081
    ],
    "134221312": [
-    0.9351035952568054,
-    2.4913171614571183e-07,
-    8.112077409805352e-08,
-    -0.3543744683265686
+    0.9350438714027405,
+    -8.797253769898816e-08,
+    -5.303598982209223e-08,
+    -0.35453206300735474
    ],
    "134221568": [
-    0.6482877731323242,
-    1.4502729754894972e-06,
-    -5.101358965475811e-06,
-    -0.7613953948020935
+    0.6467843651771545,
+    2.217796463810373e-06,
+    -6.617618510063039e-06,
+    -0.7626729011535645
    ],
    "134221824": [
-    0.8979371786117554,
-    7.719954737694934e-05,
-    -2.4576104351581307e-06,
-    0.4401235580444336
+    0.8978443741798401,
+    6.411596586985979e-08,
+    5.555743882723618e-07,
+    0.44031286239624023
    ],
    "134222080": [
-    0.04161147028207779,
-    4.4859197600999323e-07,
-    1.0904508371822885e-06,
-    0.9991338849067688
+    0.06450829654932022,
+    2.447266069793841e-06,
+    4.225246448186226e-05,
+    0.9979171752929688
    ],
    "134222336": [
-    0.709778368473053,
-    0.022744111716747284,
-    -0.02294304221868515,
-    0.7036839127540588
+    0.72149258852005,
+    0.024596551433205605,
+    -0.025662070140242577,
+    0.6915092468261719
    ],
    "134222592": [
-    0.94383305311203,
-    4.828485180041753e-05,
-    -3.9478538383264095e-05,
-    0.3304227292537689
+    0.9407836198806763,
+    1.010831147141289e-05,
+    -3.426222247071564e-05,
+    0.339007705450058
    ],
    "134222848": [
-    0.9664204716682434,
-    -3.861563868667872e-07,
-    3.914135788818385e-07,
-    -0.25696584582328796
+    0.9721007347106934,
+    5.215227429289371e-05,
+    -3.549598841345869e-05,
+    -0.23456378281116486
    ],
    "134223104": [
-    0.1364271342754364,
-    -1.2770674118200986e-07,
-    -5.179946924727119e-07,
-    0.9906501173973083
+    0.11872359365224838,
+    -4.247785454936093e-06,
+    -1.792221883079037e-05,
+    0.9929273724555969
    ],
    "134223360": [
-    0.6250625848770142,
-    -2.913727925601961e-08,
-    -2.3832473772245066e-08,
-    -0.78057461977005
+    0.6238898038864136,
+    2.6178540792898275e-06,
+    -2.19663397729164e-05,
+    -0.7815122604370117
    ],
    "134223616": [
-    0.24468505382537842,
-    3.346682930782663e-08,
-    3.952727212208629e-08,
-    0.9696025848388672
+    0.24342086911201477,
+    1.7553121622881918e-08,
+    -3.3714010783114645e-07,
+    0.9699207544326782
    ],
    "134223872": [
-    0.518101155757904,
-    1.4659381974979624e-07,
-    -1.571376060383045e-07,
-    -0.8553193211555481
+    0.5200628638267517,
+    3.867143823299557e-05,
+    -5.445390706881881e-05,
+    -0.8541277647018433
    ],
    "134224128": [
-    -0.11439569294452667,
-    1.330555310374848e-08,
-    8.724251188141352e-07,
-    0.993435263633728
+    -0.06540235131978989,
+    3.4854562613872986e-07,
+    -2.221577233285643e-06,
+    0.997859001159668
    ],
    "134224384": [
-    0.8977721929550171,
-    -2.8745708036126416e-08,
-    -2.0206183393156607e-08,
-    -0.44046011567115784
+    0.8961106538772583,
+    -1.392790665022403e-07,
+    -1.789461734347242e-08,
+    -0.443830668926239
    ],
    "134224640": [
-    -0.22532525658607483,
-    2.010917654615696e-08,
-    -5.562272917813971e-07,
-    0.9742835760116577
+    -0.22447744011878967,
+    -7.631175691358294e-08,
+    -1.241693439624214e-06,
+    0.9744792580604553
    ],
    "134224896": [
-    0.9571523666381836,
-    1.336673562946089e-06,
-    1.506412985463612e-07,
-    0.28958481550216675
+    0.9578299522399902,
+    6.65799746002449e-07,
+    9.380192267371967e-08,
+    0.2873355746269226
    ],
    "134225152": [
-    0.0476948618888855,
-    4.63944707007613e-06,
-    -1.0566446690063458e-05,
-    0.9988619685173035
+    0.047580186277627945,
+    -2.170621939967532e-07,
+    -7.178299256338505e-06,
+    0.998867392539978
    ],
    "134225408": [
     6.975098187922413e-08,
@@ -3557,10 +5088,10 @@
     0.9238797426223755
    ],
    "134236160": [
-    0.04379544034600258,
-    0.04381199926137924,
-    0.7057170867919922,
-    0.7057803273200989
+    0.039268143475055695,
+    0.039268676191568375,
+    0.7060125470161438,
+    0.7060186266899109
    ],
    "134236416": [
     0.13206951320171356,
@@ -3844,425 +5375,407 @@
     0.0,
     -0.9810611605644226
    ],
-   "2147483659": [
-    0.324308842420578,
-    0.0,
-    0.0,
-    0.9459512829780579
-   ],
-   "2147483662": [
-    0.3357623517513275,
-    0.0,
-    0.0,
-    0.9419467449188232
-   ],
    "2147483663": [
-    0.3151070773601532,
+    0.18903520703315735,
     0.0,
     0.0,
-    0.9490561485290527
+    0.9819703102111816
    ],
    "2147483664": [
-    0.006231462582945824,
+    0.1539066582918167,
     0.0,
     0.0,
-    0.9999805688858032
+    0.9880853891372681
    ],
-   "2147483665": [
-    0.8592538833618164,
+   "2147483670": [
+    0.8684501051902771,
     -0.0,
     -0.0,
-    -0.5115494132041931
+    -0.49577656388282776
    ],
-   "2147483667": [
-    0.98134845495224,
+   "2147483691": [
+    0.9841685891151428,
     0.0,
     0.0,
-    0.19223742187023163
-   ],
-   "2147483668": [
-    0.8651977181434631,
-    -0.0,
-    -0.0,
-    -0.5014308094978333
-   ],
-   "2147483671": [
-    0.957194983959198,
-    -0.0,
-    -0.0,
-    -0.28944382071495056
-   ],
-   "2147483672": [
-    0.8506885170936584,
-    -0.0,
-    -0.0,
-    -0.5256701111793518
-   ],
-   "2147483674": [
-    0.9825394153594971,
-    -0.0,
-    -0.0,
-    -0.18605461716651917
+    0.17723484337329865
    ],
    "2147483720": [
-    0.47007450461387634,
-    0.366430401802063,
-    0.5742177367210388,
-    0.5612777471542358
+    0.11701139062643051,
+    0.5779484510421753,
+    0.8074317574501038,
+    -0.018380895256996155
    ],
    "2147483721": [
-    0.9943428635597229,
-    0.01577276736497879,
-    -0.02343439869582653,
-    -0.10239329934120178
+    -0.3659961521625519,
+    0.5757691264152527,
+    -0.3922139108181,
+    0.6170130372047424
+   ],
+   "2147483722": [
+    0.6991243958473206,
+    -0.6991243958473206,
+    -0.10594841092824936,
+    0.10594843327999115
+   ],
+   "2147483723": [
+    -0.2547103464603424,
+    0.7392612099647522,
+    -0.5705803036689758,
+    0.25110477209091187
    ],
    "2147483724": [
-    4.3570435082074255e-05,
-    0.9638344049453735,
-    0.266501784324646,
-    4.313555564294802e-06
+    0.9848518967628479,
+    -2.1697321699321037e-06,
+    3.2578620334788866e-07,
+    0.17339769005775452
    ],
    "2147483725": [
-    0.9957723617553711,
-    -0.003404468996450305,
-    -0.041368283331394196,
-    0.08194178342819214
+    0.9979768395423889,
+    0.01384570263326168,
+    -0.008519591763615608,
+    -0.061465274542570114
    ],
    "2147483726": [
-    0.5636425614356995,
-    -0.7456845641136169,
-    -0.23838186264038086,
-    0.26350662112236023
-   ],
-   "2147483727": [
-    -0.011793825775384903,
-    -0.36135971546173096,
-    -0.003107300028204918,
-    0.9323467016220093
+    0.9999989867210388,
+    -2.2844535152444223e-08,
+    -1.3844817203789717e-07,
+    -0.001399553962983191
    ],
    "3758096385": [
-    0.4255387485027313,
+    0.6379044055938721,
     0.0,
     0.0,
-    0.9049403071403503
+    0.7701155543327332
    ],
    "3758096386": [
-    0.3468875288963318,
+    0.9667719006538391,
     0.0,
     0.0,
-    -0.937906801700592
+    0.2556406855583191
    ],
    "3758096387": [
-    0.5155213475227356,
+    0.012124319560825825,
     0.0,
     0.0,
-    0.8568768501281738
+    0.9999265074729919
    ],
    "3758096388": [
-    -0.9947541952133179,
+    0.9434317350387573,
     0.0,
     0.0,
-    -0.10229382663965225
+    0.33156701922416687
    ],
    "3758096389": [
-    0.30364930629730225,
+    0.5182097554206848,
     0.0,
     0.0,
-    0.9527838826179504
+    0.8552535176277161
    ],
-   "3758096390": [
-    -0.040722593665122986,
+   "3758096393": [
+    0.9244230389595032,
     0.0,
     0.0,
-    0.9991704821586609
+    -0.3813685476779938
    ],
    "3758096395": [
-    0.6237607002258301,
-    -0.0,
-    -0.0,
-    -0.7816153764724731
+    0.7244583368301392,
+    0.0,
+    0.0,
+    0.6893185973167419
    ],
    "3758096396": [
-    0.7912248969078064,
+    0.859447717666626,
     -0.0,
     -0.0,
-    -0.6115252375602722
+    -0.5112236738204956
    ],
    "3758096397": [
-    0.5809596180915833,
+    -0.03632620722055435,
     -0.0,
     -0.0,
-    -0.8139323592185974
+    -0.9993399977684021
    ],
-   "3758096416": [
-    0.9803434610366821,
+   "3758096398": [
+    0.8667953014373779,
     -0.0,
     -0.0,
-    -0.19729837775230408
-   ],
-   "3758096417": [
-    0.9108726978302002,
-    -0.0,
-    -0.0,
-    -0.4126874804496765
-   ],
-   "3758096418": [
-    0.7298553586006165,
-    0.0,
-    0.0,
-    0.6836016178131104
-   ],
-   "3758096419": [
-    0.8884226083755493,
-    -0.0,
-    -0.0,
-    -0.45902642607688904
+    -0.49866408109664917
    ],
    "3758096427": [
-    0.40662476420402527,
+    0.2231338769197464,
     0.0,
     0.0,
-    0.9135952591896057
+    0.9747878313064575
    ],
    "3758096428": [
-    0.0942438393831253,
-    -0.0,
-    -0.0,
-    -0.9955491423606873
+    0.46130338311195374,
+    0.0,
+    0.0,
+    0.8872424960136414
    ],
    "3758096429": [
-    0.811774730682373,
+    0.25302693247795105,
     0.0,
     0.0,
-    0.5839707255363464
+    0.9674592614173889
    ],
    "3758096430": [
-    0.2546219527721405,
+    0.21962635219097137,
     0.0,
     0.0,
-    0.9670406579971313
+    0.975584089756012
    ],
    "3758096431": [
-    0.39066699147224426,
-    -0.0,
-    -0.0,
-    -0.9205320477485657
+    0.2862156629562378,
+    0.0,
+    0.0,
+    0.9581652283668518
    ],
    "3758096432": [
-    0.6506077647209167,
+    0.6785919070243835,
     0.0,
     0.0,
-    0.7594139575958252
+    0.7345154881477356
    ],
    "3758096433": [
-    0.6263706684112549,
-    0.0,
-    0.0,
-    0.7795253396034241
+    0.2696431875228882,
+    -0.0,
+    -0.0,
+    -0.9629603028297424
    ],
    "3758096434": [
-    0.551020085811615,
-    0.0,
-    0.0,
-    0.8344919681549072
+    0.92540043592453,
+    -0.0,
+    -0.0,
+    -0.37899085879325867
+   ],
+   "3758096435": [
+    0.718312680721283,
+    -0.0,
+    -0.0,
+    -0.6957204341888428
+   ],
+   "3758096436": [
+    0.06751198321580887,
+    -0.0,
+    -0.0,
+    -0.9977184534072876
+   ],
+   "3758096437": [
+    0.7167237401008606,
+    -0.0,
+    -0.0,
+    -0.6973572373390198
+   ],
+   "3758096438": [
+    0.07539842277765274,
+    -0.0,
+    -0.0,
+    -0.9971534609794617
    ],
    "3758096447": [
-    0.6352927684783936,
-    -0.0,
-    -0.0,
-    -0.7722713947296143
+    0.3563556671142578,
+    0.0,
+    0.0,
+    0.9343503713607788
+   ],
+   "3758096450": [
+    0.8307617902755737,
+    0.0,
+    0.0,
+    -0.5566282272338867
    ],
    "3758096452": [
-    0.4448952078819275,
+    0.7945734858512878,
     0.0,
     0.0,
-    0.8955826163291931
+    0.6071680188179016
    ],
    "3758096453": [
-    0.7312178015708923,
-    0.0,
-    0.0,
-    0.682144045829773
+    0.6658408641815186,
+    -0.0,
+    -0.0,
+    -0.7460938096046448
    ],
    "3758096454": [
-    0.688138484954834,
-    -0.0,
-    -0.0,
-    -0.7255793809890747
-   ],
-   "3758096467": [
-    0.5104132890701294,
+    0.681301474571228,
     0.0,
     0.0,
-    0.8599292039871216
+    0.7320029735565186
    ],
-   "3758096476": [
-    0.709052324295044,
+   "3758096456": [
+    0.06661147624254227,
     -0.0,
     -0.0,
-    -0.7051558494567871
+    -0.9977790117263794
+   ],
+   "3758096458": [
+    0.657213568687439,
+    0.0,
+    0.0,
+    0.7537044286727905
+   ],
+   "3758096478": [
+    0.6827678084373474,
+    0.0,
+    0.0,
+    -0.730635404586792
    ],
    "3758096479": [
-    0.4843696653842926,
+    0.9771706461906433,
     0.0,
     0.0,
-    -0.8748635649681091
+    0.21245603263378143
    ],
    "3758096480": [
-    0.11926940083503723,
+    0.1000165343284607,
     0.0,
     0.0,
-    0.9928619265556335
+    0.9949857592582703
    ],
    "3758096481": [
-    0.19794538617134094,
-    -0.0,
-    -0.0,
-    -0.9802130460739136
+    0.8160460591316223,
+    0.0,
+    0.0,
+    0.5779868364334106
    ],
    "3758096482": [
-    0.9808838367462158,
-    0.0,
-    0.0,
-    0.19459421932697296
+    0.9805347323417664,
+    -0.0,
+    -0.0,
+    -0.19634583592414856
    ],
    "3758096483": [
-    0.756596028804779,
-    0.0,
-    0.0,
-    0.6538825631141663
+    0.6428515315055847,
+    -0.0,
+    -0.0,
+    -0.7659907937049866
    ],
    "3758096484": [
-    0.5665081143379211,
+    0.7360029816627502,
     -0.0,
     -0.0,
-    -0.8240561485290527
+    -0.6769782900810242
    ],
-   "3758096485": [
-    0.14870156347751617,
-    -0.0,
-    -0.0,
-    -0.9888821244239807
+   "3758096486": [
+    0.6202033162117004,
+    0.0,
+    0.0,
+    0.7844411134719849
    ],
    "3758096487": [
-    0.5176066756248474,
-    -0.0,
-    -0.0,
-    -0.8556187152862549
+    0.8152915835380554,
+    0.0,
+    0.0,
+    0.579050600528717
    ],
    "3758096488": [
-    0.9484928846359253,
+    0.9606810808181763,
     -0.0,
     -0.0,
-    -0.31679847836494446
+    -0.2776542007923126
    ],
    "3758096489": [
-    0.4065946042537689,
-    -0.0,
-    -0.0,
-    -0.9136086702346802
+    0.4785769581794739,
+    0.0,
+    0.0,
+    0.8780456185340881
    ],
    "3758096490": [
-    0.9993402361869812,
-    0.0,
-    0.0,
-    0.03631998971104622
+    0.4776690900325775,
+    -0.0,
+    -0.0,
+    -0.8785398602485657
    ],
    "3758096491": [
-    0.9188028573989868,
+    0.999375581741333,
     -0.0,
     -0.0,
-    -0.3947167694568634
+    -0.03533366695046425
    ],
    "3758096492": [
-    0.9989091157913208,
+    0.9992405772209167,
     -0.0,
     -0.0,
-    -0.04669623821973801
+    -0.03896524757146835
    ],
    "3758096493": [
-    0.9991256594657898,
-    -0.0,
-    -0.0,
-    -0.04180791601538658
+    0.2955724000930786,
+    0.0,
+    0.0,
+    0.9553203582763672
+   ],
+   "3758096505": [
+    0.9680899977684021,
+    0.0,
+    0.0,
+    0.25060275197029114
    ],
    "3758096506": [
-    0.7609701752662659,
+    0.8517667651176453,
     0.0,
     0.0,
-    0.6487868428230286
+    0.5239211320877075
    ],
    "3758096507": [
-    0.19059151411056519,
-    -0.0,
-    -0.0,
-    -0.9816694259643555
+    0.2771851718425751,
+    0.0,
+    0.0,
+    0.960816502571106
    ],
    "3758096508": [
-    0.4229475259780884,
+    0.9265134930610657,
     0.0,
     0.0,
-    0.9061541557312012
+    0.37626150250434875
    ],
    "3758096509": [
-    0.22513675689697266,
-    -0.0,
-    -0.0,
-    -0.9743271470069885
+    0.980958104133606,
+    0.0,
+    0.0,
+    0.19421933591365814
    ],
    "3758096510": [
-    0.049560338258743286,
-    -0.0,
-    -0.0,
-    -0.9987711310386658
+    0.33985087275505066,
+    0.0,
+    0.0,
+    0.9404793381690979
    ],
    "3758096511": [
-    0.7487068176269531,
+    0.38838690519332886,
     0.0,
     0.0,
-    0.6629012823104858
+    0.9214963912963867
    ],
    "3758096512": [
-    0.9995988607406616,
+    0.6925660967826843,
     -0.0,
     -0.0,
-    -0.028322681784629822
+    -0.7213544249534607
    ],
    "3758096513": [
-    0.6094276905059814,
-    0.0,
-    0.0,
-    0.7928416728973389
+    0.5530185103416443,
+    -0.0,
+    -0.0,
+    -0.8331689834594727
    ],
-   "3758096514": [
-    0.5755233764648438,
+   "3758096515": [
+    0.9999999403953552,
     0.0,
     0.0,
-    0.8177853226661682
+    0.0002891765034291893
    ],
-   "3758096516": [
-    0.8730348944664001,
+   "3758096520": [
+    0.9961362481117249,
     0.0,
     0.0,
-    -0.4876578152179718
+    0.08782122284173965
    ],
    "3758096521": [
-    0.9979614615440369,
+    0.7353917956352234,
     -0.0,
     -0.0,
-    -0.06381901353597641
-   ],
-   "3758096522": [
-    0.1861627995967865,
-    -0.0,
-    -0.0,
-    -0.9825189113616943
-   ],
-   "3758096523": [
-    0.9942193031311035,
-    0.0,
-    0.0,
-    -0.10736852139234543
+    -0.6776421666145325
    ],
    "50331648": [
     1.0,
@@ -5287,12 +6800,15 @@
    "100665856": null,
    "100666112": null,
    "100666368": null,
+   "100666624": null,
+   "100666880": null,
    "100668672": null,
    "100668928": null,
    "100669184": null,
    "100669440": null,
    "100669696": null,
    "100669952": null,
+   "117441280": null,
    "117441536": null,
    "117441792": null,
    "117442048": null,
@@ -5378,6 +6894,7 @@
    "117462528": null,
    "117462784": null,
    "117463040": null,
+   "117463296": null,
    "117463552": null,
    "117463808": null,
    "117464064": null,
@@ -5467,10 +6984,7 @@
    "134235392": null,
    "134235648": null,
    "134235904": null,
-   "134236160": [
-    11,
-    0
-   ],
+   "134236160": null,
    "134236416": null,
    "16779264": null,
    "16779520": null,
@@ -5518,50 +7032,42 @@
    "16834560": null,
    "16834816": null,
    "16835072": null,
-   "2147483659": null,
-   "2147483662": null,
    "2147483663": null,
    "2147483664": null,
-   "2147483665": null,
-   "2147483667": null,
-   "2147483668": null,
-   "2147483671": null,
-   "2147483672": null,
-   "2147483674": null,
-   "2147483720": [
-    11,
-    46
-   ],
+   "2147483670": null,
+   "2147483691": null,
+   "2147483720": null,
    "2147483721": [
     13,
-    35
+    48
    ],
+   "2147483722": [
+    14,
+    27
+   ],
+   "2147483723": null,
    "2147483724": [
     0,
     0
    ],
    "2147483725": [
-    45,
-    447
-   ],
-   "2147483726": null,
-   "2147483727": [
     0,
-    17
+    4
+   ],
+   "2147483726": [
+    52,
+    298
    ],
    "3758096385": null,
    "3758096386": null,
    "3758096387": null,
    "3758096388": null,
    "3758096389": null,
-   "3758096390": null,
+   "3758096393": null,
    "3758096395": null,
    "3758096396": null,
    "3758096397": null,
-   "3758096416": null,
-   "3758096417": null,
-   "3758096418": null,
-   "3758096419": null,
+   "3758096398": null,
    "3758096427": null,
    "3758096428": null,
    "3758096429": null,
@@ -5570,19 +7076,25 @@
    "3758096432": null,
    "3758096433": null,
    "3758096434": null,
+   "3758096435": null,
+   "3758096436": null,
+   "3758096437": null,
+   "3758096438": null,
    "3758096447": null,
+   "3758096450": null,
    "3758096452": null,
    "3758096453": null,
    "3758096454": null,
-   "3758096467": null,
-   "3758096476": null,
+   "3758096456": null,
+   "3758096458": null,
+   "3758096478": null,
    "3758096479": null,
    "3758096480": null,
    "3758096481": null,
    "3758096482": null,
    "3758096483": null,
    "3758096484": null,
-   "3758096485": null,
+   "3758096486": null,
    "3758096487": null,
    "3758096488": null,
    "3758096489": null,
@@ -5590,6 +7102,7 @@
    "3758096491": null,
    "3758096492": null,
    "3758096493": null,
+   "3758096505": null,
    "3758096506": null,
    "3758096507": null,
    "3758096508": null,
@@ -5598,11 +7111,9 @@
    "3758096511": null,
    "3758096512": null,
    "3758096513": null,
-   "3758096514": null,
-   "3758096516": null,
+   "3758096515": null,
+   "3758096520": null,
    "3758096521": null,
-   "3758096522": null,
-   "3758096523": null,
    "50331648": null,
    "50331904": null,
    "50332160": null,
@@ -5838,6 +7349,16 @@
     0.0,
     0.0
    ],
+   "100666624": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "100666880": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "100668672": [
     0.0,
     0.0,
@@ -5864,6 +7385,11 @@
     0.0
    ],
    "100669952": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "117441280": [
     0.0,
     0.0,
     0.0
@@ -6289,6 +7815,11 @@
     0.0
    ],
    "117463040": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "117463296": [
     0.0,
     0.0,
     0.0
@@ -6838,54 +8369,24 @@
     0.0,
     0.0
    ],
-   "2147483659": [
-    -2.790513038635254,
-    -0.48047277331352234,
-    0.991051197052002
-   ],
-   "2147483662": [
-    -1.348393201828003,
-    2.489910125732422,
-    0.991051197052002
-   ],
    "2147483663": [
-    -2.2081005573272705,
-    -1.772599458694458,
-    0.991051197052002
+    0.1815667599439621,
+    0.1970338076353073,
+    0.10393410921096802
    ],
    "2147483664": [
-    0.4534177780151367,
-    2.795036554336548,
+    0.03214820474386215,
+    -0.44655105471611023,
+    0.00010656192898750305
+   ],
+   "2147483670": [
+    -2.356198787689209,
+    1.5703959465026855,
     0.991051197052002
    ],
-   "2147483665": [
-    -0.28973588347435,
-    2.8167126178741455,
-    0.991051197052002
-   ],
-   "2147483667": [
-    0.31401947140693665,
-    2.8141088485717773,
-    0.991051197052002
-   ],
-   "2147483668": [
-    -0.05245095491409302,
-    0.018076790496706963,
-    0.00034013763070106506
-   ],
-   "2147483671": [
-    -0.9592204093933105,
-    0.22408093512058258,
-    -0.17924535274505615
-   ],
-   "2147483672": [
-    -2.675330400466919,
-    -0.9275901317596436,
-    0.991051197052002
-   ],
-   "2147483674": [
-    0.3594513535499573,
-    -2.8086671829223633,
+   "2147483691": [
+    1.188646674156189,
+    -2.570007085800171,
     0.991051197052002
    ],
    "2147483720": [
@@ -6894,6 +8395,16 @@
     0.0
    ],
    "2147483721": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "2147483722": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "2147483723": [
     0.0,
     0.0,
     0.0
@@ -6909,11 +8420,6 @@
     0.0
    ],
    "2147483726": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "2147483727": [
     0.0,
     0.0,
     0.0
@@ -6943,45 +8449,30 @@
     0.0,
     0.0
    ],
-   "3758096390": [
-    0.0,
-    0.0,
-    0.0
+   "3758096393": [
+    -4.346256173448637e-05,
+    -5.501634703364289e-10,
+    2.86102294921875e-06
    ],
    "3758096395": [
-    0.0,
-    0.0,
-    0.0
+    0.00041500298539176583,
+    -0.001453706412576139,
+    -4.127674037590623e-05
    ],
    "3758096396": [
-    -1.0725600719451904,
-    1.6880803108215332,
-    0.0
+    -6.836480315541849e-05,
+    1.0140324775420595e-06,
+    2.9623365662700962e-06
    ],
    "3758096397": [
-    0.0,
-    0.0,
-    0.0
+    0.048406608402729034,
+    7.764762813167181e-06,
+    -0.0056419335305690765
    ],
-   "3758096416": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096417": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096418": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096419": [
-    0.0,
-    0.0,
-    0.0
+   "3758096398": [
+    -6.953065900816569e-11,
+    4.6372413635253906e-05,
+    -2.9158377401472535e-06
    ],
    "3758096427": [
     0.0,
@@ -7004,9 +8495,9 @@
     0.0
    ],
    "3758096431": [
-    3.069009108003229e-05,
-    4.55563967989292e-05,
-    1.1707212088651886e-08
+    0.0,
+    0.0,
+    0.0
    ],
    "3758096432": [
     0.0,
@@ -7023,9 +8514,34 @@
     0.0,
     0.0
    ],
+   "3758096435": [
+    -9.877257980406284e-07,
+    -5.475819242484192e-10,
+    2.86102294921875e-06
+   ],
+   "3758096436": [
+    -9.225380199495703e-05,
+    0.0,
+    2.6747584342956543e-06
+   ],
+   "3758096437": [
+    -9.591852052209804e-13,
+    -3.753969357589426e-12,
+    0.0
+   ],
+   "3758096438": [
+    -0.006425248924642801,
+    -0.001022188807837665,
+    9.261071681976318e-06
+   ],
    "3758096447": [
     0.0,
     0.0,
+    0.0
+   ],
+   "3758096450": [
+    0.0007965202676132321,
+    0.027628421783447266,
     0.0
    ],
    "3758096452": [
@@ -7043,15 +8559,20 @@
     0.0,
     0.0
    ],
-   "3758096467": [
+   "3758096456": [
+    -0.00012412623618729413,
+    -4.995178715105908e-10,
+    2.592802047729492e-06
+   ],
+   "3758096458": [
+    -0.00012718628568109125,
+    0.0,
+    8.58306884765625e-06
+   ],
+   "3758096478": [
     0.0,
     0.0,
     0.0
-   ],
-   "3758096476": [
-    0.004298031330108643,
-    0.0664629191160202,
-    -0.05289308726787567
    ],
    "3758096479": [
     0.0,
@@ -7083,7 +8604,7 @@
     0.0,
     0.0
    ],
-   "3758096485": [
+   "3758096486": [
     0.0,
     0.0,
     0.0
@@ -7109,19 +8630,24 @@
     0.0
    ],
    "3758096491": [
-    0.0,
-    0.0,
-    0.0
+    -2.7641424070711136e-19,
+    -1.4341918022337348e-18,
+    -9.05046272277832
    ],
    "3758096492": [
-    -2.5159063813015954e-26,
-    -1.1342853462469254e-25,
+    -7.33218581833715e-19,
+    -7.134199518337124e-18,
     -9.05046272277832
    ],
    "3758096493": [
-    -8.421997969572887e-26,
-    -4.30334322724089e-25,
-    -9.05046272277832
+    0.00281524658203125,
+    -3.6170491512166336e-05,
+    0.0008545815944671631
+   ],
+   "3758096505": [
+    0.0,
+    0.0,
+    0.0
    ],
    "3758096506": [
     0.0,
@@ -7163,27 +8689,17 @@
     0.0,
     0.0
    ],
-   "3758096514": [
-    0.0,
-    0.0,
-    0.0
+   "3758096515": [
+    -1.1396608101676975e-09,
+    -0.00015417332178913057,
+    5.0537288188934326e-05
    ],
-   "3758096516": [
+   "3758096520": [
     0.0,
     0.0,
     0.0
    ],
    "3758096521": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096522": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096523": [
     0.0,
     0.0,
     0.0
@@ -8070,6 +9586,16 @@
     0.0,
     0.0
    ],
+   "100666624": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "100666880": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "100668672": [
     0.0,
     0.0,
@@ -8096,6 +9622,11 @@
     0.0
    ],
    "100669952": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "117441280": [
     0.0,
     0.0,
     0.0
@@ -8521,6 +10052,11 @@
     0.0
    ],
    "117463040": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "117463296": [
     0.0,
     0.0,
     0.0
@@ -9070,16 +10606,6 @@
     0.0,
     0.0
    ],
-   "2147483659": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "2147483662": [
-    0.0,
-    0.0,
-    0.0
-   ],
    "2147483663": [
     0.0,
     0.0,
@@ -9090,32 +10616,12 @@
     0.0,
     0.0
    ],
-   "2147483665": [
+   "2147483670": [
     0.0,
     0.0,
     0.0
    ],
-   "2147483667": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "2147483668": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "2147483671": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "2147483672": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "2147483674": [
+   "2147483691": [
     0.0,
     0.0,
     0.0
@@ -9126,6 +10632,16 @@
     0.0
    ],
    "2147483721": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "2147483722": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "2147483723": [
     0.0,
     0.0,
     0.0
@@ -9141,11 +10657,6 @@
     0.0
    ],
    "2147483726": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "2147483727": [
     0.0,
     0.0,
     0.0
@@ -9175,7 +10686,7 @@
     0.0,
     0.0
    ],
-   "3758096390": [
+   "3758096393": [
     0.0,
     0.0,
     0.0
@@ -9195,22 +10706,7 @@
     0.0,
     0.0
    ],
-   "3758096416": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096417": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096418": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096419": [
+   "3758096398": [
     0.0,
     0.0,
     0.0
@@ -9255,7 +10751,32 @@
     0.0,
     0.0
    ],
+   "3758096435": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "3758096436": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "3758096437": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "3758096438": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "3758096447": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "3758096450": [
     0.0,
     0.0,
     0.0
@@ -9275,12 +10796,17 @@
     0.0,
     0.0
    ],
-   "3758096467": [
+   "3758096456": [
     0.0,
     0.0,
     0.0
    ],
-   "3758096476": [
+   "3758096458": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "3758096478": [
     0.0,
     0.0,
     0.0
@@ -9315,7 +10841,7 @@
     0.0,
     0.0
    ],
-   "3758096485": [
+   "3758096486": [
     0.0,
     0.0,
     0.0
@@ -9351,6 +10877,11 @@
     0.0
    ],
    "3758096493": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "3758096505": [
     0.0,
     0.0,
     0.0
@@ -9395,27 +10926,17 @@
     0.0,
     0.0
    ],
-   "3758096514": [
+   "3758096515": [
     0.0,
     0.0,
     0.0
    ],
-   "3758096516": [
+   "3758096520": [
     0.0,
     0.0,
     0.0
    ],
    "3758096521": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096522": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "3758096523": [
     0.0,
     0.0,
     0.0
@@ -10341,6 +11862,22 @@
     "max_shield": -1.0,
     "shield": 0.0
    },
+   "100666624": {
+    "body": 0.0,
+    "dead": true,
+    "invulnerable": false,
+    "max_body": -1.0,
+    "max_shield": -1.0,
+    "shield": 0.0
+   },
+   "100666880": {
+    "body": 0.0,
+    "dead": true,
+    "invulnerable": false,
+    "max_body": -1.0,
+    "max_shield": -1.0,
+    "shield": 0.0
+   },
    "100668672": {
     "body": 0.0,
     "dead": true,
@@ -10389,22 +11926,6 @@
     "max_shield": -1.0,
     "shield": 0.0
    },
-   "2147483659": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 0.009999999776482582,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "2147483662": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 0.009999999776482582,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
    "2147483663": {
     "body": 1.0,
     "dead": false,
@@ -10421,7 +11942,7 @@
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "2147483665": {
+   "2147483670": {
     "body": 1.0,
     "dead": false,
     "invulnerable": false,
@@ -10429,39 +11950,7 @@
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "2147483667": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 0.009999999776482582,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "2147483668": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 0.009999999776482582,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "2147483671": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 0.009999999776482582,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "2147483672": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 0.009999999776482582,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "2147483674": {
+   "2147483691": {
     "body": 1.0,
     "dead": false,
     "invulnerable": false,
@@ -10509,11 +11998,11 @@
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "3758096390": {
-    "body": 0.0,
-    "dead": true,
+   "3758096393": {
+    "body": 1.0,
+    "dead": false,
     "invulnerable": false,
-    "max_body": 120.0,
+    "max_body": 0.009999999776482582,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10537,39 +12026,15 @@
     "body": 1.0,
     "dead": false,
     "invulnerable": false,
-    "max_body": 80.0,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "3758096416": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 80.0,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "3758096417": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 80.0,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "3758096418": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 80.0,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "3758096419": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
     "max_body": 120.0,
+    "max_shield": 0.0,
+    "shield": 0.0
+   },
+   "3758096398": {
+    "body": 1.0,
+    "dead": false,
+    "invulnerable": false,
+    "max_body": 80.0,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10606,10 +12071,10 @@
     "shield": 0.0
    },
    "3758096431": {
-    "body": 1.0,
+    "body": 0.32871654629707336,
     "dead": false,
     "invulnerable": false,
-    "max_body": 120.0,
+    "max_body": 80.0,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10637,11 +12102,51 @@
     "max_shield": 0.0,
     "shield": 0.0
    },
+   "3758096435": {
+    "body": 1.0,
+    "dead": false,
+    "invulnerable": false,
+    "max_body": 0.009999999776482582,
+    "max_shield": 0.0,
+    "shield": 0.0
+   },
+   "3758096436": {
+    "body": 1.0,
+    "dead": false,
+    "invulnerable": false,
+    "max_body": 0.009999999776482582,
+    "max_shield": 0.0,
+    "shield": 0.0
+   },
+   "3758096437": {
+    "body": 1.0,
+    "dead": false,
+    "invulnerable": false,
+    "max_body": 0.009999999776482582,
+    "max_shield": 0.0,
+    "shield": 0.0
+   },
+   "3758096438": {
+    "body": 1.0,
+    "dead": false,
+    "invulnerable": false,
+    "max_body": 0.009999999776482582,
+    "max_shield": 0.0,
+    "shield": 0.0
+   },
    "3758096447": {
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
     "max_body": 100.0,
+    "max_shield": 0.0,
+    "shield": 0.0
+   },
+   "3758096450": {
+    "body": 1.0,
+    "dead": false,
+    "invulnerable": false,
+    "max_body": 0.009999999776482582,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10669,15 +12174,23 @@
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "3758096467": {
-    "body": 0.0,
-    "dead": true,
+   "3758096456": {
+    "body": 1.0,
+    "dead": false,
     "invulnerable": false,
-    "max_body": 120.0,
+    "max_body": 0.009999999776482582,
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "3758096476": {
+   "3758096458": {
+    "body": 1.0,
+    "dead": false,
+    "invulnerable": false,
+    "max_body": 0.009999999776482582,
+    "max_shield": 0.0,
+    "shield": 0.0
+   },
+   "3758096478": {
     "body": 1.0,
     "dead": false,
     "invulnerable": false,
@@ -10686,10 +12199,10 @@
     "shield": 0.0
    },
    "3758096479": {
-    "body": 1.0,
-    "dead": false,
+    "body": 0.0,
+    "dead": true,
     "invulnerable": false,
-    "max_body": 0.009999999776482582,
+    "max_body": 120.0,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10697,7 +12210,7 @@
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
-    "max_body": 120.0,
+    "max_body": 100.0,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10713,7 +12226,7 @@
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
-    "max_body": 100.0,
+    "max_body": 120.0,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10733,7 +12246,7 @@
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "3758096485": {
+   "3758096486": {
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
@@ -10745,7 +12258,7 @@
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
-    "max_body": 120.0,
+    "max_body": 75.0,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10777,7 +12290,7 @@
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
-    "max_body": 75.0,
+    "max_body": 225.0,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10790,10 +12303,18 @@
     "shield": 0.0
    },
    "3758096493": {
+    "body": 1.0,
+    "dead": false,
+    "invulnerable": false,
+    "max_body": 0.009999999776482582,
+    "max_shield": 0.0,
+    "shield": 0.0
+   },
+   "3758096505": {
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
-    "max_body": 350.0,
+    "max_body": 75.0,
     "max_shield": 0.0,
     "shield": 0.0
    },
@@ -10817,8 +12338,8 @@
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
-    "max_body": 75.0,
-    "max_shield": 0.0,
+    "max_body": 125.0,
+    "max_shield": 200.0,
     "shield": 0.0
    },
    "3758096509": {
@@ -10841,8 +12362,8 @@
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
-    "max_body": 125.0,
-    "max_shield": 200.0,
+    "max_body": 75.0,
+    "max_shield": 0.0,
     "shield": 0.0
    },
    "3758096512": {
@@ -10861,23 +12382,15 @@
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "3758096514": {
-    "body": 0.0,
-    "dead": true,
-    "invulnerable": false,
-    "max_body": 75.0,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "3758096516": {
-    "body": 0.6638731956481934,
+   "3758096515": {
+    "body": 1.0,
     "dead": false,
     "invulnerable": false,
     "max_body": 0.009999999776482582,
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "3758096521": {
+   "3758096520": {
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
@@ -10885,19 +12398,11 @@
     "max_shield": 0.0,
     "shield": 0.0
    },
-   "3758096522": {
+   "3758096521": {
     "body": 0.0,
     "dead": true,
     "invulnerable": false,
     "max_body": 100.0,
-    "max_shield": 0.0,
-    "shield": 0.0
-   },
-   "3758096523": {
-    "body": 1.0,
-    "dead": false,
-    "invulnerable": false,
-    "max_body": 0.009999999776482582,
     "max_shield": 0.0,
     "shield": 0.0
    }
@@ -10917,6 +12422,8 @@
    "100665856": -1,
    "100666112": -1,
    "100666368": -1,
+   "100666624": -1,
+   "100666880": -1,
    "100668672": -1,
    "100668928": -1,
    "100669184": -1,
@@ -10950,30 +12457,21 @@
    "134235904": -1,
    "134236160": -1,
    "134236416": -1,
-   "2147483659": -1,
-   "2147483662": -1,
    "2147483663": -1,
    "2147483664": -1,
-   "2147483665": -1,
-   "2147483667": -1,
-   "2147483668": -1,
-   "2147483671": -1,
-   "2147483672": -1,
-   "2147483674": -1,
-   "2147483727": -1,
+   "2147483670": -1,
+   "2147483691": -1,
+   "2147483725": -1,
    "3758096385": -1,
    "3758096386": -1,
    "3758096387": -1,
    "3758096388": -1,
    "3758096389": -1,
-   "3758096390": -1,
+   "3758096393": -1,
    "3758096395": -1,
    "3758096396": -1,
    "3758096397": -1,
-   "3758096416": -1,
-   "3758096417": -1,
-   "3758096418": -1,
-   "3758096419": -1,
+   "3758096398": -1,
    "3758096427": -1,
    "3758096428": -1,
    "3758096429": -1,
@@ -10982,19 +12480,25 @@
    "3758096432": -1,
    "3758096433": -1,
    "3758096434": -1,
+   "3758096435": -1,
+   "3758096436": -1,
+   "3758096437": -1,
+   "3758096438": -1,
    "3758096447": -1,
+   "3758096450": -1,
    "3758096452": -1,
    "3758096453": -1,
    "3758096454": -1,
-   "3758096467": -1,
-   "3758096476": -1,
+   "3758096456": -1,
+   "3758096458": -1,
+   "3758096478": -1,
    "3758096479": -1,
    "3758096480": -1,
    "3758096481": -1,
    "3758096482": -1,
    "3758096483": -1,
    "3758096484": -1,
-   "3758096485": -1,
+   "3758096486": -1,
    "3758096487": -1,
    "3758096488": -1,
    "3758096489": -1,
@@ -11002,6 +12506,7 @@
    "3758096491": -1,
    "3758096492": -1,
    "3758096493": -1,
+   "3758096505": -1,
    "3758096506": -1,
    "3758096507": -1,
    "3758096508": -1,
@@ -11010,11 +12515,9 @@
    "3758096511": -1,
    "3758096512": -1,
    "3758096513": -1,
-   "3758096514": -1,
-   "3758096516": -1,
+   "3758096515": -1,
+   "3758096520": -1,
    "3758096521": -1,
-   "3758096522": -1,
-   "3758096523": -1,
    "50334720": -1,
    "50335232": -1,
    "50335488": -1,
@@ -11825,14 +13328,14 @@
     "power_target": 1.0
    },
    "50355968": {
-    "open_left": 0.0,
+    "open_left": -0.20000000298023224,
     "position_seen": -1.0,
     "position_target": 0.0,
     "power": 1.0,
     "power_target": 1.0
    },
    "50356224": {
-    "open_left": 0.0,
+    "open_left": -0.20000000298023224,
     "position_seen": -1.0,
     "position_target": 0.0,
     "power": 1.0,
@@ -12304,37 +13807,36 @@
   "version": 5
  },
  "network": {
-  "next_net_id": 80
+  "next_net_id": 79
+ },
+ "random": {
+  "seed": 6383034788586807722
  },
  "scripts": {
   "actors": {
    "enc1_0_sents": [
-    3758096416,
-    3758096417,
-    3758096418,
-    3758096419
+    3758096395,
+    3758096396,
+    3758096397,
+    3758096398
    ],
    "enc1_0_sents/def1": [
-    3758096416,
-    3758096418
+    3758096395,
+    3758096397
    ],
    "enc1_0_sents/def2": [
-    3758096417,
-    3758096419
+    3758096396,
+    3758096398
    ],
    "enc1_0_sents/sents1": [
-    3758096416,
-    3758096418
+    3758096395,
+    3758096397
    ],
    "enc1_0_sents/squad2": [
-    3758096417,
-    3758096419
+    3758096396,
+    3758096398
    ],
    "enc1_1_flood": [
-    3758096398,
-    3758096399,
-    3758096400,
-    3758096401,
     3758096402,
     3758096403,
     3758096404,
@@ -12349,6 +13851,10 @@
     3758096413,
     3758096414,
     3758096415,
+    3758096416,
+    3758096417,
+    3758096418,
+    3758096419,
     2147483659,
     2147483660,
     2147483661,
@@ -12364,16 +13870,13 @@
     2147483671,
     2147483672,
     2147483673,
-    2147483674,
-    2147483675,
-    2147483676,
-    2147483677
+    2147483674
    ],
    "enc1_1_flood/carriers": [
-    3758096412,
-    3758096413,
-    3758096414,
-    3758096415,
+    3758096416,
+    3758096417,
+    3758096418,
+    3758096419,
     2147483659,
     2147483660,
     2147483661,
@@ -12389,16 +13892,13 @@
     2147483671,
     2147483672,
     2147483673,
-    2147483674,
-    2147483675,
-    2147483676,
-    2147483677
+    2147483674
    ],
    "enc1_1_flood/def": [
-    3758096412,
-    3758096413,
-    3758096414,
-    3758096415,
+    3758096416,
+    3758096417,
+    3758096418,
+    3758096419,
     2147483659,
     2147483660,
     2147483661,
@@ -12414,43 +13914,40 @@
     2147483671,
     2147483672,
     2147483673,
-    2147483674,
-    2147483675,
-    2147483676,
-    2147483677
+    2147483674
    ],
    "enc1_1_flood/infs": [
-    3758096398,
-    3758096399,
-    3758096400,
-    3758096401,
     3758096402,
     3758096403,
-    3758096404
-   ],
-   "enc1_1_flood/infs2": [
+    3758096404,
     3758096405,
     3758096406,
     3758096407,
-    3758096408,
+    3758096408
+   ],
+   "enc1_1_flood/infs2": [
     3758096409,
     3758096410,
-    3758096411
+    3758096411,
+    3758096412,
+    3758096413,
+    3758096414,
+    3758096415
    ],
    "enc1_1_sents": [
-    3758096395,
-    3758096396,
-    3758096397
+    3758096399,
+    3758096400,
+    3758096401
    ],
    "enc1_1_sents/def": [
-    3758096395,
-    3758096396,
-    3758096397
+    3758096399,
+    3758096400,
+    3758096401
    ],
    "enc1_1_sents/sentinels": [
-    3758096395,
-    3758096396,
-    3758096397
+    3758096399,
+    3758096400,
+    3758096401
    ],
    "enc1_2_flood": [
     3758096420,
@@ -12527,12 +14024,16 @@
     3758096464,
     3758096465,
     3758096466,
-    3758096467
+    2147483689,
+    2147483690,
+    2147483691
    ],
    "enc1_4_flood/combats": [
     3758096390,
     3758096447,
-    3758096467
+    2147483689,
+    2147483690,
+    2147483691
    ],
    "enc1_4_flood/infs": [
     3758096391,
@@ -12579,6 +14080,7 @@
     3758096466
    ],
    "enc2_1_flood": [
+    3758096467,
     3758096468,
     3758096469,
     3758096470,
@@ -12589,10 +14091,10 @@
     3758096475,
     3758096476,
     3758096477,
-    3758096478,
-    3758096479
+    3758096478
    ],
    "enc2_1_flood/infs": [
+    3758096467,
     3758096468,
     3758096469,
     3758096470,
@@ -12603,37 +14105,37 @@
     3758096475,
     3758096476,
     3758096477,
-    3758096478,
-    3758096479
+    3758096478
    ],
    "enc2_2_cov": [
+    3758096487,
     3758096489,
     3758096490,
     3758096491,
     3758096492,
-    3758096493,
     3758096488
    ],
    "enc2_2_cov/combined": [
     3758096488
    ],
    "enc2_2_cov/hunter1": [
-    3758096492
+    3758096491
    ],
    "enc2_2_cov/hunter2": [
-    3758096493
+    3758096492
    ],
    "enc2_2_cov/squad1": [
+    3758096487,
+    3758096487,
     3758096489,
-    3758096489,
+    3758096489
+   ],
+   "enc2_2_cov/squad2": [
     3758096490,
     3758096490
    ],
-   "enc2_2_cov/squad2": [
-    3758096491,
-    3758096491
-   ],
    "enc2_2_flood": [
+    3758096479,
     3758096480,
     3758096481,
     3758096482,
@@ -12641,7 +14143,7 @@
     3758096484,
     3758096485,
     3758096486,
-    3758096487,
+    3758096493,
     3758096494,
     3758096495,
     3758096496,
@@ -12653,25 +14155,21 @@
     3758096502,
     3758096503,
     3758096504,
-    3758096505,
-    2147483701,
-    2147483702,
     2147483703,
     2147483704,
     2147483705
    ],
    "enc2_2_flood/combats": [
+    3758096483,
     3758096484,
     3758096485,
     3758096486,
-    3758096487,
-    2147483701,
-    2147483702,
     2147483703,
     2147483704,
     2147483705
    ],
    "enc2_2_flood/def": [
+    3758096479,
     3758096480,
     3758096481,
     3758096482,
@@ -12679,14 +14177,12 @@
     3758096484,
     3758096485,
     3758096486,
-    3758096487,
-    2147483701,
-    2147483702,
     2147483703,
     2147483704,
     2147483705
    ],
    "enc2_2_flood/infs": [
+    3758096493,
     3758096494,
     3758096495,
     3758096496,
@@ -12697,57 +14193,57 @@
     3758096501,
     3758096502,
     3758096503,
-    3758096504,
-    3758096505
+    3758096504
    ],
    "enc2_2_flood/sacrifices": [
+    3758096479,
     3758096480,
     3758096481,
-    3758096482,
-    3758096483
+    3758096482
    ],
    "enc2_4_cov": [
+    3758096505,
     3758096506,
     3758096507,
     3758096508,
-    3758096509,
-    3758096510
+    3758096509
    ],
    "enc2_4_cov/elites": [
-    3758096509,
-    3758096510
+    3758096508,
+    3758096509
    ],
    "enc2_4_cov/elites_def": [
-    3758096509,
-    3758096510
+    3758096508,
+    3758096509
    ],
    "enc2_4_cov/grunts": [
+    3758096505,
     3758096506,
-    3758096507,
-    3758096508
+    3758096507
    ],
    "enc2_4_cov/grunts_def": [
+    3758096505,
     3758096506,
-    3758096507,
-    3758096508
+    3758096507
    ],
    "enc2_5_cov": [
+    3758096510,
     3758096511,
-    3758096512,
-    3758096513,
-    3758096514
-   ],
-   "enc2_5_cov/elite": [
-    3758096511
-   ],
-   "enc2_5_cov/grunts_forward": [
     3758096512,
     3758096513
    ],
+   "enc2_5_cov/elite": [
+    3758096510
+   ],
+   "enc2_5_cov/grunts_forward": [
+    3758096511,
+    3758096512
+   ],
    "enc2_5_cov/grunts_rear": [
-    3758096514
+    3758096513
    ],
    "enc2_5_flood": [
+    3758096514,
     3758096515,
     3758096516,
     3758096517,
@@ -12756,10 +14252,10 @@
     3758096520,
     3758096521,
     3758096522,
-    3758096523,
-    3758096524
+    3758096523
    ],
    "enc2_5_flood/sacrifices": [
+    3758096514,
     3758096515,
     3758096516,
     3758096517,
@@ -12768,8 +14264,7 @@
     3758096520,
     3758096521,
     3758096522,
-    3758096523,
-    3758096524
+    3758096523
    ],
    "enc3_5_flood": [
     3758096385,
@@ -12858,9 +14353,9 @@
     "type": 7
    },
    "enc1_4_limiter": {
-    "integer": 2,
+    "integer": 1,
     "name": 0,
-    "real": 2.0,
+    "real": 1.0,
     "type": 7
    },
    "enc3_5_limiter": {
@@ -13191,15 +14686,15 @@
    "3883533830": 1726,
    "3883730441": 1837,
    "3883795978": 1897,
-   "3945925054": 2308,
-   "3945990591": 9419,
-   "3946056128": 9652
+   "3945925054": 2409,
+   "3945990591": 8771,
+   "3946056128": 9091
   },
   "loops": [
    3951757847
   ],
-  "next_actor": 141,
-  "now": 10613,
+  "next_actor": 140,
+  "now": 9791,
   "objective": "obj_bridge",
   "recordings": [],
   "riders": [],
@@ -13213,7 +14708,7 @@
      1.0,
      1.0
     ],
-    "elapsed": 287.80419921875,
+    "elapsed": 251.92623901367188,
     "from": 1.0,
     "seconds": 0.5,
     "to": 0.0
@@ -13224,6 +14719,7 @@
    "playing": false,
    "show_hud": true
   },
+  "skip_open": false,
   "slots": {},
   "threads": [
    {
@@ -13250,7 +14746,7 @@
     "status": 2,
     "timeout": -1,
     "until": 1666,
-    "wake_at": 10614
+    "wake_at": 9792
    },
    {
     "every": 1,
@@ -13374,7 +14870,7 @@
     "status": 2,
     "timeout": -1,
     "until": 2195,
-    "wake_at": 10623
+    "wake_at": 9793
    },
    {
     "every": 1,
@@ -13425,18 +14921,18 @@
       "cursor": 65535,
       "node": 2272,
       "order": [
-       2328,
-       2283,
-       2337,
-       2319,
        2301,
-       2274,
        2373,
+       2274,
+       2346,
        2364,
-       2355,
+       2328,
        2310,
+       2337,
        2292,
-       2346
+       2355,
+       2283,
+       2319
       ],
       "started": true
      },
@@ -13457,7 +14953,7 @@
       ],
       "body": false,
       "cursor": 65535,
-      "node": 2328,
+      "node": 2301,
       "order": [],
       "started": true
      }
@@ -13652,12 +15148,12 @@
       "cursor": 65535,
       "node": 2934,
       "order": [
+       2972,
        2963,
        2954,
        2936,
-       2945,
-       2972,
-       2981
+       2981,
+       2945
       ],
       "started": true
      },
@@ -13678,7 +15174,7 @@
       ],
       "body": false,
       "cursor": 65535,
-      "node": 2963,
+      "node": 2972,
       "order": [],
       "started": true
      }
@@ -14137,20 +15633,20 @@
       "cursor": 65535,
       "node": 4216,
       "order": [
-       4272,
-       4281,
-       4218,
-       4326,
-       4299,
-       4335,
-       4308,
-       4317,
-       4236,
        4245,
+       4227,
+       4272,
+       4218,
+       4236,
+       4317,
+       4299,
+       4281,
+       4335,
        4290,
+       4326,
+       4308,
        4263,
-       4254,
-       4227
+       4254
       ],
       "started": true
      },
@@ -14171,7 +15667,7 @@
       ],
       "body": false,
       "cursor": 65535,
-      "node": 4272,
+      "node": 4245,
       "order": [],
       "started": true
      }
@@ -14275,7 +15771,7 @@
     "status": 2,
     "timeout": -1,
     "until": 4654,
-    "wake_at": 10623
+    "wake_at": 9793
    },
    {
     "every": 1,
@@ -14529,7 +16025,7 @@
     "status": 2,
     "timeout": -1,
     "until": 8345,
-    "wake_at": 10614
+    "wake_at": 9792
    },
    {
     "every": 1,
@@ -14623,7 +16119,7 @@
     "status": 2,
     "timeout": -1,
     "until": 8749,
-    "wake_at": 10614
+    "wake_at": 9792
    },
    {
     "every": 1,
@@ -14655,7 +16151,7 @@
     "status": 2,
     "timeout": -1,
     "until": 8779,
-    "wake_at": 10614
+    "wake_at": 9792
    },
    {
     "every": 1,
@@ -14797,7 +16293,7 @@
     "status": 2,
     "timeout": -1,
     "until": 9243,
-    "wake_at": 10614
+    "wake_at": 9792
    },
    {
     "every": 1,
@@ -14827,7 +16323,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 8076
+    "wake_at": 8356
    },
    {
     "every": 1,
@@ -14907,7 +16403,7 @@
     "status": 2,
     "timeout": -1,
     "until": 9395,
-    "wake_at": 10614
+    "wake_at": 9792
    },
    {
     "every": 1,
@@ -14917,7 +16413,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 8076
+    "wake_at": 7792
    },
    {
     "every": 1,
@@ -14927,7 +16423,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 6124
+    "wake_at": 6706
    },
    {
     "every": 5,
@@ -14937,7 +16433,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 5471
+    "wake_at": 6118
    },
    {
     "every": 1,
@@ -14947,17 +16443,33 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 5484
+    "wake_at": 6131
    },
    {
     "every": 1,
     "params": [],
     "script": "enc1_4_manager",
-    "stack": [],
+    "stack": [
+     {
+      "args": [
+       {
+        "integer": 0,
+        "name": 0,
+        "real": 0.0,
+        "type": 4
+       }
+      ],
+      "body": false,
+      "cursor": 9697,
+      "node": 9730,
+      "order": [],
+      "started": true
+     }
+    ],
     "status": 0,
     "timeout": -1,
-    "until": 65535,
-    "wake_at": 4620
+    "until": 9690,
+    "wake_at": 5466
    },
    {
     "every": 5,
@@ -14967,7 +16479,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 4621
+    "wake_at": 5467
    },
    {
     "every": 1,
@@ -14977,7 +16489,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 3633
+    "wake_at": 5023
    },
    {
     "every": 1,
@@ -14987,7 +16499,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 3373
+    "wake_at": 4789
    },
    {
     "every": 5,
@@ -14997,7 +16509,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 2814
+    "wake_at": 3625
    },
    {
     "every": 1,
@@ -15007,7 +16519,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 3069
+    "wake_at": 3170
    },
    {
     "every": 1,
@@ -15017,7 +16529,7 @@
     "status": 0,
     "timeout": -1,
     "until": 65535,
-    "wake_at": 2307
+    "wake_at": 2408
    },
    {
     "every": 1,
@@ -15223,7 +16735,7 @@
     "status": 2,
     "timeout": -1,
     "until": 14408,
-    "wake_at": 10617
+    "wake_at": 9792
    },
    {
     "every": 1,
@@ -20373,9 +21885,9 @@
     "held": 4294967295,
     "net": 100665088,
     "position": [
-     -22.77031707763672,
-     10.108922004699707,
-     0.009408937767148018
+     -22.770347595214844,
+     10.10892391204834,
+     0.00927519891411066
     ],
     "rotation": [
      1.0,
@@ -20398,7 +21910,7 @@
     "position": [
      -20.96552276611328,
      10.209266662597656,
-     0.007100523449480534
+     0.007034893147647381
     ],
     "rotation": [
      0.5027334690093994,
@@ -20419,9 +21931,9 @@
     "held": 4294967295,
     "net": 100665600,
     "position": [
-     -22.52312660217285,
-     10.593938827514648,
-     0.010276682674884796
+     -22.503265380859375,
+     10.60596752166748,
+     0.004291362129151821
     ],
     "rotation": [
      0.9996408224105835,
@@ -20442,9 +21954,9 @@
     "held": 4294967295,
     "net": 100665856,
     "position": [
-     -22.072357177734375,
+     -22.07244300842285,
      5.063847064971924,
-     0.01647215150296688
+     0.016308454796671867
     ],
     "rotation": [
      0.6234196424484253,
@@ -20465,9 +21977,9 @@
     "held": 4294967295,
     "net": 100666112,
     "position": [
-     -22.332366943359375,
-     5.479233264923096,
-     0.06328625231981277
+     -22.33555793762207,
+     5.366511344909668,
+     0.06387360394001007
     ],
     "rotation": [
      1.0,
@@ -20488,9 +22000,9 @@
     "held": 4294967295,
     "net": 100666368,
     "position": [
-     -17.625587463378906,
-     1.2524844408035278,
-     0.05033183470368385
+     -17.796274185180664,
+     1.1789436340332031,
+     0.016292475163936615
     ],
     "rotation": [
      0.2942018508911133,
@@ -20499,6 +22011,52 @@
      0.9557433128356934
     ],
     "tag": 3911452592
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 100666624,
+    "position": [
+     -46.09903335571289,
+     -1.798873782157898,
+     1.490007758140564
+    ],
+    "rotation": [
+     0.4775616228580475,
+     0.0,
+     0.0,
+     0.8785982728004456
+    ],
+    "tag": 3829662416
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 100666880,
+    "position": [
+     -48.491397857666016,
+     -22.709463119506836,
+     2.1966071128845215
+    ],
+    "rotation": [
+     0.36813783645629883,
+     0.0,
+     0.0,
+     0.9297712445259094
+    ],
+    "tag": 3903260467
    },
    {
     "camouflaged": false,
@@ -20647,17 +22205,40 @@
      0
     ],
     "held": 4294967295,
-    "net": 117441536,
+    "net": 117441280,
     "position": [
-     -17.464723587036133,
-     1.152962327003479,
-     0.04474271461367607
+     -22.605783462524414,
+     10.642226219177246,
+     0.009993918240070343
     ],
     "rotation": [
-     0.7861000299453735,
-     -0.132250115275383,
-     0.41723331809043884,
-     -0.4364321529865265
+     0.9984431266784668,
+     -1.5721211639174726e-06,
+     1.2018653251288924e-05,
+     0.05577900633215904
+    ],
+    "tag": 3912239036
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 117441536,
+    "position": [
+     -17.612096786499023,
+     1.1316248178482056,
+     0.043044645339250565
+    ],
+    "rotation": [
+     0.9993259906768799,
+     -0.01092362217605114,
+     0.0007565980195067823,
+     0.03503774106502533
     ],
     "tag": 3912697795
    },
@@ -20672,15 +22253,15 @@
     "held": 4294967295,
     "net": 117441792,
     "position": [
-     -17.489524841308594,
-     1.070008397102356,
-     0.04615107178688049
+     -17.546653747558594,
+     1.055801272392273,
+     0.04238050803542137
     ],
     "rotation": [
-     -0.24727411568164825,
-     -0.1849922090768814,
-     -0.4643315374851227,
-     0.8300780653953552
+     0.9994636178016663,
+     0.017159786075353622,
+     0.02789122238755226,
+     -0.00039696349995210767
     ],
     "tag": 3912697795
    },
@@ -22305,15 +23886,15 @@
     "held": 4294967295,
     "net": 117459968,
     "position": [
-     -29.233243942260742,
-     -5.290921688079834,
-     0.00999417807906866
+     -29.233320236206055,
+     -5.290337085723877,
+     0.009996254928410053
     ],
     "rotation": [
-     0.9179253578186035,
-     4.9659269279800355e-05,
-     5.62640934731462e-06,
-     0.3967530429363251
+     0.9175493717193604,
+     2.654940362845082e-05,
+     -9.578040589985903e-06,
+     0.39762187004089355
     ],
     "tag": 3912239036
    },
@@ -22602,17 +24183,40 @@
      0
     ],
     "held": 4294967295,
-    "net": 117463552,
+    "net": 117463296,
     "position": [
-     -27.092723846435547,
-     4.375995635986328,
-     0.2425781786441803
+     -21.667911529541016,
+     10.755253791809082,
+     0.28485196828842163
     ],
     "rotation": [
-     0.9996827840805054,
-     -0.007081609684973955,
-     0.023395253345370293,
-     -0.0060676876455545425
+     0.6723398566246033,
+     -5.510541996045504e-07,
+     -2.1748999756709964e-07,
+     -0.7402426600456238
+    ],
+    "tag": 3912239036
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 117463552,
+    "position": [
+     -27.093183517456055,
+     4.375968933105469,
+     0.24261358380317688
+    ],
+    "rotation": [
+     0.9997092485427856,
+     -0.008044691756367683,
+     0.02157263457775116,
+     -0.007162538822740316
     ],
     "tag": 3912697795
    },
@@ -22627,15 +24231,15 @@
     "held": 4294967295,
     "net": 117463808,
     "position": [
-     -27.07145118713379,
-     4.47350549697876,
-     0.24256958067417145
+     -27.07227897644043,
+     4.473593711853027,
+     0.24260319769382477
     ],
     "rotation": [
-     0.9994139671325684,
-     -0.013327921740710735,
-     0.029216857627034187,
-     -0.011850493960082531
+     0.9994659423828125,
+     -0.0133557990193367,
+     0.026786692440509796,
+     -0.013113443739712238
     ],
     "tag": 3912697795
    },
@@ -22673,15 +24277,15 @@
     "held": 4294967295,
     "net": 117464320,
     "position": [
-     -10.155582427978516,
-     -3.414966106414795,
-     0.009994165040552616
+     -10.155691146850586,
+     -3.415269136428833,
+     0.009994180873036385
     ],
     "rotation": [
-     0.9131760001182556,
-     -1.1757069842133205e-06,
-     1.7534046037326334e-07,
-     0.4075654447078705
+     0.9131669402122498,
+     1.5666891783894243e-08,
+     -1.9858423172536277e-07,
+     0.4075857400894165
     ],
     "tag": 3912239036
    },
@@ -22995,15 +24599,15 @@
     "held": 4294967295,
     "net": 134217728,
     "position": [
-     -25.34749412536621,
-     -13.449629783630371,
-     0.02514822967350483
+     -25.347335815429688,
+     -13.449712753295898,
+     0.025148382410407066
     ],
     "rotation": [
-     0.9096440672874451,
-     -1.587647261658276e-06,
-     -1.6634321582387201e-06,
-     0.4153885841369629
+     0.9109582304954529,
+     -6.928022600050099e-08,
+     1.0819930729155658e-08,
+     0.4124985933303833
     ],
     "tag": 3799843081
    },
@@ -23018,15 +24622,15 @@
     "held": 4294967295,
     "net": 134217984,
     "position": [
-     -25.178585052490234,
-     -14.204550743103027,
-     0.027452867478132248
+     -25.17826271057129,
+     -14.205994606018066,
+     0.02745266817510128
     ],
     "rotation": [
-     0.9999982714653015,
-     -1.6617133951513097e-05,
-     4.0279465451931173e-07,
-     -0.0018661762587726116
+     0.9999929666519165,
+     -2.556340223236475e-05,
+     4.822243226954015e-07,
+     0.003753776429221034
     ],
     "tag": 3915515886
    },
@@ -23156,15 +24760,15 @@
     "held": 4294967295,
     "net": 134219520,
     "position": [
-     -21.628026962280273,
-     -14.260496139526367,
-     0.025148367509245872
+     -21.62588119506836,
+     -14.261117935180664,
+     0.02514617331326008
     ],
     "rotation": [
-     -0.13342981040477753,
-     8.082319169488983e-08,
-     -1.2202534094285511e-08,
-     0.9910582900047302
+     -0.12300952523946762,
+     2.3696563289377082e-07,
+     4.092336166650057e-05,
+     0.9924054741859436
     ],
     "tag": 3799843081
    },
@@ -23179,15 +24783,15 @@
     "held": 4294967295,
     "net": 134219776,
     "position": [
-     -19.802751541137695,
-     -15.228379249572754,
-     0.03419891372323036
+     -19.802106857299805,
+     -15.225702285766602,
+     0.0352972038090229
     ],
     "rotation": [
-     0.99837726354599,
-     0.001002242905087769,
-     -0.05432187393307686,
-     0.01705765165388584
+     0.9963313937187195,
+     -0.054951027035713196,
+     -0.035414665937423706,
+     0.05522672459483147
     ],
     "tag": 3799843081
    },
@@ -23202,15 +24806,15 @@
     "held": 4294967295,
     "net": 134220032,
     "position": [
-     -18.87982177734375,
-     -13.747756004333496,
-     0.025148382410407066
+     -18.877443313598633,
+     -13.752053260803223,
+     0.025148343294858932
     ],
     "rotation": [
-     0.8226659297943115,
-     -1.1924871756718858e-08,
-     -3.2424420481902416e-08,
-     0.5685250163078308
+     0.8337598443031311,
+     -6.781224328733515e-07,
+     -3.013238938365248e-07,
+     0.5521272420883179
     ],
     "tag": 3799843081
    },
@@ -23225,15 +24829,15 @@
     "held": 4294967295,
     "net": 134220288,
     "position": [
-     -20.41625213623047,
-     -13.335916519165039,
-     0.025148166343569756
+     -20.417768478393555,
+     -13.335794448852539,
+     0.025148382410407066
     ],
     "rotation": [
-     0.1772267371416092,
-     2.9080752028676216e-07,
-     7.456328148691682e-06,
-     0.9841700792312622
+     0.17798200249671936,
+     3.027637029973107e-10,
+     -3.840138873556498e-08,
+     0.9840337038040161
     ],
     "tag": 3799843081
    },
@@ -23248,15 +24852,15 @@
     "held": 4294967295,
     "net": 134220544,
     "position": [
-     -21.30000877380371,
-     -15.522310256958008,
-     0.025148406624794006
+     -21.30306625366211,
+     -15.520112037658691,
+     0.02514837495982647
     ],
     "rotation": [
-     0.9941256642341614,
-     -1.4222947584130452e-06,
-     6.259443239287066e-07,
-     0.10823208093643188
+     0.9938832521438599,
+     4.717819592769956e-07,
+     2.19917168919892e-08,
+     0.11043573915958405
     ],
     "tag": 3799843081
    },
@@ -23271,15 +24875,15 @@
     "held": 4294967295,
     "net": 134220800,
     "position": [
-     -19.082040786743164,
-     -14.019384384155273,
-     0.02514837495982647
+     -19.08240509033203,
+     -14.026615142822266,
+     0.025148382410407066
     ],
     "rotation": [
-     0.6990570425987244,
-     -5.836940317749395e-07,
-     5.327721623871184e-07,
-     0.7150659561157227
+     0.6875512599945068,
+     2.6415337472940337e-08,
+     6.970620081148127e-09,
+     0.7261358499526978
     ],
     "tag": 3799843081
    },
@@ -23294,15 +24898,15 @@
     "held": 4294967295,
     "net": 134221056,
     "position": [
-     -18.240066528320313,
-     -15.434233665466309,
-     0.02514839731156826
+     -18.238229751586914,
+     -15.435260772705078,
+     0.025148382410407066
     ],
     "rotation": [
-     0.7286586165428162,
-     3.573254900857137e-07,
-     2.0698576008726377e-07,
-     0.6848770976066589
+     0.7285336256027222,
+     4.0363016040600996e-08,
+     5.6076276955252524e-09,
+     0.6850100159645081
     ],
     "tag": 3799843081
    },
@@ -23317,15 +24921,15 @@
     "held": 4294967295,
     "net": 134221312,
     "position": [
-     -18.389484405517578,
-     -10.850773811340332,
-     0.02514837123453617
+     -18.38949966430664,
+     -10.850738525390625,
+     0.025148387998342514
     ],
     "rotation": [
-     0.9351035952568054,
-     2.4913171614571183e-07,
-     8.112077409805352e-08,
-     -0.3543744683265686
+     0.9350438714027405,
+     -8.797253769898816e-08,
+     -5.303598982209223e-08,
+     -0.35453206300735474
     ],
     "tag": 3799843081
    },
@@ -23340,15 +24944,15 @@
     "held": 4294967295,
     "net": 134221568,
     "position": [
-     -18.97113037109375,
-     -10.520951271057129,
-     0.025148436427116394
+     -18.973514556884766,
+     -10.520659446716309,
+     0.025148455053567886
     ],
     "rotation": [
-     0.6482877731323242,
-     1.4502729754894972e-06,
-     -5.101358965475811e-06,
-     -0.7613953948020935
+     0.6467843651771545,
+     2.217796463810373e-06,
+     -6.617618510063039e-06,
+     -0.7626729011535645
     ],
     "tag": 3799843081
    },
@@ -23363,15 +24967,15 @@
     "held": 4294967295,
     "net": 134221824,
     "position": [
-     -19.353931427001953,
-     -10.745776176452637,
-     0.0251457616686821
+     -19.354110717773438,
+     -10.746021270751953,
+     0.025148313492536545
     ],
     "rotation": [
-     0.8979371786117554,
-     7.719954737694934e-05,
-     -2.4576104351581307e-06,
-     0.4401235580444336
+     0.8978443741798401,
+     6.411596586985979e-08,
+     5.555743882723618e-07,
+     0.44031286239624023
     ],
     "tag": 3799843081
    },
@@ -23386,15 +24990,15 @@
     "held": 4294967295,
     "net": 134222080,
     "position": [
-     -20.20487403869629,
-     -10.098650932312012,
-     0.025148171931505203
+     -20.20432472229004,
+     -10.104546546936035,
+     0.025145327672362328
     ],
     "rotation": [
-     0.04161147028207779,
-     4.4859197600999323e-07,
-     1.0904508371822885e-06,
-     0.9991338849067688
+     0.06450829654932022,
+     2.447266069793841e-06,
+     4.225246448186226e-05,
+     0.9979171752929688
     ],
     "tag": 3799843081
    },
@@ -23409,15 +25013,15 @@
     "held": 4294967295,
     "net": 134222336,
     "position": [
-     -23.217172622680664,
-     -9.642992973327637,
-     0.03056570328772068
+     -23.219636917114258,
+     -9.642027854919434,
+     0.031103791669011116
     ],
     "rotation": [
-     0.709778368473053,
-     0.022744111716747284,
-     -0.02294304221868515,
-     0.7036839127540588
+     0.72149258852005,
+     0.024596551433205605,
+     -0.025662070140242577,
+     0.6915092468261719
     ],
     "tag": 3799843081
    },
@@ -23432,15 +25036,15 @@
     "held": 4294967295,
     "net": 134222592,
     "position": [
-     -25.685237884521484,
-     -10.230705261230469,
-     0.02514176443219185
+     -25.686634063720703,
+     -10.231553077697754,
+     0.025143776088953018
     ],
     "rotation": [
-     0.94383305311203,
-     4.828485180041753e-05,
-     -3.9478538383264095e-05,
-     0.3304227292537689
+     0.9407836198806763,
+     1.010831147141289e-05,
+     -3.426222247071564e-05,
+     0.339007705450058
     ],
     "tag": 3799843081
    },
@@ -23455,15 +25059,15 @@
     "held": 4294967295,
     "net": 134222848,
     "position": [
-     -27.67353057861328,
-     -14.771039009094238,
-     0.02514839358627796
+     -27.67902946472168,
+     -14.77045726776123,
+     0.025145061314105988
     ],
     "rotation": [
-     0.9664204716682434,
-     -3.861563868667872e-07,
-     3.914135788818385e-07,
-     -0.25696584582328796
+     0.9721007347106934,
+     5.215227429289371e-05,
+     -3.549598841345869e-05,
+     -0.23456378281116486
     ],
     "tag": 3799843081
    },
@@ -23478,15 +25082,15 @@
     "held": 4294967295,
     "net": 134223104,
     "position": [
-     -27.189586639404297,
-     -16.345685958862305,
-     0.02514835260808468
+     -27.19415855407715,
+     -16.341697692871094,
+     0.02514725737273693
     ],
     "rotation": [
-     0.1364271342754364,
-     -1.2770674118200986e-07,
-     -5.179946924727119e-07,
-     0.9906501173973083
+     0.11872359365224838,
+     -4.247785454936093e-06,
+     -1.792221883079037e-05,
+     0.9929273724555969
     ],
     "tag": 3799843081
    },
@@ -23501,15 +25105,15 @@
     "held": 4294967295,
     "net": 134223360,
     "position": [
-     -27.49901008605957,
-     -15.064122200012207,
-     0.025148378685116768
+     -27.499290466308594,
+     -15.064833641052246,
+     0.025146642699837685
     ],
     "rotation": [
-     0.6250625848770142,
-     -2.913727925601961e-08,
-     -2.3832473772245066e-08,
-     -0.78057461977005
+     0.6238898038864136,
+     2.6178540792898275e-06,
+     -2.19663397729164e-05,
+     -0.7815122604370117
     ],
     "tag": 3799843081
    },
@@ -23524,15 +25128,15 @@
     "held": 4294967295,
     "net": 134223616,
     "position": [
-     -25.5852108001709,
-     -13.792243957519531,
-     0.027453206479549408
+     -25.58197593688965,
+     -13.791609764099121,
+     0.027453161776065826
     ],
     "rotation": [
-     0.24468505382537842,
-     3.346682930782663e-08,
-     3.952727212208629e-08,
-     0.9696025848388672
+     0.24342086911201477,
+     1.7553121622881918e-08,
+     -3.3714010783114645e-07,
+     0.9699207544326782
     ],
     "tag": 3915515886
    },
@@ -23547,15 +25151,15 @@
     "held": 4294967295,
     "net": 134223872,
     "position": [
-     -25.49581527709961,
-     -10.491782188415527,
-     0.027453206479549408
+     -25.491270065307617,
+     -10.490212440490723,
+     0.027449004352092743
     ],
     "rotation": [
-     0.518101155757904,
-     1.4659381974979624e-07,
-     -1.571376060383045e-07,
-     -0.8553193211555481
+     0.5200628638267517,
+     3.867143823299557e-05,
+     -5.445390706881881e-05,
+     -0.8541277647018433
     ],
     "tag": 3915515886
    },
@@ -23570,15 +25174,15 @@
     "held": 4294967295,
     "net": 134224128,
     "position": [
-     -23.11420440673828,
-     -9.908413887023926,
-     0.027453161776065826
+     -23.105867385864258,
+     -9.91326904296875,
+     0.027453096583485603
     ],
     "rotation": [
-     -0.11439569294452667,
-     1.330555310374848e-08,
-     8.724251188141352e-07,
-     0.993435263633728
+     -0.06540235131978989,
+     3.4854562613872986e-07,
+     -2.221577233285643e-06,
+     0.997859001159668
     ],
     "tag": 3915515886
    },
@@ -23593,15 +25197,15 @@
     "held": 4294967295,
     "net": 134224384,
     "position": [
-     -22.67354965209961,
-     -9.72176742553711,
-     0.027453197166323662
+     -22.675817489624023,
+     -9.720948219299316,
+     0.027453167364001274
     ],
     "rotation": [
-     0.8977721929550171,
-     -2.8745708036126416e-08,
-     -2.0206183393156607e-08,
-     -0.44046011567115784
+     0.8961106538772583,
+     -1.392790665022403e-07,
+     -1.789461734347242e-08,
+     -0.443830668926239
     ],
     "tag": 3915515886
    },
@@ -23616,15 +25220,15 @@
     "held": 4294967295,
     "net": 134224640,
     "position": [
-     -21.42656135559082,
-     -11.381142616271973,
-     0.02745317481458187
+     -21.42521095275879,
+     -11.379268646240234,
+     0.027453141286969185
     ],
     "rotation": [
-     -0.22532525658607483,
-     2.010917654615696e-08,
-     -5.562272917813971e-07,
-     0.9742835760116577
+     -0.22447744011878967,
+     -7.631175691358294e-08,
+     -1.241693439624214e-06,
+     0.9744792580604553
     ],
     "tag": 3915515886
    },
@@ -23639,15 +25243,15 @@
     "held": 4294967295,
     "net": 134224896,
     "position": [
-     -20.827274322509766,
-     -16.17943000793457,
-     0.027453189715743065
+     -20.82695960998535,
+     -16.177478790283203,
+     0.027453197166323662
     ],
     "rotation": [
-     0.9571523666381836,
-     1.336673562946089e-06,
-     1.506412985463612e-07,
-     0.28958481550216675
+     0.9578299522399902,
+     6.65799746002449e-07,
+     9.380192267371967e-08,
+     0.2873355746269226
     ],
     "tag": 3915515886
    },
@@ -23662,15 +25266,15 @@
     "held": 4294967295,
     "net": 134225152,
     "position": [
-     -21.123096466064453,
-     -15.809150695800781,
-     0.02745203487575054
+     -21.11598777770996,
+     -15.806920051574707,
+     0.027452567592263222
     ],
     "rotation": [
-     0.0476948618888855,
-     4.63944707007613e-06,
-     -1.0566446690063458e-05,
-     0.9988619685173035
+     0.047580186277627945,
+     -2.170621939967532e-07,
+     -7.178299256338505e-06,
+     0.998867392539978
     ],
     "tag": 3915515886
    },
@@ -24651,15 +26255,15 @@
     "held": 4294967295,
     "net": 134236160,
     "position": [
-     -20.99356460571289,
-     9.885963439941406,
-     0.049987535923719406
+     -20.995136260986328,
+     9.88333797454834,
+     0.049993809312582016
     ],
     "rotation": [
-     0.04379544034600258,
-     0.04381199926137924,
-     0.7057170867919922,
-     0.7057803273200989
+     0.039268143475055695,
+     0.039268676191568375,
+     0.7060125470161438,
+     0.7060186266899109
     ],
     "tag": 3915515886
    },
@@ -24695,63 +26299,17 @@
      0
     ],
     "held": 4294967295,
-    "net": 2147483659,
-    "position": [
-     -42.564735412597656,
-     31.915725708007813,
-     0.055335432291030884
-    ],
-    "rotation": [
-     0.324308842420578,
-     0.0,
-     0.0,
-     0.9459512829780579
-    ],
-    "tag": 3832480507
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 2147483662,
-    "position": [
-     -42.20822525024414,
-     32.65003967285156,
-     0.055335432291030884
-    ],
-    "rotation": [
-     0.3357623517513275,
-     0.0,
-     0.0,
-     0.9419467449188232
-    ],
-    "tag": 3832480507
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
     "net": 2147483663,
     "position": [
-     -42.420753479003906,
-     31.596296310424805,
-     0.055335432291030884
+     -37.82084274291992,
+     32.236812591552734,
+     0.042325884103775024
     ],
     "rotation": [
-     0.3151070773601532,
+     0.18903520703315735,
      0.0,
      0.0,
-     0.9490561485290527
+     0.9819703102111816
     ],
     "tag": 3832480507
    },
@@ -24766,15 +26324,15 @@
     "held": 4294967295,
     "net": 2147483664,
     "position": [
-     -41.762794494628906,
-     32.72547149658203,
-     0.055335432291030884
+     -37.82783889770508,
+     28.654146194458008,
+     0.024813607335090637
     ],
     "rotation": [
-     0.006231462582945824,
+     0.1539066582918167,
      0.0,
      0.0,
-     0.9999805688858032
+     0.9880853891372681
     ],
     "tag": 3832480507
    },
@@ -24787,17 +26345,17 @@
      0
     ],
     "held": 4294967295,
-    "net": 2147483665,
+    "net": 2147483670,
     "position": [
-     -38.69535827636719,
-     32.542545318603516,
-     0.04999805614352226
+     -42.182281494140625,
+     32.03578567504883,
+     0.05319639667868614
     ],
     "rotation": [
-     0.8592538833618164,
+     0.8684501051902771,
      -0.0,
      -0.0,
-     -0.5115494132041931
+     -0.49577656388282776
     ],
     "tag": 3832480507
    },
@@ -24810,109 +26368,17 @@
      0
     ],
     "held": 4294967295,
-    "net": 2147483667,
+    "net": 2147483691,
     "position": [
-     -38.546104431152344,
-     32.541900634765625,
-     0.04999805614352226
+     -26.46609115600586,
+     20.318584442138672,
+     0.09140843152999878
     ],
     "rotation": [
-     0.98134845495224,
+     0.9841685891151428,
      0.0,
      0.0,
-     0.19223742187023163
-    ],
-    "tag": 3832480507
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 2147483668,
-    "position": [
-     -38.45935821533203,
-     28.691606521606445,
-     0.024441000074148178
-    ],
-    "rotation": [
-     0.9102044701576233,
-     -0.0,
-     -0.0,
-     -0.4141591191291809
-    ],
-    "tag": 3832480507
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 2147483671,
-    "position": [
-     -37.01397705078125,
-     28.244766235351563,
-     0.26930001378059387
-    ],
-    "rotation": [
-     0.957194983959198,
-     -0.0,
-     -0.0,
-     -0.28944382071495056
-    ],
-    "tag": 3832480507
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 2147483672,
-    "position": [
-     -41.11854553222656,
-     28.497074127197266,
-     0.05407983809709549
-    ],
-    "rotation": [
-     0.8506885170936584,
-     -0.0,
-     -0.0,
-     -0.5256701111793518
-    ],
-    "tag": 3832480507
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 2147483674,
-    "position": [
-     -40.36831283569336,
-     28.032047271728516,
-     0.05407983809709549
-    ],
-    "rotation": [
-     0.9825393557548523,
-     -0.0,
-     -0.0,
-     -0.18605473637580872
+     0.17723484337329865
     ],
     "tag": 3832480507
    },
@@ -24927,17 +26393,17 @@
     "held": 4294967295,
     "net": 2147483720,
     "position": [
-     -2.3836731910705566,
-     1.465372920036316,
-     0.07909214496612549
+     -1.258567214012146,
+     -1.8831641674041748,
+     0.06962066888809204
     ],
     "rotation": [
-     0.47007450461387634,
-     0.366430401802063,
-     0.5742177367210388,
-     0.5612777471542358
+     0.11701139062643051,
+     0.5779484510421753,
+     0.8074317574501038,
+     -0.018380895256996155
     ],
-    "tag": 3870491967
+    "tag": 3914467294
    },
    {
     "camouflaged": false,
@@ -24950,15 +26416,15 @@
     "held": 4294967295,
     "net": 2147483721,
     "position": [
-     -2.377377986907959,
-     -0.1738198697566986,
-     -0.2922942340373993
+     -3.041651487350464,
+     -1.356824517250061,
+     0.012250876054167747
     ],
     "rotation": [
-     0.9943428635597229,
-     0.01577276736497879,
-     -0.02343439869582653,
-     -0.10239329934120178
+     -0.3659961521625519,
+     0.5757691264152527,
+     -0.3922139108181,
+     0.6170130372047424
     ],
     "tag": 3870491967
    },
@@ -24971,17 +26437,63 @@
      0
     ],
     "held": 4294967295,
-    "net": 2147483724,
+    "net": 2147483722,
     "position": [
-     -6.224833011627197,
-     3.861807346343994,
-     0.05568251013755798
+     -4.13840389251709,
+     2.2880210876464844,
+     0.04999421909451485
     ],
     "rotation": [
-     4.3570435082074255e-05,
-     0.9638344049453735,
-     0.266501784324646,
-     4.313555564294802e-06
+     0.6991243958473206,
+     -0.6991243958473206,
+     -0.10594841092824936,
+     0.10594843327999115
+    ],
+    "tag": 3870491967
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 2147483723,
+    "position": [
+     -3.705329656600952,
+     0.5730627775192261,
+     -0.3505052626132965
+    ],
+    "rotation": [
+     -0.2547103464603424,
+     0.7392612099647522,
+     -0.5705803036689758,
+     0.25110477209091187
+    ],
+    "tag": 3914467294
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 2147483724,
+    "position": [
+     -5.968769073486328,
+     0.20016136765480042,
+     0.06901096552610397
+    ],
+    "rotation": [
+     0.9848518967628479,
+     -2.1697321699321037e-06,
+     3.2578620334788866e-07,
+     0.17339769005775452
     ],
     "tag": 3903326004
    },
@@ -24996,17 +26508,17 @@
     "held": 4294967295,
     "net": 2147483725,
     "position": [
-     -0.6164852380752563,
-     -2.1684391498565674,
-     0.06058793514966965
+     -1.9650598764419556,
+     -1.297051191329956,
+     0.0441240556538105
     ],
     "rotation": [
-     0.9957723617553711,
-     -0.003404468996450305,
-     -0.041368283331394196,
-     0.08194178342819214
+     0.9979768395423889,
+     0.01384570263326168,
+     -0.008519591763615608,
+     -0.061465274542570114
     ],
-    "tag": 3799843081
+    "tag": 3915515886
    },
    {
     "camouflaged": false,
@@ -25019,46 +26531,23 @@
     "held": 4294967295,
     "net": 2147483726,
     "position": [
-     2.521466016769409,
-     -0.5910900831222534,
-     -0.3503323197364807
+     -3.387233018875122,
+     0.219529926776886,
+     -0.3750009536743164
     ],
     "rotation": [
-     0.5636425614356995,
-     -0.7456845641136169,
-     -0.23838186264038086,
-     0.26350662112236023
+     0.9999989867210388,
+     -2.2844535152444223e-08,
+     -1.3844817203789717e-07,
+     -0.001399553962983191
     ],
-    "tag": 3914467294
+    "tag": 3799843081
    },
    {
     "camouflaged": false,
     "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 2147483727,
-    "position": [
-     2.2387330532073975,
-     -2.612992763519287,
-     0.21810662746429443
-    ],
-    "rotation": [
-     -0.011793825775384903,
-     -0.36135971546173096,
-     -0.003107300028204918,
-     0.9323467016220093
-    ],
-    "tag": 3915515886
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     24808771,
-     30722496,
+     24351298,
+     29350102,
      0,
      0
     ],
@@ -25070,40 +26559,40 @@
      2.0334949493408203
     ],
     "rotation": [
-     0.4255387485027313,
+     0.6379044055938721,
      0.0,
      0.0,
-     0.9049403071403503
+     0.7701155543327332
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     25266244,
-     30527953,
+     25462341,
+     28692176,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096386,
     "position": [
-     -45.89181137084961,
-     -16.521883010864258,
+     -52.600730895996094,
+     -17.127086639404297,
      2.0334949493408203
     ],
     "rotation": [
-     0.3468875288963318,
+     0.9667719006538391,
      0.0,
      0.0,
-     -0.937906801700592
+     0.2556406855583191
     ],
     "tag": 3830579934
    },
    {
     "camouflaged": false,
     "colors": [
-     24288152,
+     24616340,
      0,
      0,
      0
@@ -25116,17 +26605,17 @@
      3.314358949661255
     ],
     "rotation": [
-     0.5155213475227356,
+     0.012124319560825825,
      0.0,
      0.0,
-     0.8568768501281738
+     0.9999265074729919
     ],
     "tag": 3832480507
    },
    {
     "camouflaged": false,
     "colors": [
-     24945039,
+     24485014,
      0,
      0,
      0
@@ -25139,17 +26628,17 @@
      3.2814953327178955
     ],
     "rotation": [
-     -0.9947541952133179,
+     0.9434317350387573,
      0.0,
      0.0,
-     -0.10229382663965225
+     0.33156701922416687
     ],
     "tag": 3832480507
    },
    {
     "camouflaged": false,
     "colors": [
-     25010574,
+     24156826,
      0,
      0,
      0
@@ -25162,35 +26651,35 @@
      3.2814953327178955
     ],
     "rotation": [
-     0.30364930629730225,
+     0.5182097554206848,
      0.0,
      0.0,
-     0.9527838826179504
+     0.8552535176277161
     ],
     "tag": 3832480507
    },
    {
     "camouflaged": false,
     "colors": [
-     25462085,
-     30459837,
+     24025500,
+     0,
      0,
      0
     ],
     "held": 4294967295,
-    "net": 3758096390,
+    "net": 3758096393,
     "position": [
-     -26.356569290161133,
-     21.75284767150879,
-     0.009420989081263542
+     -27.994531631469727,
+     21.761171340942383,
+     1.0997931957244873
     ],
     "rotation": [
-     -0.040722593665122986,
+     0.9244230389595032,
      0.0,
      0.0,
-     0.9991704821586609
+     -0.3813685476779938
     ],
-    "tag": 3823764086
+    "tag": 3832480507
    },
    {
     "camouflaged": false,
@@ -25203,15 +26692,15 @@
     "held": 3836347190,
     "net": 3758096395,
     "position": [
-     -40.40534591674805,
-     38.691898345947266,
-     1.1067942380905151
+     -52.11688232421875,
+     37.465240478515625,
+     3.2021002769470215
     ],
     "rotation": [
-     0.6237607002258301,
-     -0.0,
-     -0.0,
-     -0.7816153764724731
+     0.7244583368301392,
+     0.0,
+     0.0,
+     0.6893185973167419
     ],
     "tag": 3833660173
    },
@@ -25226,15 +26715,15 @@
     "held": 3836347190,
     "net": 3758096396,
     "position": [
-     -39.968753814697266,
-     37.431095123291016,
-     1.1527799367904663
+     -46.038658142089844,
+     39.13561248779297,
+     2.828139066696167
     ],
     "rotation": [
-     0.7912248969078064,
+     0.859447717666626,
      -0.0,
      -0.0,
-     -0.6115252375602722
+     -0.5112236738204956
     ],
     "tag": 3833660173
    },
@@ -25249,15 +26738,15 @@
     "held": 3836347190,
     "net": 3758096397,
     "position": [
-     -39.68065643310547,
-     38.784847259521484,
-     1.1618645191192627
+     -51.57147979736328,
+     37.465248107910156,
+     3.1856532096862793
     ],
     "rotation": [
-     0.5809596180915833,
+     -0.03632620722055435,
      -0.0,
      -0.0,
-     -0.8139323592185974
+     -0.9993399977684021
     ],
     "tag": 3833660173
    },
@@ -25270,86 +26759,17 @@
      0
     ],
     "held": 3836347190,
-    "net": 3758096416,
+    "net": 3758096398,
     "position": [
-     -52.04709243774414,
-     37.03973388671875,
-     2.865978717803955
+     -45.39289855957031,
+     37.47364807128906,
+     3.135277032852173
     ],
     "rotation": [
-     0.9803434610366821,
+     0.8667953014373779,
      -0.0,
      -0.0,
-     -0.19729837775230408
-    ],
-    "tag": 3833660173
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 3836347190,
-    "net": 3758096417,
-    "position": [
-     -46.31679153442383,
-     37.334556579589844,
-     2.7451188564300537
-    ],
-    "rotation": [
-     0.9108726978302002,
-     -0.0,
-     -0.0,
-     -0.4126874804496765
-    ],
-    "tag": 3833660173
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 3836347190,
-    "net": 3758096418,
-    "position": [
-     -52.20622634887695,
-     37.43059158325195,
-     3.210263729095459
-    ],
-    "rotation": [
-     0.7298553586006165,
-     0.0,
-     0.0,
-     0.6836016178131104
-    ],
-    "tag": 3833660173
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     0,
-     0,
-     0,
-     0
-    ],
-    "held": 3836347190,
-    "net": 3758096419,
-    "position": [
-     -45.705806732177734,
-     37.580467224121094,
-     3.079514741897583
-    ],
-    "rotation": [
-     0.8884226083755493,
-     -0.0,
-     -0.0,
-     -0.45902642607688904
+     -0.49866408109664917
     ],
     "tag": 3833660173
    },
@@ -25357,91 +26777,91 @@
     "camouflaged": false,
     "colors": [
      24481859,
-     30853825,
+     30985154,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096427,
     "position": [
-     -28.927820205688477,
-     35.47232437133789,
-     0.02488725446164608
+     -29.362154006958008,
+     34.86418533325195,
+     0.007698650937527418
     ],
     "rotation": [
-     0.40662476420402527,
+     0.2231338769197464,
      0.0,
      0.0,
-     0.9135952591896057
+     0.9747878313064575
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     24550805,
-     30525374,
+     23697056,
+     29284565,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096428,
     "position": [
-     -29.452442169189453,
-     34.697750091552734,
-     0.006744184531271458
+     -29.518585205078125,
+     33.92987060546875,
+     0.14512082934379578
     ],
     "rotation": [
-     0.0942438393831253,
-     -0.0,
-     -0.0,
-     -0.9955491423606873
+     0.46130338311195374,
+     0.0,
+     0.0,
+     0.8872424960136414
     ],
     "tag": 3829662416
    },
    {
     "camouflaged": false,
     "colors": [
-     24874052,
-     29152724,
+     25004612,
+     31116484,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096429,
     "position": [
-     -29.371889114379883,
-     34.058990478515625,
-     0.013724842108786106
+     -29.424983978271484,
+     34.37745666503906,
+     0.05012153461575508
     ],
     "rotation": [
-     0.811774730682373,
+     0.25302693247795105,
      0.0,
      0.0,
-     0.5839707255363464
+     0.9674592614173889
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     23828382,
-     31313606,
+     24879248,
+     31379399,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096430,
     "position": [
-     -29.57166862487793,
-     35.01609802246094,
-     0.01967383362352848
+     -29.44918441772461,
+     35.05342483520508,
+     0.09041722118854523
     ],
     "rotation": [
-     0.2546219527721405,
+     0.21962635219097137,
      0.0,
      0.0,
-     0.9670406579971313
+     0.975584089756012
     ],
     "tag": 3829662416
    },
@@ -25456,68 +26876,68 @@
     "held": 3836347190,
     "net": 3758096431,
     "position": [
-     -33.73632049560547,
-     37.51191711425781,
-     1.1527799367904663
+     -33.90186309814453,
+     37.77404022216797,
+     0.867213249206543
     ],
     "rotation": [
-     0.39066699147224426,
-     -0.0,
-     -0.0,
-     -0.9205320477485657
+     0.2862156629562378,
+     0.0,
+     0.0,
+     0.9581652283668518
     ],
     "tag": 3833660173
    },
    {
     "camouflaged": false,
     "colors": [
-     24351298,
-     29087188,
+     24743491,
+     30591167,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096432,
     "position": [
-     -30.780242919921875,
-     27.81032371520996,
-     0.008771766908466816
+     -30.53683090209961,
+     27.79936408996582,
+     -0.0032034523319453
     ],
     "rotation": [
-     0.6506077647209167,
+     0.6785919070243835,
      0.0,
      0.0,
-     0.7594139575958252
+     0.7345154881477356
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     25135428,
-     29086931,
+     24939332,
+     31379143,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096433,
     "position": [
-     -30.832698822021484,
-     27.2338809967041,
-     0.008866778574883938
+     -31.300172805786133,
+     25.076007843017578,
+     0.0070731621235609055
     ],
     "rotation": [
-     0.6263706684112549,
-     0.0,
-     0.0,
-     0.7795253396034241
+     0.2696431875228882,
+     -0.0,
+     -0.0,
+     -0.9629603028297424
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     23303078,
+     24944783,
      28560591,
      0,
      0
@@ -25525,155 +26945,132 @@
     "held": 4294967295,
     "net": 3758096434,
     "position": [
-     -30.133655548095703,
-     27.01272964477539,
-     0.0069010620936751366
+     -30.16144561767578,
+     27.009796142578125,
+     0.00975471269339323
     ],
     "rotation": [
-     0.551020085811615,
-     0.0,
-     0.0,
-     0.8344919681549072
+     0.92540043592453,
+     -0.0,
+     -0.0,
+     -0.37899085879325867
     ],
     "tag": 3829662416
    },
    {
     "camouflaged": false,
     "colors": [
-     23368613,
-     30459837,
+     24485014,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096435,
+    "position": [
+     -30.80358123779297,
+     27.842153549194336,
+     1.4249083995819092
+    ],
+    "rotation": [
+     0.718312680721283,
+     -0.0,
+     -0.0,
+     -0.6957204341888428
+    ],
+    "tag": 3832480507
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     24485269,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096436,
+    "position": [
+     -30.390666961669922,
+     26.855209350585938,
+     1.0998042821884155
+    ],
+    "rotation": [
+     0.06751198321580887,
+     -0.0,
+     -0.0,
+     -0.9977184534072876
+    ],
+    "tag": 3832480507
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     24944784,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096437,
+    "position": [
+     -30.475263595581055,
+     27.846839904785156,
+     1.2850518226623535
+    ],
+    "rotation": [
+     0.7167237401008606,
+     -0.0,
+     -0.0,
+     -0.6973572373390198
+    ],
+    "tag": 3832480507
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     23434403,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096438,
+    "position": [
+     -30.422571182250977,
+     28.133899688720703,
+     1.0998001098632813
+    ],
+    "rotation": [
+     0.07539842277765274,
+     -0.0,
+     -0.0,
+     -0.9971534609794617
+    ],
+    "tag": 3832480507
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     24813457,
+     29152980,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096447,
     "position": [
-     -31.334177017211914,
-     20.43241310119629,
-     0.006614741403609514
+     -27.713544845581055,
+     21.90601348876953,
+     0.019660405814647675
     ],
     "rotation": [
-     0.6352927684783936,
-     -0.0,
-     -0.0,
-     -0.7722713947296143
+     0.3563556671142578,
+     0.0,
+     0.0,
+     0.9343503713607788
     ],
     "tag": 3829662416
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     25004868,
-     30525374,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 3758096452,
-    "position": [
-     -31.232994079589844,
-     28.11382484436035,
-     0.009407141245901585
-    ],
-    "rotation": [
-     0.4448952078819275,
-     0.0,
-     0.0,
-     0.8955826163291931
-    ],
-    "tag": 3823764086
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     25527621,
-     29218517,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 3758096453,
-    "position": [
-     -30.46830177307129,
-     27.55733299255371,
-     0.009155169129371643
-    ],
-    "rotation": [
-     0.7312178015708923,
-     0.0,
-     0.0,
-     0.682144045829773
-    ],
-    "tag": 3823764086
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     24879249,
-     29152724,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 3758096454,
-    "position": [
-     -30.83091926574707,
-     23.60202980041504,
-     0.006892542354762554
-    ],
-    "rotation": [
-     0.688138484954834,
-     -0.0,
-     -0.0,
-     -0.7255793809890747
-    ],
-    "tag": 3829662416
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     25462085,
-     30985155,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 3758096467,
-    "position": [
-     -28.324621200561523,
-     22.037092208862305,
-     0.00870298407971859
-    ],
-    "rotation": [
-     0.5104132890701294,
-     0.0,
-     0.0,
-     0.8599292039871216
-    ],
-    "tag": 3823764086
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     25207692,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 3758096476,
-    "position": [
-     -21.749814987182617,
-     14.272297859191895,
-     1.0814695358276367
-    ],
-    "rotation": [
-     0.7088935971260071,
-     -0.0,
-     -0.0,
-     -0.7053154706954956
-    ],
-    "tag": 3832480507
    },
    {
     "camouflaged": false,
@@ -25684,185 +27081,346 @@
      0
     ],
     "held": 4294967295,
-    "net": 3758096479,
+    "net": 3758096450,
     "position": [
-     -22.687618255615234,
-     13.37448501586914,
-     1.2816624641418457
+     -27.519899368286133,
+     21.79004669189453,
+     1.0995128154754639
     ],
     "rotation": [
-     0.4843696653842926,
+     0.8307617902755737,
      0.0,
      0.0,
-     -0.8748635649681091
+     -0.5566282272338867
     ],
     "tag": 3832480507
    },
    {
     "camouflaged": false,
     "colors": [
-     24285762,
-     31313606,
+     24677955,
+     29350358,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096452,
+    "position": [
+     -31.37871742248535,
+     27.33775520324707,
+     0.053461115807294846
+    ],
+    "rotation": [
+     0.7945734858512878,
+     0.0,
+     0.0,
+     0.6071680188179016
+    ],
+    "tag": 3823764086
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     24939332,
+     30001609,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096453,
+    "position": [
+     -30.31357765197754,
+     22.917882919311523,
+     -0.0020442656241357327
+    ],
+    "rotation": [
+     0.6658408641815186,
+     -0.0,
+     -0.0,
+     -0.7460938096046448
+    ],
+    "tag": 3823764086
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     23631521,
+     30722496,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096454,
+    "position": [
+     -30.062824249267578,
+     24.468772888183594,
+     0.2868809700012207
+    ],
+    "rotation": [
+     0.681301474571228,
+     0.0,
+     0.0,
+     0.7320029735565186
+    ],
+    "tag": 3829662416
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     24550805,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096456,
+    "position": [
+     -30.36018943786621,
+     27.289579391479492,
+     1.0998317003250122
+    ],
+    "rotation": [
+     0.06661147624254227,
+     -0.0,
+     -0.0,
+     -0.9977790117263794
+    ],
+    "tag": 3832480507
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     23894173,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096458,
+    "position": [
+     -30.59975814819336,
+     27.969654083251953,
+     1.2249350547790527
+    ],
+    "rotation": [
+     0.657213568687439,
+     0.0,
+     0.0,
+     0.7537044286727905
+    ],
+    "tag": 3832480507
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     24616596,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096478,
+    "position": [
+     -22.699838638305664,
+     13.380664825439453,
+     1.2745702266693115
+    ],
+    "rotation": [
+     0.6827678084373474,
+     0.0,
+     0.0,
+     -0.730635404586792
+    ],
+    "tag": 3832480507
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     25396805,
+     30459837,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096479,
+    "position": [
+     -15.690951347351074,
+     11.604321479797363,
+     -6.222138472367078e-05
+    ],
+    "rotation": [
+     0.9771706461906433,
+     0.0,
+     0.0,
+     0.21245603263378143
+    ],
+    "tag": 3823764086
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     24682131,
+     33225466,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096480,
     "position": [
-     -16.466182708740234,
-     12.45425033569336,
-     0.006678223609924316
+     -16.663589477539063,
+     12.832640647888184,
+     0.0021781823597848415
     ],
     "rotation": [
-     0.11926940083503723,
+     0.1000165343284607,
      0.0,
      0.0,
-     0.9928619265556335
+     0.9949857592582703
     ],
-    "tag": 3823764086
+    "tag": 3829662416
    },
    {
     "camouflaged": false,
     "colors": [
-     23237286,
-     30985155,
+     23762591,
+     29218773,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096481,
     "position": [
-     -17.105592727661133,
-     13.570804595947266,
-     0.0015243848320096731
+     -15.408243179321289,
+     13.43670654296875,
+     0.04853158816695213
     ],
     "rotation": [
-     0.19794538617134094,
-     -0.0,
-     -0.0,
-     -0.9802130460739136
+     0.8160460591316223,
+     0.0,
+     0.0,
+     0.5779868364334106
     ],
     "tag": 3829662416
    },
    {
     "camouflaged": false,
     "colors": [
-     23303077,
-     28823761,
+     24808771,
+     31116484,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096482,
     "position": [
-     -23.67838478088379,
-     13.13375186920166,
-     -1.3085791579214856e-05
+     -21.102008819580078,
+     12.9533109664917,
+     0.005803113337606192
     ],
     "rotation": [
-     0.9808838367462158,
-     0.0,
-     0.0,
-     0.19459421932697296
+     0.9805347323417664,
+     -0.0,
+     -0.0,
+     -0.19634583592414856
     ],
-    "tag": 3829662416
+    "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     24351042,
-     29284309,
+     24416578,
+     30722496,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096483,
     "position": [
-     -22.777536392211914,
-     13.509237289428711,
-     0.006612843368202448
+     -14.6403226852417,
+     11.600207328796387,
+     0.005021523684263229
     ],
     "rotation": [
-     0.756596028804779,
-     0.0,
-     0.0,
-     0.6538825631141663
+     0.6428515315055847,
+     -0.0,
+     -0.0,
+     -0.7659907937049866
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     24351298,
-     30722496,
+     25462341,
+     30262715,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096484,
     "position": [
-     -16.177017211914063,
-     12.48792552947998,
-     0.009417123161256313
+     -16.38469696044922,
+     11.222073554992676,
+     0.024187332019209862
     ],
     "rotation": [
-     0.5665081143379211,
+     0.7360029816627502,
      -0.0,
      -0.0,
-     -0.8240561485290527
+     -0.6769782900810242
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     24547395,
-     28758225,
+     25331525,
+     31116484,
      0,
      0
     ],
     "held": 4294967295,
-    "net": 3758096485,
+    "net": 3758096486,
     "position": [
-     -13.825020790100098,
-     12.840373992919922,
-     0.004472354426980019
+     -14.191412925720215,
+     12.521366119384766,
+     0.0008251908584497869
     ],
     "rotation": [
-     0.14870156347751617,
-     -0.0,
-     -0.0,
-     -0.9888821244239807
+     0.6202033162117004,
+     0.0,
+     0.0,
+     0.7844411134719849
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     25266244,
-     31712227,
+     16974595,
+     0,
      0,
      0
     ],
     "held": 4294967295,
     "net": 3758096487,
     "position": [
-     -14.59543514251709,
-     13.576315879821777,
-     -0.00028744887094944715
+     -27.868316650390625,
+     5.134615898132324,
+     0.019625669345259666
     ],
     "rotation": [
-     0.5176066756248474,
-     -0.0,
-     -0.0,
-     -0.8556187152862549
+     0.8152915835380554,
+     0.0,
+     0.0,
+     0.579050600528717
     ],
-    "tag": 3823764086
+    "tag": 3845981129
    },
    {
     "camouflaged": false,
     "colors": [
-     17961490,
+     17500939,
      0,
      0,
      0
@@ -25870,22 +27428,22 @@
     "held": 4294967295,
     "net": 3758096488,
     "position": [
-     -21.207456588745117,
-     -1.6559664011001587,
-     0.13633546233177185
+     -26.352855682373047,
+     -2.03104305267334,
+     0.010908931493759155
     ],
     "rotation": [
-     0.9484928846359253,
+     0.9606810808181763,
      -0.0,
      -0.0,
-     -0.31679847836494446
+     -0.2776542007923126
     ],
     "tag": 3845981129
    },
    {
     "camouflaged": false,
     "colors": [
-     17566732,
+     17764111,
      0,
      0,
      0
@@ -25893,22 +27451,22 @@
     "held": 4294967295,
     "net": 3758096489,
     "position": [
-     -22.486377716064453,
-     4.7630205154418945,
-     0.011733879335224628
+     -22.23310661315918,
+     4.928609848022461,
+     0.011695580556988716
     ],
     "rotation": [
-     0.4065946042537689,
-     -0.0,
-     -0.0,
-     -0.9136086702346802
+     0.4785769581794739,
+     0.0,
+     0.0,
+     0.8780456185340881
     ],
     "tag": 3845981129
    },
    {
     "camouflaged": false,
     "colors": [
-     16777216,
+     17764111,
      0,
      0,
      0
@@ -25916,22 +27474,22 @@
     "held": 4294967295,
     "net": 3758096490,
     "position": [
-     -21.369152069091797,
-     2.29653000831604,
-     0.011854742653667927
+     -17.34426498413086,
+     9.892183303833008,
+     0.01935485377907753
     ],
     "rotation": [
-     0.9993402361869812,
-     0.0,
-     0.0,
-     0.03631998971104622
+     0.4776690900325775,
+     -0.0,
+     -0.0,
+     -0.8785398602485657
     ],
     "tag": 3845981129
    },
    {
     "camouflaged": false,
     "colors": [
-     16777216,
+     0,
      0,
      0,
      0
@@ -25939,17 +27497,17 @@
     "held": 4294967295,
     "net": 3758096491,
     "position": [
-     -25.52170181274414,
-     3.9504575729370117,
-     -9.4672841441934e-06
+     -105.27816772460938,
+     13.084927558898926,
+     -1008.5250854492188
     ],
     "rotation": [
-     0.9188028573989868,
+     0.999375581741333,
      -0.0,
      -0.0,
-     -0.3947167694568634
+     -0.03533366695046425
     ],
-    "tag": 3845981129
+    "tag": 3938781521
    },
    {
     "camouflaged": false,
@@ -25962,22 +27520,22 @@
     "held": 4294967295,
     "net": 3758096492,
     "position": [
-     -105.30941772460938,
-     13.0486478805542,
-     -1430.56884765625
+     -105.22786712646484,
+     13.191591262817383,
+     -970.5585327148438
     ],
     "rotation": [
-     0.9989091157913208,
+     0.9992405772209167,
      -0.0,
      -0.0,
-     -0.04669623821973801
+     -0.03896524757146835
     ],
     "tag": 3938781521
    },
    {
     "camouflaged": false,
     "colors": [
-     0,
+     24025499,
      0,
      0,
      0
@@ -25985,22 +27543,45 @@
     "held": 4294967295,
     "net": 3758096493,
     "position": [
-     -105.28021240234375,
-     12.884199142456055,
-     -1394.16943359375
+     -19.550024032592773,
+     9.013798713684082,
+     0.025096716359257698
     ],
     "rotation": [
-     0.9991256594657898,
-     -0.0,
-     -0.0,
-     -0.04180791601538658
+     0.3878405690193176,
+     0.0,
+     0.0,
+     0.9217264652252197
     ],
-    "tag": 3938781521
+    "tag": 3832480507
    },
    {
     "camouflaged": false,
     "colors": [
-     17764111,
+     17303560,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096505,
+    "position": [
+     -14.611815452575684,
+     -5.018449783325195,
+     -0.03934629634022713
+    ],
+    "rotation": [
+     0.9680899977684021,
+     0.0,
+     0.0,
+     0.25060275197029114
+    ],
+    "tag": 3845981129
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     17566732,
      0,
      0,
      0
@@ -26008,22 +27589,22 @@
     "held": 4294967295,
     "net": 3758096506,
     "position": [
-     -14.087655067443848,
-     -7.575191020965576,
-     0.019527321681380272
+     -13.912360191345215,
+     -4.975882530212402,
+     0.018967919051647186
     ],
     "rotation": [
-     0.7609701752662659,
+     0.8517667651176453,
      0.0,
      0.0,
-     0.6487868428230286
+     0.5239211320877075
     ],
     "tag": 3845981129
    },
    {
     "camouflaged": false,
     "colors": [
-     17764111,
+     17171974,
      0,
      0,
      0
@@ -26031,38 +27612,15 @@
     "held": 4294967295,
     "net": 3758096507,
     "position": [
-     -11.23196029663086,
-     -2.6947505474090576,
-     0.019051233306527138
+     -11.584198951721191,
+     -3.637695074081421,
+     0.019388139247894287
     ],
     "rotation": [
-     0.19059151411056519,
-     -0.0,
-     -0.0,
-     -0.9816694259643555
-    ],
-    "tag": 3845981129
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     17237767,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 3758096508,
-    "position": [
-     -14.278417587280273,
-     -5.134039878845215,
-     -0.0002299217157997191
-    ],
-    "rotation": [
-     0.4229475259780884,
+     0.2771851718425751,
      0.0,
      0.0,
-     0.9061541557312012
+     0.960816502571106
     ],
     "tag": 3845981129
    },
@@ -26075,17 +27633,40 @@
      0
     ],
     "held": 4294967295,
-    "net": 3758096509,
+    "net": 3758096508,
     "position": [
-     -13.62734603881836,
-     -5.483017921447754,
-     -2.372626113356091e-05
+     -12.34262466430664,
+     -7.269083023071289,
+     0.0027042587753385305
     ],
     "rotation": [
-     0.22513675689697266,
-     -0.0,
-     -0.0,
-     -0.9743271470069885
+     0.9265134930610657,
+     0.0,
+     0.0,
+     0.37626150250434875
+    ],
+    "tag": 3903260467
+   },
+   {
+    "camouflaged": false,
+    "colors": [
+     16777216,
+     0,
+     0,
+     0
+    ],
+    "held": 4294967295,
+    "net": 3758096509,
+    "position": [
+     -12.125006675720215,
+     -5.403016090393066,
+     0.019396068528294563
+    ],
+    "rotation": [
+     0.980958104133606,
+     0.0,
+     0.0,
+     0.19421933591365814
     ],
     "tag": 3903260467
    },
@@ -26100,15 +27681,15 @@
     "held": 4294967295,
     "net": 3758096510,
     "position": [
-     -18.470138549804688,
-     -5.548780918121338,
-     -0.00025236845249310136
+     -5.267159461975098,
+     -0.38135308027267456,
+     0.002620438812300563
     ],
     "rotation": [
-     0.049560338258743286,
-     -0.0,
-     -0.0,
-     -0.9987711310386658
+     0.33985087275505066,
+     0.0,
+     0.0,
+     0.9404793381690979
     ],
     "tag": 3903260467
    },
@@ -26123,22 +27704,22 @@
     "held": 4294967295,
     "net": 3758096511,
     "position": [
-     -6.381349563598633,
-     2.7294225692749023,
-     0.002611160511150956
+     -3.4697837829589844,
+     0.5416692495346069,
+     -0.33484092354774475
     ],
     "rotation": [
-     0.7487068176269531,
+     0.38838690519332886,
      0.0,
      0.0,
-     0.6629012823104858
+     0.9214963912963867
     ],
-    "tag": 3903260467
+    "tag": 3845981129
    },
    {
     "camouflaged": false,
     "colors": [
-     17566732,
+     17171974,
      0,
      0,
      0
@@ -26146,22 +27727,22 @@
     "held": 4294967295,
     "net": 3758096512,
     "position": [
-     -3.489945888519287,
-     -0.4469624161720276,
-     -0.4006664752960205
+     -3.6082537174224854,
+     -0.7539666295051575,
+     -0.2325325310230255
     ],
     "rotation": [
-     0.9995988607406616,
+     0.6925660967826843,
      -0.0,
      -0.0,
-     -0.028322681784629822
+     -0.7213544249534607
     ],
     "tag": 3845981129
    },
    {
     "camouflaged": false,
     "colors": [
-     17698318,
+     17500939,
      0,
      0,
      0
@@ -26169,156 +27750,110 @@
     "held": 4294967295,
     "net": 3758096513,
     "position": [
-     -2.4429845809936523,
-     0.8094598650932312,
-     -0.3584495484828949
+     -2.5799436569213867,
+     -0.8110665678977966,
+     -0.34410855174064636
     ],
     "rotation": [
-     0.6094276905059814,
-     0.0,
-     0.0,
-     0.7928416728973389
+     0.5530185103416443,
+     -0.0,
+     -0.0,
+     -0.8331689834594727
     ],
     "tag": 3845981129
    },
    {
     "camouflaged": false,
     "colors": [
-     16777216,
+     24091034,
      0,
      0,
      0
     ],
     "held": 4294967295,
-    "net": 3758096514,
+    "net": 3758096515,
     "position": [
-     -2.6262502670288086,
-     -0.6558734178543091,
-     -0.37773093581199646
+     1.0435012578964233,
+     0.8483647108078003,
+     0.13058428466320038
     ],
     "rotation": [
-     0.5755233764648438,
+     0.9999999403953552,
      0.0,
      0.0,
-     0.8177853226661682
-    ],
-    "tag": 3845981129
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     24222361,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 3758096516,
-    "position": [
-     1.5862950086593628,
-     1.1635075807571411,
-     -0.02030775137245655
-    ],
-    "rotation": [
-     0.8730348944664001,
-     0.0,
-     0.0,
-     -0.4876578152179718
+     0.00028905729413963854
     ],
     "tag": 3832480507
    },
    {
     "camouflaged": false,
     "colors": [
-     25135428,
-     31116740,
+     25527621,
+     28955346,
      0,
      0
     ],
     "held": 4294967295,
-    "net": 3758096521,
+    "net": 3758096520,
     "position": [
-     2.0008957386016846,
-     -2.731038808822632,
-     0.1195090264081955
+     -2.889493465423584,
+     -1.5227493047714233,
+     0.006535108666867018
     ],
     "rotation": [
-     0.9979614615440369,
-     -0.0,
-     -0.0,
-     -0.06381901353597641
+     0.9961362481117249,
+     0.0,
+     0.0,
+     0.08782122284173965
     ],
     "tag": 3823764086
    },
    {
     "camouflaged": false,
     "colors": [
-     23631265,
-     30853826,
+     24485269,
+     29541058,
      0,
      0
     ],
     "held": 4294967295,
-    "net": 3758096522,
+    "net": 3758096521,
     "position": [
-     0.2734881639480591,
-     -1.8226077556610107,
-     0.04922374710440636
+     -3.4164867401123047,
+     1.3621549606323242,
+     0.0014202531892806292
     ],
     "rotation": [
-     0.1861627995967865,
+     0.7353917956352234,
      -0.0,
      -0.0,
-     -0.9825189113616943
+     -0.6776421666145325
     ],
     "tag": 3829662416
-   },
-   {
-    "camouflaged": false,
-    "colors": [
-     23105960,
-     0,
-     0,
-     0
-    ],
-    "held": 4294967295,
-    "net": 3758096523,
-    "position": [
-     -0.43047603964805603,
-     1.2552993297576904,
-     0.1435271054506302
-    ],
-    "rotation": [
-     0.9942193031311035,
-     0.0,
-     0.0,
-     -0.10736852139234543
-    ],
-    "tag": 3832480507
    }
   ],
   "players": [
    {
     "equipment": [
      {
-      "left": 4,
+      "left": 3,
       "tag": 3912697795
      },
      {
-      "left": 2,
+      "left": 4,
       "tag": 3914467294
      }
     ],
-    "facing": 0.2687404155731201,
+    "facing": 0.2070941925048828,
     "feet": [
-     -2.267329454421997,
-     -2.3670060634613037,
-     0.003150463104248047
+     -1.9364973306655884,
+     -2.224376678466797,
+     0.0043599605560302734
     ],
     "grenade": 0,
     "index": 0,
     "status": {
-     "body": 0.9576448798179626,
+     "body": 1.0,
      "dead": false,
      "invulnerable": false,
      "max_body": -1.0,
@@ -26331,12 +27866,12 @@
       "heat": 0.0,
       "loaded": 12,
       "tag": 3915515886,
-      "total": 43
+      "total": 60
      },
      {
       "age": 0.0,
       "heat": 0.0,
-      "loaded": 0,
+      "loaded": 60,
       "tag": 3799843081,
       "total": 600
      }
