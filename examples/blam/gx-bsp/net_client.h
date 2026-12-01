@@ -324,6 +324,36 @@ class client_t
             false);
     }
 
+    /* Into a vehicle's seat, or out of it with vehicle 0; the server
+     * decides */
+    void send_seat(u32 vehicle, libc_types::i16 seat)
+    {
+        if(m_state != state_t::joined || m_player_idx == no_player)
+            return;
+        send_message(
+            nm::SeatSync{
+                .player_idx = le(m_player_idx),
+                .vehicle    = le(vehicle),
+                .seat       = le(seat),
+            },
+            true);
+    }
+
+    /* The vehicle we drive: throttle forward, steer right, -1..1 */
+    void send_drive(u32 vehicle, f32 throttle, f32 steer, glm::vec3 const& aim)
+    {
+        if(m_state != state_t::joined || m_player_idx == no_player)
+            return;
+        send_message(
+            nm::DriveInput{
+                .aim      = le(Vecf4(aim, 0.f)),
+                .vehicle  = le(vehicle),
+                .throttle = le(throttle),
+                .steer    = le(steer),
+            },
+            false);
+    }
+
   private:
     /* Messages are little-endian on the wire: swap the fields used here,
      * in place, after copying a message out or before copying one in */
