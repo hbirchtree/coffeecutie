@@ -187,6 +187,10 @@ class client_t
             return false;
         }
         cDebug("net: up as {}, gateway {}", ip, gateway);
+        m_server = server;
+        m_state  = state_t::waiting_gateway;
+        if(m_socket >= 0)
+            return true;
 
         auto const colon = gateway.find(':');
         std::memset(&m_gateway, 0, sizeof(m_gateway));
@@ -209,15 +213,18 @@ class client_t
                m_socket, reinterpret_cast<sockaddr*>(&local), sizeof(local)) <
            0)
             cDebug("net: bind failed, replies may not arrive");
-
-        m_server = server;
-        m_state  = state_t::waiting_gateway;
         return true;
     }
 
     state_t state() const
     {
         return m_state;
+    }
+
+    /* The server's map, as its GameJoin names it; empty until then */
+    std::string const& server_map() const
+    {
+        return m_server_map;
     }
 
     u32 player_idx() const
@@ -508,7 +515,10 @@ class client_t
         if(kind == gc_gateway::status && psize >= 4)
         {
             auto const st = le(read<u32>(payload));
-            if(st == gc_gateway::status_t::connected &&
+            // Without a map (no fingerprint) we only learn which one it runs
+            if(st == gc_gateway::status_t::connected && !fp.tag_count)
+                m_state = state_t::connecting;
+            else if(st == gc_gateway::status_t::connected &&
                m_state != state_t::joined)
             {
                 cDebug("net: joined the server");
@@ -582,9 +592,8 @@ class client_t
         {
         case msg::GameJoin: {
             auto const m = read<nm::GameJoin>(v);
-            cDebug(
-                "net: server runs {}",
-                text(m.map_name.data.data(), sizeof(m.map_name)));
+            m_server_map = text(m.map_name.data.data(), sizeof(m.map_name));
+            cDebug("net: server runs {}", m_server_map);
             if(on.game_join)
                 on.game_join();
             break;
@@ -743,6 +752,7 @@ class client_t
     sockaddr_in m_gateway{};
     std::string m_server;
     state_t     m_state{state_t::offline};
+    std::string m_server_map;
     static constexpr u32 no_player = nm::CameraSync::self_id;
     u32                  m_player_idx{no_player};
     u64                  m_input_tick{0};

@@ -80,7 +80,8 @@ using typing::vector_types::Vecf2;
 using typing::vector_types::Vecf3;
 using typing::vector_types::Vecf4;
 
-static constexpr char const* MAP_NAME = "bloodgulch.map";
+/* The server's map when it's on the disc, else this one */
+static std::string g_map_name = "bloodgulch.map";
 
 using map_version = blam::xbox_version_t;
 
@@ -412,14 +413,14 @@ static semantic::BytesConst load_map_bytes()
 {
 #if defined(COFFEE_GEKKO)
     auto const url =
-        platform::url::constructors::MkUrl(MAP_NAME, RSCA::AssetFile);
+        platform::url::constructors::MkUrl(g_map_name.c_str(), RSCA::AssetFile);
     LOG("map at %s", (*url).c_str());
     g_map_window = platform::file::gekko::vmem::map(url);
     if(!g_map_window)
         return {};
     return semantic::BytesConst::ofBytes(g_map_window.base, g_map_window.size);
 #else
-    static Resource r(MAP_NAME, RSCA::AssetFile);
+    static Resource r(g_map_name.c_str(), RSCA::AssetFile);
     return C_OCAST<semantic::BytesConst>(r);
 #endif
 }
@@ -4518,24 +4519,62 @@ static Vecf4 const kAimingHand{0.1f, 0.f, 0.15f, 0.f};
 
 /* gateway.txt on the disc: "gateway-ip[:port] [server-ip:port]", no file =
  * no networking */
-static void start_network()
+static std::optional<std::pair<std::string, std::string>> gateway_config()
 {
     auto const size = game_file_size("gateway.txt");
     if(!size || !*size || *size > 256)
-        return;
+        return std::nullopt;
     std::string cfg(*size, '\0');
     if(!read_game_file("gateway.txt", cfg.data(), *size))
-        return;
+        return std::nullopt;
     while(!cfg.empty() && std::isspace(static_cast<u8>(cfg.back())))
         cfg.pop_back();
-    auto const  space   = cfg.find(' ');
-    std::string gateway = cfg.substr(0, space);
-    std::string server =
-        space == std::string::npos ? std::string() : cfg.substr(space + 1);
+    auto const space = cfg.find(' ');
+    return std::make_pair(
+        cfg.substr(0, space),
+        space == std::string::npos ? std::string() : cfg.substr(space + 1));
+}
+
+/* Before loading: ask the server which map it runs, and load that one if the
+ * disc has it */
+static void follow_server_map()
+{
+#if defined(COFFEE_GEKKO)
+    auto const cfg = gateway_config();
+    if(!cfg || !g_net.start(cfg->first, cfg->second))
+        return;
+    constexpr u32 tries = 10 * 50; // 10 s
+    for(u32 frame = 0; frame < tries && g_net.server_map().empty(); frame++)
+    {
+        g_net.poll({}, {}, frame);
+        usleep(20 * 1000);
+    }
+    std::string name = g_net.server_map();
+    if(name.empty())
+    {
+        LOG("no word from the server, loading %s", g_map_name.c_str());
+        return;
+    }
+    name = name.substr(name.find_last_of("\\/") + 1) + ".map";
+    if(!game_file_size(name.c_str()))
+    {
+        LOG("server runs %s, not on the disc", name.c_str());
+        return;
+    }
+    g_map_name = name;
+    LOG("following the server to %s", name.c_str());
+#endif
+}
+
+static void start_network()
+{
+    auto const cfg = gateway_config();
+    if(!cfg)
+        return;
     for(size_t i = 0; i < g_objects.size(); i++)
         if(g_objects[i].net_id)
             g_net_objects[g_objects[i].net_id] = i;
-    if(!g_net.start(gateway, server))
+    if(!g_net.start(cfg->first, cfg->second))
         LOG("network play unavailable");
 }
 
@@ -6499,6 +6538,7 @@ i32 coffee_main(i32, cstring_w*)
 #if defined(COFFEE_GEKKO)
     start_loading_screen(gfx);
 #endif
+    follow_server_map();
     int stage = 6;
     try
     {
