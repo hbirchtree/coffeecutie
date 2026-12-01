@@ -1,5 +1,6 @@
 #include "game/save_state.h"
 #include "game/game_mode.h"
+#include "game/random.h"
 
 #include "loading/blam_files.h"
 #include "components.h"
@@ -44,7 +45,7 @@ constexpr libc_types::f32 announcer_ahead = .5f;
 
 using MultiplayerManifest = compo::SubsystemManifest<
     type_list_t<const PlayerInfo, const PlayerCamera, const BipedStatus, const Attachment, Model>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         GameState,
         GameEventBus,
         PhysicsBus,
@@ -75,6 +76,7 @@ struct MultiplayerController
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        p.template subsystem<GameRandom>().sync(m_random, m_random_seen, "multiplayer");
         f32 dt    = 0.f;
         u32 steps = 0;
         for(auto const& tick : m_ticks->take())
@@ -839,6 +841,7 @@ struct MultiplayerController
     bool                            m_rally{false};  /*!< Race flag points come at random, each one scoring */
     std::set<u32>                   m_at_checkpoint; /*!< Players at theirs, heard of already */
     std::mt19937               m_random{std::random_device{}()};
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
     std::map<u32, size_t>      m_last_spot; /*!< Each player's last start point */
     std::map<u32, i32>         m_deaths;    /*!< Each player's deaths this game */
     i32                        m_lives{0};  /*!< Each player's; 0 for no limit */

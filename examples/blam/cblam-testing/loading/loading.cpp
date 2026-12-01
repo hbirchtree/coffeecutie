@@ -1,4 +1,5 @@
 #include "loading/loading.h"
+#include "game/random.h"
 #include "caching/bitmap_cache.h"
 #include "blam/volta/blam_globals.h"
 #include "blam/volta/blam_mod2.h"
@@ -53,7 +54,7 @@ using ResourceLoaderManifest = compo::SubsystemManifest<
         WorldInfo,
         PlayerCamera,
         PlayerInfo>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         BitmapCache<Ver>,
         BlamFiles<Ver>,
         BlamResources,
@@ -80,6 +81,7 @@ struct ResourceLoader
     blam::tag_index_view<Ver> index;
     GameEventBus*             game_bus{nullptr};
     std::mt19937              m_item_random{std::random_device{}()}; /*!< Item collections' picks */
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
 
     std::vector<SpawnBSPEvent>         pending_bsps;
     std::vector<SpawnBipedEvent>       pending_bipeds;
@@ -249,6 +251,7 @@ struct ResourceLoader
 
     void start_restricted(Proxy& p, compo::time_point const& t)
     {
+        p.template subsystem<GameRandom>().sync(m_item_random, m_random_seen, "items");
         BlamFiles<Ver>& files = p.template subsystem<BlamFiles<Ver>>();
         if(current.load_generation != files.load_generation)
         {

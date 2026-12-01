@@ -73,6 +73,10 @@ void TickClock::start_restricted(Proxy& p, time_point const& t)
     if(m_paused)
         return;
 
+    /* Resumed from a checkpoint: tick 0 began that many ticks ago */
+    if(auto const tick = std::exchange(m_resume, std::nullopt); tick && !follow)
+        m_paused_us = base_us - static_cast<i64>(*tick) * tick_us;
+
     /* Where tick 0 began on this time base */
     i64 const origin_us =
         follow ? follow->start_us - static_cast<i64>(follow->tick) * tick_us

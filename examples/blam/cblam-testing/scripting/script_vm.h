@@ -247,6 +247,12 @@ struct vm
         return thread.script ? name_of(thread.script->name) : std::string_view{};
     }
 
+    /*! What begin_random and random_range draw from */
+    std::mt19937& random()
+    {
+        return m_random;
+    }
+
   private:
     static bool is_scheduled(script_type_t type)
     {

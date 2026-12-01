@@ -26,6 +26,7 @@
 #include "audio/impact_sounds.h"
 #include "game/checkpoint.h"
 #include "game/save_state.h"
+#include "game/random.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <filesystem>
@@ -236,7 +237,11 @@ i32 blam_main()
             cxxopts::value<std::vector<std::string>>())(
             "checkpoint",
             "Goes back to a checkpoint on disk once the map has loaded: a file, or `last` for the one F5 saved",
-            cxxopts::value<std::string>());
+            cxxopts::value<std::string>())(
+            "seed",
+            "Seeds what decides play (AI, scripts, damage, spawns) so runs draw alike; "
+            "a dummy plug may give \"seed\" instead. Without either, one is drawn",
+            cxxopts::value<libc_types::u64>());
         if constexpr(!compile_info::supports_command_line)
             options.add_options("Game")(
                 "map", "Which map file to load", cxxopts::value<std::string>());
@@ -360,6 +365,19 @@ i32 blam_main()
             e.register_subsystem_inplace<LoadingStatus>();
             /* Before anything that binds what it keeps across checkpoints */
             auto& save = alloc_save_state(e);
+            {
+                std::optional<libc_types::u64> seed;
+                if(arguments.count("seed"))
+                    seed = arguments["seed"].as<libc_types::u64>();
+                else if(auto plug = platform::env::var("DUMMY_PLUG_CONFIG"))
+                {
+                    std::ifstream in(*plug);
+                    auto const    config = nlohmann::json::parse(in, nullptr, false);
+                    if(config.is_object() && config.contains("seed") && config["seed"].is_number_unsigned())
+                        seed = config["seed"].get<libc_types::u64>();
+                }
+                cDebug("Game seed {}", alloc_game_random(e, seed).seed);
+            }
             if(arguments.count("checkpoint"))
             {
                 auto file = arguments["checkpoint"].as<std::string>();

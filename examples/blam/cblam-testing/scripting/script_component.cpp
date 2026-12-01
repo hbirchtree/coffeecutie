@@ -1,4 +1,5 @@
 #include "game/game_mode.h"
+#include "game/random.h"
 #include "game/save_state.h"
 #include "world/devices.h"
 #include "scripting/script_component.h"
@@ -67,7 +68,7 @@ using BlamScriptManifest = compo::SubsystemManifest<
         DeviceState,
         Actor,
         const BipedEquipment>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         GameEventBus,
         CinematicState,
         GameState,
@@ -192,6 +193,8 @@ struct BlamScript
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        p.template subsystem<GameRandom>().sync(m_spawn_random, m_random_seen, "script_spawns");
+        p.template subsystem<GameRandom>().sync(m_vm.random(), m_vm_random_seen, "scripts");
         auto const ticks = m_ticks->take();
         if(!m_scenario)
             return;
@@ -244,6 +247,7 @@ struct BlamScript
         skip_cinematic(p);
         for(size_t i = 0; i < ticks.size(); i++)
         {
+            m_tick_no = static_cast<u32>(i);
             settle_despawns(p);
             run_deferred(p);
             maneuvers(p);
@@ -3750,7 +3754,7 @@ struct BlamScript
         for(auto const& [id, velocity] : std::exchange(m_walking, {}))
         {
             Physics::Event    ev{Physics::Event::Velocity};
-            Physics::Velocity walking{.entity_id = id, .velocity = velocity, .preserve_z = true};
+            Physics::Velocity walking{.entity_id = id, .velocity = velocity, .preserve_z = true, .tick = m_tick_no};
             p.template subsystem<PhysicsBus>().process(ev, &walking);
         }
     }
@@ -5856,6 +5860,8 @@ struct BlamScript
     static constexpr libc_types::i64 player_claim_ticks = 60;
     std::map<std::pair<u64, std::string>, libc_types::i64> m_player_claims; /* vehicle, seat: tick asked */
     std::minstd_rand              m_spawn_random{4321};
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
+    libc_types::u32 m_vm_random_seen{0};
     struct scaling_t
     {
         f32 from{1.f};
@@ -5873,6 +5879,7 @@ struct BlamScript
     std::map<u64, enterable_t> m_enterable; /*!< ai_vehicle_enterable_* */
     std::map<u64, std::string> m_vehicle_squads; /*!< ai_vehicle_encounter */
     std::set<u64>                           m_held; /* attached, looping their custom clip */
+    u32                                     m_tick_no{0}; /*!< Of the frame's ticks, the one being run */
     std::map<u64, Vecf3>                    m_walking;
     struct speaker_t
     {
