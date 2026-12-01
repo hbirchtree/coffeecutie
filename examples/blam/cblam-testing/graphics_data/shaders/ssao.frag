@@ -44,8 +44,12 @@ float hash(vec2 p)
 
 void main()
 {
-    float depth  = texture(scene_depth, f_uv).r;
-    vec4  normal = texture(scene_normal, f_uv);
+    /* Positions at full-resolution texel centres: depth belongs there, and
+     * off-centre it misplaces sloped surfaces by up to half a texel's slope */
+    vec2  size   = vec2(textureSize(scene_depth, 0));
+    vec2  at     = (floor(f_uv * size) + 0.5) / size;
+    float depth  = texture(scene_depth, at).r;
+    vec4  normal = texture(scene_normal, at);
     /* Sky and surfaces without a normal (reversed depth clears to 0) */
     if(depth <= 0.0 || normal.a < 0.5)
     {
@@ -53,13 +57,26 @@ void main()
         return;
     }
 
-    vec3  P      = world_at(f_uv, depth);
+    vec3  P      = world_at(at, depth);
     vec3  N      = from_octahedral(normal.rg);
     float dist   = length(P - eye);
     float radius = params.x;
 
     vec3 T = normalize(cross(N, abs(N.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
     vec3 B = cross(N, T);
+
+    /* Under a few pixels the samples only find neighbouring texels: skip them */
+    vec4  cp   = camera * vec4(P, 1.0);
+    vec4  ct   = camera * vec4(P + T * radius, 1.0);
+    vec4  cb   = camera * vec4(P + B * radius, 1.0);
+    vec2  px   = 0.5 * size;
+    float span = max(length((ct.xy / ct.w - cp.xy / cp.w) * px), length((cb.xy / cb.w - cp.xy / cp.w) * px));
+    float fade = smoothstep(2.0, 6.0, span);
+    if(fade <= 0.0)
+    {
+        out_ao = vec4(1.0, 1.0 / (1.0 + dist), 0.0, 1.0);
+        return;
+    }
 
     float spin     = hash(gl_FragCoord.xy) * 6.2831853;
     float occluded = 0.0;
@@ -73,7 +90,7 @@ void main()
         vec4 clip = camera * vec4(S, 1.0);
         if(clip.w <= 0.0)
             continue;
-        vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+        vec2 uv = (floor((clip.xy / clip.w * 0.5 + 0.5) * size) + 0.5) / size;
         if(any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
             continue;
         float d = texture(scene_depth, uv).r;
@@ -86,6 +103,6 @@ void main()
 
     /* Fogged surfaces show the fog's colour, not their own occlusion */
     float open = pow(clamp(1.0 - occluded / float(SAMPLES), 0.0, 1.0), params.y);
-    open       = mix(1.0, open, normal.b);
+    open       = mix(1.0, open, normal.b * fade);
     out_ao     = vec4(open, 1.0 / (1.0 + dist), 0.0, 1.0);
 }
