@@ -200,6 +200,7 @@ struct EffectSystem
         /* Lies across the way it moves, or its emitter's while still */
         std::optional<Vecf3>  across;
         bool                  dies_on_contact{false};
+        bool                  resting{false}; /*!< Settled on a floor: no more steps or rays */
         struct animation_t const* anim{nullptr};
 
         /* Held to a marker on its parent, in the marker's forward/right/up */
@@ -2108,7 +2109,7 @@ struct EffectSystem
                 basis(anchor->forward, x, y);
                 s.look.position = anchor->position + anchor->forward * s.local.x +
                                   x * s.local.y + y * s.local.z;
-            } else
+            } else if(!s.resting)
             {
                 s.velocity.z += s.motion.gravity * dt;
                 s.velocity -= s.velocity * s.motion.slowing(s.look.radius, dt);
@@ -2131,6 +2132,13 @@ struct EffectSystem
                             (s.velocity - 2.f * glm::dot(s.velocity, n) * n) *
                             s.motion.elasticity;
                         s.look.position = ray.point + n * .01f;
+                        /* Too slow to leave a floor again: it lies there, a while */
+                        if(n.z > rest_floor && glm::length(s.velocity) < rest_speed)
+                        {
+                            s.resting  = true;
+                            s.velocity = {};
+                            s.life     = std::min(s.life, s.age + rest_linger);
+                        }
                     } else
                         s.look.position = to;
                 } else
@@ -2990,6 +2998,9 @@ struct EffectSystem
     static constexpr f32    debris_lifetime      = 30.f; /* seconds */
     static constexpr size_t flare_rays_per_frame = 96;   /* occlusion looks */
     static constexpr f32    flare_surface_slop   = .1f;  /* wu */
+    static constexpr f32    rest_speed           = .3f;  /* wu/s after a bounce */
+    static constexpr f32    rest_floor           = .7f;  /* normal's z: a floor, not a wall */
+    static constexpr f32    rest_linger          = 8.f;  /* s a settled particle stays */
     static constexpr u32    flare_ray_passes     = 4;
     static constexpr f32    flare_ray_step       = .01f; /* wu past an invisible hit */
     static constexpr f32    antenna_stiffness    = 400.f;
