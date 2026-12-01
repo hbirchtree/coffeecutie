@@ -476,7 +476,7 @@ def run_web_client(args):
             server = start_engine(
                 "server", engine, map_path, out, plug_path(args.server_plug), args.run_timeout,
                 "--listen", f"127.0.0.1:{args.server_udp_port}",
-                "--gateway-register", gw_url, "--gateway-server-id", args.server_id)
+                "--gateway", gw_url, "--gateway-server-id", args.server_id)
             try:
                 wait_server_boot(server, f"registration active for serverId={args.server_id}",
                                  args.boot_timeout)
@@ -538,7 +538,7 @@ def run_nat_punch(args):
         server = start_engine(
             "server", engine, map_path, out, plug_path(args.server_plug), args.run_timeout,
             "--listen", f"0.0.0.0:{args.server_udp_port}",
-            "--gateway-register", gw_url, "--gateway-server-id", args.server_id)
+            "--gateway", gw_url, "--gateway-server-id", args.server_id)
         try:
             wait_server_boot(server, f"registration active for serverId={args.server_id}",
                              args.boot_timeout)
