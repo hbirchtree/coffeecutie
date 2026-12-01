@@ -2606,9 +2606,11 @@ static void load_npc_poses(blam::map_container<map_version> const& c)
                                     : std::vector<Matf4>{};
         };
         npc_poses_t out;
-        if(stand && !player)
+        if(stand)
         {
-            out.idle = idle_of(*stand);
+            if(!player)
+                out.idle = idle_of(*stand);
+            // Players lie dead like the others between death and respawn
             if(auto refs = stand->animations.data(c.magic); refs.has_value())
                 out.dead = pose(refs.value(), unit::landing_dead, true);
         }
@@ -5310,8 +5312,33 @@ static void poll_network(u32 frame)
             pose_device(it->second, position);
     };
     on.player_vitality = [](gx_net::player_vitality_t const& v) {
-        if(v.player_idx == g_net.player_idx())
-            g_vitality = {v.body, v.shield};
+        if(v.player_idx != g_net.player_idx())
+        {
+            if(auto it = g_remote_players.find(v.player_idx); it != g_remote_players.end())
+            {
+                if(v.dead && !v.respawned)
+                    g_dead_npcs.insert(it->second);
+                else
+                    g_dead_npcs.erase(it->second);
+            }
+            return;
+        }
+        g_vitality = {v.body, v.shield};
+        // Brought back elsewhere: our body is ours to move, while the
+        // server still lets a respawn jump
+        if(v.respawned && g_walking)
+        {
+            g_cam_pos   = Vecf3(v.respawn) + Vecf3{0.f, 0.f, kEyeHeight};
+            g_cam_yaw   = v.respawn.w;
+            g_cam_pitch = 0.f;
+            g_ride.reset();
+            LOG("net: respawned at %d,%d,%d",
+                static_cast<int>(g_cam_pos.x),
+                static_cast<int>(g_cam_pos.y),
+                static_cast<int>(g_cam_pos.z));
+            g_net.send_warp();
+            g_net.send_camera(g_cam_pos, cam_forward(), true, false);
+        }
     };
     on.vitality = [](u32 net_id, bool dead) {
         auto it = g_net_objects.find(net_id);
@@ -6088,9 +6115,13 @@ struct game_t
             drawn++;
             std::vector<Matf4> const* skin = nullptr;
 #if defined(COFFEE_GEKKO)
-            if(auto device = g_device_poses.find(&inst - g_objects.data());
-               device != g_device_poses.end())
+            size_t const index = &inst - g_objects.data();
+            auto const   npc   = g_npc_poses.find(inst.model_id);
+            if(auto device = g_device_poses.find(index); device != g_device_poses.end())
                 skin = &device->second;
+            else if(g_dead_npcs.contains(index) && npc != g_npc_poses.end() &&
+                    !npc->second.dead.empty())
+                skin = &npc->second.dead;
             else if(auto const* sat = seated_pose(&inst - g_objects.data()))
                 skin = sat;
             else if(auto pose = g_posed.find(&inst - g_objects.data());
