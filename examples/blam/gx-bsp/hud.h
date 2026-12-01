@@ -32,6 +32,10 @@ struct reticle_t
     glm::vec2 size{0.f};   // HUD pixels, scale applied
     glm::vec2 offset{0.f}; // from the centre, HUD pixels
     glm::vec3 color{1.f};
+    /* A meter: texels whose alpha is under `fill` take `color`, the rest
+     * `empty`; negative draws the bitmap whole */
+    f32       fill{-1.f};
+    glm::vec3 empty{0.f};
 };
 
 class hud_t
@@ -88,6 +92,32 @@ class hud_t
               .op       = stage_t::modulate,
               .texcoord = stage_t::texcoord0,
               .texmap   = stage_t::texmap0}};
+
+        /* Meters: a mask of the texels under the fill (konst 0), the empty
+         * colour (konst 1) or the vertex colour by it, then the bitmap's */
+        stage_t mask{
+            .stage    = stage_t::stage0,
+            .op       = stage_t::custom,
+            .texcoord = stage_t::texcoord0,
+            .texmap   = stage_t::texmap0};
+        mask.color_combiner = {
+            GX_CC_KONST, GX_CC_TEXA, GX_CC_ONE, GX_CC_ZERO, GX_TEV_COMP_RGB8_GT};
+        mask.alpha_combiner = {GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_RASA};
+        mask.konst_color    = GX_TEV_KCSEL_K0;
+        stage_t tint{.stage = stage_t::stage1, .op = stage_t::custom};
+        tint.color_combiner = {
+            GX_CC_KONST, GX_CC_RASC, GX_CC_CPREV, GX_CC_ZERO};
+        tint.konst_color    = GX_TEV_KCSEL_K1;
+        stage_t shape{
+            .stage    = stage_t::stage2,
+            .op       = stage_t::custom,
+            .texcoord = stage_t::texcoord0,
+            .texmap   = stage_t::texmap0};
+        shape.color_combiner = {
+            GX_CC_ZERO, GX_CC_CPREV, GX_CC_TEXC, GX_CC_ZERO};
+        m_meter           = gfx.alloc_program();
+        m_meter->channels = m_program->channels;
+        m_meter->stages   = {mask, tint, shape};
     }
 
     /* width, height: the framebuffer in pixels */
@@ -102,6 +132,8 @@ class hud_t
         f32 const       scale = height / 480.f;
         glm::vec2 const centre{width * .5f, height * .5f};
         std::vector<std::shared_ptr<gexxo::texture_t>> textures(m_max);
+        m_fill.assign(m_max, -1.f);
+        m_empty.assign(m_max, glm::vec3(0.f));
         u16                                                      q = 0;
         for(auto const& r : reticles)
         {
@@ -113,6 +145,8 @@ class hud_t
             glm::vec2 const lo = at - r.size * scale * .5f;
             glm::vec2 const hi = at + r.size * scale * .5f;
             quad(q, lo, hi, f.uv, r.color, width, height);
+            m_fill[q] = r.fill;
+            m_empty[q] = r.empty;
             textures[q++] = f.texture;
         }
         if(!q)
@@ -154,14 +188,22 @@ class hud_t
 
     void submit(u16 q, std::shared_ptr<gexxo::texture_t> texture)
     {
+        bool const          meter = m_fill[q] >= 0.f;
         gexxo::draw_command cmd{
             .call     = {.indexed = true, .instanced = true},
             .data     = {.elements = {.count = 6, .offset = q * 6u}},
-            .program  = m_program,
+            .program  = meter ? m_meter : m_program,
             .vertices = m_vao,
             .textures = {{.texture = std::move(texture)}},
         };
         cmd.data.instances.count = 1;
+        if(meter)
+        {
+            // Strictly greater than the texel's alpha: lit up to and at it
+            f32 const fill = std::min(m_fill[q] + 1.f / 255.f, 1.f);
+            cmd.konst_colors[0] = glm::vec4(fill);
+            cmd.konst_colors[1] = glm::vec4(m_empty[q], 1.f);
+        }
         m_gfx->submit(
             cmd,
             gexxo::blend_state{.additive = true},
@@ -172,7 +214,9 @@ class hud_t
     u16                                    m_max{0};
     std::shared_ptr<gexxo::buffer_t>       m_vbo, m_ebo;
     std::shared_ptr<gexxo::vertex_array_t> m_vao;
-    std::shared_ptr<gexxo::program_t>      m_program;
+    std::shared_ptr<gexxo::program_t>      m_program, m_meter;
+    std::vector<f32>                       m_fill;
+    std::vector<glm::vec3>                 m_empty;
 };
 
 } // namespace gx_hud

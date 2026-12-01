@@ -1216,6 +1216,529 @@ static blam::tag_index<> player_biped_id(
     return blam::tag_index<>::none();
 }
 
+/* The player unit's HUD: its frame, and the shield and health meters, in
+ * Halo's 640x480 HUD space */
+struct hud_meter_t
+{
+    gx_hud::reticle_t look;
+    Vecf3             low{1.f}, high{1.f}; // lit colour at empty and full
+    f32               mult{1.f}, bias{0.f}, scale{0.f}, minimum{0.f};
+};
+
+struct unit_hud_t
+{
+    std::vector<gx_hud::reticle_t> frame;
+    std::optional<hud_meter_t>     shield, health;
+    Vecf3                          medium{1.f};
+    f32                            max_cutoff{1.f}, min_cutoff{0.f};
+    bool                           bands{false}; // health in three colours
+};
+
+static unit_hud_t g_unit_hud;
+static Vecf2      g_vitality{1.f, 1.f}; // our body, shield
+
+static Vecf3 color_of(blam::argb8_t c)
+{
+    return Vecf3(c.r, c.g, c.b) / 255.f;
+}
+
+/* Where an element of `size` has its top left on the 640x480 canvas:
+ * corners keep to the title-safe frame */
+static Vecf2 hud_corner(
+    blam::unit_hud_interface::anchor_t anchor,
+    blam::vec2i16                      offset,
+    Vecf2                              size)
+{
+    using anchor_t = blam::unit_hud_interface::anchor_t;
+    Vecf2 const canvas{640.f, 480.f}, inset{48.f, 36.f};
+    Vecf2 const o = Vecf2(from_le(offset.x), from_le(offset.y)) +
+                    (anchor == anchor_t::center ? Vecf2() : inset);
+    Vecf2 at;
+    switch(anchor)
+    {
+    case anchor_t::top_right:
+        at = {canvas.x - o.x - size.x, o.y};
+        break;
+    case anchor_t::bottom_left:
+        at = {o.x, canvas.y - o.y - size.y};
+        break;
+    case anchor_t::bottom_right:
+        at = canvas - o - size;
+        break;
+    case anchor_t::center:
+        at = canvas * .5f + o - size * .5f;
+        break;
+    default:
+        at = o;
+    }
+    return at;
+}
+
+/* The same, as the centre-relative offset of the element's middle */
+static Vecf2 hud_place(
+    blam::unit_hud_interface::anchor_t anchor,
+    blam::vec2i16                      offset,
+    Vecf2                              size)
+{
+    return hud_corner(anchor, offset, size) + size * .5f - Vecf2(320.f, 240.f);
+}
+
+/* One HUD bitmap, placed; nothing for a blank colour or a missing bitmap */
+template<typename Base, typename Ref>
+static std::optional<gx_hud::reticle_t> hud_piece(
+    blam::map_container<map_version> const& c,
+    blam::unit_hud_interface::anchor_t      anchor,
+    Base const&                             base,
+    Ref const&                              bitmap,
+    i16                                     sequence,
+    Vecf3                                   color)
+{
+    using flags_t = blam::unit_hud_interface::background_base_t::scaling_flags_t;
+    auto const frames = g_fx_lib.sheet(c, bitmap, from_le(sequence), 1);
+    if(!frames.count)
+        return std::nullopt;
+    u32 const   frame = frames.first;
+    auto const& uv    = g_fx_lib.frames[frame].uv;
+    auto const* img   = g_fx_lib.images[frame];
+    auto const  flags = static_cast<flags_t>(from_le(static_cast<u16>(base.scaling_flags)));
+    bool const  high_res = (flags & flags_t::use_high_res_scale) != flags_t::none &&
+                          (flags & flags_t::dont_scale_size) == flags_t::none;
+    f32 const ws = from_le(base.width_scale), hs = from_le(base.height_scale);
+    Vecf2 const size = Vecf2(uv.z - uv.x, uv.w - uv.y) *
+                       Vecf2(from_le(img->isize.x), from_le(img->isize.y)) *
+                       Vecf2(ws > 0.f ? ws : 1.f, hs > 0.f ? hs : 1.f) *
+                       (high_res ? .5f : 1.f);
+    return gx_hud::reticle_t{
+        .frame  = frame,
+        .size   = size,
+        .offset = hud_place(anchor, base.anchor_offset, size),
+        .color  = color,
+    };
+}
+
+static void load_unit_hud(
+    blam::map_container<map_version> const& c, blam::tag_t const& unit_tag)
+{
+    using blam::unit_hud_interface;
+    auto u = unit_tag.template data<blam::scn::unit>(c.magic);
+    if(u.has_error())
+        return;
+    auto huds = u.value()->hud_interfaces.data(c.magic);
+    if(huds.has_error() || huds.value().empty())
+        return;
+    auto const* t = blam::tag_at(c, huds.value()[0].hud.tag_id);
+    if(!t || !t->matches(blam::tag_class_t::unhi))
+        return;
+    auto hud = t->template data<unit_hud_interface>(c.magic);
+    if(hud.has_error())
+        return;
+    auto const& h      = *hud.value();
+    auto const  anchor = static_cast<unit_hud_interface::anchor_t>(
+        from_le(static_cast<u16>(h.anchor)));
+    auto blank = [](blam::argb8_t c) { return !c.r && !c.g && !c.b && !c.a; };
+    for(auto const* bg : {&h.unit_hud_background,
+                          &h.shield_panel_background,
+                          &h.health_panel_background})
+        if(!blank(bg->colors.default_color))
+            if(auto piece = hud_piece(
+                   c,
+                   anchor,
+                   *bg,
+                   bg->interface_bitmap,
+                   bg->sequence_index,
+                   color_of(bg->colors.default_color)))
+                g_unit_hud.frame.push_back(*piece);
+    auto meter = [&](unit_hud_interface::meter_base_t const& m) {
+        std::optional<hud_meter_t> out;
+        if(auto piece = hud_piece(
+               c, anchor, m, m.meter_bitmap, m.sequence_index, Vecf3(1.f)))
+            out = hud_meter_t{
+                .look    = *piece,
+                .low     = color_of(m.color_at_minimum),
+                .high    = color_of(m.color_at_maximum),
+                .mult    = std::max<f32>(m.alpha_multiplier, 1.f),
+                .bias    = m.alpha_bias,
+                .scale   = static_cast<f32>(from_le(m.value_scale)),
+                .minimum = m.minimum_meter_value,
+            };
+        if(out)
+            out->look.empty = color_of(m.empty_color);
+        return out;
+    };
+    g_unit_hud.shield     = meter(h.shield_panel_meter);
+    g_unit_hud.health     = meter(h.health_panel_meter);
+    g_unit_hud.medium     = color_of(h.medium_health_left_color);
+    g_unit_hud.max_cutoff = from_le(h.max_color_health_fraction_cutoff);
+    g_unit_hud.min_cutoff = from_le(h.min_color_health_fraction_cutoff);
+    using mflags_t        = unit_hud_interface::meter_base_t::meter_flags_t;
+    g_unit_hud.bands = (h.health_panel_meter.flags &
+                        mflags_t::use_min_max_for_state_changes) != mflags_t::none;
+    LOG("hud: %u frame pieces, shield %d, health %d",
+        static_cast<unsigned>(g_unit_hud.frame.size()),
+        g_unit_hud.shield.has_value(),
+        g_unit_hud.health.has_value());
+}
+
+/* A meter at `value` (0..1): the alpha its texels must stay under to light,
+ * as BlamGraphics reads the tag's multiplier and bias */
+static gx_hud::reticle_t meter_at(hud_meter_t const& m, f32 value, std::optional<Vecf3> color = {})
+{
+    f32 const t     = std::clamp(value, 0.f, 1.f);
+    f32 const units = t * (m.scale > 0.f ? m.scale : (255.f - m.bias) / m.mult);
+    f32 const alpha = std::max(m.minimum, units * m.mult + m.bias);
+    auto      out   = m.look;
+    out.fill        = std::min(alpha, 255.f) / 255.f;
+    out.color       = color ? *color : glm::mix(m.low, m.high, t);
+    return out;
+}
+
+/* The unit HUD's pieces for a body and shield, in drawing order */
+static void unit_hud_pieces(f32 body, f32 shield, std::vector<gx_hud::reticle_t>& out)
+{
+    out.insert(out.end(), g_unit_hud.frame.begin(), g_unit_hud.frame.end());
+    if(g_unit_hud.shield)
+        out.push_back(meter_at(*g_unit_hud.shield, std::min(shield, 1.f)));
+    if(g_unit_hud.health)
+    {
+        std::optional<Vecf3> band;
+        if(g_unit_hud.bands)
+            band = body > g_unit_hud.max_cutoff   ? g_unit_hud.health->high
+                   : body > g_unit_hud.min_cutoff ? g_unit_hud.medium
+                                                  : g_unit_hud.health->low;
+        out.push_back(meter_at(*g_unit_hud.health, body, band));
+    }
+}
+
+/* The HUD digits: a frame per digit, and how far apart they go */
+struct hud_digits_t
+{
+    std::array<u32, 10> frames{};
+    Vecf2               cell{0.f}; // a digit's size on its sheet
+    f32                 step{0.f}; // between digits on screen
+    Vecf2               nudge{0.f};
+};
+
+static std::optional<hud_digits_t> g_digits;
+
+/* A number field: right-aligned digits, as BlamGraphics lays them out */
+struct hud_number_t
+{
+    Vecf2 corner{0.f}; // the field's first digit, top left
+    Vecf2 scale{1.f};
+    u8    width{1};
+    bool  leading_zeros{false}, zoomed_only{false}, per_clip{false};
+    Vecf3 color{1.f};
+};
+
+template<typename Numbers>
+static std::optional<hud_number_t> hud_number(
+    blam::unit_hud_interface::anchor_t anchor, Numbers const& n)
+{
+    using flags_t = blam::grenade_hud_interface::numbers_t::flags_t;
+    using scale_t = blam::unit_hud_interface::background_base_t::scaling_flags_t;
+    auto const& col = n.colors.default_color;
+    if(!g_digits || (!col.r && !col.g && !col.b && !col.a))
+        return std::nullopt;
+    auto const sflags = static_cast<scale_t>(from_le(static_cast<u16>(n.scaling_flags)));
+    bool const high_res = (sflags & scale_t::use_high_res_scale) != scale_t::none &&
+                          (sflags & scale_t::dont_scale_size) == scale_t::none;
+    f32 const ws = from_le(n.width_scale), hs = from_le(n.height_scale);
+    Vecf2 const scale = Vecf2(ws > 0.f ? ws : 1.f, hs > 0.f ? hs : 1.f) * (high_res ? .5f : 1.f);
+    u8 const    width = std::max<u8>(n.maximum_number_digits, 1);
+    f32 const   step  = g_digits->step * scale.x;
+    Vecf2 const at    = hud_corner(anchor, n.anchor_offset, Vecf2(step, g_digits->cell.y * scale.y)) -
+                     Vecf2(step * (width - 1), 0.f) + g_digits->nudge * scale;
+    return hud_number_t{
+        .corner        = at,
+        .scale         = scale,
+        .width         = width,
+        .leading_zeros = (n.flags & flags_t::show_leading_zeros) != flags_t::none,
+        .zoomed_only   = (n.flags & flags_t::only_show_when_zoomed) != flags_t::none,
+        .color         = color_of(col),
+    };
+}
+
+static void number_pieces(
+    hud_number_t const& n, i32 value, std::vector<gx_hud::reticle_t>& out)
+{
+    if(!g_digits)
+        return;
+    std::string text = std::to_string(std::max(value, 0));
+    if(text.size() > n.width)
+        text = std::string(n.width, '9');
+    if(n.leading_zeros)
+        text.insert(0, n.width - text.size(), '0');
+    f32 const   step = g_digits->step * n.scale.x;
+    Vecf2 const size = g_digits->cell * n.scale;
+    for(size_t i = 0; i < text.size(); i++)
+    {
+        Vecf2 const min = n.corner + Vecf2(step * (n.width - text.size() + i), 0.f);
+        out.push_back({
+            .frame  = g_digits->frames[text[i] - '0'],
+            .size   = size,
+            .offset = min + size * .5f - Vecf2(320.f, 240.f),
+            .color  = n.color,
+        });
+    }
+}
+
+static void load_digits(blam::map_container<map_version> const& c)
+{
+    u32 const   cnt = from_le(c.tags->tag_count);
+    auto const* tg  = c.tags->tags(c.map);
+    for(u32 i = 0; i < cnt; i++)
+    {
+        if(!tg[i].matches(blam::tag_class_t::matg))
+            continue;
+        auto g = tg[i].template data<blam::globals::globals>(c.magic);
+        if(g.has_error())
+            return;
+        auto bitmaps = g.value()->interface.data(c.magic);
+        if(bitmaps.has_error() || bitmaps.value().empty())
+            return;
+        auto const* t = blam::tag_at(c, bitmaps.value()[0].hud_digits_definition.tag_id);
+        if(!t || !t->matches(blam::tag_class_t::hud))
+            return;
+        auto d = t->template data<blam::hud_number>(c.magic);
+        if(d.has_error())
+            return;
+        auto const& def    = *d.value();
+        auto const  frames = g_fx_lib.sheet(c, def.digits_bitmap, 0, 1);
+        if(!frames.count)
+            return;
+        hud_digits_t out;
+        auto const& first = g_fx_lib.frames[frames.first];
+        auto const* img   = g_fx_lib.images[frames.first];
+        Vecf2 const whole = Vecf2(first.uv.z - first.uv.x, first.uv.w - first.uv.y) *
+                            Vecf2(from_le(img->isize.x), from_le(img->isize.y));
+        out.cell  = {static_cast<f32>(def.bitmap_digit_width), whole.y};
+        out.step  = def.screen_digit_width;
+        out.nudge = {static_cast<f32>(def.x_offset), static_cast<f32>(def.y_offset)};
+        if(frames.count >= 10)
+            for(u32 d = 0; d < 10; d++)
+                out.frames[d] = frames.first + d;
+        else
+        {
+            // One strip, digits side by side
+            f32 const du = (first.uv.z - first.uv.x) * out.cell.x / std::max(whole.x, 1.f);
+            for(u32 d = 0; d < 10; d++)
+                out.frames[d] = g_fx_lib.add_frame(
+                    img,
+                    {first.uv.x + du * d, first.uv.y, first.uv.x + du * (d + 1), first.uv.w});
+        }
+        g_digits = out;
+        return;
+    }
+}
+
+/* A weapon's HUD: what stays, meters and numbers of its rounds, down its
+ * chain of HUDs */
+struct weapon_hud_t
+{
+    using attached_t = blam::weapon_hud_interface::attached_to_t;
+    std::vector<gx_hud::reticle_t> statics;
+    std::vector<std::pair<hud_meter_t, attached_t>>  meters;
+    std::vector<std::pair<hud_number_t, attached_t>> numbers;
+    f32 loaded_max{1.f}, total_max{1.f};
+};
+
+static std::map<blam::tag_index<>, weapon_hud_t> g_weapon_huds; // by weap
+// Frames whose textures wait for their weapon to be held: every weapon's HUD
+// at once is more than a big map has room for
+static std::map<u32, blam::bitm::image_t const*> g_lazy_frames;
+
+static std::optional<hud_meter_t> hud_meter(
+    blam::map_container<map_version> const&     c,
+    blam::unit_hud_interface::anchor_t          anchor,
+    blam::unit_hud_interface::meter_base_t const& m)
+{
+    std::optional<hud_meter_t> out;
+    if(auto piece = hud_piece(c, anchor, m, m.meter_bitmap, m.sequence_index, Vecf3(1.f)))
+        out = hud_meter_t{
+            .look    = *piece,
+            .low     = color_of(m.color_at_minimum),
+            .high    = color_of(m.color_at_maximum),
+            .mult    = std::max<f32>(m.alpha_multiplier, 1.f),
+            .bias    = m.alpha_bias,
+            .scale   = static_cast<f32>(from_le(m.value_scale)),
+            .minimum = m.minimum_meter_value,
+        };
+    if(out)
+        out->look.empty = color_of(m.empty_color);
+    return out;
+}
+
+static weapon_hud_t weapon_hud_of(
+    blam::map_container<map_version> const& c, blam::tag_index<> hud)
+{
+    using wphi_t = blam::weapon_hud_interface;
+    using map_t  = wphi_t::use_on_map_type_t;
+    bool const multiplayer =
+        from_le(c.map->map_type) == blam::maptype_t::multiplayer;
+    auto here = [multiplayer](map_t on) {
+        on = from_le(on);
+        return on == map_t::any || (on == map_t::multiplayer) == multiplayer;
+    };
+    weapon_hud_t out;
+    for(u32 depth = 0; depth < 4; depth++)
+    {
+        auto const* t = blam::tag_at(c, hud);
+        if(!t || !t->matches(blam::tag_class_t::wphi))
+            break;
+        auto w = t->template data<wphi_t>(c.magic);
+        if(w.has_error())
+            break;
+        auto const& wphi   = *w.value();
+        hud                = wphi.child_hud.tag_id;
+        auto const  anchor = static_cast<blam::unit_hud_interface::anchor_t>(
+            from_le(static_cast<u16>(wphi.screen_alignment.anchor)));
+        if(auto statics = wphi.screen_alignment.static_elements.data(c.magic);
+           !statics.has_error())
+            for(auto const& el : statics.value())
+            {
+                auto const& bg  = el.background;
+                auto const& col = bg.colors.default_color;
+                if(!here(el.can_use_on_map_type) || (!col.r && !col.g && !col.b && !col.a))
+                    continue;
+                if(auto piece = hud_piece(
+                       c, anchor, bg, bg.interface_bitmap, bg.sequence_index, color_of(col)))
+                {
+                    g_lazy_frames[piece->frame] = nullptr;
+                    out.statics.push_back(*piece);
+                }
+            }
+        if(auto meters = wphi.meter_elements.data(c.magic); !meters.has_error())
+            for(auto const& el : meters.value())
+                if(here(el.can_use_on_map_type))
+                    if(auto m = hud_meter(c, anchor, el.meter))
+                    {
+                        g_lazy_frames[m->look.frame] = nullptr;
+                        out.meters.push_back({*m, from_le(el.state_attached_to)});
+                    }
+        if(auto numbers = wphi.number_elements.data(c.magic); !numbers.has_error())
+            for(auto const& el : numbers.value())
+                if(here(el.can_use_on_map_type))
+                    if(auto n = hud_number(anchor, el.number))
+                    {
+                        using wflags_t = decltype(el.number.weapon_flags);
+                        n->per_clip = (static_cast<wflags_t>(from_le(static_cast<u16>(el.number.weapon_flags))) &
+                                       wflags_t::divide_number_by_clip_size) != wflags_t::none;
+                        out.numbers.push_back({*n, from_le(el.state_attached_to)});
+                    }
+    }
+    return out;
+}
+
+/* A grenade kind's HUD: its panel and the count of them */
+struct grenade_hud_t
+{
+    std::vector<gx_hud::reticle_t> statics;
+    std::optional<hud_number_t>    count;
+};
+
+static std::vector<grenade_hud_t> g_grenade_huds; // by globals' grenade order
+
+static void load_grenade_huds(blam::map_container<map_version> const& c)
+{
+    using grhi_t = blam::grenade_hud_interface;
+    u32 const   cnt = from_le(c.tags->tag_count);
+    auto const* tg  = c.tags->tags(c.map);
+    for(u32 i = 0; i < cnt; i++)
+    {
+        if(!tg[i].matches(blam::tag_class_t::matg))
+            continue;
+        auto g = tg[i].template data<blam::globals::globals>(c.magic);
+        if(g.has_error())
+            return;
+        auto grenades = g.value()->grenades.data(c.magic);
+        if(grenades.has_error())
+            return;
+        for(auto const& gr : grenades.value())
+        {
+            auto& out = g_grenade_huds.emplace_back();
+            auto const* t = blam::tag_at(c, gr.hud_interface.tag_id);
+            if(!t || !t->matches(blam::tag_class_t::grhi))
+                continue;
+            auto h = t->template data<grhi_t>(c.magic);
+            if(h.has_error())
+                continue;
+            auto const& hud    = *h.value();
+            auto const  anchor = static_cast<blam::unit_hud_interface::anchor_t>(
+                from_le(static_cast<u16>(hud.anchor)));
+            for(auto const* bg : {&hud.grenade_hud_background, &hud.total_grenades_background})
+            {
+                auto const& col = bg->colors.default_color;
+                if(col.r || col.g || col.b || col.a)
+                    if(auto piece = hud_piece(
+                           c, anchor, *bg, bg->interface_bitmap, bg->sequence_index, color_of(col)))
+                        out.statics.push_back(*piece);
+            }
+            out.count = hud_number(anchor, hud.total_grenades_numbers);
+        }
+        return;
+    }
+}
+
+/* What we carry, as the server last said */
+static gx_net::equipment_t g_own_equipment{};
+
+/* The held weapon's HUD and the chosen grenade's, for what we carry */
+static void weapon_hud_pieces(std::vector<gx_hud::reticle_t>& out)
+{
+    using attached_t = weapon_hud_t::attached_t;
+    auto const& e = g_own_equipment;
+    if(auto hud = g_weapon_huds.find(e.held); hud != g_weapon_huds.end())
+    {
+        auto const& w = hud->second;
+        auto value = [&](attached_t to, bool fraction) -> f32 {
+            switch(to)
+            {
+            case attached_t::total_ammo:
+                return fraction ? e.reserve[0] / w.total_max : e.reserve[0];
+            case attached_t::loaded_ammo:
+                return fraction ? e.loaded[0] / w.loaded_max : e.loaded[0];
+            case attached_t::secondary_weapon_total_ammo:
+                return e.reserve[1];
+            case attached_t::secondary_weapon_loaded_ammo:
+                return e.loaded[1];
+            case attached_t::age:
+                return fraction ? 1.f : 100.f; // not sent: a full battery
+            default:
+                return 0.f; // heat isn't sent
+            }
+        };
+        auto counts = [](attached_t to) {
+            return to == attached_t::total_ammo || to == attached_t::loaded_ammo ||
+                   to == attached_t::secondary_weapon_total_ammo ||
+                   to == attached_t::secondary_weapon_loaded_ammo;
+        };
+        out.insert(out.end(), w.statics.begin(), w.statics.end());
+        for(auto const& [m, to] : w.meters)
+        {
+            // Rounds light one texel step each; the rest are fractions
+            f32 const v = value(to, !counts(to));
+            out.push_back(counts(to) ? meter_at(m, v / std::max(m.scale > 0.f ? m.scale : (255.f - m.bias) / m.mult, 1.f))
+                                     : meter_at(m, v));
+        }
+        for(auto const& [n, to] : w.numbers)
+        {
+            if(n.zoomed_only)
+                continue;
+            f32 v = value(to, false);
+            if(n.per_clip)
+                v = std::ceil(v / std::max(w.loaded_max, 1.f));
+            number_pieces(n, static_cast<i32>(v), out);
+        }
+    }
+    if(e.grenade_type < g_grenade_huds.size())
+    {
+        auto const& g = g_grenade_huds[e.grenade_type];
+        out.insert(out.end(), g.statics.begin(), g.statics.end());
+        if(g.count)
+            number_pieces(*g.count, e.grenades[e.grenade_type], out);
+    }
+}
+
 static std::vector<gx_hud::reticle_t> reticles_of(
     blam::map_container<map_version> const& c, blam::tag_index<> hud);
 
@@ -1258,6 +1781,17 @@ static void build_catalog(blam::map_container<map_version> const& c)
                 }
                 e.label    = std::string(w.value()->label.str());
                 e.reticles = reticles_of(c, w.value()->hud_interface.tag_id);
+                auto hud   = weapon_hud_of(c, w.value()->hud_interface.tag_id);
+                if(auto tr = w.value()->triggers.data(c.magic);
+                   !tr.has_error() && !tr.value().empty())
+                    if(auto mags = w.value()->magazines.data(c.magic); !mags.has_error())
+                        if(i16 const m = from_le(tr.value()[0].magazine);
+                           m >= 0 && static_cast<size_t>(m) < mags.value().size())
+                        {
+                            hud.loaded_max = std::max<f32>(from_le(mags.value()[m].rounds_loaded_maximum), 1.f);
+                            hud.total_max = std::max<f32>(from_le(mags.value()[m].rounds_reserved_maximum), 1.f);
+                        }
+                g_weapon_huds[t.tag_id] = std::move(hud);
             }
         if(proj)
             if(auto pr = t.template data<blam::scn::projectile>(c.magic);
@@ -1919,6 +2453,7 @@ static void build_objects(
            !unit.has_error())
         {
             g_player_model = unit.value()->model.tag_id;
+            load_unit_hud(c, *t);
             if(auto u = t->template data<blam::scn::unit>(c.magic);
                !u.has_error() && from_le(u.value()->grenade_velocity) > 0.f)
                 g_throw_speed = from_le(u.value()->grenade_velocity);
@@ -1928,6 +2463,8 @@ static void build_objects(
             load_hand_marker(c, g_player_model);
             load_skeleton(c, g_player_model);
         }
+    load_digits(c);
+    load_grenade_huds(c);
     build_catalog(c);
     load_biped_clips(c, player_biped_id(c));
     load_seats(c);
@@ -4176,6 +4713,10 @@ static void poll_network(u32 frame)
         if(auto it = g_remote_players.find(player); it != g_remote_players.end())
             seat_rider(it->second, seat);
     };
+    on.player_vitality = [](gx_net::player_vitality_t const& v) {
+        if(v.player_idx == g_net.player_idx())
+            g_vitality = {v.body, v.shield};
+    };
     on.vitality = [](u32 net_id, bool dead) {
         auto it = g_net_objects.find(net_id);
         if(it == g_net_objects.end())
@@ -4226,6 +4767,8 @@ static void poll_network(u32 frame)
         return it != g_catalog.end();
     };
     on.equipment = [known](gx_net::equipment_t const& e) {
+        if(e.player_idx == g_net.player_idx())
+            g_own_equipment = e;
         if(g_held[e.player_idx] != e.held && e.held.valid())
         {
             LOG("net: player %u holds %08x", e.player_idx, e.held.value());
@@ -4600,7 +5143,7 @@ struct game_t
 
         GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
         g_sprites.begin(gfx);
-        g_hud.begin(gfx);
+        g_hud.begin(gfx, 64);
         g_flare_hud.begin(gfx, kFlareQuads);
     }
 
@@ -5087,18 +5630,29 @@ struct game_t
 #if defined(COFFEE_GEKKO)
         if(!g_walking)
             return;
-        auto held = g_held.find(g_net.player_idx());
-        if(held == g_held.end())
-            return;
-        auto e = g_catalog.find(held->second);
-        if(e == g_catalog.end() || e->second.reticles.empty())
-            return;
+        std::vector<gx_hud::reticle_t> pieces;
+        unit_hud_pieces(g_vitality.x, g_vitality.y, pieces);
+        weapon_hud_pieces(pieces);
+        if(auto held = g_held.find(g_net.player_idx()); held != g_held.end())
+            if(auto e = g_catalog.find(held->second); e != g_catalog.end())
+                pieces.insert(
+                    pieces.end(), e->second.reticles.begin(), e->second.reticles.end());
+        for(auto const& piece : pieces)
+            if(auto lazy = g_lazy_frames.find(piece.frame); lazy != g_lazy_frames.end())
+            {
+                try
+                {
+                    if(lazy->second)
+                        g_fx_lib.frames[piece.frame].texture = load_diffuse(lazy->second);
+                } catch(std::bad_alloc const&)
+                {
+                    LOG("hud: no room for a weapon's HUD");
+                }
+                g_lazy_frames.erase(lazy);
+            }
         auto const fb = gexxo::framebufferSize();
         g_hud.draw(
-            e->second.reticles,
-            g_fx_lib.frames,
-            static_cast<f32>(fb.w),
-            static_cast<f32>(fb.h));
+            pieces, g_fx_lib.frames, static_cast<f32>(fb.w), static_cast<f32>(fb.h));
 #endif
     }
 
@@ -5406,10 +5960,27 @@ i32 coffee_main(i32, cstring_w*)
                 mdl_parts++;
             }
         }
+        // Lazy ones load in play, when the disc may be streaming sound: a
+        // fault there must find its page in ARAM, else it loads now
+        std::set<blam::bitm::image_t const*> staged;
+        auto const in_aram = [&staged](blam::bitm::image_t const* img) {
+#if defined(COFFEE_GEKKO)
+            return img && (staged.contains(img) ||
+                           (platform::file::gekko::vmem::stage(
+                                g_map_window, from_le(img->offset), from_le(img->size)) &&
+                            staged.insert(img).second));
+#else
+            return img != nullptr;
+#endif
+        };
         for(u32 i = 0; i < g_fx_lib.images.size(); i++)
-            g_fx_lib.frames[i].texture = g_fx_lib.images[i]
-                                             ? load_diffuse(g_fx_lib.images[i])
-                                             : g_sprites.glow();
+            if(auto lazy = g_lazy_frames.find(i);
+               lazy != g_lazy_frames.end() && in_aram(g_fx_lib.images[i]))
+                lazy->second = g_fx_lib.images[i];
+            else
+                g_fx_lib.frames[i].texture = g_fx_lib.images[i]
+                                                 ? load_diffuse(g_fx_lib.images[i])
+                                                 : g_sprites.glow();
         g_fx_lib.images.clear();
     } catch(std::bad_alloc const&)
     {

@@ -3963,7 +3963,9 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             (static_cast<u32>(equip->zoom) << EquipmentSync::zoom_shift));
         for(size_t i = 0; i < out.grenades.size() && i < equip->equipment.size(); i++)
             out.grenades[i] = static_cast<u8>(std::min<u16>(equip->equipment[i].left, 255));
-        out.reserve = {held.rounds_total, slung.rounds_total};
+        out.reserve      = {held.rounds_total, slung.rounds_total};
+        out.loaded       = {held.rounds_loaded, slung.rounds_loaded};
+        out.grenade_type = static_cast<u8>(std::min<u16>(equip->grenade, 255));
         return out;
     }
 
