@@ -554,19 +554,21 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
 
         switch(actor.state)
         {
-        case state_t::idle:
+        case state_t::idle: {
             /* Enlisted with no post: where it stands is its post */
             if(actor.post == Vecf3{})
                 actor.post = model.position;
-            /* Migrated, or ordered to attack: to the squad's guard
-             * positions for that, running */
-            if((actor.migrated || actor.order == Actor::order_t::attack) && actor.position < 0)
+            /* Migrated, ordered to attack, or placed fleeing: to the
+             * squad's guard positions for that, running */
+            bool const run = actor.migrated || actor.order == Actor::order_t::attack ||
+                             actor.idle_state == static_cast<i16>(blam::scn::ai::state_t::fleeing);
+            if(run && actor.position < 0)
             {
                 actor.position = guard_position(p, actor, model, kind);
                 if(actor.position >= 0)
                     actor.goal = position_of(kind, actor.position);
             }
-            if((actor.migrated || actor.order == Actor::order_t::attack) && actor.position >= 0)
+            if(run && actor.position >= 0)
                 move_toward(p, id, actor, model, anim, kind, actor.goal, dt, true);
             else if(follows(p, id, actor, model, anim, kind, dt))
                 ;
@@ -574,6 +576,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 move_toward(p, id, actor, model, anim, kind, actor.post, dt, false);
             glance(actor, model, anim, actr, dt);
             break;
+        }
         case state_t::combat: {
             if(!alive(p, actor.target))
             {
@@ -682,6 +685,17 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 stop(p, id, actor);
             if(actor.state_in <= 0.f)
             {
+                /* On to another spot near where it was seen, as many as its
+                 * tag searches; a tenacious encounter never gives up */
+                using search_t = blam::scn::ai::encounter::search_behavior_t;
+                auto const behavior = kind.encounter ? kind.encounter->search_behavior : search_t::search_normal;
+                if(behavior == search_t::search_tenacious ||
+                   ++actor.searched < std::max<i16>(actr.pursuit.num_positions_normal, 1))
+                {
+                    actor.position = -1;
+                    actor.state_in = uniform_max(actr.pursuit.pursuit_position_time);
+                    break;
+                }
                 actor.target = 0;
                 enter(actor, state_t::idle);
             }
@@ -856,6 +870,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if(state != state_t::combat)
             actor.berserk = false;
         actor.state         = state;
+        actor.searched      = 0;
         actor.position      = -1;
         actor.reposition_in = 0.f;
         actor.stance_in     = 0.f;
@@ -1175,17 +1190,24 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         return model ? (eye_of(p, id) - model->position) * .8f : Vecf3{0, 0, eye_height * .8f};
     }
 
-    /* The held gun's muzzle as drawn in its hand */
-    std::optional<Vecf3> trigger_of(Proxy& p, BipedEquipment::weapon_t const& gun)
+    /* The held gun's muzzle as drawn in its hand; a gun with no model of
+     * its own (a sentinel's) fires from the holder's marker */
+    std::optional<Vecf3> trigger_of(Proxy& p, u64 holder, BipedEquipment::weapon_t const& gun)
     {
         auto const* model = gun.held ? p.template get<Model>(gun.held) : nullptr;
+        u64         from  = gun.held;
+        if(!model || !model->tag)
+        {
+            model = p.template get<Model>(holder);
+            from  = holder;
+        }
         if(!model || !model->tag)
             return std::nullopt;
         auto marker = bind_marker_node(*model->tag, trigger_marker, *s_magic);
         if(!marker)
             return std::nullopt;
         Matf4       at   = model->transform;
-        auto const* anim = p.template get<AnimationPlayback>(gun.held);
+        auto const* anim = p.template get<AnimationPlayback>(from);
         if(anim && marker->node >= 0 && static_cast<size_t>(marker->node) < anim->pose.size())
             at = at * anim->pose[static_cast<size_t>(marker->node)];
         return Vecf3((at * marker->transform)[3]);
@@ -2316,7 +2338,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         Vecf3 const eye    = eye_of(p, id);
         Vecf3 const target = actor.last_seen + chest_of(p, actor.target);
         Vecf3 const aim    = burst_aim(actor, actv, target, starting);
-        Vecf3 const muzzle = trigger_of(p, *gun).value_or(
+        Vecf3 const muzzle = trigger_of(p, id, *gun).value_or(
             eye + glm::normalize(aim - eye) * WeaponFireEvent::muzzle_distance);
         /* A friend in the line of fire: the burst waits, and it looks for
          * another spot */
@@ -2372,7 +2394,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         f32 const      asked  = kind.variant && kind.variant->rate_of_fire > 0.f ? kind.variant->rate_of_fire : firing.rate;
         f32 const      rate   = firing.cap > 0.f ? std::min(asked, firing.cap) : asked;
         Vecf3 const    eye    = eye_of(p, id);
-        Vecf3 const    muzzle = trigger_of(p, *gun).value_or(
+        Vecf3 const    muzzle = trigger_of(p, id, *gun).value_or(
             eye + glm::normalize(at - eye) * WeaponFireEvent::muzzle_distance);
         Vecf3 const to = at - muzzle;
         if(glm::dot(to, to) < 1e-6f)
