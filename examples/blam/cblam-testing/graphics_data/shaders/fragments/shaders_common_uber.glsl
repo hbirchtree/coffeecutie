@@ -109,6 +109,16 @@ vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
     }
     return vec4(0.0);
 }
+/* The screen's reflection in place of the cube map's, at no more than the
+ * cube's brightness: materials are tuned to their dim stand-in cubes, and the
+ * lit scene at that strength reads as a mirror */
+vec3 with_screen_reflection(vec3 cube, vec4 screen)
+{
+    const vec3 LUMA  = vec3(0.299, 0.587, 0.114);
+    float      scale = min(1.0, dot(cube, LUMA) / max(dot(screen.rgb, LUMA), 1e-3));
+    return mix(cube, screen.rgb * scale, screen.a);
+}
+
 // TODO: Add constant fallback on release mode
 layout(location = 31) uniform int render_flags;
 
@@ -724,7 +734,7 @@ vec4 shader_environment(in Material mat)
         vec3 reflect_dir = reflect(-view_world, refl_normal);
         reflection       = get_cube_color(reflect_dir, mat).rgb;
         vec4 screen = screen_reflection(frag.position, reflect_dir, 0.0);
-        reflection  = mix(reflection, screen.rgb, screen.a);
+        reflection  = with_screen_reflection(reflection, screen);
         /* A live mirror reflects the world drawn for it, rippled by the bump */
         if(SCREEN_SAMPLERS && ((mat.material.flags >> 11) & 0x1) != 0 && mirror_screen.z > 0.5)
         {
@@ -1323,7 +1333,7 @@ vec4 shader_model(in Material mat)
         reflection  = get_cube_color(reflect_dir, mat).rgb;
         /* Clear of itself first: a moving model is in the last frame too */
         vec4 screen_m = screen_reflection(frag.position, reflect_dir, 0.3);
-        reflection    = mix(reflection, screen_m.rgb, screen_m.a);
+        reflection    = with_screen_reflection(reflection, screen_m);
         reflection *= refl_color;
         refl_amount = clamp(refl_strength * specular_factor, 0.0, 1.0);
         if((render_flags & RENDER_FLAG_ONLY_REFLECTIONS) != 0)
@@ -1416,7 +1426,7 @@ vec4 shader_glass(in Material mat)
     vec3  reflect_dir = reflect(-view_world, frag.normal);
     vec3  refl        = get_cube_color(reflect_dir, mat).rgb;
     vec4  screen_g    = screen_reflection(frag.position, reflect_dir, 0.3);
-    refl              = mix(refl, screen_g.rgb, screen_g.a);
+    refl              = with_screen_reflection(refl, screen_g);
     vec3  refl_tint   = mix(para.rgb, perp.rgb, fresnel);
     float refl_str    = mix(para.a, perp.a, fresnel);
     add += refl * refl_tint * refl_str * (has ? diffuse.a : 1.0);
