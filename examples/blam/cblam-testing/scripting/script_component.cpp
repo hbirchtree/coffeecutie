@@ -1,4 +1,5 @@
 #include "game/game_mode.h"
+#include "game/random.h"
 #include "game/save_state.h"
 #include "world/devices.h"
 #include "scripting/script_component.h"
@@ -67,7 +68,7 @@ using BlamScriptManifest = compo::SubsystemManifest<
         DeviceState,
         Actor,
         const BipedEquipment>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         GameEventBus,
         CinematicState,
         GameState,
@@ -192,6 +193,8 @@ struct BlamScript
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        p.template subsystem<GameRandom>().sync(m_spawn_random, m_random_seen, "script_spawns");
+        p.template subsystem<GameRandom>().sync(m_vm.random(), m_vm_random_seen, "scripts");
         auto const ticks = m_ticks->take();
         if(!m_scenario)
             return;
@@ -5813,6 +5816,8 @@ struct BlamScript
     static constexpr libc_types::i64 player_claim_ticks = 60;
     std::map<std::pair<u64, std::string>, libc_types::i64> m_player_claims; /* vehicle, seat: tick asked */
     std::minstd_rand              m_spawn_random{4321};
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
+    libc_types::u32 m_vm_random_seen{0};
     struct scaling_t
     {
         f32 from{1.f};

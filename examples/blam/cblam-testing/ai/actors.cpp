@@ -1,4 +1,5 @@
 #include "ai/actors.h"
+#include "game/random.h"
 #include "loading/blam_files.h"
 #include "caching/caching.h"
 #include "ai/allegiance.h"
@@ -44,7 +45,7 @@ using ActorManifest = compo::SubsystemManifest<
         const PlayerCamera,
         const Projectile,
         const NetworkInfo>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         GameEventBus,
         PhysicsBus,
         const BSPCache<halo_version>,
@@ -185,6 +186,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        p.template subsystem<GameRandom>().sync(m_random, m_random_seen, "ai");
         auto const ticks = m_ticks->take();
         m_allegiance     = &p.template subsystem<AllegianceState>();
         if(ticks.empty() || !m_scenario ||
@@ -3302,6 +3304,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     std::map<std::pair<blam::antr::header const*, std::string>, stride_t> m_strides;
     std::map<blam::tag_t const*, turning_t>                               m_turning;
     std::minstd_rand                                                 m_random{12345};
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
     std::vector<blam::globals::grenade const*>                       m_grenades;
     blam::globals::difficulty const*                                 m_difficulty{nullptr};
     u16                                                              m_level{1};

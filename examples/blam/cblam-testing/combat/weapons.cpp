@@ -1,4 +1,5 @@
 #include "combat/weapons.h"
+#include "game/random.h"
 
 #include "loading/blam_files.h"
 #include "components.h"
@@ -39,7 +40,7 @@ using WeaponManifest = compo::SubsystemManifest<
         Model,
         const ObjectPhysics,
         const Actor>,
-    type_list_t<
+    type_list_t<const GameRandom, 
         GameEventBus,
         PhysicsBus,
         const NetworkState,
@@ -82,6 +83,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        p.template subsystem<GameRandom>().sync(m_rng, m_random_seen, "weapons");
         auto const ticks = m_ticks->take();
 
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
@@ -2040,6 +2042,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     std::map<u64, throw_t>    m_throws;
     std::vector<grenade_t>    m_grenades;
     std::minstd_rand          m_rng{std::random_device{}()};
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
 
     std::shared_ptr<GameEventBus::queue_type<WeaponFireEvent>> m_fire_queue;
     /* Use presses per player, from every seat's and client's tick input */
