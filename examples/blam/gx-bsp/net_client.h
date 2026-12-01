@@ -135,8 +135,8 @@ struct handlers_t
     std::function<void(shot_t const&)>        shot;
     std::function<void(hit_t const&)>         hit;
     std::function<void(u32 net_id)>           despawn;
-    /* A unit that isn't a player died, or was brought back */
-    std::function<void(u32 net_id, bool dead)> vitality;
+    /* A unit that isn't a player died, or was brought back; its shield */
+    std::function<void(u32 net_id, bool dead, f32 shield)> vitality;
     std::function<void(u32 player_idx, seat_t const&)> player_seat;
     std::function<void(player_vitality_t const&)>      player_vitality;
     /* A device moved along its position, 0..1 */
@@ -693,7 +693,7 @@ class client_t
                     if(le(m.target) != 0)
                     {
                         if(on.vitality)
-                            on.vitality(le(m.target), le(m.dead) != 0);
+                            on.vitality(le(m.target), le(m.dead) != 0, le(m.shield));
                     } else if(on.player_vitality)
                         on.player_vitality({
                             le(m.target_player),

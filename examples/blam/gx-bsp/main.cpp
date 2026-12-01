@@ -2526,6 +2526,19 @@ struct npc_poses_t
 static std::map<blam::tag_index<>, npc_poses_t> g_npc_poses;
 static std::set<size_t> g_dead_npcs; // by g_objects index
 
+/* Shields flare where hit: a rim glow, fading out */
+constexpr f32 kShieldGlow = .6f; // s
+static std::map<size_t, f32> g_shield_left;  // by g_objects index: last shield
+static std::map<size_t, f32> g_shield_glow;  // seconds of glow still to go
+
+static void shield_seen(size_t index, f32 shield)
+{
+    auto [last, fresh] = g_shield_left.try_emplace(index, shield);
+    if(!fresh && shield < last->second - 1e-3f)
+        g_shield_glow[index] = kShieldGlow;
+    last->second = shield;
+}
+
 static void load_npc_poses(blam::map_container<map_version> const& c)
 {
     using blam::antr::unit;
@@ -5316,6 +5329,7 @@ static void poll_network(u32 frame)
         {
             if(auto it = g_remote_players.find(v.player_idx); it != g_remote_players.end())
             {
+                shield_seen(it->second, v.shield);
                 if(v.dead && !v.respawned)
                     g_dead_npcs.insert(it->second);
                 else
@@ -5340,10 +5354,11 @@ static void poll_network(u32 frame)
             g_net.send_camera(g_cam_pos, cam_forward(), true, false);
         }
     };
-    on.vitality = [](u32 net_id, bool dead) {
+    on.vitality = [](u32 net_id, bool dead, f32 shield) {
         auto it = g_net_objects.find(net_id);
         if(it == g_net_objects.end())
             return;
+        shield_seen(it->second, shield);
         if(dead)
             g_dead_npcs.insert(it->second);
         else
@@ -5653,6 +5668,26 @@ struct game_t
                    .op       = stage_t::modulate,
                    .texcoord = stage_t::texcoord0,
                    .texmap   = stage_t::texmap0}};
+        // Shield glow: the rim of the model, by a light at the eye on its own
+        // channel, (1 - N.V) * konst 0, alpha the strength
+        prog_shield           = gfx.alloc_program();
+        prog_shield->channels = {
+            lit,
+            channel_t{
+                .channel          = channel_t::color1a1,
+                .lighting         = true,
+                .ambient_src      = channel_t::src_reg,
+                .diffuse_src      = channel_t::src_reg,
+                .light_mask       = GX_LIGHT1,
+                .diffuse_function = channel_t::diffuse_clamp,
+            }};
+        stage_t rim{.stage = stage_t::stage0, .op = stage_t::custom};
+        rim.color          = channel_t::color1a1;
+        rim.color_combiner = {GX_CC_KONST, GX_CC_ZERO, GX_CC_RASC, GX_CC_ZERO};
+        rim.alpha_combiner = {GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_KONST};
+        rim.konst_color    = GX_TEV_KCSEL_K0;
+        rim.konst_alpha    = GX_TEV_KASEL_K0_A;
+        prog_shield->stages = {rim};
         prog_obj_flat           = gfx.alloc_program();
         prog_obj_flat->channels = {lit};
         prog_obj_flat->stages   = {
@@ -5788,12 +5823,14 @@ struct game_t
 
     /* A model's parts at a modelview; lit models take the sun, chicago
      * parts their own blend */
+    /* shield: drawn again as its glow instead, in that colour and strength */
     void draw_model(
         model_t&                  model,
         Matf4 const&              smv,
         bool                      lit,
-        std::vector<Matf4> const* skin = nullptr,
-        lens_t const*             lens = nullptr)
+        std::vector<Matf4> const* skin   = nullptr,
+        lens_t const*             lens   = nullptr,
+        std::optional<Vecf4>      shield = std::nullopt)
     {
         Matf4 const smvs[1] = {smv};
         for(auto& part : model.parts)
@@ -5868,8 +5905,21 @@ struct game_t
                 cmd.texture_transforms = gsl::span<Matf4 const>(reflect_mtx, 1);
                 cmd.konst_colors[0]    = Vecf4(part.reflection_tint, 1.f);
             }
+            if(shield)
+            {
+                cmd.program            = prog_shield;
+                cmd.textures           = {};
+                cmd.texture_transforms = {};
+                cmd.konst_colors       = {};
+                cmd.konst_colors[0]    = *shield;
+            }
             gexxo::cull_state const cull{.front_face = false};
             auto                    submit = [&](gexxo::draw_command const& c) {
+                if(shield)
+                {
+                    gfx.submit(c, cull, gexxo::blend_state{.additive = true});
+                    return;
+                }
                 switch(part.blend)
                 {
                 case blend_t::opaque:
@@ -6097,6 +6147,17 @@ struct game_t
 
     void draw_objects()
     {
+#if defined(COFFEE_GEKKO)
+        // The shield glow's light sits at the eye; its channel has no ambient
+        GXLightObj rim;
+        GX_InitLightPos(&rim, 0.f, 0.f, 1e5f);
+        GX_InitLightColor(&rim, GXColor{255, 255, 255, 255});
+        GX_LoadLightObj(&rim, GX_LIGHT1);
+        GX_SetChanAmbColor(GX_COLOR1A1, GXColor{0, 0, 0, 0});
+        GX_SetChanMatColor(GX_COLOR1A1, GXColor{255, 255, 255, 255});
+        for(auto it = g_shield_glow.begin(); it != g_shield_glow.end();)
+            it = (it->second -= dt) <= 0.f ? g_shield_glow.erase(it) : std::next(it);
+#endif
         // Objects: each instance's model parts at camera * model transform.
         load_sun(mv, sky ? *sky : sky_t{});
         bake_reflections(mv);
@@ -6139,6 +6200,15 @@ struct game_t
             }
 #endif
             draw_model(it->second, mv * inst.xform, true, skin);
+            if(auto glow = g_shield_glow.find(&inst - g_objects.data());
+               glow != g_shield_glow.end())
+                draw_model(
+                    it->second,
+                    mv * inst.xform,
+                    true,
+                    skin,
+                    nullptr,
+                    Vecf4(.45f, .7f, 1.f, glow->second / kShieldGlow));
         }
     }
 
@@ -6345,7 +6415,7 @@ struct game_t
     std::shared_ptr<gexxo::rendertarget_t> rt;
 
     std::shared_ptr<gexxo::program_t> prog_diff, prog_diff_det_lm, prog_diff_lm,
-        prog_lm, prog_obj, prog_obj_flat, prog_reflect, prog_reflect_unmasked,
+        prog_lm, prog_obj, prog_obj_flat, prog_shield, prog_reflect, prog_reflect_unmasked,
         prog_water, prog_water_shiny;
     u64 water_epoch{0};
 
