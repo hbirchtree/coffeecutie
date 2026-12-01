@@ -2138,8 +2138,15 @@ struct BlamScript
             }
             return {};
         }
+        /* The dead are no longer actors: a body left in a volume doesn't
+         * count for volume_test_objects */
         case op::ai_actors: {
-            auto out    = list(ai_actors(p, text_of(arg(0))));
+            auto units = ai_actors(p, text_of(arg(0)));
+            std::erase_if(units, [&p](u64 id) {
+                auto const* status = p.template get<BipedStatus>(id);
+                return status && status->dead;
+            });
+            auto out    = list(units);
             out.pending = ai_spawning(text_of(arg(0)));
             return out;
         }
@@ -2465,8 +2472,17 @@ struct BlamScript
         case op::ai_playfight:
             return {};
         /* Command lists: units walking, flying and looking as a list says */
-        case op::ai_attach_free:
+        /* Its own actor, of the variant given, outside any encounter */
+        case op::ai_attach_free: {
+            auto tag = m_tags.find(static_cast<u32>(arg(1).integer));
+            if(tag == m_tags.end() || !(*tag).matches(blam::tag_class_t::actv))
+                return {};
+            with_objects(p, arg(0), [actv = (*tag).tag_id.value()](Proxy& p, u64 id) {
+                if(auto* actor = p.template get<Actor>(id); actor && actor->encounter < 0)
+                    actor->actv = actv;
+            });
             return {};
+        }
         case op::ai_detach:
             for(u64 id : objects_of(p, arg(0)))
                 stop_commands(p, id);
@@ -5333,7 +5349,7 @@ struct BlamScript
         if(auto list = m_scenario->ai.encounters.data(m_magic); list.has_value())
             for(auto const& encounter : list.value())
                 if(!(encounter.flags & flags_t::not_initially_created))
-                    ai_place(p, std::string(encounter.name.str()));
+                    ai_place(p, std::string(encounter.name.str()), true);
     }
 
     /* A respawning encounter's squads are kept at strength: each one short
@@ -5378,7 +5394,8 @@ struct BlamScript
         }
     }
 
-    void ai_place(Proxy& p, std::string const& path)
+    /* `initial`: created with the map, where a squad of none places none */
+    void ai_place(Proxy& p, std::string const& path, bool initial = false)
     {
         auto const slash = path.find('/');
         auto const name  = std::string_view(path).substr(0, slash);
@@ -5405,9 +5422,9 @@ struct BlamScript
             auto starts = squad.start_locations.data(m_magic);
             if(!starts.has_value() || starts.value().empty())
                 continue;
-            u32 const count = std::max<u32>(squad.normal_diff_count, 1);
+            u32 const count = initial ? squad.normal_diff_count : std::max<u32>(squad.normal_diff_count, 1);
             for(u32 i = 0; i < count && i < starts.value().size(); i++)
-                place_actor(p, name, *encounter, encounter_idx, si, starts.value()[i]);
+                place_actor(p, name, *encounter, encounter_idx, si, starts.value()[i], i == 0);
         }
     }
 
@@ -5440,13 +5457,31 @@ struct BlamScript
 
     /* An actor of the squad at a starting location, its names, its slot,
      * and once it is there its state's stance and the location's list */
+    /* The permutation number of the sergeant who leads a squad, 0 for none */
+    u16 leader_permutation(blam::scn::ai::squad const& squad)
+    {
+        using leader_t = blam::scn::ai::squad::unique_leader_t;
+        switch(squad.unique_leader)
+        {
+        case leader_t::sgt_johnson:
+            return 100;
+        case leader_t::sgt_lehto:
+            return 101;
+        case leader_t::random:
+            return static_cast<u16>(100 + m_spawn_random() % 2);
+        default:
+            return 0;
+        }
+    }
+
     void place_actor(
         Proxy&                              p,
         std::string_view                    name,
         blam::scn::ai::encounter const&     encounter,
         i16                                 encounter_idx,
         size_t                              si,
-        blam::scn::ai::squad_location const& start)
+        blam::scn::ai::squad_location const& start,
+        bool                                leader = false)
     {
         auto squads  = encounter.squads.data(m_magic);
         auto palette = m_scenario->ai.actor_palette.data(m_magic);
@@ -5475,6 +5510,7 @@ struct BlamScript
             .held          = weapon_of(variant),
             .change_colors = colors_of(variant),
             .camouflaged   = camouflaged(variant),
+            .permutation   = leader ? leader_permutation(squad) : u16{0},
         };
         p.template subsystem<GameEventBus>().inject(ev, &spawn);
         m_spawning.insert(net_id);

@@ -2017,7 +2017,7 @@ struct ResourceLoader
         if(model_it != index.end())
         {
             auto const* mod2 = model_cache.get_header(object.model);
-            permutations = mod2 ? mod2->pick_permutations(files.container.magic, 0, spawn.net_id) : 0;
+            permutations = mod2 ? mod2->pick_permutations(files.container.magic, spawn.permutation, spawn.net_id) : 0;
             mesh_data = model_cache.predict_regions(object.model, model_lod, permutations);
             if(mesh_data.models.empty())
             {

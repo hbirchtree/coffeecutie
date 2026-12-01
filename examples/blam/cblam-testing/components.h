@@ -1256,6 +1256,7 @@ struct Actor
     libc_types::i32 burst_left{0};     /*!< Shots left in the burst */
     libc_types::f32 stance_in{0.f};    /*!< Until the crouch or stand ends */
     libc_types::f32 state_in{0.f};     /*!< Until a timed state ends */
+    libc_types::u8  searched{0};       /*!< Positions searched since it lost its target */
     libc_types::f32 reposition_in{0.f};
     libc_types::i16 grenades{-1};      /*!< Left to throw, -1 = not yet dealt */
     libc_types::f32 grenade_in{0.f};   /*!< Until the next throw is considered */
