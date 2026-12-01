@@ -14,6 +14,11 @@ endif()
 
 # Network play goes through BlamGCGateway over the broadband adapter
 if(GAMECUBE)
+  # "address:port" that stdout is sent to over UDP, see netlog.h
+  set(BLAMGX_NETLOG "" CACHE STRING "UDP log target for BlamGX")
+  if(BLAMGX_NETLOG)
+    target_compile_definitions(BlamGX PRIVATE BLAMGX_NETLOG="${BLAMGX_NETLOG}")
+  endif()
   find_package(libogc CONFIG REQUIRED)
   target_link_libraries(BlamGX PRIVATE libogc::bba GekkoAudio)
   target_include_directories(BlamGX PRIVATE

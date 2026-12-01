@@ -147,7 +147,13 @@ class client_t
     bool start(std::string const& gateway, std::string const& server)
     {
         char ip[16] = {}, mask[16] = {}, gw[16] = {};
-        if(if_config(ip, mask, gw, true, 20) < 0)
+        // Up already when netlog brought it up early
+        if(u32 const up = net_gethostip())
+        {
+            in_addr addr{};
+            addr.s_addr = up;
+            std::strncpy(ip, inet_ntoa(addr), sizeof(ip) - 1);
+        } else if(if_config(ip, mask, gw, true, 20) < 0)
         {
             cDebug("net: no broadband adapter or DHCP");
             return false;
