@@ -1175,17 +1175,24 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         return model ? (eye_of(p, id) - model->position) * .8f : Vecf3{0, 0, eye_height * .8f};
     }
 
-    /* The held gun's muzzle as drawn in its hand */
-    std::optional<Vecf3> trigger_of(Proxy& p, BipedEquipment::weapon_t const& gun)
+    /* The held gun's muzzle as drawn in its hand; a gun with no model of
+     * its own (a sentinel's) fires from the holder's marker */
+    std::optional<Vecf3> trigger_of(Proxy& p, u64 holder, BipedEquipment::weapon_t const& gun)
     {
         auto const* model = gun.held ? p.template get<Model>(gun.held) : nullptr;
+        u64         from  = gun.held;
+        if(!model || !model->tag)
+        {
+            model = p.template get<Model>(holder);
+            from  = holder;
+        }
         if(!model || !model->tag)
             return std::nullopt;
         auto marker = bind_marker_node(*model->tag, trigger_marker, *s_magic);
         if(!marker)
             return std::nullopt;
         Matf4       at   = model->transform;
-        auto const* anim = p.template get<AnimationPlayback>(gun.held);
+        auto const* anim = p.template get<AnimationPlayback>(from);
         if(anim && marker->node >= 0 && static_cast<size_t>(marker->node) < anim->pose.size())
             at = at * anim->pose[static_cast<size_t>(marker->node)];
         return Vecf3((at * marker->transform)[3]);
@@ -2316,7 +2323,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         Vecf3 const eye    = eye_of(p, id);
         Vecf3 const target = actor.last_seen + chest_of(p, actor.target);
         Vecf3 const aim    = burst_aim(actor, actv, target, starting);
-        Vecf3 const muzzle = trigger_of(p, *gun).value_or(
+        Vecf3 const muzzle = trigger_of(p, id, *gun).value_or(
             eye + glm::normalize(aim - eye) * WeaponFireEvent::muzzle_distance);
         /* A friend in the line of fire: the burst waits, and it looks for
          * another spot */
@@ -2372,7 +2379,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         f32 const      asked  = kind.variant && kind.variant->rate_of_fire > 0.f ? kind.variant->rate_of_fire : firing.rate;
         f32 const      rate   = firing.cap > 0.f ? std::min(asked, firing.cap) : asked;
         Vecf3 const    eye    = eye_of(p, id);
-        Vecf3 const    muzzle = trigger_of(p, *gun).value_or(
+        Vecf3 const    muzzle = trigger_of(p, id, *gun).value_or(
             eye + glm::normalize(at - eye) * WeaponFireEvent::muzzle_distance);
         Vecf3 const to = at - muzzle;
         if(glm::dot(to, to) < 1e-6f)
