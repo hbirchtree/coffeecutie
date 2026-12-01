@@ -1240,6 +1240,7 @@ struct unit_hud_t
 static unit_hud_t g_unit_hud;
 static Vecf2      g_vitality{1.f, 1.f}; // our body, shield
 
+
 static Vecf3 color_of(blam::argb8_t c)
 {
     return Vecf3(c.r, c.g, c.b) / 255.f;
@@ -1553,6 +1554,7 @@ struct hud_text_t
     Vecf2                         at{0.f}; // canvas
     Vecf3                         text_color{1.f}, icon_color{1.f};
     blam::tagref_typed_t<blam::tag_class_t::bitm> icon_bitmap{};
+    std::vector<std::u16string>   icon_texts; // the hudg's alternate icon text
 };
 
 static hud_text_t                g_hud_text;
@@ -1634,6 +1636,19 @@ static void load_hud_text(blam::map_container<map_version> const& c)
                 g_hud_text.messages = hmt.value();
                 g_hud_text.magic    = c.magic;
             }
+        if(auto const* s = blam::tag_at(c, hudg.alternate_icon_text.tag_id);
+           s && s->matches(blam::tag_class_t::ustr))
+            if(auto list = s->template data<blam::ui::unicode_string_list>(c.magic);
+               !list.has_error())
+                if(auto subs = list.value()->data.data(c.magic); !subs.has_error())
+                    for(auto const& sub : subs.value())
+                    {
+                        auto& text = g_hud_text.icon_texts.emplace_back();
+                        if(auto str = sub.str(c.magic); !str.has_error())
+                            for(char16_t ch : str.value())
+                                if(char16_t const native = from_le(ch); native)
+                                    text.push_back(native);
+                    }
         if(auto buttons = hudg.button_icons.data(c.magic); !buttons.has_error())
             for(auto const& b : buttons.value())
             {
@@ -1664,11 +1679,18 @@ static void register_glyphs()
         }
 }
 
+/* What fills a message's value icons: an icon, or text */
+struct hud_value_t
+{
+    std::optional<hud_icon_t> icon;
+    std::u16string            text;
+};
+
 /* A message of the hud's, as glyphs and icons from its anchor; values fill
  * the icons past the game actions */
 static void message_pieces(
     std::string_view                  name,
-    std::span<hud_icon_t const>       values,
+    std::span<hud_value_t const>      values,
     std::vector<gx_hud::reticle_t>&   out)
 {
     // Icons past the hudg's buttons are game actions, then given values
@@ -1699,6 +1721,14 @@ static void message_pieces(
             .color  = color,
         });
     };
+    auto glyphs = [&](char16_t ch) {
+        if(auto const* g = g_font.glyph(ch))
+        {
+            if(auto f = g_glyph_frames.find(ch); f != g_glyph_frames.end() && g->size.x > 0)
+                put(f->second, pen - g->origin, g->size, g_hud_text.text_color);
+            pen.x += g->advance;
+        }
+    };
     size_t at = static_cast<size_t>(std::max<i16>(from_le(message->text_start), 0));
     for(i32 i = 0; i < message->element_count; i++)
     {
@@ -1714,12 +1744,7 @@ static void message_pieces(
                 char16_t const ch = from_le(text.value()[at + k]);
                 if(ch == u'\0')
                     break;
-                if(auto const* g = g_font.glyph(ch))
-                {
-                    if(auto f = g_glyph_frames.find(ch); f != g_glyph_frames.end() && g->size.x > 0)
-                        put(f->second, pen - g->origin, g->size, g_hud_text.text_color);
-                    pen.x += g->advance;
-                }
+                glyphs(ch);
             }
             at += n;
             continue;
@@ -1728,8 +1753,16 @@ static void message_pieces(
         hud_icon_t const*  run  = nullptr;
         if(icon >= first_value)
         {
-            if(static_cast<size_t>(icon - first_value) < values.size())
-                run = &values[icon - first_value];
+            if(static_cast<size_t>(icon - first_value) >= values.size())
+                continue;
+            auto const& value = values[icon - first_value];
+            if(!value.icon)
+            {
+                for(char16_t ch : value.text)
+                    glyphs(ch);
+                continue;
+            }
+            run = &*value.icon;
         } else
         {
             i32 const button = icon >= first_action
@@ -2233,11 +2266,16 @@ static void load_hand_marker(
  * the rider's body goes, vehicle space */
 struct seat_place_t
 {
-    std::string label;
-    Matf4       at{1.f};
+    std::string          label;
+    Matf4                at{1.f};
+    Matf4                entry{1.f};  // where it's got into
+    std::optional<Matf4> camera;      // the rider's eye, if the seat has one
+    u32                  flags{0};    // blam::scn::unit::seat_t::seat_flags_t
+    i16                  hud_text{-1}; // its role in the hudg's icon text
 };
 
 static std::map<blam::tag_index<>, std::vector<seat_place_t>> g_vehicle_seats;
+static std::map<blam::tag_index<>, i16> g_vehicle_names; // in the icon text
 static std::set<std::string> g_seat_labels;
 
 static void load_seats(blam::map_container<map_version> const& c)
@@ -2255,11 +2293,20 @@ static void load_seats(blam::map_container<map_version> const& c)
         if(seats.has_error())
             continue;
         auto& out = g_vehicle_seats[entry.model];
+        g_vehicle_names[entry.model] = from_le(u.value()[0].export_.hud_msg.index);
         for(auto const& s : seats.value())
         {
             seat_place_t place{std::string(s.label.str())};
-            if(auto at = bind_marker(c, entry.model, s.marker_name.str()))
+            std::string const marker(s.marker_name.str());
+            if(auto at = bind_marker(c, entry.model, marker))
                 place.at = at->first;
+            place.entry = place.at;
+            if(auto in = bind_marker(c, entry.model, marker + " enter"))
+                place.entry = in->first;
+            if(auto eye = bind_marker(c, entry.model, s.camera_marker_name.str()))
+                place.camera = eye->first;
+            place.flags    = from_le(static_cast<u32>(s.flags));
+            place.hud_text = from_le(s.hud_text_message_index);
             g_seat_labels.insert(place.label);
             out.push_back(std::move(place));
         }
@@ -2267,6 +2314,45 @@ static void load_seats(blam::map_container<map_version> const& c)
     LOG("vehicles: %u with seats, %u seat kinds",
         static_cast<unsigned>(g_vehicle_seats.size()),
         static_cast<unsigned>(g_seat_labels.size()));
+}
+
+/* The seat the server put us in */
+struct own_ride_t
+{
+    size_t vehicle; // g_objects
+    u32    vehicle_net;
+    i16    seat;
+};
+static std::optional<own_ride_t> g_ride;
+static bool  g_use_pressed = false; // A pressed: board the offered seat, or leave
+static Vecf2 g_drive{0.f};          // throttle, steer
+
+/* A seat use would board, as the server offers it: free, entry point
+ * within reach of the feet */
+struct seat_offer_t
+{
+    size_t vehicle;
+    u32    vehicle_net;
+    i16    seat;
+    Vecf3  entry;
+};
+static std::optional<seat_offer_t> g_seat_offer; // the last drawn frame's
+
+static seat_place_t const* seat_of(size_t vehicle, i16 seat)
+{
+    if(vehicle >= g_objects.size())
+        return nullptr;
+    auto seats = g_vehicle_seats.find(g_objects[vehicle].model_id);
+    if(seats == g_vehicle_seats.end() || seat < 0 ||
+       static_cast<size_t>(seat) >= seats->second.size())
+        return nullptr;
+    return &seats->second[seat];
+}
+
+using seat_flag_t = blam::scn::unit::seat_t::seat_flags_t;
+static bool seat_has(seat_place_t const& s, seat_flag_t f)
+{
+    return (s.flags & static_cast<u32>(f)) != 0;
 }
 
 /* A model's nodes in their bind pose, for posing it */
@@ -4054,6 +4140,9 @@ static void update_camera(f32 dt)
     if(g_walking)
     {
         g_walk_move = {ly, lx};
+        g_drive     = {ly, lx};
+        if(down & PAD_BUTTON_A)
+            g_use_pressed = true;
         // A reloads and picks up alike
         // Triggers by how far they're pulled, before the click
         g_walk_intents =
@@ -4905,10 +4994,85 @@ static std::optional<size_t> add_object(object_inst const& obj)
     return g_objects.size() - 1;
 }
 
+/* In a seat the eye is the seat's: its camera marker, or chasing the
+ * vehicle along the view for a driver's or third person seat */
+static void ride_camera()
+{
+    constexpr f32 kChaseHeight = 1.2f, kChaseDistance = 3.5f; // wu
+    if(!g_ride || g_ride->vehicle >= g_objects.size())
+        return;
+    auto const* s       = seat_of(g_ride->vehicle, g_ride->seat);
+    auto const& vehicle = g_objects[g_ride->vehicle];
+    Vecf3 const origin  = Vecf3(vehicle.xform[3]);
+    if(s && s->camera && !seat_has(*s, seat_flag_t::third_person_camera))
+        g_cam_pos = Vecf3(vehicle.xform * (*s->camera)[3]);
+    else
+        g_cam_pos = origin + Vecf3{0.f, 0.f, kChaseHeight} - cam_forward() * kChaseDistance;
+}
+
+/* The free seat whose entry point is nearest the feet, within reach */
+static std::optional<seat_offer_t> offered_seat()
+{
+    constexpr f32 kVehicleReach = 6.f, kSeatReach = .9f, kSeatRise = 1.2f; // wu
+    if(g_ride)
+        return std::nullopt;
+    Vecf3 const feet    = g_cam_pos - Vecf3{0.f, 0.f, kEyeHeight};
+    f32         closest = kSeatReach;
+    std::optional<seat_offer_t> out;
+    for(auto const& [net_id, index] : g_net_objects)
+    {
+        auto const& obj   = g_objects[index];
+        auto        seats = g_vehicle_seats.find(obj.model_id);
+        if(obj.hidden || seats == g_vehicle_seats.end() ||
+           glm::distance(Vecf3(obj.xform[3]), feet) > kVehicleReach)
+            continue;
+        std::set<i16> taken;
+        for(auto const& [rider, ride] : g_riders)
+            if(ride.vehicle == index)
+                taken.insert(ride.seat);
+        bool driven = false;
+        for(i16 i = 0; i < static_cast<i16>(seats->second.size()); i++)
+            driven |= taken.contains(i) && seat_has(seats->second[i], seat_flag_t::driver);
+        for(i16 i = 0; i < static_cast<i16>(seats->second.size()); i++)
+        {
+            auto const& s = seats->second[i];
+            if(taken.contains(i) || (!driven && seat_has(s, seat_flag_t::not_valid_without_driver)))
+                continue;
+            Vecf3 const entry = Vecf3(obj.xform * s.entry[3]);
+            if(std::abs(entry.z - feet.z) > kSeatRise)
+                continue;
+            if(f32 const d = glm::distance(Vecf2(entry), Vecf2(feet)); d < closest)
+            {
+                closest = d;
+                out     = seat_offer_t{index, net_id, i, entry};
+            }
+        }
+    }
+    return out;
+}
+
+/* The prompt for a seat: its role and the vehicle's name */
+static void seat_prompt(seat_offer_t const& offer, std::vector<gx_hud::reticle_t>& out)
+{
+    auto const* s     = seat_of(offer.vehicle, offer.seat);
+    auto        name  = g_vehicle_names.find(g_objects[offer.vehicle].model_id);
+    auto        text  = [](i16 i) {
+        return i >= 0 && static_cast<size_t>(i) < g_hud_text.icon_texts.size()
+                   ? g_hud_text.icon_texts[i]
+                   : std::u16string();
+    };
+    if(!s || name == g_vehicle_names.end())
+        return;
+    std::array<hud_value_t, 2> const values{
+        hud_value_t{.text = text(s->hud_text)},
+        hud_value_t{.text = text(name->second)}};
+    message_pieces("enter_vehicle", values, out);
+}
+
 /* The weapon a press of use would swap the one in hand for, as the server
  * picks it: within arm's reach of the body, looked at most squarely, a kind
  * not carried, once both hands are full. Its icon, for the prompt */
-static std::optional<hud_icon_t> offered_weapon()
+static std::optional<std::pair<hud_icon_t, f32>> offered_weapon()
 {
     constexpr f32 kReach = .8f, kHeight = 1.f; // wu
     auto const&   own    = g_own_equipment;
@@ -4916,8 +5080,8 @@ static std::optional<hud_icon_t> offered_weapon()
         return std::nullopt; // a free hand picks it up by walking over it
     Vecf3 const body = g_cam_pos - Vecf3{0.f, 0.f, kEyeHeight * .5f};
     Vecf3 const view = cam_forward();
-    std::optional<hud_icon_t> best;
-    f32                       best_facing = -2.f;
+    std::optional<std::pair<hud_icon_t, f32>> best;
+    f32                                       best_facing = -2.f;
     for(auto const& [net_id, index] : g_net_objects)
     {
         auto const& obj = g_objects[index];
@@ -4937,7 +5101,7 @@ static std::optional<hud_icon_t> offered_weapon()
         if(facing > best_facing)
         {
             best_facing = facing;
-            best        = g_hud_text.icons[*entry->second.pickup_icon];
+            best        = std::pair{g_hud_text.icons[*entry->second.pickup_icon], facing};
         }
     }
     return best;
@@ -4985,6 +5149,20 @@ static void poll_network(u32 frame)
             seat_rider(it->second, seat);
     };
     on.player_seat = [](u32 player, gx_net::seat_t const& seat) {
+        if(player == g_net.player_idx())
+        {
+            auto vehicle = g_net_objects.find(seat.vehicle);
+            if(seat.vehicle == 0 || vehicle == g_net_objects.end())
+            {
+                if(std::exchange(g_ride, std::nullopt))
+                    LOG("net: out of the vehicle");
+            } else
+            {
+                g_ride = own_ride_t{vehicle->second, seat.vehicle, seat.seat};
+                LOG("net: in %08x seat %d", seat.vehicle, seat.seat);
+            }
+            return;
+        }
         if(auto it = g_remote_players.find(player); it != g_remote_players.end())
             seat_rider(it->second, seat);
     };
@@ -5164,6 +5342,8 @@ static void poll_network(u32 frame)
         if(!on_deck)
             return;
         auto const& c = *on_deck;
+        if(g_ride)
+            return; // the seat places the eye, not the body left behind
         if(g_walking)
         {
             g_cam_pos = c.position; // where our body took us; the look is ours
@@ -5195,9 +5375,22 @@ static void poll_network(u32 frame)
     // Again now and then: a late flying one would put us back in free flight
     if(g_walking && frame % 25 == 0)
         g_net.send_camera(g_cam_pos, cam_forward(), true);
+    if(g_walking && std::exchange(g_use_pressed, false))
+    {
+        if(g_ride)
+            g_net.send_seat(0, -1);
+        else if(g_seat_offer)
+            g_net.send_seat(g_seat_offer->vehicle_net, g_seat_offer->seat);
+    }
+    if(!g_walking)
+        g_ride.reset();
+    if(g_ride)
+        if(auto const* s = seat_of(g_ride->vehicle, g_ride->seat);
+           s && seat_has(*s, seat_flag_t::driver))
+            g_net.send_drive(g_ride->vehicle_net, g_drive.x, g_drive.y, cam_forward());
     if(g_walking)
         g_net.send_input(
-            g_walk_move,
+            g_ride ? Vecf2(0.f) : g_walk_move,
             cam_forward(),
             static_cast<InputIntent>(g_walk_intents));
     else if(frame % 2 == 0)
@@ -5562,6 +5755,7 @@ struct game_t
         if(dt <= 0.f || dt > 0.2f)
             dt = 1.f / 50.f; // clamp first/stalled frames
         update_camera(dt);
+        ride_camera();
     }
 
     void network()
@@ -5597,7 +5791,7 @@ struct game_t
 #if defined(COFFEE_GEKKO)
         place_riders();
         update_poses(dt, fr);
-        held_view = g_walking ? update_first_person(dt) : nullptr;
+        held_view = g_walking && !g_ride ? update_first_person(dt) : nullptr;
 #endif
     }
 
@@ -5909,8 +6103,20 @@ struct game_t
         std::vector<gx_hud::reticle_t> pieces;
         unit_hud_pieces(g_vitality.x, g_vitality.y, pieces);
         weapon_hud_pieces(pieces);
-        if(auto const offer = offered_weapon())
-            message_pieces("swap_weapon", std::span(&*offer, 1), pieces);
+        // As the server picks: whichever is nearer the centre of the view
+        g_seat_offer      = offered_seat();
+        auto const weapon = g_ride ? std::nullopt : offered_weapon();
+        f32 const  seat_facing =
+            g_seat_offer
+                ? glm::dot(cam_forward(), glm::normalize(g_seat_offer->entry - g_cam_pos + Vecf3(1e-4f)))
+                : -2.f;
+        if(weapon && weapon->second > seat_facing)
+        {
+            g_seat_offer = std::nullopt;
+            hud_value_t const icon{.icon = weapon->first};
+            message_pieces("swap_weapon", std::span(&icon, 1), pieces);
+        } else if(g_seat_offer)
+            seat_prompt(*g_seat_offer, pieces);
         if(auto held = g_held.find(g_net.player_idx()); held != g_held.end())
             if(auto e = g_catalog.find(held->second); e != g_catalog.end())
                 pieces.insert(

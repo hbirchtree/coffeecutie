@@ -3673,7 +3673,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             if(state.objects_synced)
                 for(size_t i = 0; i < moving.size(); i++)
                 {
-                    if(driven_by(p, state, moving[i].net_id))
+                    // A driver simulating it has it already; one that only sends
+                    // its inputs (a GameCube) sees it move like anyone else
+                    if(auto own = m_driven.find(moving[i].net_id);
+                       own != m_driven.end() && tick - std::min(tick, own->second.seen) <= driven_timeout &&
+                       driven_by(p, state, moving[i].net_id))
                         continue;
                     auto const [priority, period] = rating_of(*nets[i], state);
                     auto const sent = state.objects_sent.find(moving[i].net_id);
