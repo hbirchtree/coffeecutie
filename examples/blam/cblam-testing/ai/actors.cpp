@@ -185,16 +185,13 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
 
     void start_restricted(Proxy& p, time_point const&)
     {
-        f32 dt = 0.f;
-        for(auto const& tick : m_ticks->take())
-            dt += tick.seconds;
-        m_allegiance = &p.template subsystem<AllegianceState>();
-        if(dt <= 0.f || !m_scenario ||
+        auto const ticks = m_ticks->take();
+        m_allegiance     = &p.template subsystem<AllegianceState>();
+        if(ticks.empty() || !m_scenario ||
            p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded ||
            p.template subsystem<NetworkState>().replica ||
            !p.template subsystem<GameState>().ai_enabled)
             return;
-        m_allegiance->advance(dt);
         adopt_read(p);
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
         if(m_generation != files.load_generation)
@@ -214,6 +211,16 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         refresh_nav(p);
         if(m_fire_queue)
             m_fire_queue->poll();
+        /* Each tick on its own, its walking given to that tick's step, so a
+         * slow frame's AI goes as a fast one's would */
+        for(m_tick_no = 0; m_tick_no < ticks.size(); m_tick_no++)
+            advance(p, ticks[m_tick_no].seconds);
+        m_tick_no = 0;
+    }
+
+    void advance(Proxy& p, f32 dt)
+    {
+        m_allegiance->advance(dt);
         hear(p);
         leaders_fallen(p);
         if((m_obstacles_in -= dt) <= 0.f)
@@ -1824,7 +1831,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             turn(actor, model, model.position + dir, dt, true);
         Physics::Event    ev{Physics::Event::Velocity};
         Physics::Velocity walking{
-            .entity_id = id, .velocity = dir * std::min(speed, left / std::max(dt, 1e-3f)), .preserve_z = true};
+            .entity_id  = id,
+            .velocity   = dir * std::min(speed, left / std::max(dt, 1e-3f)),
+            .preserve_z = true,
+            .tick       = m_tick_no};
         /* A flier rises or sinks to its goal: a script's point as given, a
          * place to fight from at a hover over it */
         if(auto const* physics = p.template get<ObjectPhysics>(id); physics && physics->flying)
@@ -2099,7 +2109,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         }
         actor.moving = false;
         Physics::Event    ev{Physics::Event::Velocity};
-        Physics::Velocity still{.entity_id = id, .velocity = {}, .preserve_z = true};
+        Physics::Velocity still{.entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no};
         p.template subsystem<PhysicsBus>().process(ev, &still);
     }
 
@@ -3304,6 +3314,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     NavMesh                                                          m_nav;
     BSPItem const*                                                   m_nav_item{nullptr};
     std::map<u32, nlohmann::json>                                    m_reading; /*!< Actors a disk checkpoint names, by net id */
+    u32                                                              m_tick_no{0}; /*!< Of the frame's ticks, the one being run */
     u32                                                              m_reading_frames{0};
     static constexpr u32                                             reading_frames = 300;
     AllegianceState*                                                 m_allegiance{nullptr};

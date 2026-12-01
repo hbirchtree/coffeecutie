@@ -244,6 +244,7 @@ struct BlamScript
         skip_cinematic(p);
         for(size_t i = 0; i < ticks.size(); i++)
         {
+            m_tick_no = static_cast<u32>(i);
             settle_despawns(p);
             run_deferred(p);
             maneuvers(p);
@@ -3731,7 +3732,7 @@ struct BlamScript
         for(auto const& [id, velocity] : std::exchange(m_walking, {}))
         {
             Physics::Event    ev{Physics::Event::Velocity};
-            Physics::Velocity walking{.entity_id = id, .velocity = velocity, .preserve_z = true};
+            Physics::Velocity walking{.entity_id = id, .velocity = velocity, .preserve_z = true, .tick = m_tick_no};
             p.template subsystem<PhysicsBus>().process(ev, &walking);
         }
     }
@@ -5829,6 +5830,7 @@ struct BlamScript
     std::map<u64, enterable_t> m_enterable; /*!< ai_vehicle_enterable_* */
     std::map<u64, std::string> m_vehicle_squads; /*!< ai_vehicle_encounter */
     std::set<u64>                           m_held; /* attached, looping their custom clip */
+    u32                                     m_tick_no{0}; /*!< Of the frame's ticks, the one being run */
     std::map<u64, Vecf3>                    m_walking;
     struct speaker_t
     {
