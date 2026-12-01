@@ -1031,6 +1031,7 @@ struct PhysicsSystem
          * over all the time this frame's ticks cover */
         carry_grabbed(p, seconds);
         m_pending = std::move(ticks);
+        m_pending_velocities = std::exchange(m_tick_velocities, {});
         m_stepped = seconds;
     }
 
@@ -1038,11 +1039,17 @@ struct PhysicsSystem
      * own state only, so it can run beside the frame's drawing */
     void step()
     {
-        auto const ticks   = std::exchange(m_pending, {});
-        u32 const  steps   = static_cast<u32>(ticks.size()) * steps_per_tick;
-        u32        step_no = 0;
+        auto const ticks      = std::exchange(m_pending, {});
+        auto const velocities = std::exchange(m_pending_velocities, {});
+        u32 const  steps      = static_cast<u32>(ticks.size()) * steps_per_tick;
+        u32        step_no    = 0;
+        u32        tick_no    = 0;
         for(auto const& tick : ticks)
         {
+            for(auto const& velocity : velocities)
+                if(velocity.tick == tick_no)
+                    set_linear_velocity(velocity);
+            tick_no++;
             for(u32 step = 0; step < steps_per_tick; step++)
             {
                 glide(static_cast<f32>(++step_no) / static_cast<f32>(steps));
@@ -4438,6 +4445,8 @@ struct PhysicsSystem
     std::map<btRigidBody const*, btVector3> m_before_step;
     /* This frame's ticks, from start_restricted to step() to apply() */
     std::vector<TickEvent>       m_pending;
+    std::vector<Physics::Velocity> m_tick_velocities;    /*!< For this frame's later ticks */
+    std::vector<Physics::Velocity> m_pending_velocities; /*!< Handed to the step with m_pending */
     f32                          m_stepped{0.f};
     std::vector<Physics::Impact> m_impacts;
     static constexpr f32 ground_probe_up   = .2f;
@@ -4581,7 +4590,11 @@ void alloc_physics(compo::EntityContainer& container)
         });
     phys_bus.addEventFunction<Physics::Velocity>(
         0, [&physics](Physics::Event&, Physics::Velocity* velocity) {
-            physics.set_linear_velocity(*velocity);
+            /* One for a later tick of the frame waits for that tick's step */
+            if(velocity->tick > 0)
+                physics.m_tick_velocities.push_back(*velocity);
+            else
+                physics.set_linear_velocity(*velocity);
         });
     phys_bus.addEventFunction<Physics::Translate>(
         0, [&physics](Physics::Event&, Physics::Translate* translation) {

@@ -1,4 +1,5 @@
 #include "player/view_kick.h"
+#include "game/random.h"
 
 #include "loading/blam_files.h"
 #include "components.h"
@@ -14,7 +15,7 @@
 
 using ViewKickManifest = compo::SubsystemManifest<
     type_list_t<PlayerCamera, const PlayerInfo>,
-    type_list_t<GameEventBus, const LoadingStatus, const BlamFiles<halo_version>>,
+    type_list_t<const GameRandom, GameEventBus, const LoadingStatus, const BlamFiles<halo_version>>,
     empty_list_t>;
 
 /* A shot shakes and kicks its shooter's view as its firing jpt! says, and
@@ -33,6 +34,7 @@ struct ViewKick : compo::RestrictedSubsystem<ViewKick, ViewKickManifest>
 
     void start_restricted(Proxy& p, time_point const& t)
     {
+        p.template subsystem<GameRandom>().sync(m_random, m_random_seen, "view_kick");
         f32 const dt = m_last ? std::min(std::chrono::duration<f32>(t - *m_last).count(), .1f)
                               : 0.f;
         m_last = t;
@@ -279,6 +281,7 @@ struct ViewKick : compo::RestrictedSubsystem<ViewKick, ViewKickManifest>
     std::optional<blam::tag_index_view<halo_version>>          m_index;
     std::map<u64, seat_t>                                      m_seats;
     std::mt19937                                               m_random{std::random_device{}()};
+    libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
 };
 
 void alloc_view_kick(compo::EntityContainer& e)
