@@ -70,6 +70,14 @@ vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
 {
     if(!SCREEN_SAMPLERS || ssr_params.x < 0.5)
         return vec4(0.0);
+    /* A ray into the actual surface (map normals can disagree with it) only
+     * finds what is behind it */
+    vec3 facing = normalize(cross(dFdx(origin), dFdy(origin)));
+    if(dot(facing, camera_position - origin) < 0.0)
+        facing = -facing;
+    float leave = dot(dir, facing);
+    if(leave <= 0.0)
+        return vec4(0.0);
     const int   STEPS     = 24;
     const float THICKNESS = 0.4; /* wu a hit may lie behind the ray */
     float       stride    = 0.15;
@@ -95,7 +103,8 @@ vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
         if(clip.w - scene_w > THICKNESS + stride || distance(p, origin) < clearance)
             continue;
         vec2  edge = min(uv, 1.0 - uv);
-        float fade = clamp(min(edge.x, edge.y) * 10.0, 0.0, 1.0) * (1.0 - float(i) / float(STEPS));
+        float fade = clamp(min(edge.x, edge.y) * 10.0, 0.0, 1.0) * (1.0 - float(i) / float(STEPS)) *
+                     smoothstep(0.0, 0.15, leave);
         return vec4(texture(ssr_color, uv).rgb, fade);
     }
     return vec4(0.0);
