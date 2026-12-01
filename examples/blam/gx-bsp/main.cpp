@@ -1109,6 +1109,12 @@ static Matf4 spawn_transform(Vecf3 const& pos, Vecf3 const& rot)
     return m;
 }
 
+static void register_device(
+    blam::map_container<map_version> const& c,
+    blam::tag_index<>                       tag,
+    blam::tag_index<>                       model,
+    bool                                    control);
+
 /* Any object tag (obje and everything deriving from it) -> its model */
 static bool place_object(
     blam::map_container<map_version> const& c,
@@ -1134,7 +1140,10 @@ static bool place_object(
     Vecf3 const wc = Vecf3(xform * Vecf4(mdl.center, 1.f));
 
     g_objects.push_back({mod2_id, xform, wc, mdl.radius, net_id});
+    g_objects.back().tag = object_tag_id;
     g_kind_count[kind]++;
+    if(kind == kind_machine || kind == kind_control)
+        register_device(c, object_tag_id, mod2_id, kind == kind_control);
     return true;
 }
 
@@ -2613,6 +2622,89 @@ static void load_npc_poses(blam::map_container<map_version> const& c)
     LOG("npcs: %u bipeds posed", static_cast<unsigned>(g_npc_poses.size()));
 }
 
+/* Devices: a machine or control posed along its graph's position clip as
+ * the server moves it, and what a control's prompt names */
+struct device_info_t
+{
+    blam::antr::animation const* clip{nullptr};
+    i16                          hud_msg{-1};
+    bool                         control{false};
+};
+
+static std::map<blam::tag_index<>, device_info_t> g_devices;      // by object tag
+static std::map<size_t, std::vector<Matf4>>       g_device_poses; // by g_objects index
+static std::vector<size_t>                        g_controls;     // g_objects indices
+static blam::map_ptr                              g_map_magic{};
+
+static void register_device(
+    blam::map_container<map_version> const& c,
+    blam::tag_index<>                       tag,
+    blam::tag_index<>                       model,
+    bool                                    control)
+{
+    g_map_magic = c.magic;
+    if(control)
+        g_controls.push_back(g_objects.size() - 1);
+    if(g_devices.contains(tag))
+        return;
+    auto&       out = g_devices[tag];
+    auto const* t   = blam::tag_at(c, tag);
+    out.control     = control;
+    auto obj        = t ? std::optional(t->template data<blam::scn::object>(c.magic)) : std::nullopt;
+    if(!obj || obj->has_error())
+        return;
+    out.hud_msg     = from_le(obj->value()->export_.hud_msg.index);
+    auto const* gt  = blam::tag_at(c, obj->value()->anim_graph.tag_id);
+    auto graph = gt ? std::optional(gt->template data<blam::antr::header>(c.magic)) : std::nullopt;
+    if(!graph || graph->has_error())
+        return;
+    auto devices = graph->value()->devices.data(c.magic);
+    auto anims   = graph->value()->animations.data(c.magic);
+    if(devices.has_error() || devices.value().empty() || anims.has_error())
+        return;
+    auto refs = devices.value()[0].animations.data(c.magic);
+    if(refs.has_error() || refs.value().size() <= blam::antr::device::position)
+        return;
+    i16 const clip = from_le(refs.value()[blam::antr::device::position].animation);
+    if(clip < 0 || static_cast<size_t>(clip) >= anims.value().size())
+        return;
+    out.clip = &anims.value()[clip];
+    if(g_models[model].skeleton.bones.empty())
+        load_skeleton(c, model);
+}
+
+/* A device's pose at a position along its clip */
+static void pose_device(size_t index, f32 position)
+{
+    if(index >= g_objects.size())
+        return;
+    auto info = g_devices.find(g_objects[index].tag);
+    auto mdl  = g_models.find(g_objects[index].model_id);
+    if(info == g_devices.end() || !info->second.clip || mdl == g_models.end() ||
+       mdl->second.skeleton.bones.empty())
+        return;
+    auto const& a      = *info->second.clip;
+    auto        frames = a.frame_data.data(g_map_magic);
+    auto        defs   = a.default_data.data(g_map_magic);
+    if(!frames.has_value())
+        return;
+    i32 const count = from_le(a.frame_count);
+    u32 const frame = static_cast<u32>(
+        std::round(std::clamp(position, 0.f, 1.f) * std::max(count - 1, 0)));
+    static std::vector<Quatf> rot;
+    static std::vector<Vecf3> trans;
+    semantic::Span<const u8> const bytes(frames.value().data(), frames.value().size());
+    semantic::Span<const u8> const defaults =
+        defs.has_value() ? semantic::Span<const u8>(defs.value().data(), defs.value().size())
+                         : semantic::Span<const u8>{};
+    u32 const  nodes = static_cast<u32>(from_le(a.node_count));
+    bool const ok    = a.is_compressed()
+                           ? blam::antr::sample_compressed(a, bytes, frame, nodes, rot, trans)
+                           : blam::antr::sample_uncompressed(a, defaults, bytes, frame, nodes, rot, trans);
+    if(ok)
+        g_device_poses[index] = gx_skin::skin(mdl->second.skeleton, rot, trans);
+}
+
 /* First person: the hands, and each weapon's view model, both posed by the
  * weapon's first-person graph, whose nodes they name */
 struct first_person_t
@@ -2792,6 +2884,15 @@ static void build_objects(
     load_biped_clips(c, player_biped_id(c));
     load_seats(c);
     load_npc_poses(c);
+    {
+        u32 animated = 0;
+        for(auto const& [tag, info] : g_devices)
+            animated += info.clip != nullptr;
+        LOG("devices: %u kinds, %u animated, %u controls",
+            static_cast<unsigned>(g_devices.size()),
+            animated,
+            static_cast<unsigned>(g_controls.size()));
+    }
     load_first_person(c);
 
     u32 verts = 0;
@@ -5010,6 +5111,44 @@ static void ride_camera()
         g_cam_pos = origin + Vecf3{0.f, 0.f, kChaseHeight} - cam_forward() * kChaseDistance;
 }
 
+/* The control looked at within reach, as the server picks the one a use
+ * press works */
+static std::optional<size_t> aimed_control()
+{
+    constexpr f32 kUseReach = 1.5f, kUseCone = .5f; // wu, cos 60 deg
+    Vecf3 const   look  = cam_forward();
+    f32           aimed = kUseCone;
+    std::optional<size_t> out;
+    for(size_t index : g_controls)
+    {
+        auto const& obj = g_objects[index];
+        Vecf3 const to  = Vecf3(obj.xform[3]) - g_cam_pos;
+        f32 const   d   = glm::length(to);
+        if(obj.hidden || d > kUseReach || d <= 0.f)
+            continue;
+        if(f32 const a = glm::dot(to / d, look); a > aimed)
+        {
+            aimed = a;
+            out   = index;
+        }
+    }
+    return out;
+}
+
+/* "Press X to <word>" for a control whose object names one, else touch */
+static void device_prompt(size_t control, std::vector<gx_hud::reticle_t>& out)
+{
+    auto info = g_devices.find(g_objects[control].tag);
+    if(info != g_devices.end() && info->second.hud_msg > 0 &&
+       static_cast<size_t>(info->second.hud_msg) < g_hud_text.icon_texts.size())
+    {
+        hud_value_t const word{.text = g_hud_text.icon_texts[info->second.hud_msg]};
+        message_pieces("custom_device", std::span(&word, 1), out);
+        return;
+    }
+    message_pieces("touch_device", {}, out);
+}
+
 /* The free seat whose entry point is nearest the feet, within reach */
 static std::optional<seat_offer_t> offered_seat()
 {
@@ -5165,6 +5304,10 @@ static void poll_network(u32 frame)
         }
         if(auto it = g_remote_players.find(player); it != g_remote_players.end())
             seat_rider(it->second, seat);
+    };
+    on.device = [](u32 net_id, f32 position) {
+        if(auto it = g_net_objects.find(net_id); it != g_net_objects.end())
+            pose_device(it->second, position);
     };
     on.player_vitality = [](gx_net::player_vitality_t const& v) {
         if(v.player_idx == g_net.player_idx())
@@ -5945,7 +6088,10 @@ struct game_t
             drawn++;
             std::vector<Matf4> const* skin = nullptr;
 #if defined(COFFEE_GEKKO)
-            if(auto const* sat = seated_pose(&inst - g_objects.data()))
+            if(auto device = g_device_poses.find(&inst - g_objects.data());
+               device != g_device_poses.end())
+                skin = &device->second;
+            else if(auto const* sat = seated_pose(&inst - g_objects.data()))
                 skin = sat;
             else if(auto pose = g_posed.find(&inst - g_objects.data());
                     pose != g_posed.end() && !pose->second.skin.empty())
@@ -6117,6 +6263,8 @@ struct game_t
             message_pieces("swap_weapon", std::span(&icon, 1), pieces);
         } else if(g_seat_offer)
             seat_prompt(*g_seat_offer, pieces);
+        else if(auto const control = g_ride ? std::nullopt : aimed_control())
+            device_prompt(*control, pieces);
         if(auto held = g_held.find(g_net.player_idx()); held != g_held.end())
             if(auto e = g_catalog.find(held->second); e != g_catalog.end())
                 pieces.insert(

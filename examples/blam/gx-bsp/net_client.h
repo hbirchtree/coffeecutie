@@ -138,6 +138,8 @@ struct handlers_t
     std::function<void(u32 net_id, bool dead)> vitality;
     std::function<void(u32 player_idx, seat_t const&)> player_seat;
     std::function<void(player_vitality_t const&)>      player_vitality;
+    /* A device moved along its position, 0..1 */
+    std::function<void(u32 net_id, f32 position)>      device;
     std::function<void(u32 net_id, seat_t const&)>     rider_seat;
 };
 
@@ -667,6 +669,13 @@ class client_t
                             le(m.respawned) != 0,
                             glm::vec4(le(m.respawn)),
                         });
+                });
+            break;
+        case msg::DeviceSync:
+            values.template operator()<nm::DeviceSync>(
+                [&](nm::DeviceSync const& m) {
+                    if(on.device && le(m.net_id) != 0)
+                        on.device(le(m.net_id), le(m.value));
                 });
             break;
         case msg::SeatSync:
