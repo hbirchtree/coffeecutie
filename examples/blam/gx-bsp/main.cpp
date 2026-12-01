@@ -3244,8 +3244,9 @@ static Vecf3 cam_forward()
 }
 
 /* Update the fly-cam from the controller: left stick = move/strafe, C-stick =
- * look, A/B = up/down, R = speed boost, Z = walk/fly when joined. Walking, A
- * jumps. dt in seconds. No-op without a pad (headless), so the camera just
+ * look, A/B = up/down, R = speed boost, Z = walk/fly when joined. Walking:
+ * X jumps, B strikes, A uses and reloads, Y swaps weapons, D-pad left the
+ * grenade type, D-pad down toggles crouch. dt in seconds. No-op without a pad (headless), so the camera just
  * sits at the spawn. */
 static void update_camera(f32 dt)
 {
@@ -3269,9 +3270,13 @@ static void update_camera(f32 dt)
     g_cam_pitch -= cy * 2.0f * dt;
     g_cam_pitch = std::clamp(g_cam_pitch, -1.45f, 1.45f);
 
-    u16 const btn = PAD_ButtonsHeld(0);
-    if(PAD_ButtonsDown(0) & PAD_TRIGGER_Z)
+    u16 const btn  = PAD_ButtonsHeld(0);
+    u16 const down = PAD_ButtonsDown(0);
+    if(down & PAD_TRIGGER_Z)
         g_walk_toggle = true;
+    static bool crouched = false; // D-pad down toggles it
+    if(down & PAD_BUTTON_DOWN)
+        crouched = !crouched;
     if(g_walking)
     {
         g_walk_move = {ly, lx};
@@ -3287,9 +3292,12 @@ static void update_camera(f32 dt)
                 std::pair{PAD_BUTTON_B, InputIntent::melee},
                 std::pair{PAD_BUTTON_A, InputIntent::use | InputIntent::reload},
                 std::pair{PAD_BUTTON_Y, InputIntent::swap},
+                std::pair{PAD_BUTTON_LEFT, InputIntent::grenade_switch},
             })
             if(btn & button)
                 g_walk_intents |= std::to_underlying(intent);
+        if(crouched)
+            g_walk_intents |= std::to_underlying(InputIntent::crouch);
         return;
     }
     f32 const boost = 1.f + (PAD_TriggerR(0) / 255.f) * 4.f;

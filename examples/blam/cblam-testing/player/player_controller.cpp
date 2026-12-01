@@ -719,6 +719,7 @@ struct PlayerController
         press(input.intent.reload, InputIntent::reload);
         press(input.intent.grenade, InputIntent::grenade);
         press(input.intent.melee, InputIntent::melee);
+        press(input.intent.grenade_switch, InputIntent::grenade_switch);
         input.intent.crouch = held(InputIntent::crouch);
     }
 
