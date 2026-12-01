@@ -726,6 +726,8 @@ void create_resources(compo::EntityContainer& e)
                                      entity.template get<BipedEquipment>().equipment)
                                      grenades.push_back(kind.left);
                                  player["grenades"] = std::move(grenades);
+                                 player["grenade_type"] =
+                                     entity.template get<BipedEquipment>().grenade;
                                  nlohmann::json weapons = nlohmann::json::array();
                                  for(auto const& weapon :
                                      entity.template get<BipedEquipment>().weapons)

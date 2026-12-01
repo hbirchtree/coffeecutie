@@ -447,6 +447,8 @@ enum class InputIntent : libc_types::u32
     melee   = 0x80,
     /* Held */
     crouch = 0x100,
+    /* Press: the next grenade type */
+    grenade_switch = 0x200,
 };
 
 C_FLAGS(InputIntent, libc_types::u32)
