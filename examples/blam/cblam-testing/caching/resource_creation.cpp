@@ -991,12 +991,17 @@ void create_resources(compo::EntityContainer& e)
                  }
                  if(ev.event == "kill")
                  {
-                     /* {"seat": n}: that seat's player dies, as by unit_kill */
-                     u32 const seat = ev.data.value("seat", 0u);
+                     /* {"seat": n}: that seat's player dies, as by unit_kill;
+                      * {"player": idx} any player, a client's too */
+                     u32 const seat   = ev.data.value("seat", 0u);
+                     auto const player = ev.data.contains("player")
+                                             ? std::optional(ev.data.value("player", 0u))
+                                             : std::nullopt;
                      for(auto const& en : e.select<PlayerInfo>())
                      {
                          auto const& info = en.template get<PlayerInfo>();
-                         if(info.seat_idx != seat || info.is_remote())
+                         if(player ? info.player_idx != *player
+                                   : info.seat_idx != seat || info.is_remote())
                              continue;
                          GameEvent         kill_ev{.type = GameEvent::UnitVitality};
                          UnitVitalityEvent kill{

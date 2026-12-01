@@ -287,8 +287,13 @@ class client_t
 
     /* Our eye position and view direction, Halo world space */
     /* walk: the server simulates our body from send_input() */
+    /* walk: in our body. A body the server walks from our inputs takes no
+     * place from us, so a respawn sends one place unsimulated */
     void send_camera(
-        glm::vec3 const& eye, glm::vec3 const& forward, bool walk = false)
+        glm::vec3 const& eye,
+        glm::vec3 const& forward,
+        bool             walk      = false,
+        bool             simulated = true)
     {
         // The server only moves the players a connection owns, by index
         if(m_state != state_t::joined || m_player_idx == no_player)
@@ -300,10 +305,11 @@ class client_t
                 .rotation      = le(Quatf(q.w, q.x, q.y, q.z)),
                 .target_player = le(m_player_idx),
                 .fade          = le(1.f),
-                .flags         = walk ? le(nm::CameraSync::flags_t(
+                .flags = walk ? le(nm::CameraSync::flags_t(
                                     nm::CameraSync::physics |
-                                    nm::CameraSync::simulated))
-                                      : nm::CameraSync::none,
+                                    (simulated ? nm::CameraSync::simulated
+                                               : nm::CameraSync::none)))
+                              : nm::CameraSync::none,
             },
             walk);
     }
@@ -324,6 +330,14 @@ class client_t
                 .player_idx = le(m_player_idx),
             },
             false);
+    }
+
+    /* We moved somewhere at once: others don't blend across it */
+    void send_warp()
+    {
+        if(m_state != state_t::joined || m_player_idx == no_player)
+            return;
+        send_message(nm::PlayerWarp{.player_idx = le(m_player_idx)}, true);
     }
 
     /* Into a vehicle's seat, or out of it with vehicle 0; the server
