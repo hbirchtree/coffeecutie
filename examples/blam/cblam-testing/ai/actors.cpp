@@ -42,7 +42,8 @@ using ActorManifest = compo::SubsystemManifest<
         const PhysicsData,
         const PlayerInfo,
         const PlayerCamera,
-        const Projectile>,
+        const Projectile,
+        const NetworkInfo>,
     type_list_t<
         GameEventBus,
         PhysicsBus,
@@ -96,6 +97,92 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         blam::scn::ai::squad const*     squad{nullptr};
     };
 
+    /* ---- Checkpoints on disk ---- */
+
+    /* Who each actor is and what it was told; its moment in the fight is
+     * not kept, and it takes that up again from its post */
+    nlohmann::json write(compo::EntityContainer& e) const
+    {
+        auto out = nlohmann::json::object();
+        for(auto ent : e.select<Actor, NetworkInfo>())
+        {
+            auto const& a   = ent.get<Actor>();
+            auto const& net = ent.get<NetworkInfo>();
+            if(!net.instance_id || (a.encounter < 0 && a.actv == 0))
+                continue;
+            out[std::to_string(net.instance_id)] = {
+                {"encounter", a.encounter},
+                {"squad", a.squad},
+                {"variant", a.variant},
+                {"actv", a.actv},
+                {"team", a.team},
+                {"post", {a.post.x, a.post.y, a.post.z}},
+                {"idle_state", a.idle_state},
+                {"migrated", a.migrated},
+                {"maneuver", a.maneuver},
+                {"no_maneuver", a.no_maneuver},
+                {"order", static_cast<int>(a.order)},
+                {"toughened", a.toughened},
+                {"grenades", a.grenades},
+                {"braindead", a.braindead},
+                {"blind", a.blind},
+                {"deaf", a.deaf},
+                {"follow_players", a.follow_players},
+                {"no_melee", a.no_melee},
+                {"no_ranged", a.no_ranged},
+            };
+        }
+        return out;
+    }
+
+    void read(nlohmann::json const& j)
+    {
+        m_reading.clear();
+        if(j.is_object())
+            for(auto const& [id, a] : j.items())
+                m_reading[static_cast<u32>(std::stoul(id))] = a;
+        m_reading_frames = reading_frames;
+    }
+
+    /* The bodies a checkpoint respawns turn up over a few frames */
+    void adopt_read(Proxy& p)
+    {
+        if(m_reading.empty())
+            return;
+        for(auto ent : p.template select<Actor, NetworkInfo>())
+        {
+            auto it = m_reading.find(ent.template get<NetworkInfo>().instance_id);
+            if(it == m_reading.end())
+                continue;
+            auto const& j = it->second;
+            Actor       a{};
+            a.encounter      = j.value("encounter", a.encounter);
+            a.squad          = j.value("squad", a.squad);
+            a.variant        = j.value("variant", a.variant);
+            a.actv           = j.value("actv", a.actv);
+            a.team           = j.value("team", a.team);
+            if(auto post = j.find("post"); post != j.end() && post->is_array() && post->size() == 3)
+                a.post = Vecf3((*post)[0].get<f32>(), (*post)[1].get<f32>(), (*post)[2].get<f32>());
+            a.idle_state     = j.value("idle_state", a.idle_state);
+            a.migrated       = j.value("migrated", a.migrated);
+            a.maneuver       = j.value("maneuver", a.maneuver);
+            a.no_maneuver    = j.value("no_maneuver", a.no_maneuver);
+            a.order          = static_cast<Actor::order_t>(j.value("order", 0));
+            a.toughened      = j.value("toughened", a.toughened);
+            a.grenades       = j.value("grenades", a.grenades);
+            a.braindead      = j.value("braindead", a.braindead);
+            a.blind          = j.value("blind", a.blind);
+            a.deaf           = j.value("deaf", a.deaf);
+            a.follow_players = j.value("follow_players", a.follow_players);
+            a.no_melee       = j.value("no_melee", a.no_melee);
+            a.no_ranged      = j.value("no_ranged", a.no_ranged);
+            ent.template get<Actor>() = std::move(a);
+            m_reading.erase(it);
+        }
+        if(m_reading_frames == 0 || --m_reading_frames == 0)
+            m_reading.clear();
+    }
+
     void start_restricted(Proxy& p, time_point const&)
     {
         f32 dt = 0.f;
@@ -108,6 +195,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
            !p.template subsystem<GameState>().ai_enabled)
             return;
         m_allegiance->advance(dt);
+        adopt_read(p);
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
         if(m_generation != files.load_generation)
         {
@@ -3215,6 +3303,9 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     f32                                                              m_taunt_in{0.f};
     NavMesh                                                          m_nav;
     BSPItem const*                                                   m_nav_item{nullptr};
+    std::map<u32, nlohmann::json>                                    m_reading; /*!< Actors a disk checkpoint names, by net id */
+    u32                                                              m_reading_frames{0};
+    static constexpr u32                                             reading_frames = 300;
     AllegianceState*                                                 m_allegiance{nullptr};
 };
 
@@ -3228,6 +3319,10 @@ void alloc_actors(compo::EntityContainer& e)
         .entity(&Actor::board)
         .entity(&Actor::stocked)
         .create();
+    e.subsystem_cast<SaveState>().persist(
+        "actors",
+        [&actors](compo::EntityContainer& e) { return actors.write(e); },
+        [&actors](compo::EntityContainer&, nlohmann::json const& j) { actors.read(j); });
     auto& gbus     = e.subsystem_cast<GameEventBus>();
     actors.m_ticks = std::make_unique<TickQueue>(gbus);
     gbus.addEventFunction<MapLoadEvent>(0, [&actors, &allegiance, &e](auto&, auto*) {
