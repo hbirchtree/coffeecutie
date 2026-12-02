@@ -1424,8 +1424,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 if(connect->password.size() > ClientAuth::max_length)
                     cWarning("Password longer than {} bytes, only those are used", ClientAuth::max_length);
                 if(connect->type == ServerConnectEvent::Listen)
+                {
                     m_server_password = connect->password;
-                else
+                    m_max_clients     = connect->max_clients;
+                } else
                     m_join_password = connect->password;
                 if(connect->type == ServerConnectEvent::Server)
                     m_spectate = connect->spectator;
@@ -2231,7 +2233,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     cWarning("Failed to set connection poll group");
                     break;
                 }
-                if(m_connections.size() >= 3)
+                if(m_connections.size() >= m_max_clients)
                 {
                     m_impl->CloseConnection(info->m_hConn, close_server_full, "server full", false);
                     break;
@@ -2258,7 +2260,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 cWarning("Failed to set connection poll group");
                 break;
             }
-            if(m_connections.size() >= 3)
+            if(m_connections.size() >= m_max_clients)
             {
                 m_impl->CloseConnection(info->m_hConn, close_server_full, "server full", false);
                 break;
@@ -6209,6 +6211,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     /* Client-side auth, from the join URL fragment or --server-key. */
     webrtc_signaling::WebrtcAuth m_client_auth;
     std::string m_server_password; /*!< Listening: what clients must give */
+    u32         m_max_clients{3};  /*!< Listening: connections taken */
     std::string m_join_password;   /*!< Joining: what to give the server */
     bool        m_spectate{false}; /*!< Joining: watch, not play */
     std::string                  m_expected_server_identity;

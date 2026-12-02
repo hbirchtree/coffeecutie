@@ -173,6 +173,10 @@ i32 blam_main()
              "Interface to start a server on",
              cxxopts::value<std::string>())
             //
+            ("max-clients",
+             "With --listen, how many connections it takes (default 3)",
+             cxxopts::value<libc_types::u32>())
+            //
             ("gateway-server-id",
              "Server ID to register under with the --gateway",
              cxxopts::value<std::string>())
@@ -969,6 +973,8 @@ i32 blam_main()
                     connect.allow_freecam = !arguments["no-freecam"].as<bool>();
                     if(arguments.count("password"))
                         connect.password = arguments["password"].as<std::string>();
+                    if(arguments.count("max-clients"))
+                        connect.max_clients = arguments["max-clients"].as<libc_types::u32>();
                     e.subsystem_cast<NetworkConfig>().register_with_gateway(connect);
                     gbus.inject(event, &connect);
                 }
