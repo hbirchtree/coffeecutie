@@ -79,6 +79,7 @@ struct EffectScene : compo::SubsystemBase
         Vecf3                 direction{};       /* spotlights shine this way */
         f32                   cos_falloff{-1.f}; /* full brightness inside */
         f32                   cos_cutoff{-1.f};  /* dark outside, -1 = omni */
+        blam::tagref_t const* gel{nullptr};      /* cube map it projects, ahead along +X */
     };
 
     /* A mark on the structure: the world triangles it covers */

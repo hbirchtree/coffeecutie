@@ -1770,7 +1770,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                                : 1.f;
         std::array<f32, 4> in{};
         for(size_t i = 0; i < in.size(); i++)
-            in[i] = input_value(weapon.weapon_inputs[i], state, held, gun, charged, loaded);
+            in[i] = input_value(weapon.weapon_inputs[i], state, held, gun, charged, loaded, lends_light(p, player, magic));
 
         std::array<f32, 4> out = in;
         auto functions         = weapon.functions.data(magic);
@@ -1890,7 +1890,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             auto const& weapon = *gun->weapon;
             std::array<f32, 4> in{};
             for(size_t i = 0; i < in.size(); i++)
-                in[i] = input_value(weapon.weapon_inputs[i], state_t{}, false, gun, gun->charge, 1.f);
+                in[i] = input_value(
+                    weapon.weapon_inputs[i], state_t{}, false, gun, gun->charge, 1.f, lends_light(p, ent.id(), magic));
             std::array<f32, 4> out = in;
             auto functions         = weapon.functions.data(magic);
             if(functions.has_value())
@@ -1960,12 +1961,34 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         }
     }
 
+    /* A holder's flashlight lights its gun's own: the rifle's light and
+     * its beam. A unit with a light of its own (the cyborg) lights only that */
+    static bool lends_light(Proxy& p, u64 holder, blam::map_ptr const& magic)
+    {
+        using input_t      = blam::scn::unit::unit_function_in_t;
+        auto const* status = p.template get<BipedStatus>(holder);
+        if(!status || !status->light || status->dead)
+            return false;
+        auto const* model = p.template get<Model>(holder);
+        auto const* tag   = model ? (model->origin_object ? model->origin_object : model->colors_of) : nullptr;
+        if(!tag)
+            return true;
+        auto unit = tag->template data<blam::scn::unit>(magic);
+        if(unit.has_value())
+            for(auto in : unit.value()[0].unit_inputs)
+                if(in == input_t::integrated_light_power)
+                    return false;
+        return true;
+    }
+
     static f32 input_value(
         input_t input, state_t const& state, bool held, BipedEquipment::weapon_t const* gun,
-        f32 charged, f32 loaded)
+        f32 charged, f32 loaded, bool light = false)
     {
         switch(input)
         {
+        case input_t::integrated_light:
+            return light ? 1.f : 0.f;
         case input_t::heat:
             return gun ? std::min(gun->heat, 1.f) : 0.f;
         case input_t::overheated:

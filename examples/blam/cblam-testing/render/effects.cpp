@@ -1185,6 +1185,37 @@ struct EffectSystem
         };
     }
 
+    bool has_marker(Model const& model, std::string const& marker)
+    {
+        if(!model.tag)
+            return false;
+        auto key = std::pair{model.tag, marker};
+        auto it  = m_markers.find(key);
+        if(it == m_markers.end())
+            it = m_markers.emplace(key, bind_marker_node(*model.tag, marker, *m_magic)).first;
+        return it->second.has_value();
+    }
+
+    /* A unit's flashlight shines from the gun in hand where the gun has a
+     * marker for it, else from the unit's own; a local player's from its
+     * first-person gun, which trails the view as the arms sway */
+    std::optional<place_t> light_place(Proxy& p, u64 entity, std::string const& marker)
+    {
+        if(marker != "flashlight")
+            return marker_place(p, entity, marker);
+        for(auto fp : p.template select<Attachment, Model>())
+        {
+            auto [attachment, model] = fp.components();
+            if(attachment.parent == entity && model.origin_object && has_marker(model, marker))
+                return marker_place(p, fp.id(), marker);
+        }
+        if(auto const* equip = p.template get<BipedEquipment>(entity))
+            if(auto const* gun = equip->held(m_generation); gun && gun->held)
+                if(auto const* model = p.template get<Model>(gun->held); model && has_marker(*model, marker))
+                    return marker_place(p, gun->held, marker);
+        return marker_place(p, entity, marker);
+    }
+
     /* An attachment's object function, off until something sets it */
     f32 scale_of(Proxy& p, u64 entity, scale_t scale)
     {
@@ -1332,14 +1363,18 @@ struct EffectSystem
         for(auto ent : p.template select<Model>())
         {
             auto const& model = ent.template get<Model>();
-            if(!model.origin_object)
+            /* A player's body goes by the unit it wears; its first-person
+             * arms wear the colours alone */
+            auto const* origin = model.origin_object                        ? model.origin_object
+                                 : p.template get<Attachment>(ent.id()) ? nullptr
+                                                                        : model.colors_of;
+            if(!origin)
                 continue;
             live.insert(ent.id());
             if(m_attached.contains(ent.id()))
                 continue;
             m_attached.insert(ent.id());
-            auto object = model.origin_object->template data<blam::scn::object>(
-                *m_magic);
+            auto object = origin->template data<blam::scn::object>(*m_magic);
             if(!object.has_value())
                 continue;
             auto const& obj = object.value()[0];
@@ -1788,7 +1823,7 @@ struct EffectSystem
             l.age += dt;
             if(l.parent != 0)
             {
-                auto at = marker_place(p, l.parent, l.marker);
+                auto at = light_place(p, l.parent, l.marker);
                 if(!at)
                 {
                     it = m_lights.erase(it);
@@ -1824,6 +1859,9 @@ struct EffectSystem
                 .direction   = l.place.forward,
                 .cos_falloff = l.tag->cos_falloff_angle,
                 .cos_cutoff  = l.tag->cos_cutoff_angle,
+                .gel         = l.tag->primary_cube_map.valid()
+                                   ? &static_cast<blam::tagref_t const&>(l.tag->primary_cube_map)
+                                   : nullptr,
             });
             ++it;
         }
