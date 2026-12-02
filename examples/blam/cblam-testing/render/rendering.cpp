@@ -3577,7 +3577,7 @@ struct MeshRenderer
                 .position = cam.drawn_eye,
                 .rotation = glm::mat3_cast(
                     cam.cinematic ? cam.cinematic->rotation : cam.camera.rotation),
-                .view     = Matf3(cam.rotation),
+                .view     = Matf3(view_rotation(cam)),
                 .focal    = 1.f / std::tan(glm::radians(cam.cinematic ? cam.cinematic->fov : cam.camera.fieldOfView) * .5f),
                 .aspect   = cam.camera.aspect,
                 .cinematic = cam.cinematic.has_value(),
@@ -4297,7 +4297,7 @@ struct LegacyMeshRenderer
         f32 const la_textures =
             api.feature_info().texture.tex.ext.rg8 ? 0.f : 1.f;
 #endif
-        Matf3 const to_world  = glm::transpose(Matf3(cam->rotation));
+        Matf3 const to_world  = glm::transpose(Matf3(view_rotation(*cam)));
         Vecf3 const right     = to_world * Vecf3{1.f, 0.f, 0.f};
         Vecf3 const up        = to_world * Vecf3{0.f, 1.f, 0.f};
         auto const  stage     = typing::graphics::ShaderStage::Fragment;

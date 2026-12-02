@@ -24,6 +24,9 @@ struct GameState : compo::SubsystemBase
     using u16  = libc_types::u16;
     using u32  = libc_types::u32;
 
+    /*! A theater film held still: the world waits as in the pause menu */
+    bool film_paused{false};
+
     enum class kind_t : libc_types::u8
     {
         none, /*!< The menu */

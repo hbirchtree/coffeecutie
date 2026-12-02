@@ -25,6 +25,7 @@
 #endif
 #include "audio/impact_sounds.h"
 #include "game/checkpoint.h"
+#include "game/film.h"
 #include "game/save_state.h"
 #include "game/random.h"
 #include <nlohmann/json.hpp>
@@ -241,7 +242,13 @@ i32 blam_main()
             "seed",
             "Seeds what decides play (AI, scripts, damage, spawns) so runs draw alike; "
             "a dummy plug may give \"seed\" instead. Without either, one is drawn",
-            cxxopts::value<libc_types::u64>());
+            cxxopts::value<libc_types::u64>())(
+            "film",
+            "Plays a theater film back: its folder under <config>/films, or its film.json",
+            cxxopts::value<std::string>())(
+            "film-record",
+            "Records a theater film from once the map has loaded; F8 starts and stops one in game",
+            cxxopts::value<bool>());
         if constexpr(!compile_info::supports_command_line)
             options.add_options("Game")(
                 "map", "Which map file to load", cxxopts::value<std::string>());
@@ -251,6 +258,11 @@ i32 blam_main()
             return 0;
     }
 
+#if !defined(COFFEE_EMSCRIPTEN) && !defined(COFFEE_WINDOWS)
+    /* A film plays as the dummy plug it is */
+    if(arguments.count("film"))
+        ::setenv("DUMMY_PLUG_CONFIG", film::plug_of(arguments["film"].as<std::string>()).c_str(), 1);
+#endif
     rq::runtime_queue::CreateNewQueue("Blam Graphics!").assume_value();
 #if defined(FEATURE_ENABLE_Net)
     C_UNUSED(auto _ = Net::RegisterProfiling());
@@ -365,6 +377,9 @@ i32 blam_main()
             e.register_subsystem_inplace<LoadingStatus>();
             /* Before anything that binds what it keeps across checkpoints */
             auto& save = alloc_save_state(e);
+            film::alloc_film_recorder(e, arguments.count("film-record") > 0);
+            if(arguments.count("film"))
+                film::alloc_film_player(e, arguments["film"].as<std::string>());
             {
                 std::optional<libc_types::u64> seed;
                 if(arguments.count("seed"))

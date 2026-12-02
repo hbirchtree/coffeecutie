@@ -1454,6 +1454,8 @@ struct PlayerCamera
         Quatf rotation{1.f, 0.f, 0.f, 0.f};
         f32   fov{70.f}; /*!< degrees */
         u64   relative_to{0}; /*!< position and rotation in its space */
+        bool  theater{false}; /*!< A film's free camera: the body plays on beneath it */
+        Matf4 view{1.f};      /*!< A free camera's view rotation; the body keeps `rotation` */
     };
     std::optional<cinematic_t> cinematic;
     /*! Looking through a scope: no first-person view */
@@ -1631,6 +1633,12 @@ struct Attachment
     u64   parent{0};
     Matf4 offset{1};
 };
+
+/*! The rotation a seat is seen through: a film's free camera, else its own */
+inline Matf4 const& view_rotation(PlayerCamera const& cam)
+{
+    return cam.cinematic && cam.cinematic->theater ? cam.cinematic->view : cam.rotation;
+}
 
 struct CameraLerp
 {

@@ -3513,7 +3513,8 @@ struct BlamScript
                 .first_person    = m_first_person,
         };
         for(auto player : p.template select<PlayerInfo, PlayerCamera>())
-            if(!player.template get<PlayerInfo>().is_remote() && player.template get<PlayerCamera>().cinematic)
+            if(auto const& cam = player.template get<PlayerCamera>();
+               !player.template get<PlayerInfo>().is_remote() && cam.cinematic && !cam.cinematic->theater)
                 out.camera = true;
         return out;
     }

@@ -690,7 +690,7 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
                 Vecf3{},
             }};
 
-            Matf4 const to_world = glm::transpose(cam.rotation);
+            Matf4 const to_world = glm::transpose(view_rotation(cam));
             auto        rotate   = [&to_world](Vecf3 const& vert) -> Vecf3 {
                 return Vecf3(to_world * Vecf4(vert, 1.f));
             };

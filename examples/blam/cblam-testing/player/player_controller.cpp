@@ -173,7 +173,7 @@ struct PlayerController
                         input.movement = {};
                         input.intent   = {};
                     }
-                    if((!cinematic.input && cam.cinematic) || !cinematic.camera_control)
+                    if((!cinematic.input && cam.cinematic && !cam.cinematic->theater) || !cinematic.camera_control)
                         input.look_delta = {};
                     if(cinematic.invert_pitch && info.player_idx == 0)
                         input.look_delta.y = -input.look_delta.y;
@@ -646,7 +646,7 @@ struct PlayerController
             for(auto ent : p.select<PlayerInfo>())
                 if(ent.template get<PlayerInfo>().is_remote())
                     return;
-        bool in_menu = false;
+        bool in_menu = p.subsystem<GameState>().film_paused;
         for(auto ent : p.select<PlayerInput>())
             in_menu |= ent.template get<PlayerInput>().input_mode == PlayerInput::input_mode_t::menu;
         GameEvent            ev{.type = GameEvent::SimulationPause};
@@ -875,7 +875,7 @@ struct PlayerController
         bool const  pressed = std::exchange(input.intent.zoom, false);
         u32 const   unzooms = p.template subsystem<CinematicState>().unzooms;
         if(!held || held->tag != state.weapon || seat_of(info) != seat_t::body || std::exchange(state.unzooms, unzooms) != unzooms ||
-           cam.cinematic || (status && status->dead) || equip->reloading || intent.swap ||
+           (cam.cinematic && !cam.cinematic->theater) || (status && status->dead) || equip->reloading || intent.swap ||
            intent.melee || intent.grenade)
             equip->zoom = 0;
         else if(pressed && levels > 0)
@@ -922,7 +922,14 @@ struct PlayerController
 
     static void update_camera(PlayerCamera& cam)
     {
-        /* CameraControl draws cutscenes */
+        /* CameraControl draws cutscenes; a film's free camera only the view */
+        if(cam.cinematic && cam.cinematic->theater)
+        {
+            auto const keep = cam.matrix;
+            build_camera_matrix(cam, cam.camera.position + cam.view_offset);
+            cam.matrix = keep;
+            return;
+        }
         if(cam.cinematic)
             return;
         build_camera_matrix(cam, cam.camera.position + cam.view_offset);

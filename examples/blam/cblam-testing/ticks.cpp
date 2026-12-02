@@ -275,7 +275,15 @@ struct MotionInterpolator
         for(auto ent : p.select<PlayerInfo, PlayerCamera>())
         {
             auto [info, cam] = ent.components();
-            /* CameraControl draws cutscenes */
+            /* CameraControl draws cutscenes; under a film's free camera
+             * the body still turns as it did, the view is the camera's */
+            if(cam.cinematic && cam.cinematic->theater)
+            {
+                auto const keep = std::pair{cam.matrix, cam.drawn_eye};
+                build_camera_matrix(cam, cam.camera.position + cam.view_offset);
+                std::tie(cam.matrix, cam.drawn_eye) = keep;
+                continue;
+            }
             if(cam.cinematic)
                 continue;
             cam.drawn_eye    = cam.camera.position;
