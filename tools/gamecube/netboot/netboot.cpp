@@ -12,6 +12,7 @@
 #include <sdcard/gcsd.h>
 
 #include <fmt/format.h>
+#include <gc_dolboot/dolboot.h>
 
 #include <cstdio>
 #include <cstring>
@@ -20,11 +21,6 @@
 #include <utility>
 #include <vector>
 
-extern "C" {
-void            netboot_stub(u32 const* jobs, u32 count, u32 entry);
-extern u8 const netboot_stub_end[];
-}
-
 namespace {
 
 constexpr u16  kDiscoveryPort = 27791;
@@ -32,7 +28,7 @@ constexpr char kAsk[]         = "BGXNETBOOT?";
 constexpr char kAnswer[]      = "BGXNETBOOT!";
 // Kept out of the heap: the stub, its jobs, and the DOL as it arrives
 constexpr u32 kReserve  = 12u << 20;
-constexpr u32 kStubArea = 4096;
+constexpr u32 kStubArea = gc_dolboot::stub_area;
 
 /* On screen, and to the debug UART (Dolphin's OSREPORT) */
 void say(std::string const& line)
@@ -261,54 +257,6 @@ std::optional<u32> download(sockaddr_in const& host, u8* into, u32 room)
     return out;
 }
 
-struct job_t
-{
-    u32 dst, src, len;
-};
-
-/* Sections into jobs for the stub; none may land in the reserved area */
-std::optional<std::pair<std::vector<job_t>, u32>> plan(
-    u8 const* dol, u32 size, u32 reserved_lo, u32 reserved_hi)
-{
-    if(size < 0x100)
-        return std::nullopt;
-    std::vector<job_t> jobs;
-    for(u32 i = 0; i < 18; i++)
-    {
-        u32 const off  = rd_be32(dol + i * 4);
-        u32 const addr = rd_be32(dol + 0x48 + i * 4);
-        u32 const len  = rd_be32(dol + 0x90 + i * 4);
-        if(!len)
-            continue;
-        if(off + len > size || addr < 0x80000000u ||
-           (addr < reserved_hi && addr + len > reserved_lo))
-            return std::nullopt;
-        jobs.push_back(
-            {addr, u32(reinterpret_cast<uintptr_t>(dol)) + off, len});
-    }
-    return std::pair{jobs, rd_be32(dol + 0xE0)};
-}
-
-[[noreturn]] void run(std::vector<job_t> const& jobs, u32 entry, u8* area)
-{
-    u32 const stub_len =
-        u32(netboot_stub_end - reinterpret_cast<u8 const*>(&netboot_stub));
-    u8*   code  = area;
-    auto* table = reinterpret_cast<job_t*>(area + ((stub_len + 31) & ~31u));
-    std::memcpy(code, reinterpret_cast<void const*>(&netboot_stub), stub_len);
-    std::memcpy(table, jobs.data(), jobs.size() * sizeof(job_t));
-    DCFlushRange(area, kStubArea);
-    ICInvalidateRange(area, kStubArea);
-    VIDEO_SetBlack(true);
-    VIDEO_Flush();
-    wait_frames(2);
-    IRQ_Disable();
-    reinterpret_cast<void (*)(u32 const*, u32, u32)>(code)(
-        reinterpret_cast<u32 const*>(table), u32(jobs.size()), entry);
-    for(;;)
-        ;
-}
-
 } // namespace
 
 int main()
@@ -360,7 +308,7 @@ int main()
             wait_frames(120);
             continue;
         }
-        auto const jobs = plan(
+        auto const jobs = gc_dolboot::plan(
             payload,
             *size,
             u32(reinterpret_cast<uintptr_t>(area)),
@@ -372,6 +320,11 @@ int main()
             continue;
         }
         say(fmt::format("  {} KiB, starting", *size / 1024));
-        run(jobs->first, jobs->second, area);
+        gc_dolboot::run(
+            *jobs,
+            gc_dolboot::entry(payload),
+            gc_dolboot::image_end(payload),
+            {},
+            area);
     }
 }

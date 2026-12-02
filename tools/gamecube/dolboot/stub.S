@@ -2,11 +2,11 @@
  * the loader. r3: {dst, src, len} jobs, r4: job count, r5: entry point.
  * Uses no stack and no absolute addresses. */
 
-    .section .text.netboot_stub, "ax"
-    .globl netboot_stub
-    .globl netboot_stub_end
+    .section .text.dolboot_stub, "ax"
+    .globl dolboot_stub
+    .globl dolboot_stub_end
 
-netboot_stub:
+dolboot_stub:
     mr      9, 3
 1:  cmpwi   4, 0
     beq     5f
@@ -45,4 +45,4 @@ netboot_stub:
     mtctr   5
     bctr
 
-netboot_stub_end:
+dolboot_stub_end:
