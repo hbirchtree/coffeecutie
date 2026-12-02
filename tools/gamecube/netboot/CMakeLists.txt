@@ -17,5 +17,5 @@ endif()
 add_custom_command(
   TARGET GCNetboot
   POST_BUILD
-  COMMAND "${ELF2DOL}" "$<TARGET_FILE:GCNetboot>" "$<TARGET_FILE:GCNetboot>.dol"
+  COMMAND "${ELF2DOL}" "$<TARGET_FILE:GCNetboot>" "$<TARGET_FILE_DIR:GCNetboot>/GCNetboot.dol"
 )

@@ -48,11 +48,13 @@ macro(GAMECUBE_PACKAGE)
   set_target_properties("${GC_TARGET}" PROPERTIES
     SUFFIX ".elf"
   )
+  # Next to the ELF as <target>.dol, the name it's copied around by
+  set(_gc_dol
+    "$<TARGET_FILE_DIR:${GC_TARGET}>/$<TARGET_FILE_BASE_NAME:${GC_TARGET}>.dol")
   add_custom_command(
     TARGET "${GC_TARGET}"
     POST_BUILD
-    COMMAND "${ELF2DOL}" "$<TARGET_FILE:${GC_TARGET}>"
-            "$<TARGET_FILE:${GC_TARGET}>.dol"
+    COMMAND "${ELF2DOL}" "$<TARGET_FILE:${GC_TARGET}>" "${_gc_dol}"
   )
   set(_gc_res_idx 0)
   foreach(RES_DIR ${GC_RESOURCES})
@@ -90,7 +92,7 @@ macro(GAMECUBE_PACKAGE)
     POST_BUILD
     COMMAND
       "${CMAKE_SOURCE_DIR}/toolchain/desktop/make_gc_disc.py"
-        --dol "$<TARGET_FILE:${GC_TARGET}>.dol"
+        --dol "${_gc_dol}"
         --files "${CMAKE_CURRENT_BINARY_DIR}/${GC_TARGET}_assets"
         --out "${CMAKE_BINARY_DIR}/packaged/gamecube/${GC_TARGET}"
         --region "${GAMECUBE_DISC_REGION}"
@@ -106,14 +108,14 @@ macro(GAMECUBE_PACKAGE)
       POST_BUILD
       COMMAND
         "${CMAKE_SOURCE_DIR}/toolchain/desktop/make_gcm.py"
-          --dol "$<TARGET_FILE:${GC_TARGET}>.dol"
+          --dol "${_gc_dol}"
           --files "${CMAKE_CURRENT_BINARY_DIR}/${GC_TARGET}_assets"
           --apploader "$<TARGET_FILE:gc_apploader>.img"
           --out "${CMAKE_BINARY_DIR}/packaged/gamecube/${GC_TARGET}.gcm"
           --region "${GAMECUBE_DISC_REGION}"
     )
   endif()
-  install(FILES "$<TARGET_FILE:${GC_TARGET}>.elf" "$<TARGET_FILE:${GC_TARGET}>.dol"
+  install(FILES "$<TARGET_FILE:${GC_TARGET}>.elf" "${_gc_dol}"
           DESTINATION "bin/${CMAKE_LIBRARY_ARCHITECTURE}"
   )
 endmacro()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Serves a DOL to GCNetboot on the console.
 
-  serve.py multi_build/console-powerpc-eabi-cube/bin/BlamGX.elf.dol
+  serve.py multi_build/console-powerpc-eabi-cube/bin/BlamGX.dol
 
 Answers the console's broadcast on UDP 27791 with the port to fetch from,
 then hands out the DOL over UDP on that port. The console asks, big-endian:
