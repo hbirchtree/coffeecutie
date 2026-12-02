@@ -543,7 +543,8 @@ const UrlParse UrlParse::from(const Url& url)
         });
     };
 
-    std::string_view const all       = *url;
+    std::string const      text      = *url; /* operator* returns by value */
+    std::string_view const all       = text;
     auto const             proto_end = all.find("://");
     if(proto_end == std::string_view::npos || proto_end == 0 ||
        !is_alnum(all[proto_end - 1]))
