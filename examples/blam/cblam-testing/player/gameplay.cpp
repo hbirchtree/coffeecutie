@@ -327,7 +327,9 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
                     driven = true;
             for(i16 i = 0; i < static_cast<i16>(seats->size()); i++)
             {
-                if(taken.contains(i))
+                /* Seats without a HUD name (text 0, a placeholder) are for
+                 * AI and cutscenes: dropship slots, the cryotube */
+                if(taken.contains(i) || (*seats)[i].hud_text_message_index == 0)
                     continue;
                 /* A tank's side seats wait for its driver */
                 if(!driven && ((*seats)[i].flags & seat_flags::not_valid_without_driver) !=
