@@ -20,7 +20,9 @@ if(GAMECUBE)
     target_compile_definitions(BlamGX PRIVATE BLAMGX_NETLOG="${BLAMGX_NETLOG}")
   endif()
   find_package(libogc CONFIG REQUIRED)
-  target_link_libraries(BlamGX PRIVATE libogc::bba GekkoAudio)
+  target_link_libraries(BlamGX PRIVATE libogc::bba GekkoAudio GCDolBoot)
+  # Bounds of the data it keeps a copy of to relaunch, see launch.h
+  target_link_options(BlamGX PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/data_bounds.ld)
   target_include_directories(BlamGX PRIVATE
       ${PROJECT_SOURCE_DIR}/tools/blam/gc-gateway/include
       # BlamGraphics' message layouts, network/network_events.h

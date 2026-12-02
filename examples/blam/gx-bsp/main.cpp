@@ -59,12 +59,15 @@
 #if defined(COFFEE_GEKKO)
 #include <ogc/pad.h>
 #include <platforms/gekko/dvd.h>
+
+#include <dirent.h>
 #include <platforms/gekko/paged_mmap.h>
 #include <sys/stat.h>
 
 #include "effects.h"
 #include "hud.h"
 #include "loading_screen.h"
+#include "launch.h"
 #include "net_client.h"
 #include "netlog.h"
 #include "reflection.h"
@@ -82,6 +85,9 @@ using typing::vector_types::Vecf4;
 
 /* The server's map when it's on the disc, else this one */
 static std::string g_map_name = "bloodgulch.map";
+
+static gx_launch::options_t g_launch;
+static bool                 g_in_menu = false; // ui.map, the start menu
 
 using map_version = blam::xbox_version_t;
 
@@ -2005,6 +2011,8 @@ static void weapon_hud_pieces(std::vector<gx_hud::reticle_t>& out)
 static std::vector<gx_hud::reticle_t> reticles_of(
     blam::map_container<map_version> const& c, blam::tag_index<> hud);
 
+static void load_menu_music(blam::map_container<map_version> const& c);
+
 static void build_catalog(blam::map_container<map_version> const& c)
 {
     for(auto const& ref : g_background_refs)
@@ -2897,6 +2905,8 @@ static void build_objects(
     load_grenade_huds(c);
     load_hud_text(c);
     build_catalog(c);
+    if(g_in_menu)
+        load_menu_music(c);
     load_biped_clips(c, player_biped_id(c));
     load_seats(c);
     load_npc_poses(c);
@@ -4220,6 +4230,204 @@ static Vecf3 cam_forward()
         std::sin(g_cam_pitch)};
 }
 
+/* --- Start menu: ui.map behind it, connect or a map on its own ----------- */
+
+static std::optional<std::pair<std::string, std::string>> gateway_config();
+
+struct menu_t
+{
+    std::vector<std::string> maps; // on the disc or SD, for freecam
+    u32                      sel{0};
+    bool                     picking_map{false};
+    std::string              note; // why the last pick didn't go
+    f32                      last_stick{0.f};
+};
+
+static menu_t                                g_menu;
+static std::optional<gx_audio::background_t> g_menu_music;
+
+/* The game files whose names end so, sorted */
+static std::vector<std::string> game_files_ending(std::string_view suffix)
+{
+    std::vector<std::string> out;
+    auto keep = [&out, suffix](std::string name) {
+        if(name.size() > suffix.size() && name.ends_with(suffix))
+            out.push_back(std::move(name));
+    };
+#if defined(COFFEE_GEKKO)
+    namespace dvd = platform::file::gekko::dvd;
+    if(dvd::mounted())
+        for(auto const& f : dvd::detail::g_files)
+            keep(f.name);
+    else
+    {
+        std::string dir = game_path("x");
+        dir.pop_back();
+        if(DIR* d = opendir(dir.c_str()))
+        {
+            while(dirent* e = readdir(d))
+                keep(e->d_name);
+            closedir(d);
+        }
+    }
+#endif
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+static std::vector<std::string> maps_on_disc()
+{
+    static constexpr std::array<std::string_view, 4> not_levels{
+        "ui.map", "bitmaps.map", "sounds.map", "loc.map"};
+    auto out = game_files_ending(".map");
+    std::erase_if(out, [](auto const& name) {
+        return std::find(not_levels.begin(), not_levels.end(), name) !=
+               not_levels.end();
+    });
+    return out;
+}
+
+/* The title music, sound\music\title1\title1 */
+static void load_menu_music(blam::map_container<map_version> const& c)
+{
+    u32 const   cnt = from_le(c.tags->tag_count);
+    auto const* tg  = c.tags->tags(c.map);
+    for(u32 i = 0; i < cnt; i++)
+        if(tg[i].matches(blam::tag_class_t::lsnd) &&
+           blam::name_of(c, tg[i]) == "sound\\music\\title1\\title1")
+        {
+            struct
+            {
+                blam::tag_index<> tag_id;
+            } const ref{tg[i].tag_id};
+            g_menu_music = g_fx_lib.bank.background(c, ref);
+            return;
+        }
+}
+
+/* BlamGX run again from the start with options. Returns only if it can't,
+ * and says why */
+static std::string relaunch(gx_launch::options_t const& opts)
+{
+#if defined(COFFEE_GEKKO)
+    LOG("relaunching");
+    std::string const why =
+        gx_launch::relaunch(opts.args(), [] { AUDIO_StopDMA(); });
+    LOG("relaunch failed: %s", why.c_str());
+    return "Can't start it: " + why;
+#else
+    return "Not on a GameCube";
+#endif
+}
+
+#if defined(COFFEE_GEKKO)
+/* libogc's hook at the start of SYS_Init: nothing has run yet */
+extern "C" void __SYS_PreInit()
+{
+    gx_launch::take_snapshot();
+}
+#endif
+
+/* Start in play: back to the menu, when there is one */
+static void back_to_menu()
+{
+    if(game_file_size("ui.map"))
+        relaunch({.mode = gx_launch::mode_t::menu, .server = g_launch.server});
+}
+
+/* The pad in the menu: up/down picks, A goes, B backs out */
+static void menu_input(u16 down, f32 stick)
+{
+    bool const          connect = gateway_config().has_value();
+    u32 const           count =
+        g_menu.picking_map ? static_cast<u32>(g_menu.maps.size()) : 2u;
+    bool const          up_edge = stick > .5f && g_menu.last_stick <= .5f;
+    bool const          dn_edge = stick < -.5f && g_menu.last_stick >= -.5f;
+    g_menu.last_stick           = stick;
+    if(count && ((down & PAD_BUTTON_UP) || up_edge))
+        g_menu.sel = (g_menu.sel + count - 1) % count;
+    if(count && ((down & PAD_BUTTON_DOWN) || dn_edge))
+        g_menu.sel = (g_menu.sel + 1) % count;
+    if((down & PAD_BUTTON_B) && g_menu.picking_map)
+    {
+        g_menu.picking_map = false;
+        g_menu.sel         = 1;
+    }
+    if(!(down & PAD_BUTTON_A))
+        return;
+    gx_launch::options_t next{.server = g_launch.server};
+    if(g_menu.picking_map)
+    {
+        if(g_menu.maps.empty())
+            return;
+        next.mode = gx_launch::mode_t::freecam;
+        next.map  = g_menu.maps[g_menu.sel];
+    } else if(g_menu.sel == 0)
+    {
+        if(!connect)
+        {
+            g_menu.note = "No gateway.txt to connect with";
+            return;
+        }
+        next.mode = gx_launch::mode_t::connect;
+    } else
+    {
+        g_menu.maps        = maps_on_disc();
+        g_menu.picking_map = true;
+        g_menu.sel         = 0;
+        g_menu.note        = g_menu.maps.empty() ? "No maps found" : "";
+        return;
+    }
+    g_menu.note = relaunch(next);
+}
+
+/* A line of text from its top left, canvas pixels */
+static void text_pieces(
+    std::string_view text, Vecf2 at, Vecf3 color, std::vector<gx_hud::reticle_t>& out)
+{
+    Vecf2 pen = at + Vecf2(0.f, g_font.ascend);
+    for(char const ch : text)
+        if(auto const* g = g_font.glyph(static_cast<char16_t>(ch)))
+        {
+            if(auto f = g_glyph_frames.find(ch);
+               f != g_glyph_frames.end() && g->size.x > 0)
+                out.push_back({
+                    .frame  = f->second,
+                    .size   = g->size,
+                    .offset = pen - g->origin + g->size * .5f - Vecf2(320.f, 240.f),
+                    .color  = color,
+                });
+            pen.x += g->advance;
+        }
+}
+
+static void menu_pieces(std::vector<gx_hud::reticle_t>& out)
+{
+    Vecf3 const   picked{1.f, .85f, .35f}, other{.7f, .75f, .8f};
+    f32 const     line = g_font.line;
+    Vecf2         at{72.f, 300.f};
+    constexpr u32 shown = 6;
+    if(!g_menu.picking_map)
+    {
+        text_pieces("Connect", at, g_menu.sel == 0 ? picked : other, out);
+        text_pieces("Freecam", at + Vecf2(0.f, line), g_menu.sel == 1 ? picked : other, out);
+    } else
+    {
+        u32 const first = g_menu.sel >= shown ? g_menu.sel - shown + 1 : 0;
+        for(u32 i = first; i < g_menu.maps.size() && i < first + shown; i++)
+        {
+            auto const& name = g_menu.maps[i];
+            text_pieces(
+                std::string_view(name).substr(0, name.size() - 4),
+                at + Vecf2(0.f, line * static_cast<f32>(i - first)),
+                i == g_menu.sel ? picked : other,
+                out);
+        }
+    }
+    if(!g_menu.note.empty())
+        text_pieces(g_menu.note, {72.f, 300.f + line * (shown + 1)}, {1.f, .4f, .3f}, out);
+}
+
 /* Update the fly-cam from the controller: left stick = move/strafe, C-stick =
  * look, A/B = up/down, R = speed boost, Z = walk/fly when joined. Walking:
  * X jumps, B strikes, A uses and reloads, Y swaps weapons, D-pad left the
@@ -4243,12 +4451,22 @@ static void update_camera(f32 dt)
     f32 const lx = dz(PAD_StickX(0)), ly = dz(PAD_StickY(0));
     f32 const cx = dz(PAD_SubStickX(0)), cy = dz(PAD_SubStickY(0));
 
-    g_cam_yaw -= cx * 2.5f * dt; // look
-    g_cam_pitch -= cy * 2.0f * dt;
-    g_cam_pitch = std::clamp(g_cam_pitch, -1.45f, 1.45f);
+    if(!g_in_menu) // the menu's view stays put
+    {
+        g_cam_yaw -= cx * 2.5f * dt; // look
+        g_cam_pitch -= cy * 2.0f * dt;
+        g_cam_pitch = std::clamp(g_cam_pitch, -1.45f, 1.45f);
+    }
 
     u16 const btn  = PAD_ButtonsHeld(0);
     u16 const down = PAD_ButtonsDown(0);
+    if(g_in_menu)
+    {
+        menu_input(down, ly);
+        return;
+    }
+    if(down & PAD_BUTTON_START)
+        back_to_menu();
     if(down & PAD_TRIGGER_Z)
         g_walk_toggle = true;
     static bool crouched = false; // D-pad down toggles it
@@ -4532,7 +4750,9 @@ static std::optional<std::pair<std::string, std::string>> gateway_config()
     auto const space = cfg.find(' ');
     return std::make_pair(
         cfg.substr(0, space),
-        space == std::string::npos ? std::string() : cfg.substr(space + 1));
+        !g_launch.server.empty()   ? g_launch.server
+        : space == std::string::npos ? std::string()
+                                     : cfg.substr(space + 1));
 }
 
 /* Before loading: ask the server which map it runs, and load that one if the
@@ -6056,7 +6276,10 @@ struct game_t
 
     void listen()
     {
-        listen_background();
+        if(g_in_menu && g_menu_music)
+            g_audio.set_background(&*g_menu_music);
+        else
+            listen_background();
         g_audio.listen(
             g_cam_pos,
             glm::normalize(glm::cross(cam_forward(), Vecf3{0.f, 0.f, 1.f})),
@@ -6384,9 +6607,17 @@ struct game_t
     void draw_hud()
     {
 #if defined(COFFEE_GEKKO)
+        std::vector<gx_hud::reticle_t> pieces;
+        auto const                     fb = gexxo::framebufferSize();
+        if(g_in_menu)
+        {
+            menu_pieces(pieces);
+            g_hud.draw(
+                pieces, g_fx_lib.frames, static_cast<f32>(fb.w), static_cast<f32>(fb.h));
+            return;
+        }
         if(!g_walking)
             return;
-        std::vector<gx_hud::reticle_t> pieces;
         unit_hud_pieces(g_vitality.x, g_vitality.y, pieces);
         weapon_hud_pieces(pieces);
         // As the server picks: whichever is nearer the centre of the view
@@ -6422,7 +6653,6 @@ struct game_t
                 }
                 g_lazy_frames.erase(lazy);
             }
-        auto const fb = gexxo::framebufferSize();
         g_hud.draw(
             pieces, g_fx_lib.frames, static_cast<f32>(fb.w), static_cast<f32>(fb.h));
 #endif
@@ -6516,8 +6746,20 @@ inline void game_t::add_stages(compo::EntityContainer& frames)
 }
 #endif
 
-i32 coffee_main(i32, cstring_w*)
+i32 coffee_main(i32 argc, cstring_w* argv)
 {
+#if defined(COFFEE_GEKKO)
+    gx_launch::reserve();
+#endif
+    g_launch = gx_launch::parse(argc, argv);
+    if(!g_launch.mode)
+        g_launch.mode = game_file_size("ui.map") ? gx_launch::mode_t::menu
+                                                 : gx_launch::mode_t::connect;
+    g_in_menu = *g_launch.mode == gx_launch::mode_t::menu;
+    if(g_in_menu)
+        g_map_name = "ui.map";
+    else if(!g_launch.map.empty())
+        g_map_name = g_launch.map;
 #if defined(FEATURE_ENABLE_Gexxo)
     gexxo::api gfx;
     gfx.load({});
@@ -6538,7 +6780,8 @@ i32 coffee_main(i32, cstring_w*)
 #if defined(COFFEE_GEKKO)
     start_loading_screen(gfx);
 #endif
-    follow_server_map();
+    if(*g_launch.mode == gx_launch::mode_t::connect)
+        follow_server_map();
     int stage = 6;
     try
     {
@@ -6789,7 +7032,8 @@ i32 coffee_main(i32, cstring_w*)
     game_t game(gfx, rt);
 #if defined(COFFEE_GEKKO)
     PAD_Init();
-    start_network();
+    if(*g_launch.mode == gx_launch::mode_t::connect)
+        start_network();
     g_sound_paths.set(g_coll_nodes, g_coll_planes, cluster_at);
     g_audio.begin(g_map_window, g_sound_paths);
     g_projectiles.reserve(kMaxProjectiles);

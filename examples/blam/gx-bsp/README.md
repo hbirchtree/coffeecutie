@@ -1,7 +1,8 @@
 # BlamGX
 
-Halo map viewer for the GameCube, for Xbox maps. It loads `bloodgulch.map`
-from the disc (`MAP_NAME` in `main.cpp`), whichever map that file actually is.
+Halo map viewer for the GameCube, for Xbox maps. With `ui.map` on the disc it
+starts in a menu; without, it loads the server's map when the disc has it,
+else `bloodgulch.map`, whichever map that file actually is.
 
 Build it with:
 
@@ -110,6 +111,26 @@ DVD_DIR=$P/sys/main.dol .github/tests/dolphin/dolphin.sh \
     multi_build/console-powerpc-eabi-cube/bin/BlamGX.elf \
     -C Dolphin.Core.MMU=True -C Dolphin.Core.SerialPort1=12
 ```
+
+## Menu and launch arguments
+
+With `ui.map` (transcoded like the others) next to the maps, BlamGX starts in
+a menu over it, with its title music. **Connect** joins through `gateway.txt`,
+loading the server's map; **Freecam** lists the maps and loads one with no
+network. In play, Start goes back to the menu.
+
+Picking one runs BlamGX again with arguments, so the next map starts in clean
+memory. It runs again from what is in memory (the code is never written, and
+a copy of the data is kept from startup), so it works however it was booted.
+
+The same arguments can be given at boot, as Swiss reads them from a
+`BlamGX.cli` next to the DOL, one per line:
+
+| Argument | |
+|---|---|
+| `--menu`, `--connect`, `--freecam` | what to do; the menu if `ui.map` is there, else connect |
+| `--map NAME` | the map, `NAME` or `NAME.map` |
+| `--server ADDRESS:PORT` | the server, over `gateway.txt`'s |
 
 ## Without a disc
 
