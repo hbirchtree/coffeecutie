@@ -744,7 +744,7 @@ struct SoundSystem
             listener.template set_property<oaf::listener_property::position>(
                 listener_pos);
             listener.template set_property<oaf::listener_property::orientation>(
-                cam.cinematic ? glm::mat3(cam.rotation)
+                cam.cinematic ? glm::mat3(view_rotation(cam))
                               : glm::transpose(glm::mat3(
                                     cached.right, cached.up, -cached.forward)));
         }

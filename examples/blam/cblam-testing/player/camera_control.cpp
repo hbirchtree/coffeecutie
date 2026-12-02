@@ -187,8 +187,12 @@ struct CameraControl
             view.camera.fieldOfView = cam.cinematic->fov;
             build_camera_matrix(view, eye);
             cam.matrix    = view.matrix;
-            cam.rotation  = view.rotation;
             cam.drawn_eye = eye;
+            /* A film's free camera leaves the body aiming where it was */
+            if(cam.cinematic->theater)
+                cam.cinematic->view = view.rotation;
+            else
+                cam.rotation = view.rotation;
         }
     }
 
