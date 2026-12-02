@@ -38,6 +38,7 @@ using AnimationControllerManifest = compo::SubsystemManifest<
         AnimationPlayback>,
     type_list_t<
         PhysicsBus,
+        GameEventBus,
         ModelCache<halo_version>,
         const BlamFiles<halo_version>,
         const LoadingStatus,
@@ -947,6 +948,7 @@ struct AnimationController
                     1.f);
             frame_strip(anim.layers[2], graph, slot(V::ground_speed), spin, magic);
             anim.layers[2].grid_wrap = true;
+            blur_wheels(p, ent.id(), std::abs(glm::dot(physics.linear_velocity, forward)), physics.drive->blur_speed);
 
             /* Suspension; airborne wheel = fully extended */
             u32  layer = 3;
@@ -1948,6 +1950,26 @@ struct AnimationController
     std::vector<WeaponFireEvent>                 m_shots;
     std::shared_ptr<GameEventBus::queue_type<WeaponFireEvent>> m_fire_queue;
     std::map<u64, f32>                           m_wheel_turn;
+    std::set<u64>                                m_blurred;
+
+    /* Past the tag's blur speed the wheels show their ~blur permutation;
+     * a little under it they come back */
+    void blur_wheels(Proxy& p, u64 id, f32 speed, f32 blur_speed)
+    {
+        if(blur_speed <= 0.f)
+            return;
+        bool const was = m_blurred.contains(id);
+        bool const now = speed > blur_speed * (was ? .9f : 1.f);
+        if(now == was)
+            return;
+        if(now)
+            m_blurred.insert(id);
+        else
+            m_blurred.erase(id);
+        GameEvent           ev{.type = GameEvent::SetPermutation};
+        SetPermutationEvent change{.object = id, .permutation = now ? "~blur" : "__base"};
+        p.template subsystem<GameEventBus>().inject(ev, &change);
+    }
     /* Steering pose per rad/s a hovercraft turns at */
     static constexpr f32 hover_lean = .3f;
     /* Acceleration that leans a rider all the way, and how fast it follows */
