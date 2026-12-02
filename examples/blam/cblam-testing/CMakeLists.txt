@@ -159,6 +159,11 @@ if(BUILD_GNS AND GameNetworkingSockets_FOUND AND
         ${PROJECT_SOURCE_DIR}/tools/blam/gc-gateway
         ${CMAKE_CURRENT_BINARY_DIR}/gc-gateway
     )
+    # Load-test bots, many client connections in one process
+    add_subdirectory(
+        ${PROJECT_SOURCE_DIR}/tools/blam/bots
+        ${CMAKE_CURRENT_BINARY_DIR}/bots
+    )
 endif()
 if(BUILD_GNS AND GameNetworkingSockets_FOUND)
     target_link_libraries(BlamGraphics PUBLIC
