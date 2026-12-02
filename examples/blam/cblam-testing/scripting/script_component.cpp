@@ -1383,9 +1383,17 @@ struct BlamScript
         case op::unit_get_health:
         case op::unit_get_shield: {
             auto const  units  = objects_of(p, arg(0));
-            auto const* status = units.empty() ? nullptr : p.template get<BipedStatus>(units[0]);
-            if(!status)
+            if(units.empty())
                 return value_t::number(type_t::real_, -1.f);
+            /* A vehicle: its body as the damage system left it, 0 for a
+             * wreck; -1 would tell c40's banshee spawner it is gone */
+            auto const* status = p.template get<BipedStatus>(units[0]);
+            if(!status)
+            {
+                auto const* model = p.template get<Model>(units[0]);
+                return value_t::number(
+                    type_t::real_, opcode == op::unit_get_health ? (model ? model->body : 1.f) : 0.f);
+            }
             return value_t::number(
                 type_t::real_, opcode == op::unit_get_health ? status->body : status->shield);
         }
