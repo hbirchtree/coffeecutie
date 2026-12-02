@@ -140,6 +140,11 @@ std::vector<u16> available_maps(
 
 } // namespace
 
+std::vector<std::u16string> ui_strings(compo::EntityContainer& e, std::string_view tag_name)
+{
+    return strings_of(e, tag_name);
+}
+
 std::optional<std::string_view> next_campaign_map(std::string_view map)
 {
     for(size_t i = 0; i + 1 < campaign_maps.size(); i++)
@@ -208,6 +213,18 @@ void GameSetup::start_frame(ContainerProxy&, time_point const&)
         if(!name)
             return;
         Coffee::Logging::cDebug("UI: starting {}", map);
+        /* The profile playing remembers where it got to */
+        if(auto at = std::find(campaign_maps.begin(), campaign_maps.end(), map); at != campaign_maps.end())
+        {
+            auto& profiles = m_container.subsystem_cast<PlayerProfile>();
+            if(profiles.selected < profiles.profiles.size())
+            {
+                auto& playing      = profiles.profiles[profiles.selected];
+                playing.level      = static_cast<u16>(at - campaign_maps.begin());
+                playing.difficulty = difficulty;
+                profiles.save();
+            }
+        }
         m_container.subsystem_cast<RenderingParameters>().render_ui = false;
         GameEvent          ev{GameEvent::MapLoadByName};
         MapLoadByNameEvent load{.map_name = *name};

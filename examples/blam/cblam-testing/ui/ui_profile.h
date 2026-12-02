@@ -30,6 +30,8 @@ struct PlayerProfile : compo::SubsystemBase
         std::u16string  name{u"Player"};
         libc_types::u16 color{0}; /*!< Into colors */
         controls_t      controls;
+        libc_types::u16 level{0};      /*!< Campaign level last started, as map_list orders them */
+        libc_types::u16 difficulty{1}; /*!< It was played on: normal */
     };
 
     std::vector<profile_t> profiles{profile_t{}};
