@@ -473,6 +473,8 @@ struct PlayerController
             intent.melee = true;
         if(input.zoom && physics)
             intent.zoom = true;
+        if(input.flashlight && physics)
+            intent.light++;
         if(in_menu)
         {
             input.movement  = {};

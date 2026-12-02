@@ -960,6 +960,7 @@ struct NetworkInfo
         bool permissions : 1 {false};
     } changes;
     bool sent_physics{false};
+    bool sent_light{false}; /*!< The flashlight as last sent */
     bool sent_crouched{false};
 
     /*! How much this object matters to each player who sees it, from
@@ -1114,6 +1115,7 @@ struct PlayerInfo
         f32 speed{0.f};
         f32 vision{0.f};
     } powerups;
+    bool night_vision{false}; /*!< A scope's integrated night vision, on while zoomed */
     f32 teleport_flash{0.f}; /*!< A teleporter's flash on its screen: 1 at the hop, fading to 0 */
     /*! The screen flash of the last damage effect to reach it */
     struct damage_flash_t
@@ -1339,7 +1341,7 @@ struct PlayerInput
     debounced_button_t grenade_switch{};
     debounced_button_t melee{};
     debounced_button_t zoom{};
-    debounced_button_t flashlight{}; /*!< Toggle; no flashlight yet */
+    debounced_button_t flashlight{}; /*!< Toggles the body's flashlight */
     bool               crouch{false}; /*!< Held */
     debounced_button_t crouch_press{};
     bool               crouch_toggle{false}; /*!< The profile's: a press crouches until the next */
@@ -1363,6 +1365,7 @@ struct PlayerInput
         bool  grenade_switch{false}; /*!< Pressed; cleared once taken */
         bool  melee{false};          /*!< Pressed; cleared once taken */
         bool  zoom{false};           /*!< Pressed; cleared once taken */
+        libc_types::u8 light{0};     /*!< Flashlight presses so far; readers keep the count they saw */
         bool  crouch{false};         /*!< Held */
     } intent;
 
@@ -1532,6 +1535,8 @@ struct BipedStatus
     static constexpr libc_types::u8 blow_hard = 0x1, blow_head = 0x2, blow_high = 0x4;
     /*! Blows it flinched from, by `blow`: a new one plays its ping */
     libc_types::u8 pings{0};
+    /*! Its flashlight is on: the "integrated light power" input */
+    bool light{false};
 
     /*! What an over shield charges the shield to */
     static constexpr f32 over_shield = 3.f;

@@ -62,6 +62,8 @@ layout(location = 38) uniform mat4 ssr_prev_camera;
 layout(location = 42) uniform vec4 ssr_params;
 layout(location = 43, binding = 19) uniform sampler2D ssr_color;
 layout(location = 44, binding = 20) uniform sampler2D ssr_depth;
+/* A flashlight's projected texture: the +X face of its cube map */
+layout(location = 45, binding = 21) uniform sampler2D gel_map;
 
 /* The last frame's surface the reflected ray meets, by marching it in world
  * space and checking each step against that frame's depth; alpha is how
@@ -169,6 +171,7 @@ struct PointLight
     vec4 position;  /* xyz, w = radius */
     vec4 color;     /* rgb, w = cos of the falloff angle */
     vec4 direction; /* xyz, w = cos of the cutoff angle, -1 = all ways */
+    vec4 gel;       /* x = 1 where it projects gel_map */
 };
 
 #if USE_MODEL_SHADERS == 1
@@ -290,12 +293,25 @@ vec3 point_lighting(vec3 position, vec3 normal)
         float att  = clamp(1.0 - dist / max(pl.w, 0.001), 0.0, 1.0);
         float ndl  = max(dot(normal, d / max(dist, 0.0001)), 0.0);
         vec4  spot = world.points[i].direction;
+        /* A spot (a flashlight) carries its whole radius; a flash fades fast */
+        float fall = att * att;
         if(spot.w > -0.99)
-            att *= smoothstep(
-                spot.w,
-                max(world.points[i].color.a, spot.w + 0.001),
-                dot(-d / max(dist, 0.0001), spot.xyz));
-        sum += world.points[i].color.rgb * att * att * ndl;
+        {
+            float r    = dist / max(pl.w, 0.001);
+            vec3  ray  = -d / max(dist, 0.0001);
+            float ahead = dot(ray, spot.xyz);
+            fall = clamp(1.0 - r * r, 0.0, 1.0) *
+                   smoothstep(spot.w, max(world.points[i].color.a, spot.w + 0.001), ahead);
+            /* The gel is round, so any basis across the beam will do */
+            if(SCREEN_SAMPLERS && world.points[i].gel.x > 0.5 && ahead > 0.0)
+            {
+                vec3 side = normalize(cross(spot.xyz, abs(spot.z) < 0.99 ? vec3(0, 0, 1) : vec3(1, 0, 0)));
+                vec3 up   = cross(side, spot.xyz);
+                vec2 uv   = 0.5 + 0.5 * vec2(dot(ray, side), dot(ray, up)) / ahead;
+                fall *= texture(gel_map, uv).r;
+            }
+        }
+        sum += world.points[i].color.rgb * fall * ndl;
     }
     return sum;
 }

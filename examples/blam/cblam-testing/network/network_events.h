@@ -364,6 +364,7 @@ struct alignas(8) CameraSync
         physics   = 0x1, /*!< PlayerInfo::mode.physics */
         simulated = 0x2, /*!< PlayerInfo::mode.simulated */
         crouched  = 0x4, /*!< PlayerInfo::crouched */
+        light     = 0x8, /*!< The body's flashlight, BipedStatus::light */
     };
 
     Vecf4   position; /*!< In the deck's frame when standing on one; w is
@@ -754,6 +755,7 @@ struct alignas(8) ObjectSync
         asleep   = 0x4,  /*!< A unit lying asleep: its stance */
         aiming   = 0x8,  /*!< A unit aiming off its body: `aim` */
         looking  = 0x10, /*!< A unit looking off its aim: `look` */
+        lit      = 0x20, /*!< A unit's flashlight on */
         dodge    = 0xff00, /*!< A unit's dodge under way: AnimationPlayback::dodge */
     };
     static constexpr libc_types::u32 dodge_shift = 8;

@@ -31,6 +31,7 @@ using DamageManifest = compo::SubsystemManifest<
         BipedEquipment,
         PlayerInfo,
         const PlayerCamera,
+        const PlayerInput,
         Model,
         const ObjectPhysics,
         const PhysicsData,
@@ -84,6 +85,24 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
         m_magic           = &files.container.magic;
         m_index.emplace(files.container);
+        /* Our players' flashlights; peers hear of them by sync. A zoomed scope
+         * with night vision takes the switch instead */
+        for(auto player : p.template select<PlayerInput, PlayerInfo>())
+        {
+            auto&      info    = player.template get<PlayerInfo>();
+            auto const presses = player.template get<PlayerInput>().intent.light;
+            auto [seen, fresh] = m_light_presses.try_emplace(player.id(), presses);
+            bool const scoped  = night_scope(p, player.id(), files.load_generation);
+            if(!fresh && seen->second != presses && !info.is_remote())
+            {
+                if(scoped)
+                    info.night_vision = !info.night_vision;
+                else
+                    toggle_light(p, player.id());
+            }
+            info.night_vision = info.night_vision && scoped;
+            seen->second      = presses;
+        }
         /* What was dying goes with the map it was on */
         if(std::exchange(m_generation, files.load_generation) != files.load_generation)
         {
@@ -1545,11 +1564,47 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 default:
                     break;
                 }
+            /* A unit's own inputs: its flashlight's switch */
+            if(auto unit = tag->template data<blam::scn::unit>(*m_magic); unit.has_value())
+                for(size_t i = 0; i < in.size(); i++)
+                    if(unit.value()[0].unit_inputs[i] == blam::scn::unit::unit_function_in_t::integrated_light_power)
+                        in[i] = status.light && !status.dead ? 1.f : 0.f;
             std::array<f32, 4> out = in;
             for(size_t i = 0; i < out.size() && i < functions.value().size(); i++)
                 out[i] = blam_functions::evaluate(functions.value()[i], in, out);
             model.object_function = out;
         }
+    }
+
+    /* Zoomed in with a weapon that has integrated night vision */
+    static bool night_scope(Proxy& p, u64 id, u32 generation)
+    {
+        using flags_t     = blam::scn::weapon::weapon_flags_t;
+        auto const* equip = p.template get<BipedEquipment>(id);
+        auto const* gun   = equip && equip->zoom > 0 ? equip->held(generation) : nullptr;
+        return gun && gun->weapon &&
+               (gun->weapon->weapon_flags & flags_t::enables_integrated_night_vision) != flags_t::none;
+    }
+
+    /* A unit's flashlight on or off, with its switch effect */
+    void toggle_light(Proxy& p, u64 id)
+    {
+        auto* status = p.template get<BipedStatus>(id);
+        auto* model  = p.template get<Model>(id);
+        auto const* tag = model ? (model->origin_object ? model->origin_object : model->colors_of) : nullptr;
+        if(!status || status->dead || !tag)
+            return;
+        status->light = !status->light;
+        auto unit = tag->template data<blam::scn::unit>(*m_magic);
+        if(!unit.has_value() || !unit.value()[0].integrated_light_toggle_effect.valid())
+            return;
+        SpawnEffectEvent spawn{
+            .effect   = unit.value()[0].integrated_light_toggle_effect,
+            .position = model->position,
+            .parent   = id,
+        };
+        GameEvent ev{.type = GameEvent::SpawnEffect};
+        p.template subsystem<GameEventBus>().inject(ev, &spawn);
     }
 
     f32 uniform(Vecf2 const& range)
@@ -1609,6 +1664,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     static constexpr size_t          max_corpses           = 48;
     static constexpr f32             corpse_clear_distance = 3.f;
     std::map<u64, f32>               m_fall_top;   /*!< Highest point since last on the ground */
+    std::map<u64, libc_types::u8>    m_light_presses; /*!< Flashlight presses seen, by player */
     std::map<u64, f32>               m_fall_last;  /*!< Height last frame */
     /* More in a frame than any fall moves, wu */
     static constexpr f32 teleport_jump = 5.f;

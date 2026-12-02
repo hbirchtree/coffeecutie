@@ -1397,6 +1397,18 @@ struct BlamScript
             return value_t::number(
                 type_t::real_, opcode == op::unit_get_health ? status->body : status->shield);
         }
+        case op::unit_set_desired_flashlight_state:
+        case op::units_set_desired_flashlight_state:
+            with_objects(p, arg(0), [on = arg(1).truthy()](Proxy& p, u64 id) {
+                if(auto* status = p.template get<BipedStatus>(id))
+                    status->light = on;
+            });
+            return {};
+        case op::unit_get_current_flashlight_state: {
+            auto const  units  = objects_of(p, arg(0));
+            auto const* status = units.empty() ? nullptr : p.template get<BipedStatus>(units[0]);
+            return value_t::boolean(status && status->light);
+        }
         case op::unit_kill:
         case op::unit_kill_silent:
             with_objects(p, arg(0), [this](Proxy& p, u64 id) {

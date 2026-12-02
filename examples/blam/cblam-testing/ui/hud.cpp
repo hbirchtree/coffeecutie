@@ -1953,8 +1953,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             auto const* equip  = p.template get<BipedEquipment>(id);
             auto const* status = p.template get<BipedStatus>(id);
             /* Full spectrum vision, fading out over its last second */
-            if(info && info->powerups.vision > 0.f)
-                out.tint = vision_tint * std::min(info->powerups.vision, 1.f);
+            if(info && (info->powerups.vision > 0.f || info->night_vision))
+                out.tint = vision_tint * (info->night_vision ? 1.f : std::min(info->powerups.vision, 1.f));
             /* A damage effect's flash, fading: lighten adds its colour,
              * darken dims, the rest lay their colour over */
             if(info && info->damage_flash.left > 0.f && info->damage_flash.duration > 0.f)

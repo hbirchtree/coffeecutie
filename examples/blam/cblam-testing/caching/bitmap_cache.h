@@ -793,6 +793,7 @@ struct BitmapCache
         {
         case format_t::A8:
         case format_t::AY8:
+        case format_t::Y8: /* intensity alone, e.g. a flashlight's gel */
             bpp = 1;
             break;
         case format_t::A8Y8:
