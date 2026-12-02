@@ -3,7 +3,9 @@
 #include <coffee/core/CFiles>
 #include <coffee/core/CProfiling>
 #include <coffee/core/argument_handling.h>
+#if !defined(COFFEE_GEKKO)
 #include <coffee/core/coffee_args.h>
+#endif
 #include <coffee/core/internal_state.h>
 #include <coffee/core/logging/jsonlogger.h>
 #include <coffee/core/platform_data.h>
@@ -221,10 +223,12 @@ FORCEDINLINE void PrintArchitectureInfo()
             info::proc::frequency() / 1000000.f);
 }
 
+#if !defined(COFFEE_GEKKO)
 FORCEDINLINE void PrintHelpInfo(cxxopts::Options const& arg)
 {
     cOutputPrint("{0}", arg.help());
 }
+#endif
 
 static void PrintLicenseInfo()
 {
@@ -385,7 +389,7 @@ i32 CoffeeMain(MainWithArgs mainfun, i32 argc, cstring_w* argv, u32 flags)
 
     if constexpr(!compile_info::lowfat_mode)
     {
-#if !defined(COFFEE_CUSTOM_EXIT_HANDLING)
+#if !defined(COFFEE_CUSTOM_EXIT_HANDLING) && !defined(COFFEE_GEKKO)
         if((flags & DiscardArgumentHandler) == 0)
         {
             cxxopts::Options parser(
@@ -614,6 +618,7 @@ void SetPrintingVerbosity(C_UNUSED(u8 level))
     Coffee::PrintingVerbosityLevel() = level;
 }
 
+#if !defined(COFFEE_GEKKO)
 namespace BaseArgParser {
 
 cxxopts::Options& GetBase(cxxopts::Options& parser)
@@ -708,5 +713,6 @@ int PerformDefaults(cxxopts::Options& parser, std::vector<const char*>& args)
 }
 
 } // namespace BaseArgParser
+#endif
 
 } // namespace Coffee

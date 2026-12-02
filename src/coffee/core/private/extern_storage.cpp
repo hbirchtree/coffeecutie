@@ -4,7 +4,6 @@
 #include <coffee/core/CDebug>
 #include <coffee/core/debug/logging.h>
 #include <coffee/core/printing/log_interface.h>
-#include <cxxopts.hpp>
 #include <platforms/environment.h>
 #include <platforms/profiling/jsonprofile.h>
 
