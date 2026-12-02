@@ -75,7 +75,7 @@ using NetworkingManifest = compo::SubsystemManifest<
         PhysicsData,
         const PlayerInput,
         BipedEquipment,
-        const BipedStatus,
+        BipedStatus,
         const DeviceState,
         AnimationPlayback>,
     type_list_t<
@@ -245,10 +245,11 @@ std::string to_string(MapFingerprint const& fp)
         fp.base_tag);
 }
 
-CameraSync::flags_t camera_flags_of(PlayerInfo const& info)
+CameraSync::flags_t camera_flags_of(PlayerInfo const& info, bool light)
 {
     return static_cast<CameraSync::flags_t>(
-        (info.mode.physics ? CameraSync::physics : 0) | (info.crouched ? CameraSync::crouched : 0));
+        (info.mode.physics ? CameraSync::physics : 0) | (info.crouched ? CameraSync::crouched : 0) |
+        (light ? CameraSync::light : 0));
 }
 
 
@@ -314,6 +315,29 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         else
             send_single(m_connection, std::move(message));
         return true;
+    }
+
+    static bool lit(Proxy& p, u64 entity)
+    {
+        auto const* status = p.get<BipedStatus>(entity);
+        return status && status->light;
+    }
+
+    /* Others' flashlights, as the server tells them; ours are our own */
+    void apply_lights(Proxy& p)
+    {
+        for(auto unit : p.select<NetworkInfo, BipedStatus>())
+        {
+            auto const* info = p.get<PlayerInfo>(unit.id());
+            if(info && !info->is_remote())
+                continue;
+            if(info)
+            {
+                if(auto it = m_lit_players.find(info->player_idx); it != m_lit_players.end())
+                    unit.get<BipedStatus>().light = it->second;
+            } else if(auto it = m_lit_objects.find(unit.get<NetworkInfo>().instance_id); it != m_lit_objects.end())
+                unit.get<BipedStatus>().light = it->second;
+        }
     }
 
     /* The game invite, once there is a map to invite to */
@@ -989,7 +1013,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             .position      = Vecf4(cam.camera.position, 0),
             .rotation      = cam.camera.rotation,
             .target_player = info.player_idx,
-            .flags         = camera_flags_of(info),
+            .flags         = camera_flags_of(info, lit(p, entity)),
             .tick          = tick,
         };
         auto const* data = info.mode.physics && !info.riding.vehicle
@@ -2605,6 +2629,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         if(m_pickup_queue)
             m_pickup_queue->poll();
         m_net_state.replica = !is_server() && m_connection;
+        if(m_net_state.replica)
+            apply_lights(p);
         if(m_chat_queue)
             m_chat_queue->poll();
         send_chats();
@@ -2763,7 +2789,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 auto& net  = entity.get<NetworkInfo>();
                 if(!is_networked(entity.id(), info))
                     continue;
-                if(!info.is_remote() && (info.mode.physics != net.sent_physics || info.crouched != net.sent_crouched))
+                if(!info.is_remote() && (info.mode.physics != net.sent_physics || info.crouched != net.sent_crouched ||
+                                         lit(p, entity.id()) != net.sent_light))
                     net.changes.viewport = true;
 
                 // Server-enforced viewport/transform permissions
@@ -2792,7 +2819,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     if(!net.changes.viewport)
                         return;
                     if(!camera_moved(entity.id(), cam) &&
-                       info.mode.physics == net.sent_physics && info.crouched == net.sent_crouched)
+                       info.mode.physics == net.sent_physics && info.crouched == net.sent_crouched &&
+                       lit(p, entity.id()) == net.sent_light)
                     {
                         net.changes.viewport = net.changes.transform = false;
                         return;
@@ -2816,6 +2844,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     net.changes.viewport = net.changes.transform = false;
                     net.sent_physics     = info.mode.physics;
                     net.sent_crouched    = info.crouched;
+                    net.sent_light       = lit(p, entity.id());
                 };
 
                 /* The free camera, as the server allows it */
@@ -3021,7 +3050,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         Proxy& p, u64 entity, PlayerInfo const& info, PlayerCamera const& camera, NetworkInfo& net)
     {
         auto& sent = m_own_seats[entity];
-        bool const mode  = info.mode.physics != net.sent_physics || info.crouched != net.sent_crouched;
+        bool const mode  = info.mode.physics != net.sent_physics || info.crouched != net.sent_crouched ||
+                          lit(p, entity) != net.sent_light;
         bool const moved = (net.changes.viewport || net.changes.transform) && camera_moved(entity, camera);
         /* Every frame it moves, so one lost is soon replaced; where it comes
          * to rest, or a change of mode, is not */
@@ -3037,6 +3067,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             net.changes.viewport = net.changes.transform = false;
             net.sent_physics     = info.mode.physics;
             net.sent_crouched    = info.crouched;
+            net.sent_light       = lit(p, entity);
         }
         if(SeatSync const seat = seat_of(p, info); sent.seat != seat)
         {
@@ -3582,6 +3613,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     (physics.sleeping ? ObjectSync::sleeping : ObjectSync::none) |
                     (anim && anim->stance == "crouch" ? ObjectSync::crouched : ObjectSync::none) |
                     (anim && anim->stance == "asleep" ? ObjectSync::asleep : ObjectSync::none) |
+                    (lit(p, object.id()) ? ObjectSync::lit : ObjectSync::none) |
                     (anim ? static_cast<u32>(anim->dodge) << ObjectSync::dodge_shift : 0u)),
             };
             /* Where a unit aims and looks; one doing either is kept current */
@@ -4743,6 +4775,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             info.mode.simulated  = simulated;
             /* Only a body on its feet crouches */
             info.crouched = (sync.flags & CameraSync::crouched) && info.mode.physics && !info.riding.vehicle;
+            if(auto* status = p.get<BipedStatus>(player->biped.id()))
+                status->light = sync.flags & CameraSync::light;
             if(simulated && walked)
                 break;
             auto& cam = player->biped.get<PlayerCamera>();
@@ -5469,11 +5503,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 history.push_back(sync);
                 while(history.size() > object_history_size)
                     history.pop_front();
+                m_lit_objects[sync.net_id] = sync.flags & ObjectSync::lit;
             }
             break;
         }
         case MessageBase::CameraSync: {
             auto const& sync = payload.value<CameraSync>();
+            m_lit_players[sync.target_player] = sync.flags & CameraSync::light;
             for(auto entity : p.select<PlayerInfo, PlayerCamera>())
             {
                 auto [info, cam] = entity.components();
@@ -5989,6 +6025,9 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     /* Players' newest cameras, which send_streams passes on, and the
      * client tick of the newest each sender sent */
     std::map<u32, CameraSync> m_latest_cameras;
+    /* Flashlights as the server last told them, by net id and player */
+    std::map<u32, bool> m_lit_objects;
+    std::map<u32, bool> m_lit_players;
     std::map<u32, u64>        m_camera_ticks;
     /* How often each connection's traffic is journaled */
     static constexpr auto                 stats_period = std::chrono::seconds(2);

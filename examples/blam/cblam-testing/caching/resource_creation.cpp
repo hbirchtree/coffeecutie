@@ -706,6 +706,7 @@ void create_resources(compo::EntityContainer& e)
                                   {"camouflage", info.powerups.camouflage},
                                   {"speed", info.powerups.speed},
                                   {"vision", info.powerups.vision},
+                                  {"night_vision", info.night_vision},
                               }},
                          });
                      }

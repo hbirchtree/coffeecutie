@@ -263,12 +263,14 @@ struct alignas(16) fog_volume
 };
 
 /* A dynamic light: xyz + radius, rgb + cos of the falloff angle, the way it
- * shines + cos of the cutoff angle (-1 = all ways) */
+ * shines + cos of the cutoff angle (-1 = all ways), x of gel 1 where it
+ * projects the frame's gel map */
 struct alignas(16) point_light
 {
     Vecf4 position;
     Vecf4 color;
     Vecf4 direction;
+    Vecf4 gel;
 };
 
 struct alignas(16) world_data
@@ -280,6 +282,6 @@ struct alignas(16) world_data
     fog_volume       fogs[max_fog_volumes];
 };
 
-static_assert(sizeof(world_data) == 928);
+static_assert(sizeof(world_data) == 1056);
 
 } // namespace materials

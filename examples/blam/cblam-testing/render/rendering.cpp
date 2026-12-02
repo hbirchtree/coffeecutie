@@ -1958,6 +1958,11 @@ struct MeshRenderer
     /* Ambient occlusion at half the screen, then blurred into it */
     std::shared_ptr<gfx::texture_2d_t>   m_ssr_color, m_ssr_depth;
     std::shared_ptr<gfx::sampler_t>      m_ssr_color_sampler, m_ssr_depth_sampler;
+    /* The flashlight gel lit this frame, decoded once per bitmap */
+    std::shared_ptr<gfx::texture_2d_t>   m_gel;
+    std::shared_ptr<gfx::sampler_t>      m_gel_sampler;
+    generation_idx_t                     m_gel_of{};
+    bool                                 m_gel_lit{false};
     Matf4                                m_ssr_prev_camera{1.f};
     Vecf4                                m_ssr_params{0.f};
     Vecf4 const                          m_ssr_off{0.f};
@@ -2065,6 +2070,41 @@ struct MeshRenderer
 #endif
         m_ssr_prev_camera = m_players[0].matrix;
         m_ssr_params      = {1.f, zero_to_one, 0.f, 0.f};
+    }
+
+    void add_gel_sampler(std::vector<gfx::sampler_definition_t>& samplers) const
+    {
+        if(m_gel_lit && m_gel_sampler)
+            samplers.push_back(gfx::sampler_definition_t{
+                typing::graphics::ShaderStage::Fragment, {"gel_map"sv, 21}, m_gel_sampler});
+    }
+
+    /* A gel's +X face as a 2D texture; false until its bitmap is cached */
+    bool gel_for(Proxy& p, blam::tagref_t const& gel)
+    {
+        if(!screen_samplers(*m_api))
+            return false;
+        auto&      cache = p.template subsystem<BitmapCache<Version>>();
+        auto const key   = cache.resolve(gel);
+        if(key == m_gel_of && m_gel)
+            return true;
+        auto plane = cache.alpha_plane(key);
+        if(!plane)
+            return false;
+        auto const& [y, size] = *plane;
+        std::vector<u8> rgba(y.size() * 4);
+        for(size_t i = 0; i < y.size(); i++)
+            std::fill_n(rgba.begin() + static_cast<std::ptrdiff_t>(i * 4), 4, y[i]);
+        m_gel = m_api->alloc_texture(gfx::textures::d2, PixDesc(pix_fmt::RGBA8), 1);
+        m_gel->alloc(size_3d<u32>{static_cast<u32>(size.x), static_cast<u32>(size.y), 1});
+        m_gel->upload(semantic::Span<const u8>(rgba.data(), rgba.size()), Veci2{}, size);
+        m_gel_sampler = m_gel->sampler();
+        m_gel_sampler->alloc();
+        m_gel_sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear);
+        m_gel_sampler->set_edge_policy(0, typing::WrapPolicy::Clamp);
+        m_gel_sampler->set_edge_policy(1, typing::WrapPolicy::Clamp);
+        m_gel_of = key;
+        return true;
     }
 
     void add_mirror_sampler(
@@ -2817,6 +2857,7 @@ struct MeshRenderer
 
         add_mirror_sampler(samplers);
         add_ssr_samplers(samplers);
+        add_gel_sampler(samplers);
         auto cube_fallback = reflection_fallback(pass);
 
         for(size_t bucket_idx = 0; bucket_idx < pass.draws.size(); bucket_idx++)
@@ -2948,6 +2989,7 @@ struct MeshRenderer
         }
         add_mirror_sampler(samplers);
         add_ssr_samplers(samplers);
+        add_gel_sampler(samplers);
         auto cube_fallback = reflection_fallback(pass);
 
         for(size_t bucket_idx = 0; bucket_idx < pass.draws.size(); bucket_idx++)
@@ -3086,17 +3128,24 @@ struct MeshRenderer
         std::partial_sort(
             lights.begin(), lights.begin() + count, lights.end(),
             [&weight](auto a, auto b) { return weight(a) > weight(b); });
+        /* One gel a frame: the strongest gelled light's */
+        blam::tagref_t const* gel = nullptr;
+        for(size_t i = 0; i < count && !gel; i++)
+            gel = lights[i]->gel;
+        m_gel_lit = gel && gel_for(p, *gel);
         for(size_t i = 0; i < count; i++)
         {
             auto const& l = *lights[i];
             bool const  spot =
                 l.cos_cutoff > -.99f && glm::length(l.direction) > 0.f;
+            bool const gelled = m_gel_lit && spot && l.gel && l.gel->tag_id == gel->tag_id;
             world.points[i] = {
                 .position = Vecf4(l.position, l.radius),
                 .color    = Vecf4(l.color, l.cos_falloff),
                 .direction =
                     spot ? Vecf4(glm::normalize(l.direction), l.cos_cutoff)
                          : Vecf4(0.f, 0.f, 0.f, -1.f),
+                .gel = Vecf4(gelled ? 1.f : 0.f, 0.f, 0.f, 0.f),
             };
         }
         bool const had = world.point_count.x > 0.f;
