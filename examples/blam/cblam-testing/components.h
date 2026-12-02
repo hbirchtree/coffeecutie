@@ -317,6 +317,8 @@ struct Model
     std::optional<std::array<libc_types::u16, 2>> item_rounds;
     /*! Dropped by a unit; see SpawnObjectEvent::litter */
     bool litter{false};
+    /*! A breakable object's body left; a vehicle at 0 is a wreck */
+    libc_types::f32 body{1.f};
 
     /*! Active camouflage: drawn as a refraction of what is behind it */
     bool camouflaged{false};

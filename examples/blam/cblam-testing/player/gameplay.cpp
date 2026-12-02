@@ -313,7 +313,7 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         for(auto object : p.template select<Model, ObjectPhysics>())
         {
             auto [vehicle, physics] = object.components();
-            if(!physics.drive || !physics.player_enterable ||
+            if(!physics.drive || !physics.player_enterable || vehicle.body <= 0.f ||
                glm::distance(vehicle.position, feet) > vehicle_reach)
                 continue;
             auto const taken = taken_seats(p, object.id());
