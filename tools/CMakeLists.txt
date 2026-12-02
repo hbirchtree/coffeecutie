@@ -17,6 +17,9 @@ if(BUILD_BLAM AND BUILD_ASSET_TOOLS)
 endif()
 
 # Test rig tools that run on the console
+if(GAMECUBE)
+  add_subdirectory(gamecube/dolboot)
+endif()
 if(GAMECUBE AND NOT WII)
   add_subdirectory(gamecube/netboot)
 endif()
