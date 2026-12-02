@@ -139,7 +139,7 @@ struct alignas(4) string_ref
         if(offset == 0)
             return "[empty string]"sv;
 
-        return C_RCAST<cstring>(magic.base + offset - magic.virtual_base);
+        return C_RCAST<cstring>(magic.base + from_le(offset) - magic.virtual_base);
     }
 };
 
