@@ -1415,6 +1415,11 @@ struct AnimationController
                 layer.rate   = std::clamp(speed / stride_speed, .5f, 2.f);
             }
             first_person_lag(p, anim, owner, clip(fp_slot::overlays), dt);
+            /* The ammunition overlay holds the frame of what is loaded: the
+             * needler's needles leave as it fires, and sink and rise
+             * through a reload */
+            if(i32 const ammo = clip(fp_slot::ammunition); ammo >= 0 && gun)
+                hold_ammunition(anim, static_cast<u32>(ammo), *equip, *gun, magic);
             if(bool& was = m_fp_venting[ent.id()]; venting != was)
             {
                 was = venting;
@@ -1432,10 +1437,6 @@ struct AnimationController
                                                    : -1;
             if(i32 const pose = hold >= 0 ? hold : clip(fp_slot::idle); pose >= 0)
                 anim.crossfade(anim.graph, static_cast<u32>(pose), blend_time);
-            /* The ammunition overlay holds the frame of what is loaded: the
-             * needler's needles leave as it fires */
-            if(i32 const ammo = clip(fp_slot::ammunition); ammo >= 0 && gun)
-                hold_ammunition(anim, static_cast<u32>(ammo), *gun, magic);
         }
     }
 
@@ -1515,6 +1516,7 @@ struct AnimationController
     void hold_ammunition(
         AnimationPlayback&                    anim,
         u32                                   clip,
+        BipedEquipment const&                 equip,
         BipedEquipment::weapon_t const&       gun,
         blam::map_ptr const&                  magic)
     {
@@ -1533,8 +1535,15 @@ struct AnimationController
         auto const& magazine = magazines.value()[triggers.value()[0].magazine];
         if(magazine.rounds_loaded_maximum <= 0)
             return;
-        f32 const loaded =
-            std::min(static_cast<f32>(gun.rounds_loaded) / magazine.rounds_loaded_maximum, 1.f);
+        auto const share = [&magazine](u32 rounds) {
+            return std::min(static_cast<f32>(rounds) / magazine.rounds_loaded_maximum, 1.f);
+        };
+        f32 loaded = share(gun.rounds_loaded);
+        /* A reload sinks what is left, then raises what it loads */
+        if(equip.reloading)
+            loaded = equip.reload_progress < .5f
+                         ? loaded * (1.f - 2.f * equip.reload_progress)
+                         : share(gun.rounds_loaded + gun.rounds_total) * (2.f * equip.reload_progress - 1.f);
         auto const& animation = clips.value()[clip];
         auto&       layer     = anim.layers[AnimationPlayback::state_slot];
         layer.graph     = anim.graph;

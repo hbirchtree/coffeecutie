@@ -67,6 +67,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         bool firing2{false};
         bool fired{false};      /* shot this frame */
         f32  reloading{0.f};    /* seconds left */
+        f32  reload_time{0.f};  /* seconds the reload takes */
         f32  striking{0.f};     /* melee, seconds left */
         f32  strike_queued{0.f}; /* a melee press waiting for the last to end */
         f32  charge{-1.f};      /* held while charging, s; <0 when not */
@@ -258,6 +259,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                         {magazine->reload_time,
                          fp_reload_seconds(p, gun_tag, ammo->rounds_loaded == 0),
                          dt});
+                    state.reload_time = state.reloading;
                     reload          = false;
                 }
                 if(ammo)
@@ -386,7 +388,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
 
             if(!vehicle)
             {
-                equip->reloading = state.reloading > 0.f;
+                equip->reloading       = state.reloading > 0.f;
+                equip->reload_progress = equip->reloading && state.reload_time > 0.f
+                                             ? 1.f - state.reloading / state.reload_time
+                                             : 0.f;
                 drive_functions(
                     p, ent.id(), weapon.value()[0], state, pulled || state.spin > 0.f, magic, ammo,
                     charges ? trigger.charging_time : 0.f);
