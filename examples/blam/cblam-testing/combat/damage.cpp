@@ -632,10 +632,16 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
      * threshold it plays that one and is taken away */
     void break_object(Proxy& p, u64 entity, blam::coll::header const& coll, jpt_t const& jpt, f32 scale)
     {
-        f32& body         = m_object_body.try_emplace(entity, 1.f).first->second;
-        f32 const before  = body;
-        auto const* model = p.template get<Model>(entity);
-        f32 const   gone  = model && destroyed_dead(*model) ? 0.f : std::min(coll.body_destroyed_threshold, 0.f);
+        f32& body          = m_object_body.try_emplace(entity, 1.f).first->second;
+        f32 const before   = body;
+        auto*       model   = p.template get<Model>(entity);
+        bool const  vehicle = model && model->origin_object->matches(blam::tag_class_t::vehi);
+        /* A dead vehicle stays as a wreck, unless its tag destroys it past a
+         * negative threshold or as soon as it dies */
+        f32 const gone = model && destroyed_dead(*model) ? 0.f
+                         : vehicle ? (coll.body_destroyed_threshold < 0.f ? coll.body_destroyed_threshold
+                                                                          : std::numeric_limits<f32>::lowest())
+                                   : std::min(coll.body_destroyed_threshold, 0.f);
         if(before <= gone)
             return;
         body -= uniform(jpt.upper_bound) * scale / coll.maximum_body_vitality;
@@ -647,13 +653,42 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             SpawnEffectEvent spawn{.effect = effect, .position = model->position, .direction = {0.f, 0.f, 1.f}, .parent = parent};
             p.template subsystem<GameEventBus>().inject(ev, &spawn);
         };
+        if(model)
+            model->body = std::max(body, 0.f);
         if(before > 0.f && body <= 0.f)
+        {
             play(coll.body_depleted_effect, entity);
+            if(vehicle)
+                kill_riders(p, entity);
+        }
         if(body > gone)
             return;
         play(coll.body_destroyed_effect, 0);
         if(auto const* net = p.template get<NetworkInfo>(entity); net && net->instance_id)
             m_gone.push_back(net->instance_id);
+    }
+
+    /* Those inside a vehicle as it dies go with it */
+    void kill_riders(Proxy& p, u64 vehicle)
+    {
+        std::vector<u64> riders;
+        for(auto player : p.template select<PlayerInfo>())
+            if(player.template get<PlayerInfo>().riding.vehicle == vehicle)
+                riders.push_back(player.id());
+        for(auto unit : p.template select<ObjectPhysics, BipedStatus>())
+            if(auto const& physics = unit.template get<ObjectPhysics>(); physics.seated && physics.seated_in == vehicle)
+                riders.push_back(unit.id());
+        for(u64 id : riders)
+        {
+            auto* status = p.template get<BipedStatus>(id);
+            if(!status || status->dead)
+                continue;
+            status->shield = status->body = 0.f;
+            status->dead   = true;
+            last_words(p, id, true);
+            tell(p, id, *status, {}, 0.f, false, false, true);
+            killed(p, id, ObjectHitEvent::no_player);
+        }
     }
 
     /* Every peer throws what it moves itself, so this is not left to the
