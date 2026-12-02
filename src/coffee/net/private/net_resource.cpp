@@ -635,6 +635,9 @@ std::future<void> Resource::pushAsync(
 std::optional<error_code> Resource::push(
     http::method_t method, const_chunk_u8 const& data)
 {
+    /* A URL that did not parse leaves no request to send */
+    if(!m_handle)
+        return error_code{.err_code = CURLE_URL_MALFORMAT, .err_msg = "malformed URL"};
     preRequest(method, data);
 
     {
