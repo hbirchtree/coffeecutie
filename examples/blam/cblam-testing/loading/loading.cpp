@@ -284,6 +284,7 @@ struct ResourceLoader
         spawn_object_queue->poll();
         despawn_object_queue->poll();
         shield_queue->poll();
+        permutation_queue->poll();
         fire_queue->poll();
         std::erase_if(revealed_until, [&t](auto const& r) { return r.second <= t; });
 
@@ -2736,6 +2737,7 @@ struct ResourceLoader
             .max_turn      = angle(vehicle.maximum_left_turn),
             .turn_rate     = angle(vehicle.turn_rate),
             .wheel_circumference = vehicle.wheel_circumference,
+            .blur_speed          = vehicle.blur_speed * tick,
             .slide_speed = std::max(
                                vehicle.maximum_left_slide,
                                vehicle.maximum_right_slide) *

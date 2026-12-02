@@ -797,6 +797,7 @@ struct VehicleDrive
     f32    max_turn{0.f};  /*!< Steered wheel angle */
     f32    turn_rate{0.f}; /*!< How fast the wheels or the body turn */
     f32    wheel_circumference{0.f};
+    f32    blur_speed{0.f}; /*!< Past it the wheels show their ~blur permutation */
     f32    slide_speed{0.f}; /*!< Sideways, either way */
     f32    slide_acceleration{0.f};
     /*! Seconds the driver's seat takes to power the engine up and down */
