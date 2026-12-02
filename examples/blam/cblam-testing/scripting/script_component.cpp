@@ -2135,8 +2135,15 @@ struct BlamScript
             }
             return {};
         }
+        /* The dead are no longer actors: a body left in a volume doesn't
+         * count for volume_test_objects */
         case op::ai_actors: {
-            auto out    = list(ai_actors(p, text_of(arg(0))));
+            auto units = ai_actors(p, text_of(arg(0)));
+            std::erase_if(units, [&p](u64 id) {
+                auto const* status = p.template get<BipedStatus>(id);
+                return status && status->dead;
+            });
+            auto out    = list(units);
             out.pending = ai_spawning(text_of(arg(0)));
             return out;
         }
@@ -2462,8 +2469,17 @@ struct BlamScript
         case op::ai_playfight:
             return {};
         /* Command lists: units walking, flying and looking as a list says */
-        case op::ai_attach_free:
+        /* Its own actor, of the variant given, outside any encounter */
+        case op::ai_attach_free: {
+            auto tag = m_tags.find(static_cast<u32>(arg(1).integer));
+            if(tag == m_tags.end() || !(*tag).matches(blam::tag_class_t::actv))
+                return {};
+            with_objects(p, arg(0), [actv = (*tag).tag_id.value()](Proxy& p, u64 id) {
+                if(auto* actor = p.template get<Actor>(id); actor && actor->encounter < 0)
+                    actor->actv = actv;
+            });
             return {};
+        }
         case op::ai_detach:
             for(u64 id : objects_of(p, arg(0)))
                 stop_commands(p, id);
