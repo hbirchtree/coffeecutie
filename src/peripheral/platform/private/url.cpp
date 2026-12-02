@@ -1,8 +1,9 @@
 #include <url/url.h>
 
+#include <algorithm>
+
 #include <coffee/core/resource_prefix.h>
 #include <peripherals/libc/string_ops.h>
-#include <peripherals/stl/regex.h>
 #include <peripherals/stl/stlstring_ops.h>
 #include <peripherals/stl/string/hex.h>
 #include <peripherals/stl/string/replace.h>
@@ -529,100 +530,59 @@ Url Path::url(HTTPAccess flags) const
     };
 }
 
-#define URLPARSE_TAG "UrlParse::From"
-#define URLPARSE_CHARS ""
-
-static regex::Pattern& GetCache()
-{
-    static std::optional<regex::Pattern> pattern;
-
-    if(pattern.has_value())
-        return *pattern;
-
-    const std::string url_pattern =
-        "^"                                     /* from start */
-        "([A-Za-z0-9\\.]*[A-Za-z0-9])://"       /* protocol */
-        "([A-Za-z0-9-_$\\.\\,\\+!\\*'\\(\\)]+)" /* host */
-        "(:([0-9]+)/(.*)|:([0-9]+)|/(.+)|)"     /* port and resource */
-        "$"                                     /* to end */
-        ;
-    Profiler::DeepPushContext(URLPARSE_TAG "Regex compile");
-    pattern = regex::compile_pattern(url_pattern);
-    Profiler::DeepPopContext();
-
-    return *pattern;
-}
-
+/* protocol://host[:port][/resource]; empty if it isn't one */
 const UrlParse UrlParse::from(const Url& url)
 {
-    enum RegexEnum
-    {
-        URL_Proto = 1,
-        URL_Host,
-        URL_PortWithResource,
-        URL_Port,
-        URL_PortResource,
-        URL_PortOnly,
-        URL_Resource,
+    auto const is_alnum = [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+               (c >= '0' && c <= '9');
+    };
+    auto const is_digits = [](std::string_view s) {
+        return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) {
+            return c >= '0' && c <= '9';
+        });
     };
 
-    DProfContext _(URLPARSE_TAG);
-    UrlParse     p = {};
+    std::string_view const all       = *url;
+    auto const             proto_end = all.find("://");
+    if(proto_end == std::string_view::npos || proto_end == 0 ||
+       !is_alnum(all[proto_end - 1]))
+        return {};
+    auto const protocol = all.substr(0, proto_end);
+    if(!std::all_of(protocol.begin(), protocol.end(), [&](char c) {
+           return is_alnum(c) || c == '.';
+       }))
+        return {};
 
-#if !defined(COFFEE_IOS)
+    auto       rest     = all.substr(proto_end + 3);
+    auto const host_end = rest.find_first_of(":/");
+    auto const host     = rest.substr(0, host_end);
+    if(host.empty() ||
+       host.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                              "abcdefghijklmnopqrstuvwxyz"
+                              "0123456789-_$.,+!*'()") != std::string_view::npos)
+        return {};
+    rest = host_end == std::string_view::npos ? std::string_view{}
+                                              : rest.substr(host_end);
 
-    std::vector<std::string> matches;
-
+    UrlParse p = {};
+    if(rest.starts_with(':'))
     {
-        DProfContext _(URLPARSE_TAG "Regex");
-        if(!regex::match(GetCache(), *url, matches))
-            return p;
+        auto const port_end = rest.find('/');
+        auto const port     = rest.substr(1, port_end - 1);
+        if(!is_digits(port))
+            return {};
+        p.port = cast_string<u32>(std::string(port));
+        if(port_end != std::string_view::npos)
+            p.resource = rest.substr(port_end + 1);
+    } else if(rest.starts_with('/'))
+    {
+        if(rest.size() == 1)
+            return {};
+        p.resource = rest.substr(1);
     }
-
-    p.protocol = matches[1];
-    p.host     = matches[2];
-
-    if(matches[URL_Port].size())
-    {
-        p.port     = cast_string<u32>(matches[URL_Port]);
-        p.resource = matches[URL_PortResource];
-    } else if(matches[URL_PortOnly].size())
-    {
-        p.port = cast_string<u32>(matches[URL_PortOnly]);
-    } else
-    {
-        p.port     = 0;
-        p.resource = matches[URL_Resource];
-    }
-#else
-    p.protocol = "https";
-    p.port     = 0;
-
-    auto urlData     = *url;
-    auto protocolEnd = urlData.find("://");
-    auto hasProtocol = protocolEnd != std::string::npos;
-
-    auto host        = urlData.substr(hasProtocol ? protocolEnd + 3 : 0);
-    auto hostEnd     = host.find("/");
-    auto hasResource = hostEnd != std::string::npos;
-    auto portStart   = host.find(":");
-
-    if(portStart != std::string::npos)
-    {
-        p.port = cast_string<u32>(host.substr(
-            portStart + 1,
-            hasResource ? hostEnd - portStart : std::string::npos));
-    }
-
-    if(hostEnd != std::string::npos)
-    {
-        p.resource = host.substr(hostEnd);
-    }
-
-    p.protocol = urlData.substr(0, protocolEnd);
-    p.host     = host.substr(0, hostEnd);
-
-#endif
+    p.protocol = protocol;
+    p.host     = host;
     return p;
 }
 
