@@ -72,6 +72,13 @@ struct Config : comp_app::Config<Config>
         std::array<libc_types::i16, 6> const& axes)>
         tick_input{};
 
+    /*! Set by the plug: puts a pad in a whole state at once, as a "cs"
+     *  event does, for the app to drive by its own clock */
+    std::function<void(
+        libc_types::u32 controller, libc_types::u16 buttons,
+        std::array<libc_types::i16, 6> const& axes)>
+        set_pad{};
+
     /*! A "sync" event reaches the app as a dummy event named "sync"; what
      *  follows it waits until the app releases its name here, e.g. once
      *  every peer has reached it. Called from any thread. */

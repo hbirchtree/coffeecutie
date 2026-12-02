@@ -140,6 +140,53 @@ struct DummyControllerInput
     std::vector<controller_map> m_state;
 };
 
+/* A whole pad state at once: what differs goes out as presses, releases
+ * and axis moves */
+void apply_pad(
+    comp_app::BasicEventBus<Coffee::Input::CIEvent>* bus,
+    DummyControllerInput*                            controllers,
+    libc_types::u32                                  controller,
+    libc_types::u16                                  buttons,
+    std::array<libc_types::i16, 6> const&            axes)
+{
+    using namespace Coffee::Input;
+    using libc_types::u8;
+    auto&   state = controllers->ensure(controller);
+    CIEvent ev;
+    ev.type = CIEvent::Controller;
+    for(u8 b = 0; b < 16; b++)
+    {
+        bool const now = (buttons >> b) & 1, was = (state.buttons.d >> b) & 1;
+        if(now == was)
+            continue;
+        CIControllerAtomicEvent atomic = {
+            .index        = b,
+            .controller   = static_cast<u8>(controller),
+            .button_state = now,
+            .axis         = false,
+        };
+        if(bus)
+            bus->inject(ev, &atomic);
+    }
+    for(u8 a = 0; a < axes.size(); a++)
+    {
+        if(state.axes.d[a] == axes[a])
+            continue;
+        CIControllerAtomicEvent atomic = {
+            .value        = axes[a],
+            .index        = a,
+            .controller   = static_cast<u8>(controller),
+            .button_state = false,
+            .axis         = true,
+        };
+        if(bus)
+            bus->inject(ev, &atomic);
+    }
+    state.buttons.d = buttons;
+    for(u8 a = 0; a < axes.size(); a++)
+        state.axes.d[a] = axes[a];
+}
+
 void queue_input_event(
     comp_app::BasicEventBus<Coffee::Input::CIEvent>* bus,
     DummyControllerInput*                            controllers,
@@ -284,40 +331,7 @@ void queue_input_event(
         if(!controllers)
             break;
         mutate_future(start_time, [bus, controllers, controller, buttons, axes] {
-            auto&   state = controllers->ensure(controller);
-            CIEvent ev;
-            ev.type = CIEvent::Controller;
-            for(u8 b = 0; b < 16; b++)
-            {
-                bool const now = (buttons >> b) & 1, was = (state.buttons.d >> b) & 1;
-                if(now == was)
-                    continue;
-                CIControllerAtomicEvent atomic = {
-                    .index        = b,
-                    .controller   = static_cast<u8>(controller),
-                    .button_state = now,
-                    .axis         = false,
-                };
-                if(bus)
-                    bus->inject(ev, &atomic);
-            }
-            for(u8 a = 0; a < axes.size(); a++)
-            {
-                if(state.axes.d[a] == axes[a])
-                    continue;
-                CIControllerAtomicEvent atomic = {
-                    .value        = axes[a],
-                    .index        = a,
-                    .controller   = static_cast<u8>(controller),
-                    .button_state = false,
-                    .axis         = true,
-                };
-                if(bus)
-                    bus->inject(ev, &atomic);
-            }
-            state.buttons.d = buttons;
-            for(u8 a = 0; a < axes.size(); a++)
-                state.axes.d[a] = axes[a];
+            apply_pad(bus, controllers, controller, buttons, axes);
         });
         break;
     }
@@ -958,6 +972,11 @@ void insert_dummy_plug(
      * slots), so controller state polled by the app is synthetic. */
     auto& dummy_controllers =
         DummyControllerInput::register_service<DummyControllerInput>(container);
+    dummy_plug.set_pad = [input_bus, &dummy_controllers](
+                             libc_types::u32 index, libc_types::u16 buttons,
+                             std::array<libc_types::i16, 6> const& axes) {
+        apply_pad(input_bus, &dummy_controllers, index, buttons, axes);
+    };
 
     if(config.contains("events"))
     {
