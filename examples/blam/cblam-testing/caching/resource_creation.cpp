@@ -2,6 +2,7 @@
 #include "ui/chat_input.h"
 #include "game/game_mode.h"
 #include "caching/resource_creation.h"
+#include "game/film.h"
 #include "game/save_state.h"
 
 #include "loading/blam_files.h"
@@ -420,6 +421,15 @@ void create_resources(compo::EntityContainer& e)
             }
         });
 #endif
+        /* F8 starts a theater film, or ends the one being recorded */
+        eventhandler->addEventFunction<CIKeyEvent>(1024, [&e](CIEvent&, CIKeyEvent* key) {
+            if(key->pressed() && key->key == Input::CK_F8)
+                film::toggle(e);
+            film::free_camera_key(e, key->key, !key->released());
+        });
+        eventhandler->addEventFunction<CIMouseMoveEvent>(1024, [](CIEvent&, CIMouseMoveEvent* move) {
+            film::free_camera_look(move->delta);
+        });
         /* Debug checkpoints: F5 saves the world, F7 goes back to it */
         eventhandler->addEventFunction<CIKeyEvent>(1024, [&e](CIEvent&, CIKeyEvent* key) {
             if(!key->pressed() || (key->key != Input::CK_F5 && key->key != Input::CK_F7))

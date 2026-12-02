@@ -294,10 +294,12 @@ struct SaveState : compo::SubsystemBase
         m_write_path = std::move(path);
     }
     /* Read once the map is loaded and `after` frames on, then gone back to */
+    static constexpr u32 play_wait_frames = 600;
     void load_file(std::string path, u32 after = 0)
     {
         m_read_path  = std::move(path);
         m_read_after = after;
+        m_play_wait  = 0;
     }
     /* Then a WorldRestore puts it back */
     void read(compo::EntityContainer& e, nlohmann::json const& j, u32 generation);
@@ -393,6 +395,7 @@ struct SaveState : compo::SubsystemBase
     std::vector<part_t> m_parts;
     std::optional<std::string> m_write_path, m_read_path;
     u32                        m_write_wait{0}, m_read_after{0};
+    u32                        m_play_wait{0}; /*!< Frames a load waited for our players to be in play */
     u32                        m_release_wait{0}; /*!< Frames until a plug's "checkpoint" sync goes */
 
     friend SaveState& alloc_save_state(compo::EntityContainer& e);

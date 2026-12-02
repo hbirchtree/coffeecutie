@@ -1040,7 +1040,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             auto const*        held    = equip.held(files.load_generation);
             blam::tag_t const* mounted = info.riding.vehicle ? mounted_weapon(p, info, files) : nullptr;
             blam::tag_t const* weapon  = mounted ? mounted : held ? held->tag : nullptr;
-            if(!weapon || !info.mode.physics || cam.cinematic)
+            if(!weapon || !info.mode.physics || (cam.cinematic && !cam.cinematic->theater))
                 continue;
             Matf3 const      to_world = glm::transpose(Matf3(cam.rotation));
             Vecf3 const      forward  = to_world * Vecf3{0.f, 0.f, -1.f};

@@ -12,6 +12,22 @@
 #include <filesystem>
 #include <fstream>
 
+/* Every local player spawned and alive */
+static bool players_in_play(compo::EntityContainer& e)
+{
+    bool any = false;
+    for(auto ent : e.select<PlayerInfo, BipedStatus>())
+    {
+        auto const& info = ent.template get<PlayerInfo>();
+        if(info.is_remote())
+            continue;
+        if(!info.spawned || ent.template get<BipedStatus>().dead)
+            return false;
+        any = true;
+    }
+    return any;
+}
+
 SaveState::u64 SaveState::remap_t::operator()(u64 id) const
 {
     if(id == 0)
@@ -205,6 +221,10 @@ SaveState& alloc_save_state(compo::EntityContainer& e)
         }
         if(state.m_read_path && state.m_read_after > 0)
             state.m_read_after--;
+        /* Our players spawn first, or the world they're put back into
+         * spawns them again over it */
+        else if(state.m_read_path && !players_in_play(e) && state.m_play_wait++ < SaveState::play_wait_frames)
+            ;
         else if(state.m_read_path)
         {
             std::ifstream in(*state.m_read_path);
