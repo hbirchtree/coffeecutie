@@ -4,18 +4,18 @@
 
 `GCNetboot` fetches a DOL from the host over the broadband adapter and runs
 it, so a new build reaches the console without moving SD cards. Build it and
-put `GCNetboot.elf.dol` where Swiss boots it from:
+put `GCNetboot.dol` where Swiss boots it from:
 
 ```sh
 ./cb build console:powerpc-eabi:cube:rel/GCNetboot
-# multi_build/console-powerpc-eabi-cube/bin/GCNetboot.elf.dol
+# multi_build/console-powerpc-eabi-cube/bin/GCNetboot.dol
 ```
 
 On the host, serve the DOL to run:
 
 ```sh
 tools/gamecube/netboot/serve.py \
-    multi_build/console-powerpc-eabi-cube/bin/BlamGX.elf.dol
+    multi_build/console-powerpc-eabi-cube/bin/BlamGX.dol
 ```
 
 The console finds the host by a UDP broadcast on port 27791. Where broadcasts
