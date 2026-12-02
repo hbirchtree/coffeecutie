@@ -323,13 +323,13 @@ void alloc_profile_provider(compo::EntityContainer& e)
             return ui_result_t::ok;
         });
 
-    /* The description's "Current Profile:" line is completed by the engine */
+    /* The description's "Current Profile:" line is completed by the engine;
+     * it ends in the last colon whatever the language */
     data.bind_text(
         "profile_edit_extended_desc_text", [&profile](std::u16string_view text) {
-            constexpr std::u16string_view label = u"Current Profile:";
-            std::u16string                out(text);
-            if(auto at = out.find(label); at != std::u16string::npos)
-                out.insert(at + label.size(), u" " + profile.edited().name);
+            std::u16string out(text);
+            if(auto at = out.find_last_of(u":："); at != std::u16string::npos)
+                out.insert(at + 1, u" " + profile.edited().name);
             return out;
         });
     data.bind_text("current_profile_name", [&profile](std::u16string_view) { return profile.edited().name; });

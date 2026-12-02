@@ -1,6 +1,7 @@
 #pragma once
 
 #include "caching/data_cache.h"
+#include "ui/hangul.h"
 
 #include <blam/volta/blam_ui.h>
 
@@ -47,6 +48,8 @@ struct VirtualKeyboardLayout
     static constexpr libc_types::f32 column_0 = panel_x + 120.f;
     static constexpr libc_types::f32 row_0    = panel_y + 21.f;
     static constexpr libc_types::f32 pitch    = 31.f;
+    /* The Symbols slot, which no shipped keyboard shows */
+    static constexpr libc_types::u16 hangul_key = 39;
 
     /* Text field inside the background */
     static constexpr libc_types::f32 field_x = 118.f;
@@ -80,6 +83,9 @@ struct VirtualKeyboardLayout
             s.push_back({43, panel_x + 198.f, row(4)}); /* Space */
             s.push_back({41, panel_x + 321.f, row(4)}); /* <- */
             s.push_back({42, panel_x + 383.f, row(4)}); /* -> */
+            /* Under Caps Lock, where the panel is empty: the Hangul toggle,
+             * last so the keyboards without it can leave it out */
+            s.push_back({hangul_key, special_x, row(3)});
             return s;
         }();
         return out;
@@ -101,10 +107,31 @@ struct VirtualKeyboard
     size_t          cursor{0};
     mode_t          mode{};
     size_t          selected{0}; /*!< index into VirtualKeyboardLayout::slots() */
+    bool            hangul_allowed{false}; /*!< the font has Hangul: the toggle shows */
+    bool            hangul{false};
+    hangul::composer composing;
+
+    size_t slot_count() const
+    {
+        return VirtualKeyboardLayout::slots().size() - (hangul_allowed ? 0 : 1);
+    }
 
     libc_types::u16 selected_key() const
     {
         return VirtualKeyboardLayout::slots()[selected].key;
+    }
+
+    /* The text with the syllable being typed at the cursor */
+    std::u16string shown() const
+    {
+        auto out = text;
+        out.insert(cursor, composing.preedit());
+        return out;
+    }
+
+    size_t shown_cursor() const
+    {
+        return cursor + composing.preedit().size();
     }
 
     /* Nearest key in the direction, preferring the same row or column */
@@ -115,7 +142,7 @@ struct VirtualKeyboard
 
         std::optional<size_t> best;
         libc_types::f32       best_cost = 0.f;
-        for(size_t i = 0; i < slots.size(); ++i)
+        for(size_t i = 0; i < slot_count(); ++i)
         {
             libc_types::f32 const along =
                 dx != 0 ? (slots[i].x - from.x) * static_cast<libc_types::f32>(dx)
@@ -140,9 +167,33 @@ struct VirtualKeyboard
     bool press(VirtualKeyboardData const& data)
     {
         auto const index = selected_key();
+        if(index == VirtualKeyboardLayout::hangul_key && hangul_allowed)
+        {
+            commit();
+            hangul = !hangul;
+            return false;
+        }
         if(index >= data.keys.size() || !data.keys[index].key)
             return false;
+        if(auto jamo = jamo_at(data, index))
+        {
+            auto       next = composing;
+            auto const done = next.feed(*jamo);
+            if(text.size() + done.size() + next.preedit().size() <= max_length)
+            {
+                composing = next;
+                text.insert(cursor, done);
+                cursor += done.size();
+            }
+            mode.shift = false;
+            return false;
+        }
         auto token = data.keys[index].key->tokenize(mode);
+        if(token && std::get<1>(*token) == key_t::action_t::backspace && composing.backspace())
+            return false;
+        /* Shift and the like leave the syllable open */
+        if(token && (std::get<0>(*token) != 0 || std::get<1>(*token) != key_t::action_t::none))
+            commit();
         if(!token)
             return false;
 
@@ -184,14 +235,21 @@ struct VirtualKeyboard
     std::u16string_view label(
         VirtualKeyboardData const& data, libc_types::u16 index) const
     {
-        if(index >= first_special)
+        if(index >= first_special && index != VirtualKeyboardLayout::hangul_key)
         {
             auto const label_idx = index - first_special;
             return label_idx < data.labels.size() ? data.labels[label_idx]
                                                   : std::u16string_view{};
         }
+        if(index == VirtualKeyboardLayout::hangul_key)
+            return u"한/영";
         if(index >= data.keys.size() || !data.keys[index].key)
             return {};
+        if(auto jamo = jamo_at(data, index))
+        {
+            m_label = *jamo;
+            return m_label;
+        }
         auto token = data.keys[index].key->tokenize(mode);
         if(!token || std::get<0>(*token) == 0)
             return {};
@@ -203,9 +261,24 @@ struct VirtualKeyboard
     bool engaged(libc_types::u16 index) const
     {
         return (index == 37 && mode.shift) || (index == 38 && mode.caps) ||
-               (index == 39 && mode.symbols);
+               (index == VirtualKeyboardLayout::hangul_key && hangul);
     }
 
   private:
+    /* A letter key's jamo while typing Hangul */
+    std::optional<char16_t> jamo_at(VirtualKeyboardData const& data, libc_types::u16 index) const
+    {
+        if(!hangul || index < 10 || index > 35 || !data.keys[index].key)
+            return std::nullopt;
+        return hangul::jamo_of(data.keys[index].key->lowercase_character, mode.shift);
+    }
+
+    void commit()
+    {
+        auto const done = composing.flush();
+        text.insert(cursor, done);
+        cursor += done.size();
+    }
+
     mutable std::u16string m_label;
 };

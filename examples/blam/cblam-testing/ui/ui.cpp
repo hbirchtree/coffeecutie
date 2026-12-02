@@ -24,6 +24,11 @@
 #include <peripherals/semantic/chunk.h>
 #include <peripherals/stl/enumerate.h>
 
+#include <algorithm>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
 /* Handler ids run past magic_enum's default range */
 template<>
 struct magic_enum::customize::enum_range<blam::ui_element::function_t>
@@ -249,6 +254,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     };
     std::optional<image::font::typeface>       m_typeface;
     std::unique_ptr<Coffee::Resource>          m_typeface_file;
+    std::vector<std::vector<std::byte>>        m_extra_fonts;
     bool                                       m_typeface_tried{false};
     std::map<typeset_key_t, typeset_entry_t>   m_typeset;
     u32                                        m_typeset_generation{~0u};
@@ -1090,6 +1096,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             {
                 auto& keyboard    = screen.stack.back().keyboard.emplace();
                 keyboard.function = eh.function;
+                /* Maps whose keyboard font has Hangul (Korean releases) */
+                auto const font   = font_cache.find(m_keyboard.font_id);
+                keyboard.hangul_allowed =
+                    font != font_cache.end() && font->second.glyph_map.contains(0xAC00);
                 keyboard.prompt   =
                     static_cast<u16>(
                         eh.function == blam::ui_element::function_t::mp_profile_change_name 
@@ -1531,7 +1541,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     }
 
     /* The platform's typeface where it draws text (the browser), else the
-     * bundled font file; none without either, and the HUD font stands in */
+     * bundled font file; none without either, and the HUD font stands in.
+     * Fonts put in the config's fonts/ fill in what the bundled one lacks */
     void load_typeface()
     {
         using namespace Coffee::resource_literals;
@@ -1542,11 +1553,38 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         if(Coffee::FileMap(*m_typeface_file))
             files.push_back({.data = std::as_bytes(std::span(
                                  m_typeface_file->data_ro.data(), m_typeface_file->data_ro.size()))});
+        for(auto const& path : extra_font_paths())
+        {
+            std::ifstream in(path, std::ios::binary);
+            std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
+            if(bytes.empty())
+                continue;
+            auto& kept = m_extra_fonts.emplace_back(bytes.size());
+            std::memcpy(kept.data(), bytes.data(), bytes.size());
+            files.push_back({.data = std::span<std::byte const>(kept)});
+            cDebug("Chat font: {}", path.string());
+        }
         m_typeface = image::font::typeface::platform("sans-serif", files);
         if(!m_typeface && !files.empty())
             m_typeface = image::font::typeface::open(files);
         if(!m_typeface)
             cWarning("No typeface for chat: the HUD font draws it");
+    }
+
+    static std::vector<std::filesystem::path> extra_font_paths()
+    {
+        using namespace Coffee::resource_literals;
+        std::vector<std::filesystem::path> out;
+        std::error_code                    ec;
+        for(auto const& entry : std::filesystem::directory_iterator("fonts"_config.resource(), ec))
+        {
+            auto ext = entry.path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
+            if(entry.is_regular_file() && (ext == ".ttf" || ext == ".otf" || ext == ".ttc"))
+                out.push_back(entry.path());
+        }
+        std::sort(out.begin(), out.end());
+        return out;
     }
 
     /* A line's place in the spare layer, set the first time it is asked
@@ -1938,6 +1976,58 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         data.instance_data.push_back(inst);
     }
 
+    /* Menu text the tag font can't draw, set in the typeface instead */
+    typeset_entry_t const* typeset_menu(FontItem const& font, std::u16string_view text)
+    {
+        bool const whole = std::all_of(text.begin(), text.end(), [&font](char16_t c) {
+            return font.glyph_map.contains(static_cast<u16>(c));
+        });
+        if(whole || screen_size.y <= 0.f)
+            return nullptr;
+        load_typeface();
+        return typeset(utf8::utf16to8(text), font.line_height() * menu_px(), 0.f);
+    }
+
+    f32 menu_px() const
+    {
+        return screen_size.y / 480.f;
+    }
+
+    f32 measure_menu(FontItem const& font, std::u16string_view text)
+    {
+        if(auto const* set = typeset_menu(font, text))
+            return set->advance / menu_px();
+        return font.measure(text);
+    }
+
+    void push_menu_text(
+        widget_data_t& data, FontItem const& font, std::u16string_view text, f32 x, f32 baseline, Vecf4 const& color)
+    {
+        auto const* set = typeset_menu(font, text);
+        if(!set)
+        {
+            push_text(data, font, text, x, baseline, color);
+            return;
+        }
+        constexpr u32 font_source = 15u; /* TEX_FONT */
+        Vecf2 const   min         = Vecf2(x, baseline) - set->origin / menu_px();
+        Vecf2 const   max         = min + set->size / menu_px();
+        std::array<vertex_t, 6> const verts = {{
+            {{min.x, min.y}, {0, 0}},
+            {{max.x, min.y}, {1, 0}},
+            {{max.x, max.y}, {1, 1}},
+            {{min.x, min.y}, {0, 0}},
+            {{max.x, max.y}, {1, 1}},
+            {{min.x, max.y}, {0, 1}},
+        }};
+        data.vertex_data.insert(data.vertex_data.end(), verts.begin(), verts.end());
+        instance_vertex_t inst{};
+        inst.color            = color;
+        inst.tex_scale_offset = set->uv;
+        inst.texture_source.x = (font_source << 24) | font_cache.typeset_layer;
+        data.instance_data.push_back(inst);
+    }
+
     void draw_keyboard(widget_data_t data, VirtualKeyboard const& keyboard)
     {
         using layout = VirtualKeyboardLayout;
@@ -1974,18 +2064,20 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         f32 const field_baseline =
             origin.y + layout::field_y + layout::field_h * 0.5f + middle;
         f32 const text_x = origin.x + layout::field_x;
-        push_text(data, font, keyboard.text, text_x, field_baseline, white);
+        auto const shown  = keyboard.shown();
+        push_menu_text(data, font, shown, text_x, field_baseline, white);
         push_text(
             data,
             font,
             u"_",
-            text_x + font.measure(std::u16string_view(keyboard.text)
-                                      .substr(0, keyboard.cursor)),
+            text_x + measure_menu(font, std::u16string_view(shown).substr(0, keyboard.shown_cursor())),
             field_baseline,
             white);
 
         for(auto const& [i, slot] : stl_types::const_enumerate(layout::slots()))
         {
+            if(i >= keyboard.slot_count())
+                break;
             Vecf2 const centre   = origin + Vecf2(slot.x, slot.y);
             bool const  selected = i == keyboard.selected;
 
@@ -2002,12 +2094,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 }
             }
 
-            auto const label = keyboard.label(m_keyboard, slot.key);
-            push_text(
+            auto const label = std::u16string(keyboard.label(m_keyboard, slot.key));
+            push_menu_text(
                 data,
                 font,
                 label,
-                centre.x - font.measure(label) * 0.5f,
+                centre.x - measure_menu(font, label) * 0.5f,
                 centre.y + middle,
                 selected ? white : blue);
         }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include "caching/bitmap_cache.h"
 #include "caching/caching_item.h"
 #include "ui/ui_caching_item.h"
@@ -251,6 +253,19 @@ return out;
                      * undrawable, so text still spaces correctly. */
                     font_item.glyph_map[ch.character] = entry;
                 });
+
+            /* Korean fonts have no character tables; some of their strings
+             * (keyboard labels) name glyphs by table position from 0xA1 */
+            bool const hangul = std::any_of(chars.begin(), chars.end(), [](auto const& ch) {
+                return ch.character >= 0xAC00 && ch.character <= 0xD7A3;
+            });
+            for(size_t i = 0; hangul && i < chars.size(); i++)
+            {
+                auto const code = static_cast<u16>(0xA1 + i);
+                auto const glyph = font_item.glyph_map.find(chars[i].character);
+                if(code >= 0x100 && glyph != font_item.glyph_map.end() && !font_item.glyph_map.contains(code))
+                    font_item.glyph_map[code] = glyph->second;
+            }
 
             if(!fits)
                 cWarning(
