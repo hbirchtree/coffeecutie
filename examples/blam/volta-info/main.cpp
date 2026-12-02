@@ -726,6 +726,25 @@ void dump_soul(blam::ui_item_collection const* info)
     });
 }
 
+void dump_vcky(blam::virtual_keyboard const* info)
+{
+    fmt::print("  background={} font={} special keys={}\n",
+        name_of(info->background),
+        name_of(info->display_font),
+        name_of(info->special_key_labels_string_list));
+    fmt::print("  virtual keys[{}]: <lower> <shift> <symbols> <caps> <shift caps> <shift symbol>\n", info->virtual_keys.count);
+    each(g_magic, info->virtual_keys, [](blam::virtual_keyboard::virtual_key_t const& key) {
+        fmt::print("    key=[{}]           \"{}\"     \"{}\"     \"{}\"        \"{}\"    \"{}\"          \"{}\"\n",
+            key.key,
+            std::string_view(reinterpret_cast<const char*>(&key.lowercase_character), 1),
+            std::string_view(reinterpret_cast<const char*>(&key.shift_character), 1),
+            std::string_view(reinterpret_cast<const char*>(&key.symbols_character), 1),
+            std::string_view(reinterpret_cast<const char*>(&key.caps_character), 1),
+            std::string_view(reinterpret_cast<const char*>(&key.shift_caps_character), 1),
+            std::string_view(reinterpret_cast<const char*>(&key.shift_symbols_character), 1));
+    });
+}
+
 void dump_smet(blam::shader::shader_meter const* info)
 {
     fmt::print("  flags", flags_to_string(info->flags));
@@ -4867,6 +4886,10 @@ void dump_tag(blam::tag_index_view<Ver> const& index, blam::tag_t const& tag)
     case blam::tag_class_t::hmt:
         if(auto* info = header_of((blam::hud_message_text*)nullptr))
             dump_hmt(info);
+        break;
+    case blam::tag_class_t::vcky:
+        if(auto* info = header_of((blam::virtual_keyboard*)nullptr))
+            dump_vcky(info);
         break;
     case blam::tag_class_t::smet:
         if(auto* info = header_of((blam::shader::shader_meter*)nullptr))
