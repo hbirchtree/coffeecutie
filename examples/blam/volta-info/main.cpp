@@ -783,6 +783,24 @@ void dump_font(blam::font const* font, std::string_view name)
         font->leadin_height);
 
     fmt::print("  characters={}\n", count_of(g_magic, font->characters));
+    /* Runs of consecutive code points, to see which scripts it covers */
+    if(auto chars = font->characters.data(g_magic); chars.has_value() && !chars.value().empty())
+    {
+        std::vector<u16> codes;
+        for(auto const& ch : chars.value())
+            codes.push_back(static_cast<u16>(ch.character));
+        std::sort(codes.begin(), codes.end());
+        std::string runs;
+        for(size_t i = 0; i < codes.size();)
+        {
+            size_t j = i;
+            while(j + 1 < codes.size() && codes[j + 1] == codes[j] + 1)
+                j++;
+            runs += i == j ? fmt::format(" {:04x}", codes[i]) : fmt::format(" {:04x}-{:04x}", codes[i], codes[j]);
+            i = j + 1;
+        }
+        fmt::print("  codes:{}\n", runs);
+    }
 
     if(font->bold.valid())
         fmt::print("    bold: {}\n", name_of(font->bold));
