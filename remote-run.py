@@ -1903,6 +1903,30 @@ def run_checkup(config, device_name):
         sys.exit(f"Error: --checkup only supports linux, android, and docker devices, not '{dev_type}'")
 
 
+def run_fsp_host():
+    src_dir = os.path.dirname(os.path.realpath(__file__))
+    target_dir = 'console-powerpc-eabi'
+    target_dirs = []
+    if os.path.exists(f'{src_dir}/multi_build/{target_dir}-cube/bin'):
+        target_dirs = target_dirs + [
+            '-v',
+            f'{src_dir}/multi_build/{target_dir}-cube/bin/:/var/ftp/cube:ro'
+        ]
+    if os.path.exists(f'{src_dir}/multi_build/{target_dir}-rvl/bin'):
+        target_dirs = target_dirs + [
+            '-v',
+            f'{src_dir}/multi_build/{target_dir}-rvl/bin/:/var/ftp/rvl:ro'
+        ]
+    subprocess.run([
+            'docker', 'run', '--rm',
+            '-v', f'{src_dir}/toolchain/desktop/gamecube/fspd.conf:/etc/fspd.conf:ro',
+            *target_dirs,
+            '-p', '21:21/udp',
+            'ghcr.io/ddund/fsp-server:latest',
+        ],
+        check=True)
+
+
 def run_connectivity_check(config):
     devices = config.get('devices', {})
     if not devices:
@@ -2023,6 +2047,7 @@ def main():
                         help='Collect info from one linux/android/docker device: '
                              'system specs, display, DRI/GPU devices, temperature '
                              'sensors, and pending apt updates')
+    parser.add_argument('--fsp-host', action='store_true', help='Start a fspd instance to host GameCube or Wii binaries. Requires Docker')
     parser.add_argument('--dry-run', action='store_true', help='Print commands that would be executed without running them')
     parser.add_argument('--log', metavar='FILE', default=None,
                         help='Write all received output (setup + program) to FILE')
@@ -2070,6 +2095,10 @@ def main():
 
     if args.checkup:
         run_checkup(config, args.checkup)
+        sys.exit(0)
+
+    if args.fsp_host:
+        run_fsp_host()
         sys.exit(0)
 
     devices = config.get('devices', {})
