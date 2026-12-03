@@ -685,6 +685,17 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 stop(p, id, actor);
             if(actor.state_in <= 0.f)
             {
+                /* On to another spot near where it was seen, as many as its
+                 * tag searches; a tenacious encounter never gives up */
+                using search_t = blam::scn::ai::encounter::search_behavior_t;
+                auto const behavior = kind.encounter ? kind.encounter->search_behavior : search_t::search_normal;
+                if(behavior == search_t::search_tenacious ||
+                   ++actor.searched < std::max<i16>(actr.pursuit.num_positions_normal, 1))
+                {
+                    actor.position = -1;
+                    actor.state_in = uniform_max(actr.pursuit.pursuit_position_time);
+                    break;
+                }
                 actor.target = 0;
                 enter(actor, state_t::idle);
             }
@@ -859,6 +870,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if(state != state_t::combat)
             actor.berserk = false;
         actor.state         = state;
+        actor.searched      = 0;
         actor.position      = -1;
         actor.reposition_in = 0.f;
         actor.stance_in     = 0.f;
