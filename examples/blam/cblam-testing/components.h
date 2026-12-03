@@ -1540,6 +1540,9 @@ struct BipedStatus
     libc_types::u8 pings{0};
     /*! Its flashlight is on: the "integrated light power" input */
     bool light{false};
+    /*! Body taken through each coll region, and the regions blown off */
+    std::array<f32, 8> region_damage{};
+    libc_types::u8     maimed{0};
 
     /*! What an over shield charges the shield to */
     static constexpr f32 over_shield = 3.f;

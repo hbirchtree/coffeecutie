@@ -397,7 +397,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             head && (jpt.damage_flags & flag_t::can_cause_headshots) != flag_t::none;
         bool const violent = amount >= status->maximum_body();
         f32 const  before  = status->shield;
+        f32 const  body    = status->body;
         apply(*status, amount, shield_mult, body_mult, jpt.damage_flags, headshot, leak);
+        maim(p, unit, *status, part, body - status->body);
         if(before > 0.f && status->shield <= 0.f)
             shield_down(p, unit, true);
         bool pinged = false;
@@ -1177,6 +1179,30 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     {
         if(auto const* status = p.template get<BipedStatus>(unit); status && status->coll)
             play_at(p, unit, status->coll->body_destroyed_effect);
+    }
+
+    /* Past its share of the body, a struck region is blown off (a Flood
+     * arm): its model shows the region's ~damaged permutation */
+    void maim(Proxy& p, u64 unit, BipedStatus& status, i16 part, f32 taken)
+    {
+        if(part < 0 || taken <= 0.f || !status.coll)
+            return;
+        auto nodes   = status.coll->nodes.data(*m_magic);
+        auto regions = status.coll->regions.data(*m_magic);
+        if(!nodes.has_value() || !regions.has_value() || static_cast<size_t>(part) >= nodes.value().size())
+            return;
+        u16 const r = nodes.value()[part].region;
+        if(r >= regions.value().size() || r >= status.region_damage.size() || (status.maimed >> r) & 1)
+            return;
+        auto const& region = regions.value()[r];
+        status.region_damage[r] += taken;
+        if(region.damage_threshold <= 0.f || status.region_damage[r] < region.damage_threshold)
+            return;
+        status.maimed |= static_cast<libc_types::u8>(1u << r);
+        GameEvent           ev{.type = GameEvent::SetPermutation};
+        SetPermutationEvent change{.object = unit, .region = std::string(region.name.str()), .permutation = "~damaged"};
+        p.template subsystem<GameEventBus>().inject(ev, &change);
+        play_at(p, unit, region.destroyed_effect);
     }
 
     void play_at(Proxy& p, u64 unit, blam::tagref_t const& effect)
