@@ -881,6 +881,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         };
         std::copy(spawn.change_colors.begin(), spawn.change_colors.end(), wire.change_colors);
         wire.camouflaged = spawn.camouflaged ? 1 : 0;
+        wire.permutation = spawn.permutation;
         wire.velocity[0] = spawn.velocity.x;
         wire.velocity[1] = spawn.velocity.y;
         wire.velocity[2] = spawn.velocity.z;
@@ -5700,6 +5701,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 local.announce         = spawn.announce != 0;
                 std::copy(std::begin(spawn.change_colors), std::end(spawn.change_colors), local.change_colors.begin());
                 local.camouflaged = spawn.camouflaged != 0;
+                local.permutation = static_cast<u16>(std::max(spawn.permutation, 0));
                 local.velocity    = Vecf3(spawn.velocity[0], spawn.velocity[1], spawn.velocity[2]);
                 m_spawned_at[spawn.tag.instance_id] = tick_now(p);
                 if(spawn.held.value() != 0)

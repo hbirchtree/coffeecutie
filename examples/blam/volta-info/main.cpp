@@ -3200,10 +3200,11 @@ void dump_encounters(blam::map_container<Ver> const& map)
                 squad.insane_diff_count,
                 squad.platoon);
             fmt::print(
-                "      states initial={} return={} flags={:#x} delay={} maneuver_to={} unk1=[{:08x}] groups atk={:x}/{:x}/{:x} def={:x}/{:x}/{:x} pursue={:x}\n",
+                "      states initial={} return={} flags={:#x} leader={} delay={} maneuver_to={} unk1=[{:08x}] groups atk={:x}/{:x}/{:x} def={:x}/{:x}/{:x} pursue={:x}\n",
                 static_cast<int>(squad.initial_state),
                 static_cast<int>(squad.return_state),
                 static_cast<u32>(squad.flags),
+                static_cast<u16>(squad.unique_leader),
                 squad.delay_time,
                 squad.maneuver_to_squad,
                 fmt::join(squad.unk1, " "),

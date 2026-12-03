@@ -1017,7 +1017,17 @@ struct squad
         automatic_migration     = 0x20,
     } flags;
 
-    u32               unk1[8];
+    /*! A named sergeant, by the permutations numbered for him, leads it */
+    enum class unique_leader_t : u16
+    {
+        normal,
+        none,
+        random,
+        sgt_johnson, /*!< Permutations numbered 100 */
+        sgt_lehto,   /*!< 101 */
+    } unique_leader;
+    u16               padding_leader;
+    u32               unk1[7];
     u16               unk1b;
     i16               maneuver_to_squad; /*!< Where its platoon's maneuver takes it, -1 = stays */
     f32               delay_time; /*!< Seconds the squad holds its posts once its timer runs */

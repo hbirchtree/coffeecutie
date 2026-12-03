@@ -554,19 +554,21 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
 
         switch(actor.state)
         {
-        case state_t::idle:
+        case state_t::idle: {
             /* Enlisted with no post: where it stands is its post */
             if(actor.post == Vecf3{})
                 actor.post = model.position;
-            /* Migrated, or ordered to attack: to the squad's guard
-             * positions for that, running */
-            if((actor.migrated || actor.order == Actor::order_t::attack) && actor.position < 0)
+            /* Migrated, ordered to attack, or placed fleeing: to the
+             * squad's guard positions for that, running */
+            bool const run = actor.migrated || actor.order == Actor::order_t::attack ||
+                             actor.idle_state == static_cast<i16>(blam::scn::ai::state_t::fleeing);
+            if(run && actor.position < 0)
             {
                 actor.position = guard_position(p, actor, model, kind);
                 if(actor.position >= 0)
                     actor.goal = position_of(kind, actor.position);
             }
-            if((actor.migrated || actor.order == Actor::order_t::attack) && actor.position >= 0)
+            if(run && actor.position >= 0)
                 move_toward(p, id, actor, model, anim, kind, actor.goal, dt, true);
             else if(follows(p, id, actor, model, anim, kind, dt))
                 ;
@@ -574,6 +576,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 move_toward(p, id, actor, model, anim, kind, actor.post, dt, false);
             glance(actor, model, anim, actr, dt);
             break;
+        }
         case state_t::combat: {
             if(!alive(p, actor.target))
             {
