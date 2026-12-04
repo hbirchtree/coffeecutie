@@ -1960,15 +1960,17 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             if(fresh)
                 if(auto object = tag->template data<blam::scn::object>(*s_magic); object.has_value())
                 {
-                    if(auto coll_tag = index.find(object.value()[0].collider.tag_id); coll_tag != index.end())
+                    auto coll_tag = index.find(object.value()[0].collider.tag_id);
+                    if(coll_tag != index.end())
                         if(auto coll = (*coll_tag).template data<blam::coll::header>(*s_magic); coll.has_value())
                             if(auto list = coll.value()[0].pathfinding_spheres.data(*s_magic); list.has_value())
                                 for(auto const& s : list.value())
                                     spheres->second.push_back({s.center, s.radius});
                     /* Scenery with none, such as boulders and crates, is kept
-                     * clear of by its bounds, which are generous */
+                     * clear of by its bounds, which are generous; shrubs
+                     * don't collide at all */
                     auto const& o = object.value()[0];
-                    if(spheres->second.empty() && !tag->matches(blam::tag_class_t::vehi) && o.bound_radius > 0.f)
+                    if(coll_tag != index.end() && spheres->second.empty() && !tag->matches(blam::tag_class_t::vehi) && o.bound_radius > 0.f)
                         spheres->second.push_back({o.bound_offset, std::min(o.bound_radius, fallback_obstacle) * .7f});
                 }
             for(auto const& [center, radius] : spheres->second)
@@ -1978,6 +1980,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                     .entity = ent.id(),
                 });
         }
+        std::vector<NavMesh::sphere_t> standing;
+        for(auto const& o : m_obstacles)
+            standing.push_back({o.center, o.radius});
+        m_nav.obstruct(standing);
     }
 
     /* The positions a position has a clear walk to, found once each */
@@ -2084,10 +2090,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         auto const replan = [&] {
             actor.route.clear();
             actor.path = m_nav.route(model.position, goal);
-            if(!actor.path.empty() && !walkable(p, id, model.position, actor.path.front(), actor.board))
-                actor.path.clear();
-            if(actor.path.empty() && !walkable(p, id, model.position, goal, actor.board))
+            if(actor.path.empty() ? !walkable(p, id, model.position, goal, actor.board)
+                                  : !walkable(p, id, model.position, actor.path.front(), actor.board))
                 actor.route = plan(p, id, kind, actor.encounter, model.position, goal);
+            if(!actor.route.empty())
+                actor.path.clear();
         };
         if(glm::distance(goal, actor.route_goal) > 1.f)
         {
@@ -2115,7 +2122,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         /* Points reached, or that can be cut straight past, are dropped */
         while(actor.path.size() > 1 &&
               (glm::distance(Vecf2(model.position), Vecf2(actor.path.front())) < arrive_radius * 2.f ||
-               walkable(p, id, model.position, actor.path[1], actor.board)))
+               (m_nav.floored(model.position, actor.path[1]) &&
+                walkable(p, id, model.position, actor.path[1], actor.board))))
             actor.path.erase(actor.path.begin());
         if(!actor.path.empty())
             return actor.path.front();
