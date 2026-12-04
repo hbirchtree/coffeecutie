@@ -1193,6 +1193,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     Vecf3 chest_of(Proxy& p, u64 id)
     {
         auto const* model = p.template get<Model>(id);
+        /* A sphere (sentinel, infection form) by its centre */
+        if(model && model->origin_object && model->origin_object->matches(blam::tag_class_t::bipd))
+            if(auto biped = model->origin_object->template data<blam::scn::biped>(*s_magic);
+               biped.has_value() && biped.value()[0].standing_collision_height <= 0.f)
+                return {0.f, 0.f, biped.value()[0].middle()};
         return model ? (eye_of(p, id) - model->position) * .8f : Vecf3{0, 0, eye_height * .8f};
     }
 
