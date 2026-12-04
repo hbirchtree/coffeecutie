@@ -6,6 +6,8 @@
 #include "loading/blam_files.h"
 #include "components.h"
 #include "data.h"
+#include "game/difficulty.h"
+#include "game/game_mode.h"
 #include "network/networking.h"
 #include "world/object_functions.h"
 #include "physics.h"
@@ -24,11 +26,12 @@
 #include <set>
 
 using ProjectileManifest = compo::SubsystemManifest<
-    type_list_t<Projectile, Model, const ObjectPhysics, const PlayerInfo, const PlayerCamera, const BipedStatus>,
+    type_list_t<Projectile, Model, const ObjectPhysics, const PlayerInfo, const PlayerCamera, const BipedStatus, const Actor>,
     type_list_t<const GameRandom, 
         PhysicsBus,
         GameEventBus,
         const NetworkState,
+        const GameState,
         const BlamFiles<halo_version>>,
     type_list_t<comp_app::EventBus<SoundEvent>>>;
 
@@ -318,9 +321,16 @@ struct ProjectileSystem
      * as its tag lets it */
     void seek(Proxy& p, Projectile& flight, Vecf3 const& from, f32 dt)
     {
-        f32 const rate = flight.tag->guided_angular_velocity;
+        f32 rate = flight.tag->guided_angular_velocity;
         if(!flight.target || rate <= 0.f)
             return;
+        /* The Flood's home on players only as well as the difficulty lets them */
+        if(auto const* actor = p.template get<Actor>(flight.shooter);
+           actor && actor->team == static_cast<u16>(blam::scn::unit::team_t::flood) && p.template get<PlayerInfo>(flight.target))
+            rate *= difficulty_scale(
+                difficulty_block(p.template subsystem<BlamFiles<halo_version>>()),
+                &blam::globals::difficulty::guidance_vs_player,
+                p.template subsystem<GameState>().difficulty);
         auto const* target = p.template get<Model>(flight.target);
         auto const* status = p.template get<BipedStatus>(flight.target);
         if(!target || (status && status->dead))
