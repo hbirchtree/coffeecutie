@@ -1924,7 +1924,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         {
             u32 const first = static_cast<u32>(data.vertex_data.size());
             for(auto const& panel : scene.backdrops)
-                push_solid(data, panel.min, panel.max, panel.color);
+                if(!panel.bitmap)
+                    push_solid(data, panel.min, panel.max, panel.color);
+                else if(auto const image = bitm_cache.resolve(*panel.bitmap); image.valid())
+                    push_quad(data, panel.min, panel.max, image, panel.uv);
             out.push_back({Matf3(1), static_cast<u32>(data.vertex_data.size()) - first, {}});
         }
         size_t const views = scene.views.size();
@@ -1991,8 +1994,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             }
             /* Text: its icons with the sprites, its glyphs after them */
             std::vector<glyph_line_t> lines;
-            auto const font = m_hud_font.valid() && !view.texts.empty() ? font_cache.find(m_hud_font)
-                                                                         : font_cache.end();
+            auto const font_id = view.menu_font ? m_default_font : m_hud_font;
+            auto const font    = font_id.valid() && !view.texts.empty() ? font_cache.find(font_id) : font_cache.end();
             if(font != font_cache.end() && font->second.font)
                 lay_out_hud_text(view, font->second, data, lines);
             out.push_back({matrix, static_cast<u32>(data.vertex_data.size()) - first, {.premultiplied = true}});

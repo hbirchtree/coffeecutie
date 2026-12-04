@@ -1772,29 +1772,41 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     {
         using run_t = HudScene::typeset_t::run_t;
         auto&       view  = scene.views.emplace_back(HudScene::view_t{
-                   .seat  = seat,
-                   .width = HudScene::height * screen.x / std::max(screen.y, 1.f),
+                   .seat      = seat,
+                   .width     = HudScene::height * screen.x / std::max(screen.y, 1.f),
+                   .menu_font = true,
         });
         f32 const   left  = (view.width - 640.f) * .5f;
-        /* Clip space: black bands above and below a blue panel */
-        auto band = [&scene](f32 top, f32 bottom, Vecf4 color) {
-            scene.backdrops.push_back({
-                .min   = {-1.f, 1.f - bottom / HudScene::height * 2.f},
-                .max   = {1.f, 1.f - top / HudScene::height * 2.f},
-                .color = color,
-            });
+        /* The game's own page, 640x480 of its bitmap, over black; a column
+         * free of the title fills what a wider screen has beside it */
+        scene.backdrops.push_back({.min = {-1.f, -1.f}, .max = {1.f, 1.f}, .color = {0.f, 0.f, 0.f, 1.f}});
+        auto page = [&](f32 from, f32 to, f32 u0, f32 u1) {
+            if(to > from && m_report.valid())
+                scene.backdrops.push_back({
+                    .min    = {from / view.width * 2.f - 1.f, 1.f},
+                    .max    = {to / view.width * 2.f - 1.f, -1.f},
+                    .bitmap = &m_report,
+                    .uv     = Vecf4(u0 / 1024.f, 0.f, u1 / 1024.f, HudScene::height / 512.f),
+                });
         };
-        band(0.f, HudScene::height, report_black);
-        band(report_panel_top, report_panel_mid, report_panel_light);
-        band(report_panel_mid, report_panel_bottom, report_panel_dark);
-        band(report_panel_bottom, report_panel_bottom + 1.f, report_title);
-        auto text = [&](std::string s, f32 x, f32 y, Vecf4 color, f32 size = report_em) {
-            view.typeset.push_back({
-                .runs   = {{std::move(s), color}},
-                .at     = {left + x, y},
-                .size   = size,
-                .shadow = true,
-            });
+        page(0.f, left, 2.f, 3.f);
+        page(left, left + 639.f, 0.f, 639.f);
+        page(left + 639.f, view.width, 620.f, 621.f);
+        /* In the menus' font like the original, what it lacks in the typeface */
+        auto text = [&](std::string s, f32 x, f32 y, Vecf4 color) {
+            if(std::any_of(s.begin(), s.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; }))
+            {
+                view.typeset.push_back({
+                    .runs   = {{std::move(s), color}},
+                    .at     = {left + x, y},
+                    .size   = report_em,
+                    .shadow = true,
+                });
+                return;
+            }
+            Vecf2 const at(left + x, y - report_ascend);
+            view.texts.push_back({.runs = {{.text = wide(s)}}, .at = at + Vecf2(1.f), .color = {0.f, 0.f, 0.f, 1.f}});
+            view.texts.push_back({.runs = {{.text = wide(s)}}, .at = at, .color = color});
         };
         auto colour_of = [&](GameState::player_t const& player) {
             if(game.teams && player.team >= 0)
@@ -1806,8 +1818,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             return plain;
         };
 
-        text("POSTGAME CARNAGE REPORT", 64.f, 57.f, report_title, report_title_em);
-        f32 y = 83.f;
+        f32 y = report_top;
         if(game.teams)
         {
             std::array<i32, 2> order{0, 1};
@@ -1845,30 +1856,27 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             text(std::to_string(player.deaths), 505.f, y, plain);
             y += report_row;
         }
-        /* B =quit  A =pick game, the buttons in their colours */
-        for(auto const& [x, button, color, what] :
-            {std::tuple{385.f, "B", report_b, " =quit"}, std::tuple{470.f, "A", report_a, " =pick game"}})
-            view.typeset.push_back({
-                .runs   = {{button, color}, {what, report_heading}},
-                .at     = {left + x, 428.f},
-                .size   = report_em,
-                .shadow = true,
-            });
+        for(auto const& [x, button, what] : {std::tuple{382.f, 1, "=quit"}, std::tuple{467.f, 0, "=pick game"}})
+        {
+            if(auto run = button_run(button))
+            {
+                /* As tall as a line here */
+                if(run->icon)
+                    run->icon->max = run->icon->min + Vecf2(report_icon);
+                view.texts.push_back({.runs = {std::move(*run)}, .at = {left + x, report_keys - report_icon + 11.f}});
+            }
+            text(what, x + report_icon + 2.f, report_keys, report_heading);
+        }
     }
-    static constexpr f32 report_em          = 20.f;
-    static constexpr f32 report_title_em    = 38.f;
-    static constexpr f32 report_row         = 21.f;
-    static constexpr f32 report_panel_top    = 61.f;
-    static constexpr f32 report_panel_mid    = 200.f;
-    static constexpr f32 report_panel_bottom = 409.f;
-    static inline Vecf4 const report_black{0.f, 0.f, 0.f, 1.f};
-    static inline Vecf4 const report_panel_light{.03f, .11f, .24f, 1.f};
-    static inline Vecf4 const report_panel_dark{.01f, .05f, .12f, 1.f};
-    static inline Vecf4 const report_title{.12f, .55f, 1.f, 1.f};
-    static inline Vecf4 const report_heading{.6f, .78f, 1.f, 1.f};
+    /* Measured on an Xbox capture, in its 640x480 */
+    static constexpr f32 report_top    = 89.f; /* first baseline */
+    static constexpr f32 report_row    = 18.f;
+    static constexpr f32 report_keys   = 426.f;
+    static constexpr f32 report_icon   = 17.f;
+    static constexpr f32 report_ascend = 16.f; /* top of a line to its baseline */
+    static constexpr f32 report_em     = 18.f;
+    static inline Vecf4 const report_heading{.46f, .74f, 1.f, 1.f};
     static inline Vecf4 const report_place{1.f, 1.f, 0.f, 1.f};
-    static inline Vecf4 const report_b{.95f, .3f, .25f, 1.f};
-    static inline Vecf4 const report_a{.3f, .9f, .3f, 1.f};
 
     /* In 640x480 HUD units */
     static constexpr f32 scoreboard_top   = 110.f;
@@ -2142,6 +2150,9 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                 blam::atlas_type_t::bitmaps,
                 blam::map_ptr(static_cast<semantic::BytesConst>(*files.bitmap_file)));
         m_multiplayer = files.container.map->map_type == blam::maptype_t::multiplayer;
+        m_report = {};
+        if(auto report = m_index.tag_of("ui\\shell\\bitmaps\\postgame_carnage_report"); report.has_value())
+            m_report = (*report)->as_ref();
         m_feed.clear();
         m_sensor_top.clear();
         m_game_text.clear();
@@ -2247,6 +2258,7 @@ if(auto bitmaps = g.interface.data(*m_magic); bitmaps.has_value() && !bitmaps.va
     std::shared_ptr<GameEventBus::queue_type<WorldRestoreEvent>> m_restore_queue;
     std::vector<feed_t>                                      m_feed;
     std::vector<std::u16string>                              m_game_text;
+    blam::tagref_t                                           m_report{}; /*!< The carnage report's page */
     static constexpr f32 low_ammo_fraction = .25f;
     /* 7.5% in from each edge of 640x480 */
     static inline Vecf2 const safe_inset{48.f, 36.f};
