@@ -134,12 +134,13 @@ struct ResourceLoader
         std::vector<i16>                              weapon_nodes;
     };
 
-    /*! Per map: coll geometry by (coll, mod2) tag id, mod2 bounds */
+    /*! Per map: coll geometry by (coll, mod2) tag id and permutations, mod2
+     *  bounds */
     struct
     {
         u32 load_generation{};
         std::map<
-            std::pair<blam::tag_index<>, blam::tag_index<>>,
+            std::tuple<blam::tag_index<>, blam::tag_index<>, u32>,
             std::shared_ptr<CollisionGeometry const>>
             collision;
         std::map<blam::tag_index<>, std::optional<std::pair<Vecf3, Vecf3>>>
@@ -1345,7 +1346,7 @@ struct ResourceLoader
         if(graph)
             recipe.components.push_back(
                 compo::type_hash_v<AnimationPlayback>());
-        auto physics = object_physics(p, *instance_tag);
+        auto physics = object_physics(p, *instance_tag, permutations);
         if(physics)
             recipe.components.push_back(compo::type_hash_v<ObjectPhysics>());
         bool const unit = instance_tag->matches(blam::tag_class_t::bipd);
@@ -2042,7 +2043,7 @@ struct ResourceLoader
         if(graph)
             recipe.components.push_back(
                 compo::type_hash_v<AnimationPlayback>());
-        auto physics = object_physics(p, object_tag);
+        auto physics = object_physics(p, object_tag, permutations);
         if(physics)
             recipe.components.push_back(compo::type_hash_v<ObjectPhysics>());
         if(projectile)
@@ -2535,12 +2536,13 @@ struct ResourceLoader
     std::shared_ptr<CollisionGeometry const> object_collision(
         BlamFiles<Ver> const& files,
         blam::tagref_t const& collider,
-        blam::tagref_t const& model)
+        blam::tagref_t const& model,
+        u32                   permutations = 0)
     {
         auto const& magic = files.container.magic;
         if(physics_cache.load_generation != files.load_generation)
             physics_cache = {.load_generation = files.load_generation};
-        auto key = std::pair{collider.tag_id, model.tag_id};
+        auto key = std::tuple{collider.tag_id, model.tag_id, permutations};
         if(auto it = physics_cache.collision.find(key);
            it != physics_cache.collision.end())
             return it->second;
@@ -2557,8 +2559,30 @@ struct ResourceLoader
         auto bones     = mod2.value()->bones.data(magic);
         auto nodes     = coll.value()->nodes.data(magic);
         auto materials = coll.value()->materials.data(magic);
+        auto regions   = mod2.value()->regions.data(magic);
         if(bones.has_error() || nodes.has_error())
             return nullptr;
+        /* A node has a shape for each permutation of its region, which the
+         * model's regions name alike */
+        auto const shape_of = [&](u16 node_region) -> size_t {
+            auto named = coll.value()->regions.data(magic);
+            if(!named.has_value() || !regions.has_value() || node_region >= named.value().size())
+                return 0;
+            auto const& region = named.value()[node_region];
+            auto        shapes = region.permutations.data(magic);
+            for(size_t r = 0; r < regions.value().size() && r < 8; r++)
+            {
+                auto         shown = regions.value()[r].permutations.data(magic);
+                size_t const pick  = (permutations >> (4 * r)) & 0xF;
+                if(regions.value()[r].name.str() != region.name.str() || !shown.has_value() || !shapes.has_value() ||
+                   pick >= shown.value().size())
+                    continue;
+                for(size_t i = 0; i < shapes.value().size(); i++)
+                    if(shapes.value()[i].name.str() == shown.value()[pick].name.str())
+                        return i;
+            }
+            return 0;
+        };
 
         /* Bind pose, the same way caching.cpp builds inv_bind */
         auto const&        bone_span = bones.value();
@@ -2592,7 +2616,8 @@ struct ResourceLoader
             auto bsps = node.bsps.data(magic);
             if(bsps.has_error())
                 continue;
-            for(auto const& bsp : bsps.value())
+            size_t const shape = shape_of(node.region);
+            for(auto const& bsp : bsps.value().subspan(shape < bsps.value().size() ? shape : 0, bsps.value().empty() ? 0 : 1))
             {
                 auto verts = bsp.vertices.data(magic);
                 auto surfs = bsp.surfaces.data(magic);
@@ -2848,7 +2873,7 @@ struct ResourceLoader
      * move on their coll hulls, items are boxes (grenades spheres) that
      * only meet the world and each other */
     std::optional<ObjectPhysics> object_physics(
-        Proxy& p, blam::tag_t const& tag)
+        Proxy& p, blam::tag_t const& tag, u32 permutations = 0)
     {
         using blam::tag_class_t;
         BlamFiles<Ver>&  files       = p.template subsystem<BlamFiles<Ver>>();
@@ -2865,7 +2890,7 @@ struct ResourceLoader
         if(tag.matches(tag_class_t::scen) || tag.matches(tag_class_t::vehi))
         {
             auto collision =
-                object_collision(files, object.collider, object.model);
+                object_collision(files, object.collider, object.model, permutations);
             /* A vehicle without a phys tag, such as a cryotube, stays put */
             bool const vehicle = tag.matches(tag_class_t::vehi);
             bool const moves   = vehicle && object.physics.valid();
@@ -2896,7 +2921,7 @@ struct ResourceLoader
         if(tag.matches(tag_class_t::mach) || tag.matches(tag_class_t::ctrl))
         {
             auto collision =
-                object_collision(files, object.collider, object.model);
+                object_collision(files, object.collider, object.model, permutations);
             if(!collision)
                 return std::nullopt;
             return ObjectPhysics{
@@ -2909,7 +2934,7 @@ struct ResourceLoader
         if(tag.matches(tag_class_t::bipd))
         {
             auto collision =
-                object_collision(files, object.collider, object.model);
+                object_collision(files, object.collider, object.model, permutations);
             if(!collision)
                 return std::nullopt;
             auto biped = tag.template data<blam::scn::biped>(magic);

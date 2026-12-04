@@ -73,7 +73,7 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
         blam::tagref_t held{}; /*!< A unit's weapon in hand */
         std::array<u32, 4> change_colors{};
         bool               camouflaged{false};
-        u32                permutations{0}; /*!< Every region's, as Model keeps them */
+        u32                permutations{0}; /*!< Every region's, as Model keeps them; ~0 unknown */
     };
 
     struct player_t
@@ -350,7 +350,7 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
     void place(Proxy& p, u64 entity, object_t const& object)
     {
         /* What a script swapped in, Keyes' punched head */
-        if(auto const* model = p.template get<Model>(entity); model && model->permutations != object.permutations)
+        if(auto const* model = p.template get<Model>(entity); model && object.permutations != ~0u && model->permutations != object.permutations)
         {
             GameEvent           ev{.type = GameEvent::SetPermutation};
             SetPermutationEvent change{.object = entity, .all = object.permutations};
@@ -443,7 +443,7 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
                 .object      = ref_at(obj.value("tag", 0xFFFFFFFFu)),
                 .held        = ref_at(obj.value("held", 0xFFFFFFFFu)),
                 .camouflaged = obj.value("camouflaged", false),
-                .permutations = obj.value("perms", 0u),
+                .permutations = obj.value("perms", ~0u),
             };
             if(!o.object.valid())
                 continue;
