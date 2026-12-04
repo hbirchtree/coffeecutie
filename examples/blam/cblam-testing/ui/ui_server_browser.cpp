@@ -250,12 +250,16 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
                     return to_u16(fmt::format("{}/{}", server.players, server.players_max));
                 return {};
             },
+            /* The icons are blank, blue, green and red */
             .picture = [&browser](std::string_view widget, u16 row) -> std::optional<libc_types::i32> {
+                if(widget == "sort_header_locked" || widget == "sort_header_dedicated")
+                    return 1;
+                if(widget == "sort_header_classic" || widget == "server_item_classic")
+                    return UIDataSource::no_picture;
                 if(row >= browser.servers.size())
                     return std::nullopt;
                 if(widget == "server_item_locked")
                     return browser.servers[row].locked ? UIDataSource::padlock : UIDataSource::no_picture;
-                /* dedicated_icon: blank, blue, green, red */
                 if(widget == "server_item_dedicated")
                     return browser.servers[row].relayed ? 1 : UIDataSource::no_picture;
                 return std::nullopt;
