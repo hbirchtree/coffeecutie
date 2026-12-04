@@ -501,7 +501,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         {
             actor.look_in  = look_period;
             u64 const seen = actor.blind                ? 0
-                             : hunts_players(actor) ? nearest_player(p, model)
+                             : hunts_players(actor) ? nearest_player(p, model, true)
                                                     : look(p, id, actor, model, actr);
             if(seen)
             {
@@ -688,11 +688,13 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             if(actor.state_in <= 0.f)
             {
                 /* On to another spot near where it was seen, as many as its
-                 * tag searches; a tenacious encounter never gives up */
+                 * tag searches; a tenacious encounter never gives up. One who
+                 * went camouflaged is given up after the first */
                 using search_t = blam::scn::ai::encounter::search_behavior_t;
                 auto const behavior = kind.encounter ? kind.encounter->search_behavior : search_t::search_normal;
-                if(behavior == search_t::search_tenacious ||
-                   ++actor.searched < std::max<i16>(actr.pursuit.num_positions_normal, 1))
+                if(!cloaked(p, actor.target) &&
+                   (behavior == search_t::search_tenacious ||
+                    ++actor.searched < std::max<i16>(actr.pursuit.num_positions_normal, 1)))
                 {
                     actor.position = -1;
                     actor.state_in = uniform_max(actr.pursuit.pursuit_position_time);
@@ -2700,7 +2702,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         {
             actor.look_in = look_period;
             if(u64 const seen = actor.blind           ? 0
-                                : hunts_players(actor) ? nearest_player(p, model)
+                                : hunts_players(actor) ? nearest_player(p, model, true)
                                                        : look(p, id, actor, model, *kind.actor, true))
             {
                 if(seen != actor.target)
