@@ -1,6 +1,7 @@
 #include "ui/ui_game_setup.h"
 
 #include "loading/blam_files.h"
+#include "components.h"
 #include "data.h"
 #include "network/networking.h"
 #include "selected_version.h"
@@ -16,6 +17,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include <array>
+#include <map>
 
 using libc_types::u16;
 using platform::url::Path;
@@ -219,6 +221,19 @@ std::u16string break_lines(std::u16string_view text)
     return out;
 }
 
+/* Who else is in the server's game, its own players first */
+std::vector<std::string> remote_players(compo::EntityContainer& e)
+{
+    std::map<libc_types::u32, std::string> found;
+    for(auto player : e.select<PlayerInfo>())
+        if(auto const& info = player.get<PlayerInfo>(); info.is_remote())
+            found[info.player_idx] = info.name;
+    std::vector<std::string> out;
+    for(auto& [_, name] : found)
+        out.push_back(std::move(name));
+    return out;
+}
+
 bool in_menu(compo::EntityContainer& e)
 {
     auto const* map = e.subsystem_cast<BlamFiles<halo_version>>().container.map;
@@ -232,6 +247,13 @@ void GameSetup::leave(std::string message)
 {
     if(!message.empty())
         m_error = std::move(message);
+    /* Out of the lobby too, as B would */
+    if(in_lobby)
+    {
+        UIEvent      ev{.type = UIEvent::navigation};
+        UINavigation back{.action = UINavigation::back};
+        m_container.subsystem_cast<UIEventBus>().inject(ev, &back);
+    }
     if(!in_menu(m_container))
         start("ui");
 }
@@ -385,9 +407,10 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             /* A team game needs someone on each side */
             auto const& lobby = e.subsystem_cast<LocalLobby>();
             if(setup.game_type == GameSetup::game_type_t::ctf && lobby.seated_controllers().size() > 1 &&
-               !lobby.both_teams())
+               !lobby.both_teams() && remote_players(e).empty())
                 return ui_result_t::failed;
             setup.seat_team = lobby.team;
+            setup.lobby_map.clear();
             auto const map = multiplayer_maps[mp_maps->entries[setup.mp_map]];
             Coffee::Logging::cDebug(
                 "UI: multiplayer {} ({})",
@@ -396,10 +419,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             setup.start(std::string(map));
             return ui_result_t::ok;
         };
-    /* The same game, hosted on Halo PC's port */
-    auto host_multiplayer = [&e, start_multiplayer](UIFunctionCall const& call) {
-        if(start_multiplayer(call) != ui_result_t::ok)
-            return ui_result_t::failed;
+    /* On Halo PC's port */
+    auto listen = [&e] {
         GameEvent          ev{GameEvent::ServerConnect};
         ServerConnectEvent connect{
             .type   = ServerConnectEvent::Listen,
@@ -408,21 +429,53 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         connect.relay_only = e.subsystem_cast<NetworkConfig>().relay_only;
         e.subsystem_cast<NetworkConfig>().register_with_gateway(connect);
         e.subsystem_cast<GameEventBus>().inject(ev, &connect);
-        return ui_result_t::ok;
     };
-    /* Split screen's pregame starts a game here, system link's hosts it */
-    data.on_function(
-        func_t::net_game_speed_start, [start_multiplayer, host_multiplayer](UIFunctionCall const& call) {
-            return call.widget && call.widget->name.str() == "connected_pregame_screen" ? host_multiplayer(call)
-                                                                                        : start_multiplayer(call);
+    /* System link's pregame is a lobby: the host's takes players in as it
+     * opens, a joined one's waits for the host to start. The split screen
+     * one shares its functions */
+    auto const joined_lobby = [&e] {
+        return e.subsystem_cast<NetworkState>().client_state != NetworkState::ClientState::None;
+    };
+    data.on_function(func_t::net_server_accept_conx, [&setup, mp_maps, listen, joined_lobby](UIFunctionCall const&) {
+        setup.in_lobby = true;
+        if(joined_lobby() || setup.mp_map >= mp_maps->entries.size())
+            return ui_result_t::ok;
+        setup.lobby_map = multiplayer_maps[mp_maps->entries[setup.mp_map]];
+        listen();
+        return ui_result_t::ok;
+    });
+    data.on_function(func_t::net_game_unjoin_player, [&e, &setup](UIFunctionCall const&) {
+        if(!std::exchange(setup.in_lobby, false))
+            return ui_result_t::ok;
+        setup.lobby_map.clear();
+        GameEvent             ev{GameEvent::ServerDisconnect};
+        ServerDisconnectEvent disconnect{};
+        e.subsystem_cast<GameEventBus>().inject(ev, &disconnect);
+        return ui_result_t::ok;
+    });
+    data.on_function(func_t::net_game_speed_start, [start_multiplayer, joined_lobby](UIFunctionCall const& call) {
+        return joined_lobby() ? ui_result_t::failed : start_multiplayer(call);
+    });
+    data.bind_text("choose_teams_text", [joined_lobby](std::u16string_view text) {
+        return joined_lobby() ? std::u16string(u"Waiting for the host to start") : std::u16string(text);
+    });
+    /* A server still in its menu has its players wait in the lobby */
+    e.subsystem_cast<GameEventBus>().addEventFunction<MapLoadByNameEvent>(
+        0, [&setup](GameEvent&, MapLoadByNameEvent* load) {
+            setup.in_lobby = false;
+            if(load->origin == MapLoadEvent::Remote && load->map_name.str() == "ui")
+                setup.open_in_menu("ui\\shell\\main_menu\\multiplayer_type_select\\connected\\pregame\\connected_pregame_screen");
         });
     /* PC's server setup has no pregame screen to join from: every
      * controller plugged in plays */
-    data.on_function(func_t::ss_start_game, [&e, &data, host_multiplayer](UIFunctionCall const& call) {
+    data.on_function(func_t::ss_start_game, [&e, &data, start_multiplayer, listen](UIFunctionCall const& call) {
         if(auto* pads = e.service<comp_app::ControllerInput>())
             for(u32 i = 0; i < pads->count(); ++i)
                 data.call(UIFunctionCall{.function = func_t::join_controller_to_mp_game, .seat = i});
-        return host_multiplayer(call);
+        auto const started = start_multiplayer(call);
+        if(started == ui_result_t::ok)
+            listen();
+        return started;
     });
     data.on_function(func_t::server_settings_init, ok);
 
@@ -575,10 +628,11 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         auto const goal = score_goal(setup);
         return goal ? pregame_text::captures + goal->unit : pregame_text::blank;
     });
-    data.bind_index(input_t::mp_game_directions, [&setup, &lobby]() -> std::optional<i32> {
-        if(lobby.seated_controllers().size() < 2)
+    data.bind_index(input_t::mp_game_directions, [&e, &setup, &lobby]() -> std::optional<i32> {
+        auto const others = remote_players(e).size();
+        if(lobby.seated_controllers().size() + others < 2)
             return pregame_text::waiting_for_player;
-        if(setup.game_type != t::ctf)
+        if(setup.game_type != t::ctf || others > 0)
             return pregame_text::blank;
         return lobby.both_teams() ? pregame_text::choose_teams : pregame_text::form_two_teams;
     });
@@ -628,10 +682,19 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     auto const game_text   = std::make_shared<std::vector<std::u16string>>();
     auto const player_rows = [&e, &setup, &profiles, &lobby, joined, game_text] {
         return UIDataSource::list_t{
-            .count = [&lobby] { return static_cast<u16>(std::max<size_t>(lobby.seated_controllers().size(), 1)); },
+            .count = [&e, &lobby] {
+                return static_cast<u16>(std::max({lobby.seated_controllers().size(), remote_players(e).size(), size_t(1)}));
+            },
             .get   = [] { return u16(0); },
             .set   = [](u16) {},
             .text  = [&e, &setup, &profiles, &lobby, joined, game_text](std::string_view widget, u16 row) -> std::u16string {
+                if(widget == "remote_machine_name")
+                {
+                    auto const others = remote_players(e);
+                    /* As much as fits beside the controller */
+                    return row < others.size() ? utf8::utf8to16(utf8::replace_invalid(others[row])).substr(0, 13)
+                                               : std::u16string();
+                }
                 auto const seat = joined(row).value_or(0);
                 if(widget == "local_player_name")
                     return profiles.at(lobby.profile_of(seat)).name;
@@ -648,6 +711,18 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             },
             /* controller_graphic: 0 is the empty port */
             .image = [](u16) { return u16(1); },
+            /* The console is there, not being looked for */
+            .picture = [](std::string_view widget, u16) {
+                return widget == "xbox_graphic" ? std::optional<i32>(1) : std::nullopt;
+            },
+            /* System link's other machines, shown as a player each */
+            .has = [&e, &lobby](std::string_view widget, u16 row) {
+                if(widget == "remote_machine_status")
+                    return row < remote_players(e).size();
+                if(widget == "controller_graphic")
+                    return row == 0;
+                return row < std::max<size_t>(lobby.seated_controllers().size(), 1);
+            },
         };
     };
     data.bind_list(input_t::splitscreen_pregame_status_update, player_rows());

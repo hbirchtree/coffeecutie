@@ -516,7 +516,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                       child_item && row_counts[child_item->tag_name] > 1)
             {
                 u16 const at = row_at[child_item->tag_name]++;
-                if(at >= rows->count())
+                if(at >= rows->count() || (rows->has && !rows->has(child_item->tag_name, at)))
                     continue;
                 item = at;
                 row  = true;

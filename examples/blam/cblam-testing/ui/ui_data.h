@@ -73,6 +73,8 @@ struct UIDataSource : compo::SubsystemBase
         /* A widget's picture told by its name: an image of its bitmap,
          * no_picture or padlock; nullopt for the tag's own look */
         std::function<std::optional<libc_types::i32>(std::string_view widget, libc_types::u16 item)> picture;
+        /* Which of the rows a widget repeats are there; all by default */
+        std::function<bool(std::string_view widget, libc_types::u16 item)> has;
     };
     static constexpr libc_types::i32 no_picture = -1;
     static constexpr libc_types::i32 padlock    = -2; /*!< What locked game types have */
