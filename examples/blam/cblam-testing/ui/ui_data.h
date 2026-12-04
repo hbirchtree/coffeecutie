@@ -16,6 +16,7 @@ enum class ui_result_t
     ok,
     failed,  /*!< takes the tag's try_to_branch_on_failure path */
     pending, /*!< finish later with UIFunctionDone{token} on the UIEventBus */
+    password, /*!< ask for one on the keyboard, then call again with it as the text */
 };
 
 struct UIFunctionCall

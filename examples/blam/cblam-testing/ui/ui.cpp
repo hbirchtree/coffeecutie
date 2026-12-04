@@ -132,6 +132,7 @@ using UIRendererManifest = compo::SubsystemManifest<
         comp_app::DisplayInfo,
         comp_app::GraphicsFramebuffer,
         comp_app::MouseInput,
+        comp_app::KeyboardInput,
         comp_app::BasicEventBus<Coffee::Input::CIEvent>>>;
 
 struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
@@ -339,6 +340,11 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
     std::shared_ptr<UIEventBus::queue_type<UIOpenWidget>> m_open_queue;
     std::vector<UIOpenWidget>                             m_open_events;
+
+    /* A real keyboard, while a screen asks for text; Enter and Escape as
+     * the accept and back they are on that screen */
+    bool                                                m_typing{false};
+    std::vector<std::variant<CIKeyEvent, CIWriteEvent>> m_typed;
 
     struct widget_data_t
     {
@@ -793,7 +799,16 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             auto const result = run_function(el, eh, type);
             if(result == ui_result_t::pending)
                 m_pending.back().slot = slot;
-            else
+            else if(result == ui_result_t::password)
+            {
+                if(!m_keyboard.valid())
+                    continue;
+                screen.stack.push_back({.widget = screen.stack.back().widget});
+                auto& keyboard      = screen.stack.back().keyboard.emplace();
+                keyboard.function   = eh.function;
+                keyboard.secret     = true;
+                keyboard.max_length = 64;
+            } else
                 finish_handler(screen, el, eh, result == ui_result_t::ok, slot);
             goes_back |= backs_out(eh.function);
             if(screen.stack.empty())
@@ -1204,6 +1219,45 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                                     : static_cast<i16>(240 * (k / 2));
     }
 
+    /* What the keyboard on top of the screen was asked for; a provider can
+     * reject it and keep the keyboard up */
+    void enter_text(UIScreen& screen)
+    {
+        auto const& keyboard = *screen.stack.back().keyboard;
+        if(!keyboard.secret)
+            cDebug("UI: entered name \"{}\"", std::string(keyboard.text.begin(), keyboard.text.end()));
+        std::optional<ui_result_t> result;
+        if(m_data)
+            result = m_data->call(UIFunctionCall{
+                .function = keyboard.function,
+                .event    = eh_t::type_t::a_btn,
+                .seat     = m_seat,
+                .text     = keyboard.text,
+            });
+        if(result != ui_result_t::failed && result != ui_result_t::password)
+            go_back(screen);
+    }
+
+    void type_text(UIScreen& screen)
+    {
+        for(auto const& event : m_typed)
+        {
+            if(screen.stack.empty() || !screen.stack.back().keyboard)
+                return;
+            auto& keyboard = *screen.stack.back().keyboard;
+            if(auto const* write = std::get_if<CIWriteEvent>(&event))
+                keyboard.type(utf8::utf8to16(utf8::replace_invalid(write->text)));
+            else if(auto const key = std::get<CIKeyEvent>(event).key; key == CK_BackSpace)
+                keyboard.erase();
+            else if(!std::get<CIKeyEvent>(event).pressed())
+                continue;
+            else if(key == CK_Escape)
+                go_back(screen);
+            else if(key == CK_EnterCR || key == CK_EnterNL || key == CK_KP_Enter)
+                enter_text(screen);
+        }
+    }
+
     /* Events enter at the root and move down the focus path while the
      * widget passes unhandled events on, as the tag flags describe */
     void apply(UIScreen& screen, UINavigation const& nav)
@@ -1242,26 +1296,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             case UINavigation::right:
                 keyboard->move(1, 0);
                 break;
-            case UINavigation::accept: {
-                if(!keyboard->press(m_keyboard))
-                    break;
-                cDebug(
-                    "UI: entered name \"{}\"",
-                    std::string(keyboard->text.begin(), keyboard->text.end()));
-                /* A provider can reject the name and keep the keyboard up */
-                std::optional<ui_result_t> result;
-                if(m_data)
-                    result = m_data->call(UIFunctionCall{
-                        .function = keyboard->function,
-                        .event    = eh_t::type_t::a_btn,
-                        .seat     = m_seat,
-                        .text     = keyboard->text,
-                    });
-                if(result == ui_result_t::failed)
-                    break;
-                go_back(screen);
+            case UINavigation::accept:
+                if(keyboard->press(m_keyboard))
+                    enter_text(screen);
                 break;
-            }
             case UINavigation::back:
                 go_back(screen);
                 break;
@@ -2052,11 +2090,11 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 m_keyboard.background,
                 Vecf2(layout::background_w, layout::background_h));
 
-        if(keyboard.prompt < m_keyboard.labels.size())
+        if(keyboard.secret || keyboard.prompt < m_keyboard.labels.size())
             push_text(
                 data,
                 font,
-                m_keyboard.labels[keyboard.prompt],
+                keyboard.secret ? u"Enter a password" : m_keyboard.labels[keyboard.prompt],
                 origin.x + layout::panel_x,
                 origin.y + layout::field_y - 12.f,
                 white);
@@ -2711,6 +2749,19 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                         } else
                             mouse_buttons &= mouse_buttons ^ mb->btn;
                     });
+                /* Ahead of what the keys do otherwise; releases still go
+                 * through, for keys held since before */
+                bus->addEventFunction<CIKeyEvent>(1, [this](CIEvent& ev, CIKeyEvent* key) {
+                    if(!m_typing || !(key->mod & CIKeyEvent::PressedModifier) || key->key == CK_Up ||
+                       key->key == CK_Down || key->key == CK_Left || key->key == CK_Right)
+                        return;
+                    m_typed.emplace_back(*key);
+                    ev.type = CIEvent::NoneType;
+                });
+                bus->addEventFunction<CIWriteEvent>(1, [this](CIEvent&, CIWriteEvent* write) {
+                    if(m_typing)
+                        m_typed.emplace_back(*write);
+                });
                 bus->addEventFunction<CIControllerAtomicEvent>(
                     1024, [this](CIEvent&, CIControllerAtomicEvent*) {
                         m_mouse_active = false;
@@ -2735,6 +2786,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         }
         mouse_pos = window_to_ui(m_mouse_raw);
         m_data = &e.subsystem<UIDataSource>();
+        bool typing = false;
         m_nav_queue->poll();
         m_done_queue->poll();
         m_open_queue->poll();
@@ -2791,6 +2843,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             auto& screen = ref.get<UIScreen>();
             m_screen_id  = entity.id();
 
+            type_text(screen);
             for(auto const& nav : m_nav_events)
             {
                 if(!screen.accepts(nav.seat_idx))
@@ -2809,8 +2862,13 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     ui_bus.inject(ev, &leave);
                 }
             }
+            typing |= !screen.stack.empty() && screen.stack.back().keyboard;
         }
         m_nav_events.clear();
+        m_typed.clear();
+        if(auto* keys = e.service<comp_app::KeyboardInput>(); keys && typing != m_typing)
+            typing ? keys->startWriting() : keys->stopWriting();
+        m_typing = typing;
 
         for(auto const& open : m_open_events)
         {

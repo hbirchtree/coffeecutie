@@ -99,7 +99,6 @@ struct VirtualKeyboard
     using mode_t = key_t::input_mode_t;
 
     static constexpr libc_types::u16 first_special = 36;
-    static constexpr size_t          max_length    = 11;
 
     blam::ui_element::function_t function{}; /*!< run_function that opened it, gets the text */
     libc_types::u16 prompt{8};   /*!< index into the special key labels */
@@ -107,6 +106,8 @@ struct VirtualKeyboard
     size_t          cursor{0};
     mode_t          mode{};
     size_t          selected{0}; /*!< index into VirtualKeyboardLayout::slots() */
+    size_t          max_length{11};
+    bool            secret{false}; /*!< A password: asked for as one, and not shown */
     bool            hangul_allowed{false}; /*!< the font has Hangul: the toggle shows */
     bool            hangul{false};
     hangul::composer composing;
@@ -126,12 +127,32 @@ struct VirtualKeyboard
     {
         auto out = text;
         out.insert(cursor, composing.preedit());
+        if(secret)
+            out.assign(std::min(out.size(), max_shown), u'*');
         return out;
     }
 
     size_t shown_cursor() const
     {
-        return cursor + composing.preedit().size();
+        size_t const at = cursor + composing.preedit().size();
+        return secret ? std::min(at, max_shown) : at;
+    }
+
+    static constexpr size_t max_shown = 32; /*!< Of a password's stars, as the field fits */
+
+    /* Text from a real keyboard */
+    void type(std::u16string_view typed)
+    {
+        commit();
+        for(char16_t c : typed)
+            if(c >= u' ' && text.size() < max_length)
+                text.insert(cursor++, 1, c);
+    }
+
+    void erase()
+    {
+        if(!composing.backspace() && cursor > 0)
+            text.erase(--cursor, 1);
     }
 
     /* Nearest key in the direction, preferring the same row or column */
