@@ -1783,17 +1783,19 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         Proxy& p, Model const& unit, Vecf3 const& eye, Vecf3 const& forward, f32* width = nullptr)
     {
         Model const* model  = &unit;
-        f32          height = 2.f * autoaim_height;
+        f32          height = 2.f * autoaim_height, middle = autoaim_height;
         if(model->origin_object && model->origin_object->matches(blam::tag_class_t::bipd))
             if(auto biped = model->origin_object->template data<blam::scn::biped>(files_of(p).container.magic);
-               biped.has_value() && biped.value()[0].standing_collision_height > 0.f)
+               biped.has_value())
             {
+                /* A sphere's is its centre */
                 height = biped.value()[0].standing_collision_height;
+                middle = biped.value()[0].middle();
                 if(width)
                     *width = biped.value()[0].autoaim_width;
             }
         /* Feet to the top of the head, the axis crouched or not */
-        Vecf3 const low  = model->position + Vecf3{0.f, 0.f, height * .1f};
+        Vecf3 const low  = model->position + Vecf3{0.f, 0.f, middle - height * .4f};
         Vecf3 const axis = Vecf3{0.f, 0.f, height * .8f};
         /* Nearest points of the line and the axis */
         Vecf3 const w = eye - low;

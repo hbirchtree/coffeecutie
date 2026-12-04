@@ -991,7 +991,13 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             return cam->camera.position - Vecf3{0.f, 0.f, info->eye_offset()};
         }
         if(auto const* model = p.template get<Model>(unit))
-            return model->position + Vecf3{0.f, 0.f, unit_middle};
+        {
+            f32 middle = unit_middle;
+            if(model->origin_object && model->origin_object->matches(blam::tag_class_t::bipd))
+                if(auto biped = model->origin_object->template data<blam::scn::biped>(*m_magic); biped.has_value())
+                    middle = biped.value()[0].middle();
+            return model->position + Vecf3{0.f, 0.f, middle};
+        }
         return std::nullopt;
     }
 

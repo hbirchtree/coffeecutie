@@ -353,16 +353,14 @@ struct ProjectileSystem
             flight.velocity = glm::rotate(have, turn, glm::normalize(axis)) * speed;
     }
 
-    /* The middle of a biped's standing pill, so a grunt is not overshot;
-     * other targets by a fixed height */
+    /* The middle of a biped, so a grunt is not overshot; other targets by a
+     * fixed height */
     f32 aim_height(Proxy& p, Model const& target)
     {
         if(!target.origin_object || !target.origin_object->matches(blam::tag_class_t::bipd))
             return seek_height;
         auto biped = target.origin_object->template data<blam::scn::biped>(files(p).container.magic);
-        if(!biped.has_value() || biped.value()[0].standing_collision_height <= 0.f)
-            return seek_height;
-        return biped.value()[0].standing_collision_height * .5f;
+        return biped.has_value() ? biped.value()[0].middle() : seek_height;
     }
 
     bool is_unit(Proxy& p, u64 id)

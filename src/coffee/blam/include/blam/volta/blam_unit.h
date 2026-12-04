@@ -670,6 +670,13 @@ struct biped : unit
     i16 head_node_index;
 
     reference<contact_point_t> contact_points;
+
+    /*! Its body's middle, above its origin */
+    f32 middle() const
+    {
+        bool const centred = (u32(biped_flags) & u32(biped_flags_t::physics_pill_centered_at_origin)) != 0;
+        return centred ? 0.f : standing_collision_height * .5f;
+    }
 };
 
 C_FLAGS(biped::biped_flags_t, u32)

@@ -4070,7 +4070,8 @@ struct PhysicsSystem
             bool const  corpse    = m_corpses.contains(entity);
             if(simulated && corpse)
                 continue;
-            bool const  lifted    = simulated || corpse;
+            /* What flies has no feet to keep on the floor */
+            bool const  lifted    = (simulated || corpse) && !m_flyers.contains(entity);
             f32         floor     = std::numeric_limits<f32>::max();
             posed.clear();
             for(size_t i = 0; i < body.child_bones.size(); i++)
