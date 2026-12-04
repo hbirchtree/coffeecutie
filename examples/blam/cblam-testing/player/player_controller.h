@@ -10,7 +10,9 @@
 #include "scripting/cinematic.h"
 #include "components.h"
 #include "data.h"
+#include "loading/blam_files.h"
 #include "network/networking.h"
+#include "selected_version.h"
 #include "ui/ui_profile.h"
 #include "physics.h"
 #include "ui/ui.h"
@@ -40,7 +42,8 @@ using PlayerControllerManifest = compo::SubsystemManifest<
         const NetworkState,
         const TickClock,
         const PlayerProfile,
-        const LocalLobby>,
+        const LocalLobby,
+        const BlamFiles<halo_version>>,
     type_list_t<
         comp_app::ControllerInput,
         comp_app::MouseInput
