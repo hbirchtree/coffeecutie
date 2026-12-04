@@ -2380,6 +2380,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             .player_idx = ObjectHitEvent::no_player,
             .seed       = static_cast<u32>(m_random()),
             .error      = actor.spread,
+            .power      = weapon_power(actv),
             .position   = muzzle,
             .direction  = dir,
             .target     = actor.target,
@@ -2419,11 +2420,18 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             .shooter    = id,
             .player_idx = ObjectHitEvent::no_player,
             .seed       = static_cast<u32>(m_random()),
+            .power      = kind.variant ? weapon_power(*kind.variant) : 1.f,
             .position   = muzzle,
             .direction  = glm::normalize(to),
         };
         p.template subsystem<GameEventBus>().inject(ev, &shot);
         actor.fire_in = 1.f / std::max(rate, .1f);
+    }
+
+    /* The share of a weapon's damage it does in this one's hands */
+    static f32 weapon_power(actv_t const& actv)
+    {
+        return actv.weapon_damage_modifier > 0.f ? actv.weapon_damage_modifier : 1.f;
     }
 
     /* How far ahead of a moving target it aims: its variant's leading, as
@@ -2936,6 +2944,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             .player_idx = ObjectHitEvent::no_player,
             .seed       = static_cast<u32>(m_random()),
             .error      = actor.spread,
+            .power      = weapon_power(actv),
             .position   = muzzle,
             .direction  = dir,
             .target     = actor.target,

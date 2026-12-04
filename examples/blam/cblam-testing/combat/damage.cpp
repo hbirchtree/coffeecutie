@@ -149,7 +149,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                        jpt->side_effect == blam::scn::damage_effect::side_effect_t::lethal_to_the_unsuspecting &&
                        assassinate(p, hit.target, player_of(p, hit.shooter)))
                         continue;
-                    hurt(p, hit.target, *jpt, 1.f, hit.part, hit.head, player_of(p, hit.shooter), hit.direction, hit.point);
+                    hurt(p, hit.target, *jpt, hit.power, hit.part, hit.head, player_of(p, hit.shooter), hit.direction, hit.point);
                 }
             for(auto const& area : areas)
                 splash(p, area);
@@ -593,7 +593,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 flat || d <= inner
                     ? 1.f
                     : 1.f - (d - inner) / std::max(jpt->radius.y - inner, 1e-3f);
-            hurt(p, unit.id(), *jpt, scale, -1, false, player_of(p, area.shooter), *centre - area.position, area.position);
+            hurt(p, unit.id(), *jpt, scale * area.power, -1, false, player_of(p, area.shooter), *centre - area.position, area.position);
         }
         for(auto ent : p.template select<Model>())
         {

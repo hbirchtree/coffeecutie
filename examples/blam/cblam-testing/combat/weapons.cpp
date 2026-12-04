@@ -862,6 +862,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     .local_only = true,
                     .owner      = shot.vehicle ? shot.vehicle : shot.shooter,
                     .shooter    = shot.shooter,
+                    .power      = shot.power,
                     .target     = shot.target,
                 };
                 GameEvent ev{.type = GameEvent::SpawnObject};
@@ -1262,6 +1263,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             .damage         = proj.impact_damage,
             .target         = ray.entity_id,
             .shooter        = shot.shooter,
+            .power          = shot.power,
             .target_player  = target ? target->player_idx : ObjectHitEvent::no_player,
             .shooter_player = shot.player_idx,
             .point          = ray.point,
