@@ -4499,9 +4499,13 @@ struct BlamScript
             /* An enemy in sight and a list that allows it: the actors fight */
             if(auto* actor = p.template get<Actor>(it->first); actor && actor->release)
             {
+                u64 const id    = it->first;
                 actor->scripted = false;
                 actor->release  = false;
                 it              = m_commands.erase(it);
+                /* The list held its body too */
+                if(!playing_recording(id) && !m_hovering.contains(id))
+                    stand(p, id);
                 continue;
             }
             /* The dead follow no list */
