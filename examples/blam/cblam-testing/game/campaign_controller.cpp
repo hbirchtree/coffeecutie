@@ -1,4 +1,5 @@
 #include "game/game_mode.h"
+#include "game/save_state.h"
 
 #include "loading/blam_files.h"
 #include "components.h"
@@ -22,6 +23,7 @@ using CampaignManifest = compo::SubsystemManifest<
         GameEventBus,
         const NetworkState,
         const LoadingStatus,
+        const SaveState,
         const BlamFiles<halo_version>>,
     empty_list_t>;
 
@@ -80,7 +82,7 @@ struct CampaignController : compo::RestrictedSubsystem<CampaignController, Campa
             m_waiting[unit] = respawn_delay;
         listen(p, state, dt);
         /* A level starts with a checkpoint, once someone is in it */
-        if(!m_started && !state.players.empty())
+        if(!m_started && !state.players.empty() && !p.template subsystem<SaveState>().loading())
         {
             m_started = true;
             checkpoint(p, state);
@@ -142,6 +144,9 @@ struct CampaignController : compo::RestrictedSubsystem<CampaignController, Campa
      * unless it runs out of time first */
     void saving(Proxy& p, GameState& state, f32 dt)
     {
+        /* Asked for by the world a loaded checkpoint replaces */
+        if(p.template subsystem<SaveState>().loading())
+            m_save_wait = std::nullopt;
         if(m_save_wait)
         {
             bool const now = *m_save_wait <= 0.f || (state.quiet && !m_anyone_dead);
