@@ -1968,6 +1968,7 @@ struct MeshRenderer
     Vecf4                                m_ssr_params{0.f};
     Vecf4 const                          m_ssr_off{0.f};
     std::shared_ptr<gfx::program_t>      m_ssao_program, m_ssao_composite;
+    std::shared_ptr<gfx::rendertarget_t> m_depth_rt;
     std::shared_ptr<gfx::rendertarget_t> m_ssao_rt;
     std::shared_ptr<gfx::texture_2d_t>   m_ssao_tex;
     std::shared_ptr<gfx::sampler_t>      m_ssao_sampler, m_scene_depth_sampler, m_scene_normal_sampler;
@@ -2422,6 +2423,53 @@ struct MeshRenderer
         render_occluder_tiles(p, views);
     }
 
+    /* The opaque BSP, depth only: models behind it are never shaded, nor is
+     * it behind them, drawn after. Models are mostly alpha tested */
+    bool render_depth(DrawListBuilder<Version> const& builder)
+    {
+        if(!m_render_params.depth_prepass || !m_resources.depth || !m_resources.shadow_occluder_pipeline)
+            return false;
+        auto _ = m_api->debug().scope("Depth prepass");
+        if(!m_depth_rt)
+        {
+            m_depth_rt = m_api->alloc_rendertarget();
+            m_depth_rt->alloc();
+            m_depth_rt->attach(gfx::render_targets::attachment::depth, *m_resources.depth, 0);
+        }
+        Veci2 const size = m_resources.offscreen_size;
+        m_depth_rt->resize({0, 0, size.x, size.y});
+        for(auto i : stl_types::range<u32>(m_players.size()))
+        {
+            /* A little behind what is shaded, which must not lose to itself */
+            auto view         = get_view_state(i);
+            view.depth->range = {0.0, 1.0 - 1e-5};
+            gfx::cull_state cull{.front_face = true};
+            auto const&     pass = builder.bsp_submit(i)[Pass_Opaque];
+            for(auto const& draws : pass.draws)
+            {
+                if(draws.empty())
+                    continue;
+                auto res = m_api->submit(
+                    {
+                        .program       = m_resources.shadow_occluder_pipeline,
+                        .vertices      = pass.command.vertices,
+                        .render_target = m_depth_rt,
+                        .call          = pass.command.call,
+                        .data          = draws,
+                    },
+                    gfx::make_uniform_list(
+                        typing::graphics::ShaderStage::Vertex,
+                        gfx::uniform_pair{
+                            {"camera"sv, 1}, semantic::SpanOne<const Matf4>(m_players[i].matrix)}),
+                    view,
+                    cull);
+                if(res)
+                    cFatal("submit error: {}", std::get<1>(*res));
+            }
+        }
+        return true;
+    }
+
     /* The opaque BSP around each seat into its cascades' occluder tiles, at
      * their resolution: thin ledges and roofs the world map misses */
     void render_occluder_tiles(Proxy& p, u32 views)
@@ -2761,17 +2809,17 @@ struct MeshRenderer
             clip_scope(bool enable)
                 : on(enable)
             {
-#if GLEAM_MAX_VERSION != 0 || GLEAM_MAX_VERSION_ES >= 0x300
+    #if GLEAM_MAX_VERSION != 0 || GLEAM_MAX_VERSION_ES >= 0x300
                 if(on)
                     gleam::cmd::enable(gleam::group::enable_cap::clip_distance0);
-#endif
+    #endif
             }
             ~clip_scope()
             {
-#if GLEAM_MAX_VERSION != 0 || GLEAM_MAX_VERSION_ES >= 0x300
+    #if GLEAM_MAX_VERSION != 0 || GLEAM_MAX_VERSION_ES >= 0x300
                 if(on)
                     gleam::cmd::disable(gleam::group::enable_cap::clip_distance0);
-#endif
+    #endif
             }
         } clipping{m_api->feature_info().draw.clip_distance};
 
@@ -3690,14 +3738,16 @@ struct MeshRenderer
         };
         render_shadows(p, builder);
         render_mirror(p, t, builder, opaque_stencil, blend_for_pass);
+        bool const depth_first = render_depth(builder);
         m_write_normals = m_resources.normal != nullptr;
         for(i32 pi = Pass_Opaque; pi <= Pass_LastOpaque; ++pi)
         {
             auto pass = static_cast<Passes>(pi);
             for(auto i : stl_types::range<u32>(m_players.size()))
             {
-                render_bsp_pass(
-                    p, i, t, builder.bsp_submit(i)[pass], opaque_stencil);
+                if(!depth_first)
+                    render_bsp_pass(
+                        p, i, t, builder.bsp_submit(i)[pass], opaque_stencil);
                 render_pass(
                     p,
                     i,
@@ -3707,6 +3757,9 @@ struct MeshRenderer
                     cull_front);
             }
         }
+        for(i32 pi = Pass_Opaque; depth_first && pi <= Pass_LastOpaque; ++pi)
+            for(auto i : stl_types::range<u32>(m_players.size()))
+                render_bsp_pass(p, i, t, builder.bsp_submit(i)[static_cast<Passes>(pi)], opaque_stencil);
 
         // Grass of the resident section, alpha tested
         auto const& container = p.template subsystem<BlamFiles<Version>>().container;

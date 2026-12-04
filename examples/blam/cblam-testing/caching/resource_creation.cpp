@@ -522,6 +522,7 @@ void create_resources(compo::EntityContainer& e)
                      set_val("meter_value", rp.meter_value);
                      set_val("ssao", rp.ssao);
                      set_val("ssr", rp.ssr);
+                     set_val("depth_prepass", rp.depth_prepass);
                      set_val("shadows", rp.shadows);
                      set_val("bump_maps", rp.bump_maps);
                      for(auto i : stl_types::range<size_t>(4))

@@ -259,6 +259,7 @@ struct RenderingParameters : compo::SubsystemBase
 
     /* Cascaded shadows: near cascades per seat, plus one shared */
     bool            shadows{true};
+    bool            depth_prepass{true}; /*!< Opaque geometry in depth first, to shade it once */
     libc_types::u32 shadow_resolution{2048}; /* Per tile, halved in splitscreen */
     libc_types::u32 shadow_cascades{3};      /* Per seat, 1-3 */
     f32             shadow_distance{60.f};   /* What the seat's cascades cover */
