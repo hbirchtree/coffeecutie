@@ -636,11 +636,29 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         });
     data.on_function(func_t::mp_game_player_quit, leave_game);
 
+    /* Joined by a link or the command line, a server may want a password */
+    auto rejoin = std::make_shared<ServerConnectEvent>();
+    data.on_function(join_password_function, [&e, rejoin](UIFunctionCall const& call) {
+        if(call.text.empty())
+            return ui_result_t::failed;
+        rejoin->password = utf8::utf16to8(call.text);
+        GameEvent ev{GameEvent::ServerConnect};
+        auto      connect = *rejoin;
+        e.subsystem_cast<GameEventBus>().inject(ev, &connect);
+        return ui_result_t::ok;
+    });
     /* Out of a network game: back to the menu, with a dialog saying why
      * unless the host simply left */
     e.subsystem_cast<GameEventBus>().addEventFunction<ServerDisconnectedEvent>(
-        0, [&setup](GameEvent&, ServerDisconnectedEvent* gone) {
+        0, [&setup, rejoin](GameEvent&, ServerDisconnectedEvent* gone) {
             using reason_t = ServerDisconnectedEvent::reason_t;
+            if(gone->wants_password)
+            {
+                *rejoin = std::move(*gone->wants_password);
+                setup.open_in_menu({});
+                setup.leave({});
+                return;
+            }
             std::string message = gone->message;
             if(message.empty())
                 switch(gone->reason)

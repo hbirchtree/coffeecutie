@@ -1488,7 +1488,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 } else
                     m_join_password = connect->password;
                 if(connect->type == ServerConnectEvent::Server)
+                {
                     m_spectate = connect->spectator;
+                    m_join     = *connect;
+                }
                 if(connect->type == ServerConnectEvent::Listen)
                     m_net_state.allow_freecam = connect->allow_freecam;
                 if(connect->type == ServerConnectEvent::Peer)
@@ -2480,7 +2483,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             if(reason == close_server_full)
                 server_gone(ServerDisconnectedEvent::join_failed, "The server is full.");
             else if(reason == close_password_required)
-                server_gone(ServerDisconnectedEvent::join_failed, "The server needs a password.");
+                server_gone(ServerDisconnectedEvent::join_failed, "The server needs a password.", nullptr, m_join);
             else if(reason == close_wrong_password)
                 server_gone(ServerDisconnectedEvent::join_failed, "Wrong password.");
             else if(reason == close_removed || !removed.empty())
@@ -4587,13 +4590,16 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     void server_gone(
         ServerDisconnectedEvent::reason_t reason,
         std::string                       message,
-        char const*                       detail = nullptr)
+        char const*                       detail         = nullptr,
+        std::optional<ServerConnectEvent> wants_password = {})
     {
         GameEvent               ev{GameEvent::ServerDisconnected};
         ServerDisconnectedEvent gone{
             .reason  = reason,
             .message = std::move(message),
             .detail  = detail ? detail : "",
+
+            .wants_password = std::move(wants_password),
         };
         m_game_bus.inject(ev, &gone);
     }
@@ -6329,6 +6335,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     std::string m_join_password;   /*!< Joining: what to give the server */
     bool        m_spectate{false}; /*!< Joining: watch, not play */
     bool        m_to_menu{false};  /*!< The map last asked for is the menu's */
+    ServerConnectEvent           m_join; /*!< The join last asked for */
     std::string                  m_expected_server_identity;
     /* Base64 of the key pinned for the next connection. SetString keeps the
      * pointer rather than copying, so this has to outlive the connect call. */
