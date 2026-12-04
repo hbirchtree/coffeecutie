@@ -437,6 +437,16 @@ struct AnimationController
         {
             walker.state  = walker_t::ground;
             walker.killed = false;
+            /* One that played dead gets up, off its back or its front */
+            auto const* status = p.template get<BipedStatus>(id);
+            if(status && status->felled > 0.f)
+            {
+                walker.pings     = status->pings;
+                bool const back  = status->blow.x * look.x + status->blow.y * look.y < 0.f;
+                i32 const  clip  = stance(p, anim.graph, "stand", "unarmed")[back ? Slot::resurrect_back : Slot::resurrect_front];
+                if(clip >= 0)
+                    apply(p, {.entity = id, .animation = clip, .fade = blend_time});
+            }
         }
         /* A new blow it flinches from */
         if(auto const* status = p.template get<BipedStatus>(id); status && status->pings != walker.pings)
@@ -582,7 +592,7 @@ struct AnimationController
     static bool dead(Proxy& p, u64 id)
     {
         auto const* status = p.template get<BipedStatus>(id);
-        return status && status->dead;
+        return status && (status->dead || status->felled > BipedStatus::rise_time);
     }
 
     /* Falls while airborne, lands dead, then lies there. One found dead,

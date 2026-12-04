@@ -406,7 +406,10 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         if(status->dead)
             mark_blow(p, unit, *status, amount, head || headshot, blow, at);
         else
+        {
             pinged = mark_ping(p, unit, *status, amount, head || headshot, blow, at);
+            pinged = feign(p, unit, *status, amount, blow, pinged) || pinged;
+        }
         if(status->dead)
             last_words(p, unit, violent);
         tell(p, unit, *status, {}, 0.f, false, false, violent, false, pinged);
@@ -449,6 +452,24 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         if(at && at->z > model->position.z + height * .5f)
             status.blow_flags |= BipedStatus::blow_high;
         status.pings++;
+        return true;
+    }
+
+    /* A blow past its threshold may fell a unit that plays dead (the Flood):
+     * it lies for its time, then gets up with what it has left */
+    bool feign(Proxy& p, u64 unit, BipedStatus& status, f32 amount, Vecf3 const& blow, bool pinged)
+    {
+        auto const* u = unit_of(p, unit);
+        if(!u || u->feign_death_threshold <= 0.f || status.felled > 0.f || glm::dot(blow, blow) < 1e-8f ||
+           amount < u->feign_death_threshold * status.maximum_body() ||
+           uniform({0.f, 1.f}) >= (status.feigned ? u->feign_repeat_chance : u->feign_death_chance))
+            return false;
+        status.blow       = blow;
+        status.blow_flags = (pinged ? status.blow_flags : 0) | BipedStatus::blow_feign;
+        status.feigned    = true;
+        status.felled     = u->feign_death_time + BipedStatus::rise_time;
+        if(!pinged)
+            status.pings++;
         return true;
     }
 
@@ -1405,6 +1426,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         }
         if(vitality.ping)
             status->pings++;
+        if(auto const* u = unit_of(p, vitality.unit); u && vitality.ping && (vitality.blow_flags & BipedStatus::blow_feign))
+            status->felled = u->feign_death_time + BipedStatus::rise_time;
         if(vitality.destroyed)
             burst(p, vitality.unit);
         if(vitality.shield < 1.f)
@@ -1523,6 +1546,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         {
             auto& status = unit.template get<BipedStatus>();
             status.recent_shield = std::max(status.recent_shield - dt / recent_fade, 0.f);
+            status.felled        = std::max(status.felled - dt, 0.f);
             /* An over shield runs down to a full one */
             if(status.shield > 1.f)
                 status.shield = std::max(status.shield - status.overcharge_decay * dt, 1.f);

@@ -258,8 +258,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                     drop_belongings(p, ent.id(), actor, model, *kind);
             }
             actor.dropped = status.dead;
-            if(!actor.active() || actor.braindead || status.dead || !physics.upright || physics.seated)
+            if(!actor.active() || actor.braindead || status.dead || status.felled > 0.f || !physics.upright || physics.seated)
             {
+                actor.swinging  = false;
+                actor.strike_in = 0.f;
                 /* What it last walked at, it would keep walking at */
                 stop(p, ent.id(), actor);
                 actor.board = 0;

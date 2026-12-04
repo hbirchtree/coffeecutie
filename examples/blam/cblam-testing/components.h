@@ -1537,7 +1537,12 @@ struct BipedStatus
      *  (none known when zero), and how it struck */
     Vecf3                          blow{};
     libc_types::u8                 blow_flags{0};
-    static constexpr libc_types::u8 blow_hard = 0x1, blow_head = 0x2, blow_high = 0x4;
+    static constexpr libc_types::u8 blow_hard = 0x1, blow_head = 0x2, blow_high = 0x4, blow_feign = 0x8;
+    /*! Playing dead: seconds until it is back on its feet, the last of them
+     *  spent getting up */
+    f32                  felled{0.f};
+    bool                 feigned{false}; /*!< It has played dead before */
+    static constexpr f32 rise_time = 1.f;
     /*! Blows it flinched from, by `blow`: a new one plays its ping */
     libc_types::u8 pings{0};
     /*! Its flashlight is on: the "integrated light power" input */
