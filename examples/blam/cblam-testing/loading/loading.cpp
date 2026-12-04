@@ -576,6 +576,7 @@ struct ResourceLoader
                 world.fog.distances.w = 1000.f;
 
             world.point_count = {};
+            world.find_key_lights();
             auto mapped = resources.world_store->map<materials::world_data>(0);
             if(!mapped.empty())
                 mapped[0] = world;

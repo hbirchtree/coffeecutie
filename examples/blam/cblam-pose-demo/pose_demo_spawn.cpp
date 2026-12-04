@@ -515,6 +515,7 @@ void setup_fixed_camera(compo::EntityContainer& e)
         world[0].lighting[0].light_color     = Vecf4{1, 1, 1, 1};
         world[0].fog.indoor_color            = Vecf4{1, 1, 1, 100};
         world[0].fog.distances               = Vecf4{100, 1000, 100, 1000};
+        world[0].find_key_lights();
     }
     gpu.world_store->unmap();
 }

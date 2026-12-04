@@ -15,6 +15,7 @@ using libc_types::f32;
 using libc_types::i32;
 using libc_types::u32;
 using typing::vector_types::Vecf2;
+using typing::vector_types::Vecf3;
 using typing::vector_types::Vecf4;
 
 constexpr u32 flag_interior = 0x10000;
@@ -280,8 +281,26 @@ struct alignas(16) world_data
     point_light      points[max_point_lights];
     Vecf4            point_count; /* x; y = the eye's cluster's fog volume, -1 for none */
     fog_volume       fogs[max_fog_volumes];
+    Vecf4            key_lights[2]; /* The way to the main light outdoors, and indoors */
+
+    void find_key_lights()
+    {
+        for(u32 indoors = 0; indoors < 2; indoors++)
+        {
+            auto& key = key_lights[indoors];
+            key       = lighting[0].light_direction;
+            for(auto const& light : lighting)
+            {
+                Vecf3 const dir{light.light_direction};
+                if(glm::dot(dir, dir) <= 1e-6f || !(static_cast<u32>(light.light_direction.w) & (1u << indoors)))
+                    continue;
+                key = light.light_direction;
+                break;
+            }
+        }
+    }
 };
 
-static_assert(sizeof(world_data) == 1056);
+static_assert(sizeof(world_data) == 1088);
 
 } // namespace materials
