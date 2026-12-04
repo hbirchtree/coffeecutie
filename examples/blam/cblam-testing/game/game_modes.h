@@ -850,7 +850,7 @@ hsc_builder::program_t<BC> infection()
             b.call(op<BC>(mode_op::respawn_delay_set), type_t::void_, {b.global("respawn_delay", type_t::real_)}),
             b.call(op<BC>(mode_op::time_limit_set), type_t::void_, {b.global("time_limit", type_t::real_)}),
         }));
-    /* Patient zero, once someone is playing; again should the infected all leave */
+    /* Patient zero, once there is someone to infect; again should the infected all leave */
     b.script(
         "patient_zero",
         script_type_t::continuous,
@@ -860,7 +860,7 @@ hsc_builder::program_t<BC> infection()
                 b.call(
                     BC::and_,
                     type_t::bool_,
-                    {is(count(1), b.short_(0)), b.call(BC::greater, type_t::bool_, {count(0), b.short_(0)})}),
+                    {is(count(1), b.short_(0)), b.call(BC::greater, type_t::bool_, {count(0), b.short_(1)})}),
                 b.call(
                     op<BC>(mode_op::team_set),
                     type_t::void_,
@@ -878,13 +878,18 @@ hsc_builder::program_t<BC> infection()
                      b.call(BC::not_, type_t::bool_, {is(short_g("event_killer"), short_g("event_victim"))})}),
                 b.call(op<BC>(mode_op::score_add), type_t::void_, {short_g("event_killer"), b.short_(1)})),
             b.if_(
-                is(team(short_g("event_victim")), b.short_(0)),
+                b.call(
+                    BC::and_,
+                    type_t::bool_,
+                    {is(team(short_g("event_victim")), b.short_(0)),
+                     b.call(BC::greater, type_t::bool_, {count(1), b.short_(0)})}),
                 b.call(op<BC>(mode_op::team_set), type_t::void_, {short_g("event_victim"), b.short_(1)})),
+            /* Not for someone alone, waiting for others */
             b.if_(
                 b.call(
                     BC::and_,
                     type_t::bool_,
-                    {is(count(0), b.short_(0)), b.call(BC::greater, type_t::bool_, {count(1), b.short_(0)})}),
+                    {is(count(0), b.short_(0)), b.call(BC::greater, type_t::bool_, {count(1), b.short_(1)})}),
                 b.call(op<BC>(mode_op::game_over), type_t::void_, {})),
         }));
     return std::move(b).build();

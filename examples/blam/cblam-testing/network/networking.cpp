@@ -192,15 +192,10 @@ const std::map<std::string_view, std::pair<Vecf3, Quatf>> birds_eye_positions =
         },
 };
 
-std::pair<Vecf3, Quatf> birds_eye_for_map(std::string_view map)
+std::optional<std::pair<Vecf3, Quatf>> birds_eye_for_map(std::string_view map)
 {
     auto it = birds_eye_positions.find(map);
-    if(it == birds_eye_positions.end())
-    {
-        cWarning("No birds-eye view for map {}", map);
-        return {};
-    }
-    return it->second;
+    return it != birds_eye_positions.end() ? std::optional(it->second) : std::nullopt;
 }
 
 Networking* network_instance;
@@ -1117,12 +1112,31 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         return spawns;
     }
 
+    static std::pair<Vecf3, Quatf> spawn_view(blam::scn::player_starting_location const& spawn, PlayerInfo const& info)
+    {
+        return {
+            spawn.pos + Vecf3{0, 0, info.biped.eye_height},
+            glm::angleAxis(glm::pi<f32>() - spawn.rot, Vecf3{0.f, 1.f, 0.f}),
+        };
+    }
+
     /* Locks the camera to the birds-eye view; release_held_players() lets
      * everyone go together once all players are ready */
     void player_init(compo::EntityContainer& e, PlayerInfo& player)
     {
         player.permissions.camera = false;
         player.spawned            = false;
+
+        /* From the session seed, so a film starts everyone where they were */
+        auto spawn_loc =
+            [this, &e, &player]() -> std::optional<blam::scn::player_starting_location> {
+            auto spawns = player_spawn_locs();
+            if(spawns.empty())
+                return std::nullopt;
+            std::mt19937 pick(
+                e.subsystem_cast<GameRandom>().seed_for("initial_spawn/" + std::to_string(player.player_idx)));
+            return spawns[std::uniform_int_distribution<size_t>(0, spawns.size() - 1)(pick)];
+        }();
 
         /* create_camera() set the map's basis before this player came */
         std::optional<glm::mat3> basis;
@@ -1138,8 +1152,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 continue;
             if(basis)
                 cam.camera_opts.world_basis = *basis;
-            std::tie(cam.camera.position, cam.camera.rotation) =
-                birds_eye_for_map(m_map->internal_name());
+            /* Maps without a view of their own are seen from the spawn */
+            if(auto const view = birds_eye_for_map(m_map->internal_name()))
+                std::tie(cam.camera.position, cam.camera.rotation) = *view;
+            else if(spawn_loc)
+                std::tie(cam.camera.position, cam.camera.rotation) = spawn_view(*spawn_loc, info);
             if(auto* net = e.get<NetworkInfo>(entity.id()))
             {
                 net->changes.viewport    = true;
@@ -1147,17 +1164,6 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             }
             break;
         }
-
-        /* From the session seed, so a film starts everyone where they were */
-        auto spawn_loc =
-            [this, &e, &player]() -> std::optional<blam::scn::player_starting_location> {
-            auto spawns = player_spawn_locs();
-            if(spawns.empty())
-                return std::nullopt;
-            std::mt19937 pick(
-                e.subsystem_cast<GameRandom>().seed_for("initial_spawn/" + std::to_string(player.player_idx)));
-            return spawns[std::uniform_int_distribution<size_t>(0, spawns.size() - 1)(pick)];
-        }();
 
         auto pidx = player.player_idx;
         std::erase_if(m_held_players, [pidx](held_player_t const& held) {
@@ -1178,13 +1184,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 if(info.player_idx != held.player_idx)
                     continue;
                 if(held.spawn)
-                {
-                    cam.camera.position =
-                        held.spawn->pos + Vecf3{0, 0, info.biped.eye_height};
-                    cam.camera.rotation = glm::angleAxis(
-                        glm::pi<f32>() - held.spawn->rot,
-                        Vecf3{0.f, 1.f, 0.f});
-                }
+                    std::tie(cam.camera.position, cam.camera.rotation) = spawn_view(*held.spawn, info);
                 info.permissions.camera = true;
                 info.spawned            = true;
                 if(auto* net = p.get<NetworkInfo>(player.id()))
