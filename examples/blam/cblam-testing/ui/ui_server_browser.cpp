@@ -148,22 +148,27 @@ struct ServerBrowser : compo::SubsystemBase
 #endif
     }
 
-    /* Joined through the gateway, pinned to the key it listed */
-    void join(compo::EntityContainer& e, u16 row)
+    /* Joined through the gateway, pinned to the key it listed; asks for the
+     * password a server wants */
+    ui_result_t join(compo::EntityContainer& e, u16 row, std::u16string_view password)
     {
         if(row >= servers.size())
-            return;
+            return ui_result_t::failed;
         auto const& server = servers[row];
+        if(server.locked && password.empty())
+            return ui_result_t::password;
         std::string remote = gateway + "#" + server.id;
         if(!server.key.empty())
             remote += ";auth=ed25519:" + server.key;
         GameEvent          ev{GameEvent::ServerConnect};
         ServerConnectEvent connect{
-            .type   = ServerConnectEvent::Server,
-            .remote = std::move(remote),
+            .type     = ServerConnectEvent::Server,
+            .remote   = std::move(remote),
+            .password = utf8::utf16to8(password),
         };
         connect.relay_only = e.subsystem_cast<NetworkConfig>().relay_only;
         e.subsystem_cast<GameEventBus>().inject(ev, &connect);
+        return ui_result_t::ok;
     }
 };
 
@@ -184,9 +189,13 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
             std::function<void(std::shared_ptr<std::vector<server_t>>)>(
                 [&browser](std::shared_ptr<std::vector<server_t>> found) {
                     browser.fetching = false;
+                    /* The same server stays selected, e.g. while its password is typed */
+                    auto const id    = browser.selected < browser.servers.size() ? browser.servers[browser.selected].id
+                                                                                 : std::string();
                     browser.servers  = std::move(*found);
-                    if(browser.selected >= browser.servers.size())
-                        browser.selected = 0;
+                    auto const at    = std::find_if(
+                        browser.servers.begin(), browser.servers.end(), [&id](server_t const& s) { return s.id == id; });
+                    browser.selected = at != browser.servers.end() ? static_cast<u16>(at - browser.servers.begin()) : 0;
                     cDebug("Server list: {} servers", browser.servers.size());
                 }));
     }
@@ -203,23 +212,19 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
     /* Sorting by a column isn't done; the gateway's order stands */
     data.on_function(func_t::gamespy_select_header, [](UIFunctionCall const&) { return ui_result_t::ok; });
     data.on_function(func_t::gamespy_select_item, [&e, &browser](UIFunctionCall const& call) {
-        if(browser.selected >= browser.servers.size())
-            return ui_result_t::failed;
-        browser.join(e, call.selected.value_or(browser.selected));
-        return ui_result_t::ok;
+        return browser.join(e, call.selected.value_or(browser.selected), call.text);
     });
     /* The button bar's buttons by their string: 0 update, 1 refresh, 3 filters, 4 join */
     data.on_function(func_t::gamespy_select_button, [&e, &browser](UIFunctionCall const& call) {
+        if(!call.text.empty())
+            return browser.join(e, browser.selected, call.text);
         switch(call.widget ? call.widget->text_box.string_list_index : -1)
         {
         case 1:
             browser.refresh();
             return ui_result_t::ok;
         case 4:
-            if(browser.selected >= browser.servers.size())
-                return ui_result_t::failed;
-            browser.join(e, browser.selected);
-            return ui_result_t::ok;
+            return browser.join(e, browser.selected, {});
         default:
             return ui_result_t::ok;
         }
