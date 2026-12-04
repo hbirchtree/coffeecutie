@@ -1035,6 +1035,8 @@ struct ServerDisconnectedEvent
     } reason{closed};
     std::string message; /*!< What went wrong, for the player */
     std::string detail;  /*!< GNS's end reason text */
+
+    std::optional<ServerConnectEvent> wants_password; /*!< The join to repeat with one */
 };
 
 struct ServerJoinInfo

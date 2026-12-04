@@ -793,6 +793,15 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                function == f::controls_back_handler;
     }
 
+    void ask_password(UIScreen& screen, blam::ui_element::function_t function)
+    {
+        screen.stack.push_back({.widget = screen.stack.back().widget});
+        auto& keyboard      = screen.stack.back().keyboard.emplace();
+        keyboard.function   = function;
+        keyboard.secret     = true;
+        keyboard.max_length = 64;
+    }
+
     /* Returns true if the widget has a handler for the event */
     bool run_handlers(
         UIScreen&               screen,
@@ -828,11 +837,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             {
                 if(!m_keyboard.valid())
                     continue;
-                screen.stack.push_back({.widget = screen.stack.back().widget});
-                auto& keyboard      = screen.stack.back().keyboard.emplace();
-                keyboard.function   = eh.function;
-                keyboard.secret     = true;
-                keyboard.max_length = 64;
+                ask_password(screen, eh.function);
             } else
                 finish_handler(screen, el, eh, result == ui_result_t::ok, slot);
             goes_back |= backs_out(eh.function);
@@ -2983,6 +2988,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
         for(auto const& open : m_open_events)
         {
+            if(open.widget.empty())
+            {
+                for(auto const& entity : e.select<UIScreen>())
+                    if(auto& screen = e.ref<Proxy>(entity.id()).get<UIScreen>();
+                       screen.accepts(open.seat_idx) && !screen.stack.empty() && m_keyboard.valid())
+                        ask_password(screen, join_password_function);
+                continue;
+            }
             bool const canvas = m_data->canvas(open.widget) != nullptr;
             auto const widget = canvas ? generation_idx_t{} : find_widget(open.widget);
             if(!canvas && !widget.valid())

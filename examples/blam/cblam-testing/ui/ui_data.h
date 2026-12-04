@@ -20,6 +20,9 @@ enum class ui_result_t
     password, /*!< ask for one on the keyboard, then call again with it as the text */
 };
 
+/*! Gets the password typed for a join made outside the menus; no tag has it */
+constexpr auto join_password_function = static_cast<blam::ui_element::function_t>(0xFFFF);
+
 struct UIFunctionCall
 {
     using event_t = blam::ui_element::event_handler_t::type_t;

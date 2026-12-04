@@ -81,7 +81,7 @@ struct UIOpenWidget
     static constexpr auto event_type = UIEvent::open_widget;
 
     libc_types::u32 seat_idx{};
-    std::string     widget;
+    std::string     widget; /*!< None asks for a join's password instead */
 };
 
 using UIEventBus = comp_app::BasicEventBus<UIEvent>;
