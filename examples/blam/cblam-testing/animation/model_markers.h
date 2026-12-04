@@ -6,6 +6,8 @@
 #include <blam/volta/blam_tag_ref.h>
 #include <peripherals/typing/vectors/vector_types.h>
 
+#include <algorithm>
+#include <cctype>
 #include <optional>
 #include <string_view>
 
@@ -15,6 +17,16 @@ struct bound_marker_t
     typing::vector_types::Matf4 transform;
     libc_types::i32             node{-1};
 };
+
+/* Seats and models name their markers in different case */
+inline bool iequals(std::string_view a, std::string_view b)
+{
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(static_cast<unsigned char>(x)) ==
+                      std::tolower(static_cast<unsigned char>(y));
+           });
+}
 
 /* Model space transform of a named marker on a mod2, in the bind pose;
  * markers with several instances (twin barrels) wrap around `instance` */
@@ -36,7 +48,7 @@ inline std::optional<bound_marker_t> bind_marker_node(
         return std::nullopt;
     for(auto const& marker : markers.value())
     {
-        if(marker.name.str() != name)
+        if(!iequals(marker.name.str(), name))
             continue;
         auto instances = marker.instances.data(magic);
         if(!instances.has_value() || instances.value().empty())
@@ -91,7 +103,7 @@ inline libc_types::u32 marker_instances(
     if(!markers.has_value())
         return 0;
     for(auto const& marker : markers.value())
-        if(marker.name.str() == name)
+        if(iequals(marker.name.str(), name))
         {
             auto instances = marker.instances.data(magic);
             return instances.has_value() ? static_cast<libc_types::u32>(instances.value().size()) : 0;
