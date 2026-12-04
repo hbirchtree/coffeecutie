@@ -52,8 +52,9 @@ struct TickClock : compo::RestrictedSubsystem<TickClock, TickManifest>
     {
         if(m_base != time_base_t::frame)
             return;
-        m_tick   = tick;
-        m_resume = tick;
+        m_tick        = tick;
+        m_resume      = tick;
+        m_resume_wait = resume_frames;
     }
 
     /*! Ticks actually raised so far: unlike tick(), a peer that skipped
@@ -124,7 +125,11 @@ struct TickClock : compo::RestrictedSubsystem<TickClock, TickManifest>
     std::optional<libc_types::u64>  m_pause_at;
 
     libc_types::u64 m_tick{0};
-    std::optional<libc_types::u64> m_resume; /*!< resume_at() for the next frame */
+    std::optional<libc_types::u64> m_resume; /*!< resume_at()'s, held for */
+    libc_types::u32                m_resume_wait{0};
+    /*! Frames for what is put back to reach every system before it moves on:
+     *  a frame as long as a tick would otherwise tick in the first */
+    static constexpr libc_types::u32 resume_frames = 4;
 
     libc_types::u64 m_simulated{0};
     libc_types::f32 m_alpha{0.f};
