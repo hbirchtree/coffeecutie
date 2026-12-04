@@ -272,7 +272,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         {
             if constexpr(halo1)
                 if((intent.swap || (input.intent.fire && !throwing && state.striking <= 0.f)) &&
-                   equip->objective.tag == h1_tag)
+                   !intent.infected && equip->objective.tag == h1_tag)
                 {
                     m_hold_fire.insert(id);
                     EquipWeaponEvent drop{
