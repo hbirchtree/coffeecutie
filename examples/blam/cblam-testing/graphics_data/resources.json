@@ -25,10 +25,12 @@
             "shaders/scenery_uber.frag",
             "shaders/scenery_uber_lite.frag",
             "shaders/scenery_uber_base.frag",
+            "shaders/scenery_uber_soso.frag",
             "shaders/scenery_uber_lite_base.frag",
             "shaders/scenery_uber_lite_xbox_base.frag",
             "shaders/scenery_uber_xbox.frag",
             "shaders/scenery_uber_xbox_base.frag",
+            "shaders/scenery_uber_xbox_soso.frag",
 
             "shaders/camo.frag",
 

@@ -137,6 +137,7 @@ enum MaterialClass : u8
     MatClass_Chicago = 0x2,
     MatClass_Sotr    = 0x4,
     MatClass_Camo    = 0x8,
+    MatClass_Soso    = 0x10, /* Most models; base where it has no program */
 };
 
 /* How far to split the uber shader. Splitting cuts register pressure but costs
@@ -162,6 +163,7 @@ struct PassPrograms
     std::shared_ptr<gfx::program_t> chicago;
     std::shared_ptr<gfx::program_t> sotr;
     std::shared_ptr<gfx::program_t> camo;
+    std::shared_ptr<gfx::program_t> soso;
 
     std::shared_ptr<gfx::program_t> const& for_classes(u8 classes) const
     {
@@ -178,6 +180,8 @@ struct PassPrograms
                 return base;
             if(classes == MatClass_Camo && camo)
                 return camo;
+            if(classes == MatClass_Soso && soso)
+                return soso;
             break;
         }
         return combined;
@@ -216,6 +220,8 @@ inline u8 material_class_of(blam::tag_class_t tag)
     case blam::tag_class_t::schi:
     case blam::tag_class_t::scex:
         return MatClass_Chicago;
+    case blam::tag_class_t::soso:
+        return MatClass_Soso;
     default:
         return MatClass_Base;
     }
@@ -260,6 +266,12 @@ struct Pass
 
     /* Instances per bucket, from bucket_limit() */
     u32 bucket_instances{128};
+
+    u8 material_class(blam::tag_class_t tag) const
+    {
+        u8 const cls = material_class_of(tag);
+        return cls == MatClass_Soso && !programs.soso ? static_cast<u8>(MatClass_Base) : cls;
+    }
 
     /* Collapse families that the current mode draws with the same program. */
     static u8 split_family(u8 cls)
@@ -702,6 +714,7 @@ struct DrawListBuilder
                                .chicago  = resources.model_pipeline_chicago,
                                .sotr     = resources.model_pipeline_sotr,
                                .camo     = resources.camo,
+                               .soso     = resources.model_pipeline_soso,
                     };
                     pass.bucket_instances = bucket_limit(*api);
                     pass.name = fmt::format(
@@ -1005,7 +1018,7 @@ struct DrawListBuilder
             instance_offset += bsp_draw.draw.data.front().instances.count;
             auto sh_it   = shader_cache.find(bsp.shader);
             u8   mat_cls = sh_it != shader_cache.end()
-                               ? material_class_of(sh_it->second.tag_class)
+                               ? wf.material_class(sh_it->second.tag_class)
                                : MatClass_Base;
             wf.material_classes |= mat_cls;
             model_tracker_t slot{};
@@ -1172,7 +1185,7 @@ struct DrawListBuilder
                 u8   mat_cls = pass_is_postprocess(model_draw.current_pass)
                                    ? MatClass_Camo
                                : sh_it != shader_cache.end()
-                                   ? material_class_of(sh_it->second.tag_class)
+                                   ? wf.material_class(sh_it->second.tag_class)
                                    : MatClass_Base;
                 wf.material_classes |= mat_cls;
 
@@ -3847,7 +3860,7 @@ struct MeshRenderer
 
         // Transparent world geometry — primary player, no depth write.
         gfx::depth_extended_state transparent_depth{.depth_write = false};
-        for(i32 pi = Pass_LastOpaque + 1; pi <= Pass_Max; ++pi)
+        for(i32 pi = Pass_LastOpaque + 1; m_render_params.render_transparent && pi <= Pass_Max; ++pi)
         {
             auto pass = static_cast<Passes>(pi);
             for(auto i : stl_types::range<u32>(m_players.size()))
@@ -3890,7 +3903,8 @@ struct MeshRenderer
         }
 
         run_hooks(p, RenderHook::AfterTransparent);
-        render_effects(p, transparent_depth);
+        if(m_render_params.render_transparent)
+            render_effects(p, transparent_depth);
 
         /* Only camouflage reads the copy of the scene */
         auto has_draws = [](Pass const& pass) {

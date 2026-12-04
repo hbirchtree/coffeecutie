@@ -1640,6 +1640,10 @@ vec2 octahedral(vec3 n)
 #define USE_TRANSPARENT 1
 #endif
 
+#ifndef USE_SOSO
+#define USE_SOSO (USE_BASE_MATERIALS && USE_MODEL_SHADERS)
+#endif
+
 void main()
 {
     /* Behind a mirror being drawn into: none of the reflection */
@@ -1652,15 +1656,14 @@ void main()
     vec4 color = vec4(0, 1, 0, 1);
 
     if(false) {}
+#if USE_SOSO
+    else if(material_id == MATERIAL_SOSO)
+        color = shader_model(material);
+#endif
 #if USE_BASE_MATERIALS == 1
     else if(material_id == MATERIAL_SENV)
     {
         color = shader_environment(material);
-#if USE_MODEL_SHADERS == 1
-    } else if(material_id == MATERIAL_SOSO)
-    {
-        color = shader_model(material);
-#endif
     } else if(material_id == MATERIAL_SWAT)
     {
         color = shader_water(material);
