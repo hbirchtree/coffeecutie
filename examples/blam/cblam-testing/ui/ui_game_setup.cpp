@@ -97,25 +97,10 @@ std::vector<std::u16string> strings_of(
     compo::EntityContainer& e, std::string_view tag_name)
 {
     auto& ui = e.subsystem_cast<UIElementCache<halo_version>>();
-    std::vector<std::u16string> out;
     for(blam::tag_t const& tag : ui.index)
-    {
-        if(!tag.matches(blam::tag_class_t::unicode_string) ||
-           tag.to_name().to_string(ui.magic) != tag_name)
-            continue;
-        auto list = tag.template data<blam::ui::unicode_string_list>(ui.magic);
-        if(!list.has_value())
-            break;
-        if(auto strings = list.value()->data.data(ui.magic); strings.has_value())
-            for(auto const& ref : strings.value())
-            {
-                auto s = ref.str(ui.magic);
-                out.emplace_back(
-                    s.has_error() ? std::u16string{} : std::u16string(s.value()));
-            }
-        break;
-    }
-    return out;
+        if(tag.matches(blam::tag_class_t::unicode_string) && tag.to_name().to_string(ui.magic) == tag_name)
+            return ui.strings_of(tag);
+    return {};
 }
 
 /* Maps missing from the map directory are left out, unless none can be
@@ -151,6 +136,53 @@ std::optional<std::string_view> next_campaign_map(std::string_view map)
         if(campaign_maps[i] == map)
             return campaign_maps[i + 1];
     return std::nullopt;
+}
+
+std::optional<u16> multiplayer_map_index(std::string_view map)
+{
+    auto const at = std::find(multiplayer_maps.begin(), multiplayer_maps.end(), map);
+    return at != multiplayer_maps.end() ? std::optional<u16>(at - multiplayer_maps.begin()) : std::nullopt;
+}
+
+namespace {
+
+/* The last word on a rules global: the variant's, then any given on top */
+std::optional<int> game_option(GameSetup const& setup, std::string_view name)
+{
+    std::optional<int> out;
+    for(auto const* from : {&setup.variant_options, &setup.options})
+        for(auto const& [key, value] : *from)
+            if(key == name)
+                out = std::atoi(value.c_str());
+    return out;
+}
+
+} // namespace
+
+/* The rules' own defaults, as each game type program declares them */
+std::optional<score_goal_t> score_goal(GameSetup const& setup)
+{
+    using t          = GameSetup::game_type_t;
+    auto const limit = [&setup](int missing, std::string_view name = "score_limit") {
+        return game_option(setup, name).value_or(missing);
+    };
+    switch(setup.game_type)
+    {
+    case t::ctf:
+        return score_goal_t{score_goal_t::captures, limit(3)};
+    case t::koth:
+        return score_goal_t{score_goal_t::minutes, (limit(120) + 59) / 60};
+    case t::oddball:
+        if(game_option(setup, "ball_type") == 2) /* Juggernaut */
+            return score_goal_t{score_goal_t::frags, limit(15, "kill_limit")};
+        return score_goal_t{score_goal_t::minutes, (limit(120) + 59) / 60};
+    case t::race:
+        return score_goal_t{score_goal_t::laps, limit(3)};
+    case t::infection:
+        return std::nullopt;
+    default:
+        return score_goal_t{score_goal_t::frags, limit(25)};
+    }
 }
 
 namespace {
@@ -256,10 +288,7 @@ constexpr libc_types::i32 koth               = 6;
 constexpr libc_types::i32 race               = 7;
 constexpr libc_types::i32 team_game          = 12;
 constexpr libc_types::i32 free_for_all       = 13;
-constexpr libc_types::i32 captures           = 22;
-constexpr libc_types::i32 minutes            = 23;
-constexpr libc_types::i32 frags              = 24;
-constexpr libc_types::i32 laps               = 25;
+constexpr libc_types::i32 captures           = 22; /*!< then minutes, frags and laps, as score_goal_t */
 constexpr libc_types::i32 red_team           = 17;
 constexpr libc_types::i32 choose_teams       = 26;
 constexpr libc_types::i32 form_two_teams     = 27;
@@ -367,13 +396,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             setup.start(std::string(map));
             return ui_result_t::ok;
         };
-    data.on_function(func_t::net_game_speed_start, start_multiplayer);
-    /* PC's server setup: the same game, hosted on Halo PC's port */
-    data.on_function(func_t::ss_start_game, [&e, &data, start_multiplayer](UIFunctionCall const& call) {
-        /* No pregame screen to join from: every controller plugged in plays */
-        if(auto* pads = e.service<comp_app::ControllerInput>())
-            for(u32 i = 0; i < pads->count(); ++i)
-                data.call(UIFunctionCall{.function = func_t::join_controller_to_mp_game, .seat = i});
+    /* The same game, hosted on Halo PC's port */
+    auto host_multiplayer = [&e, start_multiplayer](UIFunctionCall const& call) {
         if(start_multiplayer(call) != ui_result_t::ok)
             return ui_result_t::failed;
         GameEvent          ev{GameEvent::ServerConnect};
@@ -385,6 +409,20 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         e.subsystem_cast<NetworkConfig>().register_with_gateway(connect);
         e.subsystem_cast<GameEventBus>().inject(ev, &connect);
         return ui_result_t::ok;
+    };
+    /* Split screen's pregame starts a game here, system link's hosts it */
+    data.on_function(
+        func_t::net_game_speed_start, [start_multiplayer, host_multiplayer](UIFunctionCall const& call) {
+            return call.widget && call.widget->name.str() == "connected_pregame_screen" ? host_multiplayer(call)
+                                                                                        : start_multiplayer(call);
+        });
+    /* PC's server setup has no pregame screen to join from: every
+     * controller plugged in plays */
+    data.on_function(func_t::ss_start_game, [&e, &data, host_multiplayer](UIFunctionCall const& call) {
+        if(auto* pads = e.service<comp_app::ControllerInput>())
+            for(u32 i = 0; i < pads->count(); ++i)
+                data.call(UIFunctionCall{.function = func_t::join_controller_to_mp_game, .seat = i});
+        return host_multiplayer(call);
     });
     data.on_function(func_t::server_settings_init, ok);
 
@@ -511,16 +549,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
      * boxes pick from ui\multiplayer_game_text by their game data input */
     auto const& lobby    = e.subsystem_cast<LocalLobby>();
     auto const& profiles = e.subsystem_cast<PlayerProfile>();
-    /* The last word on a global: the variant's, then any given on top */
-    auto const  option   = [&setup](std::string_view name) -> std::optional<int> {
-        std::optional<int> out;
-        for(auto const* from : {&setup.variant_options, &setup.options})
-            for(auto const& [key, value] : *from)
-                if(key == name)
-                    out = std::atoi(value.c_str());
-        return out;
-    };
-    auto const juggernaut = [option] { return option("ball_type").value_or(0) == 2; };
+    auto const juggernaut = [&setup] { return game_option(setup, "ball_type") == 2; };
     using t = GameSetup::game_type_t;
     data.bind_index(input_t::mp_set_textbox_game_ruleset, [&setup, juggernaut]() -> std::optional<i32> {
         switch(setup.game_type)
@@ -542,20 +571,9 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.bind_index(input_t::mp_set_textbox_teams_noteams, [&setup]() -> std::optional<i32> {
         return setup.game_type == t::ctf ? pregame_text::team_game : pregame_text::free_for_all;
     });
-    data.bind_index(input_t::mp_set_textbox_score_limit_type, [&setup, juggernaut]() -> std::optional<i32> {
-        switch(setup.game_type)
-        {
-        case t::ctf:
-            return pregame_text::captures;
-        case t::koth:
-            return pregame_text::minutes;
-        case t::oddball:
-            return juggernaut() ? pregame_text::frags : pregame_text::minutes;
-        case t::race:
-            return pregame_text::laps;
-        default:
-            return pregame_text::frags;
-        }
+    data.bind_index(input_t::mp_set_textbox_score_limit_type, [&setup]() -> std::optional<i32> {
+        auto const goal = score_goal(setup);
+        return goal ? pregame_text::captures + goal->unit : pregame_text::blank;
     });
     data.bind_index(input_t::mp_game_directions, [&setup, &lobby]() -> std::optional<i32> {
         if(lobby.seated_controllers().size() < 2)
@@ -564,28 +582,9 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             return pregame_text::blank;
         return lobby.both_teams() ? pregame_text::choose_teams : pregame_text::form_two_teams;
     });
-    /* The rules' own defaults, as each game type program declares them */
-    data.bind_text("score_limit_value_text_box", [&setup, option, juggernaut](std::u16string_view) {
-        int value = 0;
-        switch(setup.game_type)
-        {
-        case t::ctf:
-            value = option("score_limit").value_or(3);
-            break;
-        case t::koth:
-            value = (option("score_limit").value_or(120) + 59) / 60;
-            break;
-        case t::oddball:
-            value = juggernaut() ? option("kill_limit").value_or(15) : (option("score_limit").value_or(120) + 59) / 60;
-            break;
-        case t::race:
-            value = option("score_limit").value_or(3);
-            break;
-        default:
-            value = option("score_limit").value_or(25);
-            break;
-        }
-        auto const text = std::to_string(value);
+    data.bind_text("score_limit_value_text_box", [&setup](std::u16string_view) {
+        auto const goal = score_goal(setup);
+        auto const text = goal ? std::to_string(goal->limit) : std::string();
         return std::u16string(text.begin(), text.end());
     });
     data.bind_text("number_of_players_text_box", [&lobby](std::u16string_view) {

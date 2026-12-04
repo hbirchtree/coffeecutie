@@ -285,7 +285,6 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     bool                            m_click_pending{false};
     CIMouseButtonEvent::MouseButton mouse_buttons{CIMouseButtonEvent::NoneBtn};
     generation_idx_t                m_cursor_bitmap;
-    generation_idx_t                m_padlock; /*!< UIDataSource::padlock */
     /* Xbox: the noise its selected items and their descriptions carry */
     generation_idx_t                m_plasma_noise;
     generation_idx_t                m_default_font; /*!< for text with none */
@@ -306,6 +305,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         std::u16string   text; /*!< drawn instead, for text-only entries */
     };
     std::vector<button_icon_t> m_button_icons;
+    button_icon_t              m_padlock; /*!< UIDataSource::padlock and padlock_char */
     /* The shader's instance array, UI_INSTANCES */
     size_t m_instance_slots{512};
     /* Scroll position of each PC column list */
@@ -580,7 +580,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     UIDataSource::list_t const* rows_of(UIElementItem const& el) const
     {
         using items_t = blam::ui_element::list_items_t;
-        if(!m_data || (el.ui_element->list_items.flags & items_t::list_items_generated_in_code))
+        bool const column = el.ui_element->widget_type == blam::ui_element::widget_type_t::column_list;
+        if(!m_data || (!column && (el.ui_element->list_items.flags & items_t::list_items_generated_in_code)))
             return nullptr;
         auto inputs = el.ui_element->data_inputs.data(bitm_cache.magic);
         if(!inputs.has_value())
@@ -591,12 +592,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         return nullptr;
     }
 
-    /* The provider's list, for a widget whose items are generated in code */
+    /* The provider's list, for a widget whose items are generated in code;
+     * a column list (Xbox's server list) has rows to fill instead */
     UIDataSource::list_t const* list_of(UIElementItem const& el) const
     {
         using items_t = blam::ui_element::list_items_t;
         if(!m_data || !(el.ui_element->list_items.flags &
-                        items_t::list_items_generated_in_code))
+                        items_t::list_items_generated_in_code) ||
+           el.ui_element->widget_type == blam::ui_element::widget_type_t::column_list)
             return nullptr;
         auto inputs = el.ui_element->data_inputs.data(bitm_cache.magic);
         if(!inputs.has_value())
@@ -1493,6 +1496,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
     button_icon_t const* icon_of(char16_t c) const
     {
+        if(c == UIDataSource::padlock_char)
+            return &m_padlock;
         auto const idx = static_cast<size_t>(c - first_icon_char);
         return c >= first_icon_char && idx < m_button_icons.size()
                    ? &m_button_icons[idx]
@@ -2196,8 +2201,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                                                             : std::nullopt;
                 if(picture && *picture < 0)
                 {
-                    if(*picture == UIDataSource::padlock && m_padlock.valid())
-                        push_image(data, min, max, m_padlock);
+                    if(*picture == UIDataSource::padlock && m_padlock.image.valid())
+                        push_image(data, min, max, m_padlock.image);
                 } else if(!el.background.empty())
                 {
                     /* Description images hold one image per list item, as
@@ -3577,8 +3582,12 @@ std::vector<std::u16string> texts;
             continue;
         try
         {
-            auto& ui = e.subsystem_cast<UIRenderer>();
-            (cursor ? ui.m_cursor_bitmap : ui.m_padlock) = bitmaps.predict(tag.as_ref(), 0);
+            auto& ui    = e.subsystem_cast<UIRenderer>();
+            auto  image = bitmaps.predict(tag.as_ref(), 0);
+            if(cursor)
+                ui.m_cursor_bitmap = image;
+            else
+                ui.m_padlock = {.image = image, .uv = {0, 0, 1, 1}, .size = {16, 16}, .advance = 20.f};
         } catch(...)
         {
         }

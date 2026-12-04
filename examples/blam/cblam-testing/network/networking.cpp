@@ -86,6 +86,7 @@ using NetworkingManifest = compo::SubsystemManifest<
         const TickClock,
         const PlayerProfile,
         const LocalLobby,
+        const GameSetup,
         const BlamFiles<halo_version>>,
     type_list_t<comp_app::ScreenshotProvider>>;
 
@@ -457,8 +458,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 #endif
         if(m_listed_game)
         {
-            meta["game_type"] = magic_enum::enum_name(m_listed_game->first);
-            meta["teams"]     = m_listed_game->second;
+            meta["game_type"] = magic_enum::enum_name(m_listed_game->type);
+            meta["teams"]     = m_listed_game->teams;
+            if(auto const& goal = m_listed_game->goal)
+            {
+                meta["score_limit"] = std::max(goal->limit, 0);
+                meta["score_type"]  = magic_enum::enum_name(goal->unit);
+            }
         }
 
         if(m_server_auth.type == AuthType::Ed25519 && m_server_key)
@@ -2655,7 +2661,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 #if defined(USE_WEBRTC_TRANSPORT)
             m_listed_game.reset();
             if(auto const& game = p.subsystem<GameState>(); game.kind == GameState::kind_t::multiplayer)
-                m_listed_game = {game.game_type, game.teams};
+                m_listed_game = {game.game_type, game.teams, score_goal(p.subsystem<GameSetup>())};
             publish_server_metadata();
 #endif
             /* Local seats join the roster as they become active */
@@ -6252,8 +6258,14 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     bool          m_clock_base_journaled{false};
 #if defined(USE_WEBRTC_TRANSPORT)
     std::string m_last_metadata_sent;
-    /* The multiplayer game played and whether in teams, for the server list */
-    std::optional<std::pair<GameSetup::game_type_t, bool>> m_listed_game;
+    /* The multiplayer game played, for the server list */
+    struct listed_game_t
+    {
+        GameSetup::game_type_t      type;
+        bool                        teams;
+        std::optional<score_goal_t> goal;
+    };
+    std::optional<listed_game_t> m_listed_game;
 #endif
 
     /* Peer authentication, independent of how packets get there: the server's

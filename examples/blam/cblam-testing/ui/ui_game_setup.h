@@ -97,6 +97,23 @@ struct GameSetup : compo::SubsystemBase
 /*! The campaign level after `map`, none after the last */
 std::optional<std::string_view> next_campaign_map(std::string_view map);
 
+/*! A multiplayer map's place in ui.map's mp_map_list and mp_map_grafix */
+std::optional<libc_types::u16> multiplayer_map_index(std::string_view map);
+
+/*! What a game is played to, e.g. 3 captures; nothing in Infection */
+struct score_goal_t
+{
+    enum unit_t
+    {
+        captures,
+        minutes,
+        frags,
+        laps,
+    } unit;
+    int limit;
+};
+std::optional<score_goal_t> score_goal(GameSetup const& setup);
+
 /*! A ui.map string list's strings, by tag path */
 std::vector<std::u16string> ui_strings(compo::EntityContainer& e, std::string_view tag_name);
 
