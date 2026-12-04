@@ -1469,9 +1469,11 @@ struct PlayerCamera
     f32 screen_aspect{0.f};
     f32 split_aspect{0.f};
 
+    bool left_out{false}; /*!< No view or part in the game: a spectator's other seats */
+
     bool is_active() const
     {
-        return keyboard.enabled || controller.index.has_value();
+        return !left_out && (keyboard.enabled || controller.index.has_value());
     }
 };
 
