@@ -38,6 +38,8 @@ type adminInterfaceOpts struct {
 	host       string
 	port       string
 	privateKey string
+	// authorizedKeys is who may log in; empty lets anyone in, read-only.
+	authorizedKeys string
 }
 
 type adminInterfaceModel struct {
@@ -58,6 +60,8 @@ type app struct {
 	*ssh.Server
 	progs []*tea.Program
 	data  *adminInterfaceModel
+	// canEdit is set when sessions had to log in.
+	canEdit bool
 }
 
 // send dispatches a message to all running programs.
@@ -70,7 +74,8 @@ func (a *app) send(msg tea.Msg) {
 func newApp(opts adminInterfaceOpts, model adminInterfaceModel) *app {
 	a := new(app)
 	a.data = &model
-	s, err := wish.NewServer(
+	a.canEdit = opts.authorizedKeys != ""
+	options := []ssh.Option{
 		wish.WithAddress(net.JoinHostPort(opts.host, opts.port)),
 		wish.WithHostKeyPath(opts.privateKey),
 		wish.WithMiddleware(
@@ -78,7 +83,11 @@ func newApp(opts adminInterfaceOpts, model adminInterfaceModel) *app {
 			activeterm.Middleware(),
 			logging.Middleware(),
 		),
-	)
+	}
+	if a.canEdit {
+		options = append(options, wish.WithAuthorizedKeys(opts.authorizedKeys))
+	}
+	s, err := wish.NewServer(options...)
 	if err != nil {
 		log.Error("Could not start server", "error", err)
 	}
@@ -120,6 +129,7 @@ func (a *app) ProgramHandler(s ssh.Session) *tea.Program {
 	model.search = newSearchTab(a.data.journal)
 	model.peers = newPeersTab()
 	model.peers.refresh()
+	model.announce = newAnnouncementTab(a.canEdit)
 
 	model.serverSettings.SetRows(serverConfigItems(model.app.data))
 	model.serverList.SetItems(serverListItems(model.app.data.workingSet))
@@ -365,10 +375,11 @@ const (
 	tabLive = iota
 	tabSearch
 	tabPeers
+	tabAnnouncement
 	tabCount
 )
 
-var tabTitles = [tabCount]string{"Live", "Search", "Gateways"}
+var tabTitles = [tabCount]string{"Live", "Search", "Gateways", "Announcement"}
 
 type model struct {
 	*app
@@ -387,6 +398,7 @@ type model struct {
 	activeTab int
 	search    searchTab
 	peers     peersTab
+	announce  announcementTab
 
 	width           int
 	height          int
@@ -503,6 +515,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.search.setSize(msg.Width-2, msg.Height-tabBarHeight)
 		m.peers.setSize(msg.Width-2, msg.Height-tabBarHeight-2)
+		m.announce.setSize(msg.Width-2, msg.Height-tabBarHeight-2)
 		// Everything below sizes the live tab, which now starts under the
 		// tab bar -- take its rows out once, here, rather than from each
 		// of the panes it feeds.
@@ -544,6 +557,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.search, searchCmd = m.search.Update(msg)
 			return m, searchCmd
 		}
+		if m.activeTab == tabAnnouncement && m.announce.editable {
+			var announceCmd tea.Cmd
+			m.announce, announceCmd = m.announce.Update(msg)
+			return m, announceCmd
+		}
 		switch msg.Key().Code {
 		case 'q':
 			return m, tea.Quit
@@ -577,8 +595,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+	case tea.PasteMsg:
+		if m.activeTab == tabAnnouncement {
+			var announceCmd tea.Cmd
+			m.announce, announceCmd = m.announce.Update(msg)
+			return m, announceCmd
+		}
 	case tickMsg:
 		m.peers.refresh()
+		m.announce.refresh()
 		m.serverList.SetItems(serverListItems(m.app.data.workingSet))
 		m.serverSettings.SetRows(serverConfigItems(m.app.data))
 		if m.currentServerId != "" {
@@ -631,6 +656,12 @@ func (m model) View() tea.View {
 	}
 	if m.activeTab == tabPeers {
 		v := tea.NewView(m.renderTabBar() + containerStyle.Render(m.peers.View()))
+		v.AltScreen = true
+		return v
+	}
+
+	if m.activeTab == tabAnnouncement {
+		v := tea.NewView(m.renderTabBar() + containerStyle.Render(m.announce.View()))
 		v.AltScreen = true
 		return v
 	}
