@@ -146,9 +146,8 @@ static void NotifyThread(
     auto& notified  = threadFlags->second->notified;
     auto& queue     = queueRef->second;
 
-    auto wakeupTime = queue.time_till_next(currentBase.value_or(clock_now()));
-
-    if(wakeupTime <= previousDeadline.value_or(wakeupTime))
+    if(!previousDeadline ||
+       queue.time_till_next(currentBase.value_or(clock_now())) <= *previousDeadline)
     {
         Profiler::DeepProfile(RQ_API "Notifying thread");
         notified.store(true);
@@ -195,6 +194,7 @@ STATICINLINE void ThreadQueueSleep(
 
     {
         std::unique_lock _(queue->m_tasks_lock);
+        queue->take_incoming();
         auto             currentTime = clock_now();
         sleepTime                    = queue->time_till_next(currentTime);
         queue->m_next_wakeup         = currentTime + sleepTime;
@@ -409,16 +409,9 @@ detail::result<u64, RuntimeQueueError> runtime_queue::Queue(
     }
 
     DProfContext _(RQ_API "Adding task to Queue");
-    auto&        ref = *queue;
+    auto id = queue->enqueue(std::move(task));
 
-    std::unique_lock __(queue->m_tasks_lock);
-
-    auto currentBase      = clock_now();
-    auto previousNextTime = ref.time_till_next(currentBase);
-
-    auto id = ref.enqueue(std::move(task));
-
-    NotifyThread(context, queue->m_thread_id, previousNextTime, currentBase);
+    NotifyThread(context, queue->m_thread_id);
 
     return id;
 }
@@ -430,16 +423,9 @@ detail::result<u64, RuntimeQueueError> runtime_queue::Queue(
         return stl_types::failure(RQE::ShuttingDown);
 
     DProfContext _(RQ_API "Adding dependent task to queue");
-    auto&        ref = *queue;
+    auto id = queue->enqueue(std::move(task));
 
-    std::unique_lock __(queue->m_tasks_lock);
-
-    auto currentBase      = clock_now();
-    auto previousNextTime = ref.time_till_next(currentBase);
-
-    auto id = ref.enqueue(std::move(task));
-
-    NotifyThread(context, queue->m_thread_id, previousNextTime, currentBase);
+    NotifyThread(context, queue->m_thread_id);
 
     return id;
 }
@@ -467,14 +453,14 @@ std::optional<RuntimeQueueError> runtime_queue::Block(
     if(!queue)
         return RQE::InvalidQueue;
 
+    std::unique_lock ___(queue->m_tasks_lock);
+    queue->take_incoming();
+
     if(auto res = GetTask(queue->m_tasks, taskId); res.has_error())
         return res.error();
     else
     {
         auto [task, idx] = res.value();
-        /* We do this check in case we are executing in the queue */
-        /* Otherwise we deadlock */
-        std::unique_lock ___(queue->m_tasks_lock);
 
         if(!queue->m_tasks[idx].alive)
         {
@@ -505,6 +491,7 @@ std::optional<RuntimeQueueError> runtime_queue::Unblock(
         return RQE::InvalidQueue;
 
     std::unique_lock _(queue->m_tasks_lock);
+    queue->take_incoming();
 
     if(auto res = GetTask(queue->m_tasks, taskId); res.has_error())
         return res.error();
@@ -535,6 +522,7 @@ std::optional<RuntimeQueueError> runtime_queue::CancelTask(
         return RQE::InvalidQueue;
 
     std::unique_lock _(queue->m_tasks_lock);
+    queue->take_incoming();
 
     for(auto& dependent_task : queue->m_dependent_tasks)
     {
@@ -587,6 +575,7 @@ std::optional<RuntimeQueueError> runtime_queue::AwaitTask(
      * then the pointer was dangling and the deadline was read out of freed
      * memory. That is what made this never return. */
     std::unique_lock lock(queueRef->m_tasks_lock);
+    queueRef->take_incoming();
 
     auto find_task = [&queueRef, taskId] {
         return std::find_if(
@@ -745,6 +734,7 @@ void runtime_queue::execute_tasks()
     Profiler::DeepPushContext(RQ_API "Locking queue");
     std::unique_lock _(m_tasks_lock);
     Profiler::DeepPopContext();
+    take_incoming();
 
     auto currTime = clock_now();
 
@@ -872,6 +862,7 @@ stl_types::thread_id_t runtime_queue::thread_id() const
 size_t runtime_queue::task_count()
 {
     std::unique_lock _(m_tasks_lock);
+    take_incoming();
     return std::count_if(
                m_dependent_tasks.begin(),
                m_dependent_tasks.end(),
@@ -883,16 +874,15 @@ size_t runtime_queue::task_count()
 
 u64 runtime_queue::enqueue(runtime_task&& task)
 {
-    std::unique_lock _(m_tasks_lock);
+    std::unique_lock _(m_incoming_lock);
     u64              output = ++m_task_index;
-    m_tasks.emplace_back(
+    m_incoming.emplace_back(
         task_data_t{
             .task       = std::move(task),
             .index      = output,
             .alive      = true,
             .to_dispose = false,
         });
-    sortTasks();
     return output;
 }
 
@@ -900,14 +890,27 @@ u64 runtime_queue::enqueue(std::unique_ptr<dependent_task_invoker>&& task)
 {
     if(!task)
         Throw(undefined_behavior("nullptr passed as dependent_task!"));
-    std::unique_lock _(m_tasks_lock);
+    std::unique_lock _(m_incoming_lock);
     u64              output = ++m_task_index;
-    m_dependent_tasks.emplace_back(
+    m_incoming_dependent.emplace_back(
         dependent_task_data_t{
             .task  = std::move(task),
             .index = output,
         });
     return output;
+}
+
+void runtime_queue::take_incoming()
+{
+    std::unique_lock _(m_incoming_lock);
+    if(!m_incoming.empty())
+    {
+        std::move(m_incoming.begin(), m_incoming.end(), std::back_inserter(m_tasks));
+        m_incoming.clear();
+        sortTasks();
+    }
+    std::move(m_incoming_dependent.begin(), m_incoming_dependent.end(), std::back_inserter(m_dependent_tasks));
+    m_incoming_dependent.clear();
 }
 
 void runtime_queue::sortTasks()

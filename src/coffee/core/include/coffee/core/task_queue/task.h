@@ -9,7 +9,9 @@
 #include <peripherals/stl/time_types.h>
 #include <peripherals/stl/tuple_foreach.h>
 
+#include <atomic>
 #include <future>
+#include <mutex>
 #include <shared_mutex>
 
 namespace rq {
@@ -670,6 +672,8 @@ class runtime_queue
     stl_types::thread_id_t thread_id() const;
 
     size_t task_count();
+    /*! Takes in what was queued; with m_tasks_lock held */
+    void take_incoming();
 
     /*!
      * \brief Create a new thread context, do nothing else.
@@ -729,8 +733,13 @@ class runtime_queue
 
     std::vector<task_data_t>           m_tasks;
     std::vector<dependent_task_data_t> m_dependent_tasks;
+    /* Queued since the last pass. A pass holds m_tasks_lock throughout, and
+     * two queues adding to each other would wait on one another for it */
+    std::mutex                         m_incoming_lock;
+    std::vector<task_data_t>           m_incoming;
+    std::vector<dependent_task_data_t> m_incoming_dependent;
     stl_types::thread_id_t             m_thread_id{0};
-    u64                                m_task_index{0};
+    std::atomic<u64>                   m_task_index{0};
     u64                                m_current_task_id{0};
 
     static runtime_queue* find_queue(stl_types::thread_id_t id);
