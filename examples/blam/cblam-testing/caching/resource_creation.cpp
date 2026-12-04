@@ -1342,12 +1342,15 @@ void create_resources(compo::EntityContainer& e)
     resources.bone_matrix_buf->alloc();
     resources.bone_matrix_buf->commit(memory_budget::bone_buffer);
 
+    /* Written whole each frame: without Discard that waits for the GPU to be
+     * done with the last one */
+    auto const world_access = RSCA::WriteOnly | RSCA::Immutable | RSCA::Discard;
     if(api.feature_info().buffer.ubo)
     {
         resources.world_store =
-            api.alloc_buffer(gfx::buffers::constants, access);
+            api.alloc_buffer(gfx::buffers::constants, world_access);
     } else
-        resources.world_store = api.alloc_buffer(gfx::buffers::vertex, access);
+        resources.world_store = api.alloc_buffer(gfx::buffers::vertex, world_access);
     resources.world_store->alloc();
     resources.world_store->commit(sizeof(materials::world_data));
 

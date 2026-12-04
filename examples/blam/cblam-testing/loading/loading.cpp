@@ -531,20 +531,12 @@ struct ResourceLoader
             Span<const blam::scn::skybox::light> lights =
                 skybox_.lights.data(magic).value();
 
-            Span<materials::world_data> world_data =
-                resources.world_store->map<materials::world_data>(0);
-            if(world_data.empty())
-            {
-                resources.world_store->unmap();
-                cWarning("Skybox update without a mapped world buffer");
-                return;
-            }
-
-            for(auto& slot : world_data[0].lighting)
+            auto& world = resources.world;
+            for(auto& slot : world.lighting)
                 slot = {};
             for(auto const& [i, light] : stl_types::const_enumerate(lights))
             {
-                if(i >= std::size(world_data[0].lighting))
+                if(i >= std::size(world.lighting))
                     break;
                 f32   yaw   = light.radiosity.direction.x;
                 f32   pitch = light.radiosity.direction.y;
@@ -555,36 +547,38 @@ struct ResourceLoader
                 };
                 /* .w carries the light's interior/exterior flags  (1 =
                  * exteriors, 2 = interiors). */
-                world_data[0].lighting[i].light_direction = Vecf4{
+                world.lighting[i].light_direction = Vecf4{
                     rotation,
                     static_cast<f32>(light.radiosity.flags),
                 };
-                world_data[0].lighting[i].light_color = Vecf4{
+                world.lighting[i].light_color = Vecf4{
                     light.radiosity.color,
                     light.radiosity.power,
                 };
             }
 
-            world_data[0].fog.indoor_color =
+            world.fog.indoor_color =
                 Vecf4(skybox_.indoor_fog.color, skybox_.indoor_fog.density);
-            world_data[0].fog.indoor_ambient = Vecf4(
+            world.fog.indoor_ambient = Vecf4(
                 skybox_.indoor_ambient.color, skybox_.indoor_ambient.power);
-            world_data[0].fog.outdoor_color =
+            world.fog.outdoor_color =
                 Vecf4(skybox_.outdoor_fog.color, skybox_.outdoor_fog.density);
-            world_data[0].fog.outdoor_ambient = Vecf4(
+            world.fog.outdoor_ambient = Vecf4(
                 skybox_.outdoor_ambient.color, skybox_.outdoor_ambient.power);
 
-            world_data[0].fog.distances = Vecf4(
+            world.fog.distances = Vecf4(
                 skybox_.indoor_fog.start_distance,
                 skybox_.indoor_fog.opaque_distance,
                 skybox_.outdoor_fog.start_distance,
                 skybox_.outdoor_fog.opaque_distance);
 
             if(skybox_.outdoor_fog.opaque_distance < 1)
-                world_data[0].fog.distances.w = 1000.f;
+                world.fog.distances.w = 1000.f;
 
-            world_data[0].point_count = {};
-            resources.world             = world_data[0];
+            world.point_count = {};
+            auto mapped = resources.world_store->map<materials::world_data>(0);
+            if(!mapped.empty())
+                mapped[0] = world;
             resources.world_store->unmap();
 
             if(skybox_.model.valid())
