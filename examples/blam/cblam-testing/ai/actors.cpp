@@ -2339,7 +2339,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         /* As a player's: from the gun's muzzle in its hand, at what it looks at */
         Vecf3 const eye    = eye_of(p, id);
         Vecf3 const target = actor.last_seen + chest_of(p, actor.target);
-        Vecf3 const aim    = burst_aim(actor, actv, target, starting);
+        Vecf3 const aim    = burst_aim(actor, actv, eye, target, starting);
         Vecf3 const muzzle = trigger_of(p, id, *gun).value_or(
             eye + glm::normalize(aim - eye) * WeaponFireEvent::muzzle_distance);
         /* A friend in the line of fire: the burst waits, and it looks for
@@ -2426,8 +2426,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
      * following the target only as well as its tracking, scaled by the
      * difficulty, lets it: on Normal a burst stays on where the target was
      * when it began */
-    Vecf3 burst_aim(Actor& actor, actv_t const& actv, Vecf3 const& target, bool starting)
+    Vecf3 burst_aim(Actor& actor, actv_t const& actv, Vecf3 const& eye, Vecf3 const& target, bool starting)
     {
+        if(static_cast<team_t>(actor.team) == team_t::flood)
+            return sweep(actor, actv, eye, target, starting);
         f32 const tracking =
             glm::clamp(actv.target_tracking * scaled(&blam::globals::difficulty::target_tracking), 0.f, 1.f);
         if(starting)
@@ -2445,6 +2447,28 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         f32 const   step = uniform(actv.burst_return_length);
         if(left > 1e-4f)
             actor.burst_aim += to / left * std::min(step, left);
+        return actor.burst_aim;
+    }
+
+    /* The Flood don't settle on the target: a burst opens to its left or
+     * right and crosses it once, by the return length over the whole burst */
+    Vecf3 sweep(Actor& actor, actv_t const& actv, Vecf3 const& eye, Vecf3 const& target, bool starting)
+    {
+        if(!starting)
+            return actor.burst_aim += actor.burst_step;
+        Vecf3 const ahead = target - eye;
+        Vecf3       side{-ahead.y, ahead.x, 0.f};
+        side = glm::dot(side, side) > 1e-6f ? glm::normalize(side) : Vecf3{0.f, 1.f, 0.f};
+        if(chance(.5f))
+            side = -side;
+        auto const off = [&](f32 most, f32 length) {
+            f32 const angle = uniform({-most, most});
+            return (side * std::cos(angle) + Vecf3{0.f, 0.f, std::sin(angle)}) * length *
+                   scaled(&blam::globals::difficulty::burst_error);
+        };
+        actor.burst_aim  = target + off(actv.burst_origin_angle, actv.burst_origin_radius);
+        actor.burst_step = off(actv.burst_return_angle, -uniform(actv.burst_return_length)) /
+                           static_cast<f32>(std::max(actor.burst_left - 1, 1));
         return actor.burst_aim;
     }
 
