@@ -3,6 +3,7 @@
 
 #include "game_events.h"
 #include "ui/ui_data.h"
+#include "ui/ui_game_setup.h"
 
 #include <coffee/core/CDebug>
 #include <coffee/core/task_queue/task.h>
@@ -25,6 +26,7 @@ struct server_t
     std::string id;
     std::string key; /*!< Ed25519 public key, base64 */
     std::string map;
+    std::string game_type; /*!< GameSetup::game_type_t's name; empty from older servers */
     u32         players{0};
     u32         players_max{0};
     bool        locked{false};
@@ -48,6 +50,21 @@ std::optional<std::string> list_url(std::string const& gateway)
     return std::nullopt;
 }
 
+/* Servers write their own metadata: a field of another type reads as missing */
+template<typename T>
+T field(nlohmann::json const& from, char const* name, T missing)
+{
+    auto const it = from.find(name);
+    if(it == from.end())
+        return missing;
+    if constexpr(std::is_same_v<T, std::string>)
+        return it->is_string() ? it->template get<T>() : missing;
+    else if constexpr(std::is_same_v<T, bool>)
+        return it->is_boolean() ? it->template get<T>() : missing;
+    else
+        return it->is_number_unsigned() ? it->template get<T>() : missing;
+}
+
 std::vector<server_t> parse(std::string_view body)
 {
     std::vector<server_t> out;
@@ -59,17 +76,18 @@ std::vector<server_t> parse(std::string_view body)
         if(!entry.is_object())
             continue;
         server_t server{
-            .id     = entry.value("name", std::string()),
-            .key    = entry.value("key", std::string()),
-            .locked = entry.value("private", false),
+            .id     = field(entry, "name", std::string()),
+            .key    = field(entry, "key", std::string()),
+            .locked = field(entry, "private", false),
         };
         if(server.id.empty())
             continue;
         if(auto meta = entry.find("metadata"); meta != entry.end() && meta->is_object())
         {
-            server.map         = meta->value("map", std::string());
-            server.players     = meta->value("player_count", 0u);
-            server.players_max = meta->value("player_count_max", 0u);
+            server.map         = field(*meta, "map", std::string());
+            server.game_type   = field(*meta, "game_type", std::string());
+            server.players     = field(*meta, "player_count", 0u);
+            server.players_max = field(*meta, "player_count_max", 0u);
         }
         out.push_back(std::move(server));
     }
@@ -87,6 +105,19 @@ struct ServerBrowser : compo::SubsystemBase
     std::vector<server_t> servers;
     u16                   selected{0};
     bool                  fetching{false};
+    /* The screen's own short names: ANY, CTF, SLAYER, ODDBALL, KING, RACE */
+    std::vector<std::u16string> type_names;
+
+    std::u16string short_type(std::string_view type) const
+    {
+        constexpr std::array<std::string_view, 6> order = {"", "ctf", "slayer", "oddball", "koth", "race"};
+        auto const at = static_cast<size_t>(std::find(order.begin(), order.end(), type) - order.begin());
+        if(at > 0 && at < std::min(order.size(), type_names.size()))
+            return type_names[at];
+        std::string out(type);
+        std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return std::toupper(c); });
+        return to_u16(out);
+    }
 
 #if defined(FEATURE_ENABLE_Net)
     rq::runtime_queue*                                         worker{};
@@ -160,7 +191,9 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
 #endif
 
     auto& data = e.subsystem_cast<UIDataSource>();
-    data.on_function(func_t::gamespy_screen_init, [&browser](UIFunctionCall const&) {
+    data.on_function(func_t::gamespy_screen_init, [&e, &browser](UIFunctionCall const&) {
+        browser.type_names = ui_strings(
+            e, "ui\\shell\\main_menu\\multiplayer_type_select\\join_game\\filters\\var_filter_gametype");
         browser.refresh();
         return ui_result_t::ok;
     });
@@ -204,6 +237,8 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
                     return to_u16(server.id);
                 if(widget == "server_item_map")
                     return to_u16(server.map);
+                if(widget == "server_item_type")
+                    return browser.short_type(server.game_type);
                 if(widget == "server_item_players")
                     return to_u16(fmt::format("{}/{}", server.players, server.players_max));
                 if(widget == "server_item_locked")

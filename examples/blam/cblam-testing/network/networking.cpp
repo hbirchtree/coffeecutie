@@ -449,6 +449,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         meta["player_count"]     = player_count;
         meta["player_count_max"] = 16;
         meta["password"]         = !m_server_password.empty();
+        if(m_listed_game)
+        {
+            meta["game_type"] = magic_enum::enum_name(m_listed_game->first);
+            meta["teams"]     = m_listed_game->second;
+        }
 
         if(m_server_auth.type == AuthType::Ed25519 && m_server_key)
             meta = sign_metadata_ed25519(std::move(meta), m_server_key);
@@ -2642,6 +2647,9 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         if(is_server())
         {
 #if defined(USE_WEBRTC_TRANSPORT)
+            m_listed_game.reset();
+            if(auto const& game = p.subsystem<GameState>(); game.kind == GameState::kind_t::multiplayer)
+                m_listed_game = {game.game_type, game.teams};
             publish_server_metadata();
 #endif
             /* Local seats join the roster as they become active */
@@ -6238,6 +6246,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     bool          m_clock_base_journaled{false};
 #if defined(USE_WEBRTC_TRANSPORT)
     std::string m_last_metadata_sent;
+    /* The multiplayer game played and whether in teams, for the server list */
+    std::optional<std::pair<GameSetup::game_type_t, bool>> m_listed_game;
 #endif
 
     /* Peer authentication, independent of how packets get there: the server's
