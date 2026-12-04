@@ -93,6 +93,11 @@ include(toolchain/cmake/Modules/SubprojectFunctions.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
+
+# Clang rejects narrowing in braces, where GCC only warns
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+  add_compile_options($<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Werror=narrowing>)
+endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
 set(CMAKE_CXX_SCAN_FOR_MODULES FALSE)
 

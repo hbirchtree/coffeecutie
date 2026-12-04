@@ -1426,7 +1426,7 @@ struct EffectSystem
             break;
         case tag_class_t::elec:
             if(auto const* tag = tag_data<lightning>(ref, tag_class_t::elec))
-                m_lightning.push_back({.tag = tag, .parent = entity, .scale = scale, .seed = m_rng()});
+                m_lightning.push_back({.tag = tag, .parent = entity, .scale = scale, .seed = static_cast<u32>(m_rng())});
             break;
         case tag_class_t::flag:
             if(auto const* tag = tag_data<blam::scn::flag>(ref, tag_class_t::flag))

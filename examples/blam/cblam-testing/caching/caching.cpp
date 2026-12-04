@@ -1141,7 +1141,7 @@ void ModelCache<V>::advance_playback(AnimationPlayback& anim, f32 delta)
             if(auto const key = sound_key(*clip);
                key && anim.cue_count < anim.cues.size() &&
                key_passed(key->frame, static_cast<i32>(count), before, after, start))
-                anim.cues[anim.cue_count++] = {layer.graph, key->sound};
+                anim.cues[anim.cue_count++] = {layer.graph, static_cast<i16>(key->sound)};
         }
         if(layer.time < length)
             continue;
