@@ -26,7 +26,10 @@ struct server_t
     std::string id;
     std::string key; /*!< Ed25519 public key, base64 */
     std::string map;
-    std::string game_type; /*!< GameSetup::game_type_t's name; empty from older servers */
+    std::string game_type; /*!< GameSetup::game_type_t's name; empty from older servers, as what follows */
+    std::string score_type;
+    u32         score_limit{0};
+    bool        teams{false};
     u32         players{0};
     u32         players_max{0};
     bool        locked{false};
@@ -49,6 +52,33 @@ std::optional<std::string> list_url(std::string const& gateway)
     if(gateway.starts_with("http://") || gateway.starts_with("https://"))
         return gateway + "/server-list";
     return std::nullopt;
+}
+
+/* A game type's place in the game's own lists: game_type_grafix, the names
+ * in ui\multiplayer_game_text and the short ones of the PC join screen */
+struct type_place_t
+{
+    std::string_view type;
+    u16              picture, text, short_text;
+};
+constexpr std::array<type_place_t, 5> type_places = {{
+    {"ctf", 0, 3, 1},
+    {"koth", 1, 6, 4},
+    {"slayer", 2, 4, 2},
+    {"oddball", 3, 5, 3},
+    {"race", 4, 7, 5},
+}};
+
+type_place_t const* place_of(std::string_view type)
+{
+    auto const at = std::find_if(
+        type_places.begin(), type_places.end(), [type](type_place_t const& place) { return place.type == type; });
+    return at != type_places.end() ? &*at : nullptr;
+}
+
+std::u16string string_at(std::vector<std::u16string> const& strings, size_t at)
+{
+    return at < strings.size() ? strings[at] : std::u16string();
 }
 
 /* Servers write their own metadata: a field of another type reads as missing */
@@ -87,6 +117,9 @@ std::vector<server_t> parse(std::string_view body)
         {
             server.map         = field(*meta, "map", std::string());
             server.game_type   = field(*meta, "game_type", std::string());
+            server.score_type  = field(*meta, "score_type", std::string());
+            server.score_limit = field(*meta, "score_limit", 0u);
+            server.teams       = field(*meta, "teams", false);
             server.relayed     = field(*meta, "relayed", false);
             server.players     = field(*meta, "player_count", 0u);
             server.players_max = field(*meta, "player_count_max", 0u);
@@ -107,18 +140,70 @@ struct ServerBrowser : compo::SubsystemBase
     std::vector<server_t> servers;
     u16                   selected{0};
     bool                  fetching{false};
-    /* The screen's own short names: ANY, CTF, SLAYER, ODDBALL, KING, RACE */
-    std::vector<std::u16string> type_names;
+    std::chrono::steady_clock::time_point fetched{};
+    std::vector<std::u16string> short_types, game_text, map_names, search_text; /*!< ui.map's */
 
     std::u16string short_type(std::string_view type) const
     {
-        constexpr std::array<std::string_view, 6> order = {"", "ctf", "slayer", "oddball", "koth", "race"};
-        auto const at = static_cast<size_t>(std::find(order.begin(), order.end(), type) - order.begin());
-        if(at > 0 && at < std::min(order.size(), type_names.size()))
-            return type_names[at];
+        if(auto const* place = place_of(type); place && place->short_text < short_types.size())
+            return short_types[place->short_text];
         std::string out(type);
-        std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return std::toupper(c); });
+        if(!out.empty())
+            out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
         return to_u16(out);
+    }
+
+    /* A text box of the Xbox list and the panel beside it; a blank keeps
+     * the tag's own text away */
+    std::u16string system_link_text(std::string_view widget, u16 row) const
+    {
+        if(row >= servers.size())
+            return widget == "looking_for_servers_text" ? string_at(search_text, 1) : u" ";
+        auto const& server = servers[row];
+        if(widget.starts_with("server_list_item"))
+            return (server.locked ? std::u16string(1, UIDataSource::padlock_char) : std::u16string()) +
+                   to_u16(server.id);
+        if(widget == "mp_game_description_labels")
+            return {};
+        if(widget == "var_game_status")
+            return string_at(game_text, server.players < server.players_max ? 20 : 19); /* Accepting players, closed */
+        if(widget == "var_number_of_players")
+            return to_u16(fmt::format("{}/{}", server.players, server.players_max));
+        if(widget == "var_map")
+        {
+            auto const at = multiplayer_map_index(server.map);
+            return at ? string_at(map_names, *at) : to_u16(server.map.empty() ? " " : server.map);
+        }
+        if(server.game_type.empty())
+            return u" ";
+        if(widget == "var_game_rules")
+        {
+            auto const* place = place_of(server.game_type);
+            return place ? string_at(game_text, place->text) : short_type(server.game_type);
+        }
+        if(widget == "var_mode")
+            return string_at(game_text, server.teams ? 12 : 13);
+        constexpr std::array<std::string_view, 4> units = {"captures", "minutes", "frags", "laps"};
+        auto const unit = static_cast<size_t>(std::find(units.begin(), units.end(), server.score_type) - units.begin());
+        if(widget == "var_score_limit" && unit < units.size())
+            return to_u16(std::to_string(server.score_limit));
+        if(widget == "var_score_limit_type" && unit < units.size())
+            return string_at(game_text, 22 + unit);
+        return u" ";
+    }
+
+    /* The panel's pictures; each has one for what isn't known */
+    std::optional<libc_types::i32> system_link_picture(std::string_view widget, u16 row) const
+    {
+        auto const* server = row < servers.size() ? &servers[row] : nullptr;
+        if(widget == "mp_map_graphic")
+            return server ? multiplayer_map_index(server->map).value_or(13) : 13;
+        if(widget == "game_type_graphic")
+        {
+            auto const* place = server ? place_of(server->game_type) : nullptr;
+            return place ? place->picture : 5;
+        }
+        return std::nullopt;
     }
 
 #if defined(FEATURE_ENABLE_Net)
@@ -133,6 +218,7 @@ struct ServerBrowser : compo::SubsystemBase
         if(!url || fetching || !worker)
             return;
         fetching = true;
+        fetched  = std::chrono::steady_clock::now();
         [[maybe_unused]] auto queued = rq::runtime_queue::QueueImmediate(
             worker, rq::detail::duration(), [url = *url, done = on_fetched] {
                 auto found = std::make_shared<std::vector<server_t>>();
@@ -203,7 +289,7 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
 
     auto& data = e.subsystem_cast<UIDataSource>();
     data.on_function(func_t::gamespy_screen_init, [&e, &browser](UIFunctionCall const&) {
-        browser.type_names = ui_strings(
+        browser.short_types = ui_strings(
             e, "ui\\shell\\main_menu\\multiplayer_type_select\\join_game\\filters\\var_filter_gametype");
         browser.refresh();
         return ui_result_t::ok;
@@ -229,6 +315,40 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
             return ui_result_t::ok;
         }
     });
+
+    /* Xbox's system link screen. A joins; with no servers it creates a game,
+     * as Y always does */
+    data.on_function(func_t::initialize_net_game_server_list, [&e, &browser](UIFunctionCall const&) {
+        browser.game_text   = ui_strings(e, "ui\\multiplayer_game_text");
+        browser.map_names   = ui_strings(e, "ui\\shell\\main_menu\\mp_map_list");
+        browser.search_text = ui_strings(
+            e, "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\server_list\\looking_for_servers_message");
+        browser.refresh();
+        return ui_result_t::ok;
+    });
+    data.on_function(func_t::dispose_net_game_server_list, [](UIFunctionCall const&) { return ui_result_t::ok; });
+    data.on_function(func_t::start_network_game_server, [](UIFunctionCall const&) { return ui_result_t::ok; });
+    data.on_function(func_t::net_game_join_from_server_list, [&e, &browser](UIFunctionCall const& call) {
+        return browser.join(e, browser.selected, call.text);
+    });
+    data.on_function(func_t::start_server_if_none_advertised, [&browser](UIFunctionCall const&) {
+        return browser.servers.empty() ? ui_result_t::ok : ui_result_t::failed;
+    });
+    data.bind_list(
+        input_t::server_list_update,
+        UIDataSource::list_t{
+            .count =
+                [&browser] {
+                    /* It has no button to refresh with, so it does while shown */
+                    if(std::chrono::steady_clock::now() - browser.fetched > std::chrono::seconds(10))
+                        browser.refresh();
+                    return static_cast<u16>(std::min<size_t>(browser.servers.size(), 0xffff));
+                },
+            .get  = [&browser] { return browser.selected; },
+            .set  = [&browser](u16 row) { browser.selected = row; },
+            .text = [&browser](std::string_view widget, u16 row) { return browser.system_link_text(widget, row); },
+            .picture = [&browser](std::string_view widget, u16 row) { return browser.system_link_picture(widget, row); },
+        });
 
     data.bind_list(
         input_t::gamespy_screen_update,

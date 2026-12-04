@@ -76,6 +76,7 @@ struct UIDataSource : compo::SubsystemBase
     };
     static constexpr libc_types::i32 no_picture = -1;
     static constexpr libc_types::i32 padlock    = -2; /*!< What locked game types have */
+    static constexpr char16_t padlock_char = 0xE0FF;  /*!< The same, within a line of text */
     using data_function_t = blam::ui_element::data_function_t;
 
     /* A row the map has no widgets for, drawn below a column list's own
