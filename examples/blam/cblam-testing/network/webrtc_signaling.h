@@ -54,7 +54,9 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
     void Start();
 
     bool Ready() const;
-    bool Failed() const;
+    /*! Holds back a refusal until the gateway said why, or took too long to.
+     * Main thread only. */
+    bool Failed();
     /*! Why it failed, for the player */
     std::string Error() const;
 
@@ -86,6 +88,7 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
     void onWebSocketOpen();
     void onWebSocketMessage(std::string const& text);
     void sendJSON(std::string const& json);
+    std::string signalUrl() const;
     /*! Sends the offer once both ICE gathering and the WebSocket are
      * ready -- order isn't fixed: libdatachannel (native) only starts
      * gathering once setLocalDescription() is called from
@@ -123,6 +126,9 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
     std::string              m_pendingOfferSdp;
     std::vector<std::string> m_serverTransports;
     nlohmann::json           m_metadata;
+
+    struct RefusalQuery;
+    std::unique_ptr<RefusalQuery> m_refusal;
 };
 
 class GatewayServerRegistration;
