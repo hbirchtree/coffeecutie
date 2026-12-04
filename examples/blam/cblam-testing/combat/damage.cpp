@@ -399,6 +399,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         f32 const  before  = status->shield;
         f32 const  body    = status->body;
         apply(*status, amount, shield_mult, body_mult, jpt.damage_flags, headshot, leak);
+        status->recent_body += std::max(body - status->body, 0.f);
         maim(p, unit, *status, part, body - status->body);
         if(before > 0.f && status->shield <= 0.f)
             shield_down(p, unit, true);
@@ -422,7 +423,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         Proxy& p, u64 unit, BipedStatus& status, f32 amount, bool head, Vecf3 const& blow, std::optional<Vecf3> at)
     {
         auto const* model = p.template get<Model>(unit);
-        if(!model || glm::dot(blow, blow) < 1e-8f)
+        if(!model || amount <= 0.f || glm::dot(blow, blow) < 1e-8f)
             return false;
         f32 soft = -1.f, hard = -1.f, height = blow_waist * 2.f;
         if(auto const* info = p.template get<PlayerInfo>(unit))
@@ -437,16 +438,18 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 auto const& t = u.value()[0];
                 if((t.unit_flags & flags_t::resists_pings) == flags_t::none)
                 {
-                    if(t.soft_ping_threshold > 0.f || t.soft_ping_interrupt_time > 0.f)
-                        soft = t.soft_ping_threshold;
+                    soft = t.soft_ping_threshold;
                     if(t.hard_ping_threshold > 0.f || t.hard_ping_interrupt_time > 0.f)
                         hard = t.hard_ping_threshold;
                 }
             }
+        /* Hard by the one blow, or by what a burst has taken off its body */
         f32 const share = amount / std::max(status.maximum_body(), 1e-3f);
-        bool const hard_ping = hard >= 0.f && share >= hard;
+        bool const hard_ping = hard >= 0.f && std::max(share, status.recent_body) >= hard;
         if(!hard_ping && !(soft >= 0.f && share >= soft))
             return false;
+        if(hard_ping)
+            status.recent_body = 0.f;
         status.blow       = blow;
         status.blow_flags = (hard_ping ? BipedStatus::blow_hard : 0) | (head ? BipedStatus::blow_head : 0);
         if(at && at->z > model->position.z + height * .5f)
@@ -1546,6 +1549,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         {
             auto& status = unit.template get<BipedStatus>();
             status.recent_shield = std::max(status.recent_shield - dt / recent_fade, 0.f);
+            status.recent_body   = std::max(status.recent_body - dt * recent_body_fade, 0.f);
             status.felled        = std::max(status.felled - dt, 0.f);
             /* An over shield runs down to a full one */
             if(status.shield > 1.f)
@@ -1679,6 +1683,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     static constexpr f32   blow_waist       = .35f; /* wu above the feet, without a biped height */
     static constexpr u16   ting_sound       = 43;   /* matg's multiplayer sounds: game_modes::announcer::ting */
     static constexpr f32 recent_fade = .75f; /* seconds a shield hit glows */
+    static constexpr f32 recent_body_fade = .5f; /* of the body, a second */
     static constexpr f32   default_recharge = 2.f;  /* s */
     static constexpr f32   dead_below       = 1e-4f;
     static constexpr f32   hatch_wait       = .5f;  /* s, at most, for the burst */
