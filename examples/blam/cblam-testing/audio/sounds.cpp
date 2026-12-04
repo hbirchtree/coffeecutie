@@ -1586,6 +1586,8 @@ struct SoundSystem
         }
         if(ev.type == SoundEvent::stop_sound)
         {
+            /* Or it plays once the sounds are in */
+            std::erase_if(queued_events, [&ev](queued_event_t const& q) { return q.event.entity_id == ev.entity_id; });
             stop(ev.entity_id);
             return;
         }
