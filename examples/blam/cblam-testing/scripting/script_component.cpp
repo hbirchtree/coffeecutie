@@ -5624,7 +5624,9 @@ struct BlamScript
             .squad     = recruit.squad,
             .variant   = variant,
             .team      = recruit.team,
-            .post      = recruit.post};
+            .post      = recruit.post,
+            /* One the scenario has no use for, or outside any encounter */
+            .actv      = variant < 0 || recruit.encounter < 0 ? recruit.variant.tag_id.value() : 0u};
         m_spawning.insert(recruit.net_id);
         for(auto& [_, ids] : m_actors)
             if(std::find(ids.begin(), ids.end(), recruit.like) != ids.end())

@@ -35,6 +35,7 @@
 #include "game/game_mode.h"
 #include "game/variants.h"
 #include "ai/actors.h"
+#include "ai/takeover.h"
 #include "combat/damage.h"
 #include "world/devices.h"
 #include "combat/projectiles.h"
@@ -432,6 +433,7 @@ i32 blam_main()
             alloc_chat_input(e);
             alloc_scripting(e);
             alloc_actors(e);
+            alloc_takeover(e);
 #if defined(BLAM_DIMETER) || defined(BLAM_ELEGY)
             world::dispatch_map_loads(e);
             world::reset_players_between_games(e);

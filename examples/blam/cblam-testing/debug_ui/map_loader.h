@@ -5,6 +5,7 @@
 #include "coffee/comp_app/services.h"
 #include "components.h"
 #include "data.h"
+#include "game/game_mode.h"
 #include "network/networking.h"
 #include "selected_version.h"
 
@@ -39,6 +40,7 @@ using BlamMapBrowserManifest = compo::SubsystemManifest<
         BitmapCache<halo_version>,
         const BlamFiles<halo_version>,
         GameEventBus,
+        GameState,
         NetworkState,
         PlayerRoster,
 #if defined(FEATURE_ENABLE_DiscordLatte)
@@ -583,6 +585,12 @@ struct BlamMapBrowser
                             gbus.inject(ev, &load);
                         }
                     }
+                    ImGui::EndTabItem();
+                }
+                if(ImGui::BeginTabItem("Features"))
+                {
+                    ImGui::Checkbox(
+                        "Infection forms raise the dead", &e.template subsystem<GameState>().flood_takeover);
                     ImGui::EndTabItem();
                 }
                 if(ImGui::BeginTabItem("Player inputs"))
