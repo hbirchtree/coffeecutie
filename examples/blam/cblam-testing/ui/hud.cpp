@@ -1257,6 +1257,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                     .at    = at,
                     .color = flashing(m_hudg->help_text_colors, cinematic.help.flash, cinematic.help.elapsed),
                 });
+        checkpoint_notice(at);
         /* A seat in reach is what use boards, so its prompt comes first */
         if(auto runs = seat_prompt(p, info); !runs.empty())
         {
@@ -1307,12 +1308,35 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             });
     }
 
+    /* "Checkpoint... done", for as long as the hudg keeps its messages up */
+    void checkpoint_notice(Vecf2 const& at)
+    {
+        f32 const left = m_hudg->up_time + m_hudg->fade_time - m_saved_ago;
+        if(left <= 0.f)
+            return;
+        auto run = string_of(m_hudg->item_message_text, checkpoint_done);
+        if(!run)
+            return;
+        Vecf4 const text = m_hudg->text_color;
+        f32 const   fade = m_hudg->fade_time > 0.f ? std::min(left / m_hudg->fade_time, 1.f) : 1.f;
+        m_view->texts.push_back({
+            .runs  = {std::move(*run)},
+            .at    = at,
+            .color = Vecf4(text.y, text.z, text.w, fade),
+            .below = !m_view->texts.empty(),
+        });
+    }
+
     /* A string of the hudg's icon text list, as a run */
     std::optional<run_t> icon_text(i32 index)
     {
-        if(!m_hudg)
-            return std::nullopt;
-        auto const list = located_of<blam::ui::unicode_string_list>(m_hudg->alternate_icon_text);
+        return m_hudg ? string_of(m_hudg->alternate_icon_text, index) : std::nullopt;
+    }
+
+    template<typename Ref>
+    std::optional<run_t> string_of(Ref const& strings, i32 index)
+    {
+        auto const list = located_of<blam::ui::unicode_string_list>(strings);
         if(!list)
             return std::nullopt;
         auto subs = list->first->data.data(list->second);
@@ -1880,6 +1904,13 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             m_feed.erase(m_feed.begin());
         cinematic.fade.elapsed += dt;
         cinematic.help.elapsed += dt;
+        /* The one a level starts with goes unsaid */
+        m_saved_ago += dt;
+        u32 const saves = p.template subsystem<GameState>().saves;
+        if(u32 const before = std::exchange(m_saves, saves); before != 0 && saves > before)
+            m_saved_ago = 0.f;
+        if(m_restore_queue)
+            m_restore_queue->poll();
         scene.fade = Vecf4(cinematic.fade.color, cinematic.fade.opacity());
         scene.letterbox = glm::clamp(
             scene.letterbox + (cinematic.letterbox ? dt : -dt) / letterbox_seconds * letterbox_height,
@@ -2196,9 +2227,13 @@ if(auto bitmaps = g.interface.data(*m_magic); bitmaps.has_value() && !bitmaps.va
     static constexpr f32 letterbox_seconds = .5f;
     time_point           m_last{};
     f32                  m_dt{0.f};
+    static constexpr i32 checkpoint_done = 45; /*!< In the hudg's item messages */
+    u32                  m_saves{0};
+    f32                  m_saved_ago{std::numeric_limits<f32>::infinity()};
     f32                  m_blink_time{0.f}; /*!< Clock the hud_blink_* flashes beat to */
     std::shared_ptr<GameEventBus::queue_type<KillFeedEvent>> m_feed_queue;
     std::shared_ptr<GameEventBus::queue_type<ChatLineEvent>> m_chat_queue;
+    std::shared_ptr<GameEventBus::queue_type<WorldRestoreEvent>> m_restore_queue;
     std::vector<feed_t>                                      m_feed;
     std::vector<std::u16string>                              m_game_text;
     static constexpr f32 low_ammo_fraction = .25f;
@@ -2243,6 +2278,8 @@ void alloc_hud(compo::EntityContainer& e)
         0, [&hud](GameEvent&, KillFeedEvent* feed) { hud.m_feed.push_back({.kill = *feed}); });
     hud.m_chat_queue = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<ChatLineEvent>(
         0, [&hud](GameEvent&, ChatLineEvent* line) { hud.m_feed.push_back({.chat = *line}); });
+    hud.m_restore_queue = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<WorldRestoreEvent>(
+        0, [&hud](GameEvent&, WorldRestoreEvent*) { hud.m_saved_ago = std::numeric_limits<f32>::infinity(); });
 }
 
 void alloc_objective_provider(compo::EntityContainer& e)
