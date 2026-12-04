@@ -651,6 +651,18 @@ struct BlamScript
                     SoundEvent stop{.type = SoundEvent::stop_sound, .entity_id = loop_id({.integer = static_cast<i32>(loop)})};
                     sounds->inject(stop, nullptr);
                 }
+        /* And the lines and music played once, a cutscene's say */
+        if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
+        {
+            auto const stop = [&](u64 id) {
+                SoundEvent ev{.type = SoundEvent::stop_sound, .entity_id = id};
+                sounds->inject(ev, nullptr);
+            };
+            for(auto const& [tag, id] : std::exchange(m_impulse_ids, {}))
+                stop(id);
+            for(auto const& [tag, since] : std::exchange(m_one_shots, {}))
+                stop(loop_id({.integer = static_cast<i32>(tag)}));
+        }
         for(u32 loop : m_saved->loops)
             if(!m_loops.contains(loop))
                 play(p, {.integer = static_cast<i32>(loop)}, {}, true);
