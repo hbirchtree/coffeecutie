@@ -862,14 +862,14 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     void note_carried(BipedEquipment const& equip, u32 player_idx, Magic const& magic)
     {
         auto const now = std::chrono::steady_clock::now();
-        for(auto const& weapon : equip.weapons)
-            if(weapon.tag && weapon.weapon)
+        for(auto const* weapon : {&equip.weapons[0], &equip.weapons[1], &equip.objective})
+            if(weapon->tag && weapon->weapon)
             {
-                auto magazines = weapon.weapon->magazines.data(magic);
+                auto magazines = weapon->weapon->magazines.data(magic);
                 u16 const loaded = magazines.has_value() && !magazines.value().empty()
                                        ? static_cast<u16>(std::max<i16>(magazines.value()[0].rounds_loaded_maximum, 0))
                                        : SpawnRequest::no_rounds;
-                m_carried[carried_key(player_idx, weapon.tag->tag_id)] = {now, 1, loaded, weapon.rounds_total};
+                m_carried[carried_key(player_idx, weapon->tag->tag_id)] = {now, 1, loaded, weapon->rounds_total};
             }
         for(auto const& kind : equip.equipment)
             if(kind.tag && kind.left > 0)
