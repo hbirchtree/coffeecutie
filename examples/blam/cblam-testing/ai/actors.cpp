@@ -404,6 +404,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     static constexpr f32 drive_turn_rate = 1.2f; /* rad/s an AI driver swings its heading */
     static constexpr f32 drive_lookahead = 12.f; /* wu it looks ahead for what it would hit */
     static constexpr f32 drive_pull_up   = 12.f; /* wu out a flyer pulls up over its target */
+    static constexpr f32 drive_memory        = 30.f; /* s */
     static constexpr f32 drive_pass_distance = 8.f; /* wu: passing this near, its run is over */
     static constexpr f32 fixed_gun_cos   = .985f; /* about 10 degrees: a fixed gun's target ahead */
     static constexpr f32 arrive_radius   = .35f; /* wu */
@@ -2704,7 +2705,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         bool const carrier = std::any_of(seats.value().begin(), seats.value().end(), [](auto const& seat) {
             return (seat.flags & flags_t::allow_ai_noncombatants) != flags_t::none;
         });
-        if((flags & flags_t::driver) != flags_t::none && !carrier && !actor.scripted)
+        if((flags & flags_t::driver) != flags_t::none && !carrier && (!actor.scripted || actor.walk_to))
             drive(p, id, actor, physics.seated_in, *vehicle, kind, engaged, dt);
         if(!engaged)
             return;
@@ -2735,7 +2736,16 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         Vecf3 const forward = body.rotation * Vecf3{1.f, 0.f, 0.f};
         Vecf3       want    = forward;
         f32         throttle = 0.f;
-        if(engaged)
+        /* Out of sight for a while, it still goes for where its target was */
+        engaged = engaged || (actor.target && actor.seen_ago < drive_memory && alive(p, actor.target));
+        /* Where its command list sends it, whoever it sees */
+        if(actor.scripted && actor.walk_to)
+        {
+            Vecf3 const to = *actor.walk_to - body.position;
+            if(glm::dot(to, to) > 1e-4f)
+                want = glm::normalize(to);
+            throttle = 1.f;
+        } else if(engaged)
         {
             Vecf2 const range = kind.variant->desired_combat_range.y > 0.f ? kind.variant->desired_combat_range
                                                                            : Vecf2{5.f, 15.f};
@@ -2745,7 +2755,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             if(flies)
             {
                 /* Over it, it runs on to the far edge before turning back */
-                if(glm::length(to) < drive_pass_distance)
+                if(glm::length(to) < drive_pass_distance || flat < drive_pass_distance * .5f)
                     actor.breaking_off = true;
                 else if(flat > range.y * .8f)
                     actor.breaking_off = false;

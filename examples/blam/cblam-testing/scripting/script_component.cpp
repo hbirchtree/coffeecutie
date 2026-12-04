@@ -4592,9 +4592,11 @@ struct BlamScript
                     Vecf3 const d = to ? *to - model->position : Vecf3{};
                     f32 const   left = glm::length(d);
                     auto* actor = p.template get<Actor>(it->first);
-                    /* An actor is there by its feet, or when it gave up */
+                    /* An actor is there by its feet, or when it gave up; a
+                     * vehicle needs more room to turn in */
+                    bool const seated = riding(it->first);
                     bool const there = actor && walks(p, it->first)
-                                           ? glm::length(Vecf2(d)) <= run.radius ||
+                                           ? glm::length(Vecf2(d)) <= (seated ? std::max(run.radius, drive_radius) : run.radius) ||
                                                  (actor->walk_to == to && actor->walk_done)
                                            : left <= run.radius;
                     if(!to || there)
@@ -4613,7 +4615,9 @@ struct BlamScript
                             actor->walk_done = false;
                         actor->walk_to     = *to;
                         actor->walk_radius = run.radius;
-                        carry(p, it->first, false);
+                        /* At the wheel it drives there */
+                        if(!seated)
+                            carry(p, it->first, false);
                     } else
                     {
                         f32 const step = std::min(left, walk_speeds(p, it->first).x * dt);
@@ -5079,10 +5083,6 @@ struct BlamScript
                           (nose * (drag.x * airspeed) + left * (drag.y * glm::dot(f.velocity, left)) +
                            up * (drag.z * glm::dot(f.velocity, up)));
 
-        model.position += f.velocity;
-        /* Its mass points rest on what is below, not on bodies */
-        Physics::Event   ev{Physics::Event::Raycast};
-        Physics::Raycast ray{
         Physics::Event ev{Physics::Event::Raycast};
         /* Its hull slides along a wall, rather than being set up on top */
         if(f32 const speed = glm::length(f.velocity); speed > 1e-4f)
@@ -5096,6 +5096,9 @@ struct BlamScript
             if(wall.hit && wall.entity_id == 0 && std::abs(wall.normal.z) < wall_slope)
                 f.velocity -= wall.normal * std::min(glm::dot(f.velocity, wall.normal), 0.f);
         }
+        model.position += f.velocity;
+        /* Its mass points rest on what is below, not on bodies */
+        Physics::Raycast ray{
             .from   = model.position + Vecf3{0.f, 0.f, ground_probe},
             .to     = model.position - Vecf3{0.f, 0.f, ground_probe},
             .ignore = id,
@@ -5886,13 +5889,14 @@ struct BlamScript
     static constexpr f32 drive_rate   = .05f;
     static constexpr f32 turn_ticks   = 30.f;
     static constexpr f32 torque_scale = .05f;
+    static constexpr f32 drive_radius = 4.f; /* wu, a driver is at its point within */
     static constexpr f32 ground_probe = 2.f; /* wu, either way of the origin */
+    static constexpr f32 hull_reach   = 2.f; /* wu, from the origin to its side */
+    static constexpr f32 wall_slope   = .7f; /* A face as steep or steeper, by its normal's z */
     static constexpr u32 max_rider_passes = 8;
     static constexpr f32 rider_skip       = .01f; /* wu past a rider to look again */
     static constexpr f32 halo_gravity = .0035651792f; /* wu/tick^2 */
     /* Where a body is tested against volumes, above its feet */
-    static constexpr f32 hull_reach   = 2.f; /* wu, from the origin to its side */
-    static constexpr f32 wall_slope   = .7f; /* A face as steep or steeper, by its normal's z */
     static constexpr f32 body_middle = .3f;
     static constexpr f32 eye_height  = .6f;
     static constexpr f32 first_person_fov = 70.f;
