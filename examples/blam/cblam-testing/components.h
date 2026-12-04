@@ -1325,6 +1325,8 @@ struct PlayerInput
     StandardCamera::Reg keys; /*!< held keys, from KeyboardInput */
     libc_types::u32 mouse_buttons{0};
     Vecf2 look_delta{};       /*!< accumulated look; zeroed once applied */
+    /*! Radians looked per mouse count, or per pixel a finger drags */
+    libc_types::f32 mouse_speed{compile_info::platform::is_android ? .01f : .0025f};
     Vecf3 movement{};
     f32   accel{1.f}; /*!< speed modifier chosen by the source */
 
