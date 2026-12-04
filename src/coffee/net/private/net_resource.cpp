@@ -135,7 +135,7 @@ std::optional<error_code> Resource::close()
 #if defined(USE_EMSCRIPTEN_HTTP)
     emscripten_fetch_close(m_fetch);
 #else
-    if(m_handle->active)
+    if(m_handle && m_handle->active)
     {
         curl_multi_remove_handle(m_ctxt->context, m_handle->handle);
     }
@@ -223,6 +223,11 @@ void Resource::setHeaderField(
 http::request_t& Resource::request()
 {
     return m_request;
+}
+
+void Resource::keepErrorPayload()
+{
+    m_keep_error_payload = true;
 }
 
 std::optional<error_code> Resource::fetch()
@@ -439,7 +444,8 @@ void Resource::preRequest(http::method_t method, const const_chunk_u8& data)
 
     DProfContext a(NETRSC_TAG "Preparing HTTP request");
 
-    curl_easy_setopt(m_handle->handle, CURLOPT_FAILONERROR, 1);
+    curl_easy_setopt(
+        m_handle->handle, CURLOPT_FAILONERROR, m_keep_error_payload ? 0L : 1L);
     if((m_access & HA::NoRedirect) != HA::NoRedirect)
         curl_easy_setopt(m_handle->handle, CURLOPT_FOLLOWLOCATION, 1);
 

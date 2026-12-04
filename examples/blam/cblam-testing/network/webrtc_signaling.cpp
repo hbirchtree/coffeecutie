@@ -13,9 +13,80 @@
 #include <algorithm>
 #include <variant>
 
+#if defined(FEATURE_ENABLE_Net)
+#include <coffee/net/net_resource.h>
+#endif
+
 using namespace Coffee::Logging;
 
 namespace webrtc_signaling {
+
+/* A websocket doesn't say why it was refused, the same request over plain
+ * HTTP does */
+struct GatewayConnectBootstrap::RefusalQuery
+{
+#if defined(FEATURE_ENABLE_Net) && defined(USE_CURL)
+    using clock = std::chrono::steady_clock;
+
+    /* The shared context belongs to the server list's thread */
+    net::curl_context context = std::make_shared<net::curl_data>(
+        net::queue_behavior::none, std::chrono::milliseconds(10));
+    net::Resource     request;
+    clock::time_point deadline = clock::now() + std::chrono::seconds(3);
+    bool              answered{false};
+
+    explicit RefusalQuery(std::string const& signal_url)
+        : request(
+              context,
+              net::MkUrl(
+                  "http" + signal_url.substr(2), /* ws to http, wss to https */
+                  semantic::HTTPAccess::GET | semantic::HTTPAccess::NoRedirect))
+    {
+        /* Not an address it could parse */
+        if(request.request().host.empty())
+        {
+            answered = true;
+            return;
+        }
+        request.keepErrorPayload();
+        request.pushAsync(
+            http::method_t::get, {}, [this] { answered = true; }, [this] { answered = true; });
+    }
+
+    bool done()
+    {
+        if(!answered)
+            context->process();
+        return answered || clock::now() > deadline;
+    }
+
+    /* 400 is what a request for a server that is there gets */
+    std::string message() const
+    {
+        auto const data = request.data();
+        if(!answered || request.responseCode() <= 400 || !data)
+            return {};
+        auto const json = nlohmann::json::parse(
+            std::string_view(reinterpret_cast<char const*>(data->view.data()), data->view.size()), nullptr, false);
+        if(!json.is_object() || !json.contains("message") || !json["message"].is_string())
+            return {};
+        auto message = json["message"].get<std::string>();
+        return message.size() <= 200 ? message : std::string();
+    }
+#else
+    explicit RefusalQuery(std::string const&)
+    {
+    }
+    bool done()
+    {
+        return true;
+    }
+    std::string message() const
+    {
+        return {};
+    }
+#endif
+};
 
 GatewayConnectBootstrap::GatewayConnectBootstrap(
     std::string gatewayUrl, std::string serverId, WebrtcAuth auth)
@@ -96,10 +167,23 @@ void GatewayConnectBootstrap::Start()
         cWarning("webrtc_signaling: signaling websocket error: {}", error);
         fail("couldn't reach the gateway (" + error + ")");
     });
+    /* Without an error when the gateway drops it */
+    m_ws->onClosed([this]() {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if(m_haveSessionId)
+                return;
+        }
+        fail("the gateway closed the connection");
+    });
 
-    m_ws->open(
-        m_gatewayUrl + "/signal" +
-        (m_serverId.empty() ? "" : "?server=" + m_serverId));
+    m_ws->open(signalUrl());
+}
+
+std::string GatewayConnectBootstrap::signalUrl() const
+{
+    return m_gatewayUrl + "/signal" +
+           (m_serverId.empty() ? "" : "?server=" + m_serverId);
 }
 
 void GatewayConnectBootstrap::onWebSocketOpen()
@@ -252,10 +336,23 @@ bool GatewayConnectBootstrap::Ready() const
     return m_haveSessionId && m_dataChannelOpen && !m_failed;
 }
 
-bool GatewayConnectBootstrap::Failed() const
+bool GatewayConnectBootstrap::Failed()
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_failed;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if(!m_failed || m_wsOpen)
+            return m_failed;
+    }
+    if(!m_refusal)
+        m_refusal = std::make_unique<RefusalQuery>(signalUrl());
+    if(!m_refusal->done())
+        return false;
+    if(auto why = m_refusal->message(); !why.empty())
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_error = std::move(why);
+    }
+    return true;
 }
 
 std::string GatewayConnectBootstrap::Error() const
@@ -324,7 +421,10 @@ bool GatewayConnectBootstrap::SendSignal(
 void GatewayConnectBootstrap::Release()
 {
     if(m_ws)
+    {
+        m_ws->onClosed(nullptr);
         m_ws->close();
+    }
     delete this;
 }
 

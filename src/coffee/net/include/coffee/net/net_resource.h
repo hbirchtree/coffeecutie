@@ -125,6 +125,7 @@ struct Resource
     semantic::HTTPAccess m_access;
 
     error_code m_error;
+    bool       m_keep_error_payload{false};
 
     void                      initRsc(Url const& url);
     std::optional<error_code> close();
@@ -175,6 +176,9 @@ struct Resource
 
     http::request_t&           request();
     std::optional<std::string> mimeType() const;
+
+    /*! A 4xx or 5xx response counts as an answer, payload and all */
+    void keepErrorPayload();
 
     std::optional<error_code> fetch();
 #if defined(USE_CURL)
