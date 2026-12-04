@@ -1,7 +1,9 @@
 #include "relevance.h"
 
 #include "components.h"
+#include "loading/blam_files.h"
 #include "network/networking.h"
+#include "selected_version.h"
 #include "ticks.h"
 
 #include <coffee/components/proxy.h>
@@ -27,7 +29,7 @@ using RelevanceManifest = compo::SubsystemManifest<
         const ObjectPhysics,
         const BipedStatus,
         const BipedEquipment>,
-    type_safety::type_list_t<const NetworkState, const TickClock>,
+    type_safety::type_list_t<const NetworkState, const TickClock, const BlamFiles<halo_version>>,
     type_safety::empty_list_t>;
 
 /*! Rates, per remote player, the objects and players the server sends.
@@ -73,7 +75,7 @@ struct NetworkRelevance : compo::RestrictedSubsystem<NetworkRelevance, Relevance
                 .eye           = cam.camera.position,
                 .forward       = glm::transpose(Matf3(cam.camera.rotation)) * Vecf3{0.f, 0.f, -1.f},
                 .vehicle       = info.riding.vehicle,
-                .magnification = magnification_of(p.get<BipedEquipment>(player.id())),
+                .magnification = magnification_of(p, p.get<BipedEquipment>(player.id())),
             });
         }
 
@@ -156,9 +158,9 @@ struct NetworkRelevance : compo::RestrictedSubsystem<NetworkRelevance, Relevance
 
     /* The held weapon's magnification at its zoom level, as the player's
      * own camera has it */
-    static f32 magnification_of(BipedEquipment const* equip)
+    static f32 magnification_of(Proxy& p, BipedEquipment const* equip)
     {
-        auto const* held = equip ? equip->held(equip->load_generation) : nullptr;
+        auto const* held = equip ? equip->held(p.template subsystem<BlamFiles<halo_version>>().load_generation) : nullptr;
         if(!held || !held->weapon || equip->zoom == 0)
             return 1.f;
         i16 const   levels = std::max<i16>(held->weapon->zoom_levels, 1);

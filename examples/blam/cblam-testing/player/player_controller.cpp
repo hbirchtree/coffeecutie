@@ -872,7 +872,7 @@ struct PlayerController
         auto* equip = p.template get<BipedEquipment>(id);
         if(!equip)
             return;
-        auto const* held    = equip->held(info.biped.load_generation);
+        auto const* held    = equip->held(p.template subsystem<BlamFiles<halo_version>>().load_generation);
         auto const* status  = p.template get<BipedStatus>(id);
         auto const& intent  = input.intent;
         auto&       state   = m_zooms[id];
