@@ -96,6 +96,8 @@ constexpr u32 EVENT_LANE        = 1;
 
 struct Networking;
 
+void update_camera_aspect(compo::EntityContainer& e);
+
 using libc_types::i64;
 using typing::vector_types::Quatf;
 using typing::vector_types::Vecf3;
@@ -2919,6 +2921,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         });
         if(m_left_server)
             leave_server(p);
+        leave_out_seats(p, m_connection && m_spectate);
         if(m_connection)
         {
             if(m_join_confirmed)
@@ -3035,6 +3038,23 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                joined(info) && info.player_idx == player_idx)
                 return entity.id();
         return 0;
+    }
+
+    /* A spectator watches alone, without a split screen */
+    void leave_out_seats(Proxy& p, bool out)
+    {
+        bool changed = false;
+        for(auto player : p.select<PlayerInfo, PlayerCamera>())
+        {
+            auto [info, cam] = player.components();
+            if(info.is_remote() || info.seat_idx == 0 || cam.left_out == out)
+                continue;
+            cam.left_out            = out;
+            info.permissions.camera = !out;
+            changed                 = true;
+        }
+        if(changed)
+            update_camera_aspect(p.unconstrained_container());
     }
 
     /* Seats that become active join as players of their own */
