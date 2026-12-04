@@ -276,12 +276,10 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
                SpawnObjectEvent::is_impostor(net.instance_id) ||
                p.template get<PlayerInfo>(item.id()) || !within_pickup_reach(info, cam, model.position))
                 continue;
-            /* One of a kind carried only for its fresher battery; another
-             * kind only once both hands are full */
-            auto const* same = equip->weapons[0].tag == tag   ? &equip->weapons[0]
-                               : equip->weapons[1].tag == tag ? &equip->weapons[1]
-                                                              : nullptr;
-            if(same ? !fresher_battery(*same, model.item_age, magic) : !equip->weapons[1].weapon)
+            /* The kind in hand only for a fresher battery, the slung one not
+             * at all; another kind only once both hands are full */
+            auto const& [held, slung] = equip->weapons;
+            if(slung.tag == tag || (held.tag == tag ? !fresher_battery(held, model.item_age, magic) : !slung.weapon))
                 continue;
             f32 const square = facing(cam, model.position);
             if(!best || square > best->second)
