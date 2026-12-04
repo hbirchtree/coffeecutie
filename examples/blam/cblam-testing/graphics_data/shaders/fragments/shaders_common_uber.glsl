@@ -201,6 +201,7 @@ layout(binding = 2, std140) uniform WorldProperties
     PointLight points[MAX_POINT_LIGHTS];
     vec4 point_count;
     FogVolume fogs[MAX_FOG_VOLUMES];
+    vec4 key_lights[2]; /* The way to the main light outdoors, and indoors */
 } world;
 
 /* How far behind every plane of the volume: inside where positive */
@@ -289,6 +290,8 @@ vec3 point_lighting(vec3 position, vec3 normal)
             break;
         vec4  pl   = world.points[i].position;
         vec3  d    = pl.xyz - position;
+        if(dot(d, d) >= pl.w * pl.w || dot(normal, d) <= 0.0)
+            continue;
         float dist = length(d);
         float att  = clamp(1.0 - dist / max(pl.w, 0.001), 0.0, 1.0);
         float ndl  = max(dot(normal, d / max(dist, 0.0001)), 0.0);
@@ -330,16 +333,7 @@ vec3 view_direction()
 }
 vec3 world_key_light()
 {
-    uint want = (render_flags & RENDER_FLAG_INTERIOR) != 0 ? 2u : 1u;
-    for(int li = 0; li < MAX_WORLD_LIGHTS; li++)
-    {
-        vec4 dir = world.lighting[li].light_direction;
-        if(dot(dir.xyz, dir.xyz) < 1e-6)
-            continue;
-        if((uint(dir.w) & want) != 0u)
-            return dir.xyz;
-    }
-    return world.lighting[0].light_direction.xyz;
+    return world.key_lights[(render_flags & RENDER_FLAG_INTERIOR) != 0 ? 1 : 0].xyz;
 }
 
 vec3 light_direction()
@@ -601,13 +595,7 @@ bool object_lightmap(out vec3 lit)
 /* The sky's outdoor light, whichever space the camera is in */
 vec3 sun_direction()
 {
-    for(int li = 0; li < MAX_WORLD_LIGHTS; li++)
-    {
-        vec4 dir = world.lighting[li].light_direction;
-        if(dot(dir.xyz, dir.xyz) > 1e-6 && (uint(dir.w) & 1u) != 0u)
-            return dir.xyz;
-    }
-    return world.lighting[0].light_direction.xyz;
+    return world.key_lights[0].xyz;
 }
 
 /* A cast shadow takes the sun's share out of the baked light: none where
@@ -619,6 +607,8 @@ vec3 cast_shadow(vec3 light, bool interior)
     if(interior)
         return light;
     float sunlit = smoothstep(0.15, 0.45, dot(light, vec3(0.299, 0.587, 0.114)));
+    if(sunlit <= 0.0)
+        return light;
     float hidden = cascade_occlusion(
         frag.position, normalize(frag.normal), normalize(sun_direction()), camera_position);
     return light * (1.0 - hidden * csm_params.y * sunlit);
