@@ -18,6 +18,7 @@
 
 #include <array>
 #include <map>
+#include <span>
 
 using libc_types::u16;
 using platform::url::Path;
@@ -28,8 +29,9 @@ namespace {
 constexpr std::array<std::string_view, 10> campaign_maps = {
     "a10", "a30", "a50", "b30", "b40", "c10", "c20", "c40", "d20", "d40"};
 
-/* Same order as ui\shell\main_menu\mp_map_list and mp_map_grafix */
-constexpr std::array<std::string_view, 13> multiplayer_maps = {
+/* Same order as ui\shell\main_menu\mp_map_list and mp_map_grafix, where
+ * PC's own follow Xbox's 13 */
+constexpr std::array<std::string_view, 19> all_multiplayer_maps = {
     "beavercreek",
     "sidewinder",
     "damnation",
@@ -43,7 +45,15 @@ constexpr std::array<std::string_view, 13> multiplayer_maps = {
     "wizard",
     "putput",
     "longest",
+    "icefields",
+    "deathisland",
+    "dangercanyon",
+    "infinity",
+    "timberland",
+    "gephyrophobia",
 };
+constexpr bool xbox_menus       = std::is_same_v<halo_version, blam::xbox_version_t>;
+constexpr auto multiplayer_maps = std::span(all_multiplayer_maps).first<xbox_menus ? 13 : 19>();
 
 /* Pictures follow game_type_grafix, names ui\multiplayer_game_text */
 struct game_type_info_t
@@ -107,9 +117,7 @@ std::vector<std::u16string> strings_of(
 
 /* Maps missing from the map directory are left out, unless none can be
  * found at all, e.g. where files can't be looked up */
-template<size_t N>
-std::vector<u16> available_maps(
-    compo::EntityContainer& e, std::array<std::string_view, N> const& maps)
+std::vector<u16> available_maps(compo::EntityContainer& e, std::span<std::string_view const> maps)
 {
     auto const&      dir = e.subsystem_cast<BlamFiles<halo_version>>().map_directory;
     std::vector<u16> out;
@@ -308,6 +316,7 @@ constexpr libc_types::i32 slayer             = 4;
 constexpr libc_types::i32 oddball            = 5;
 constexpr libc_types::i32 koth               = 6;
 constexpr libc_types::i32 race               = 7;
+constexpr libc_types::i32 players            = 11;
 constexpr libc_types::i32 team_game          = 12;
 constexpr libc_types::i32 free_for_all       = 13;
 constexpr libc_types::i32 captures           = 22; /*!< then minutes, frags and laps, as score_goal_t */
@@ -317,6 +326,84 @@ constexpr libc_types::i32 form_two_teams     = 27;
 constexpr libc_types::i32 juggernaut         = 32;
 constexpr libc_types::i32 waiting_for_player = 35;
 } // namespace pregame_text
+
+namespace {
+
+/* Where players gather for a game: Xbox's menu has a screen for it */
+constexpr char const* lobby_screen =
+    xbox_menus ? "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\pregame\\connected_pregame_screen" : "lobby";
+
+/* PC's lobby, out of its server list's pieces */
+std::vector<UIDataSource::canvas_t::element_t> lobby_elements(
+    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup, bool joined)
+{
+    using input_t = blam::ui_element::data_function_t;
+    static std::vector<std::u16string> maps, words;
+    if(maps.empty())
+    {
+        maps  = strings_of(e, "ui\\shell\\main_menu\\mp_map_list");
+        words = strings_of(e, "ui\\multiplayer_game_text");
+    }
+    auto const number = [](auto value) { return utf8::utf8to16(std::to_string(value)); };
+    auto const word   = [&](i32 at) {
+        return at >= 0 && static_cast<size_t>(at) < words.size() ? words[static_cast<size_t>(at)] : std::u16string();
+    };
+    auto const picked = [&](input_t input) {
+        auto const* pick = data.index(input);
+        return pick ? (*pick)().value_or(0) : 0;
+    };
+
+    std::vector<std::u16string> players;
+    auto const&                 lobby    = e.subsystem_cast<LocalLobby>();
+    auto const&                 profiles = e.subsystem_cast<PlayerProfile>();
+    for(auto seat : lobby.seated_controllers())
+        players.push_back(profiles.at(lobby.profile_of(seat)).name);
+    if(players.empty())
+        players.push_back(profiles.at(0).name);
+    for(auto const& name : remote_players(e))
+        players.push_back(utf8::utf8to16(utf8::replace_invalid(name)));
+
+    auto const map  = multiplayer_map_index(setup.lobby_map);
+    auto const goal = score_goal(setup);
+    std::vector<UIDataSource::canvas_t::element_t> out = {
+        {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\gradient_big"},
+        {.box = {35, -10, 363, 59}, .bitmap = "ui\\shell\\main_menu\\multiplayer_type_select\\join_game\\header_internet"},
+        {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\join_game_border"},
+        {.box = {306, 98, 312, 274}, .bitmap = "ui\\shell\\bitmaps\\sel_list_desc_bkd", .content = {220, 335}},
+        {.box    = {318, 112, 139, 113},
+         .bitmap = "ui\\shell\\bitmaps\\mp_map_grafix",
+         .image  = map.value_or(static_cast<u16>(multiplayer_maps.size()))},
+        {.box    = {465, 112, 139, 113},
+         .bitmap = "ui\\shell\\bitmaps\\game_type_grafix",
+         .image  = static_cast<u16>(picked(input_t::mp_set_bitmap_for_ruleset))},
+        {.box  = {320, 238, 145, 130},
+         .text = word(10) + u"\n" + word(9) + u"\n" + word(pregame_text::players) + u"\n" + word(14)},
+        {.box  = {466, 238, 150, 130},
+         .text = (map ? maps[*map] : utf8::utf8to16(setup.lobby_map)) + u"\n" +
+                 word(picked(input_t::mp_set_textbox_game_ruleset)) + u"\n" + number(players.size()) + u"\n" +
+                 (goal ? number(goal->limit) + u" " + word(pregame_text::captures + goal->unit) : std::u16string()),
+         .bright = true},
+        {.box  = {30, 405, 580, 24},
+         .text = joined ? u"Waiting for the host to start"
+                        : word(players.size() < 2 ? pregame_text::waiting_for_player : pregame_text::blank)},
+    };
+    for(size_t i = 0; i < std::min<size_t>(players.size(), 9); i++)
+    {
+        libc_types::f32 const y = 96.f + 30.f * static_cast<libc_types::f32>(i);
+        out.push_back({.box = {24, y, 256, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm"});
+        out.push_back({.box = {38, y + 4.f, 240, 24}, .text = players[i], .bright = true});
+    }
+    auto const button = [&out](libc_types::f32 x, std::u16string text) {
+        out.push_back({.box = {x, 450, 128, 24}, .bitmap = "ui\\shell\\bitmaps\\text_button_background",
+                       .text = std::move(text), .bright = true, .centred = true, .button = true});
+    };
+    if(!joined)
+        button(384, u"START");
+    button(512, u"BACK");
+    return out;
+}
+
+} // namespace
 
 void alloc_game_setup_provider(compo::EntityContainer& e)
 {
@@ -436,15 +523,15 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     auto const joined_lobby = [&e] {
         return e.subsystem_cast<NetworkState>().client_state != NetworkState::ClientState::None;
     };
-    data.on_function(func_t::net_server_accept_conx, [&setup, mp_maps, listen, joined_lobby](UIFunctionCall const&) {
+    auto const enter_lobby = [&setup, mp_maps, listen, joined_lobby](UIFunctionCall const&) {
         setup.in_lobby = true;
         if(joined_lobby() || setup.mp_map >= mp_maps->entries.size())
             return ui_result_t::ok;
         setup.lobby_map = multiplayer_maps[mp_maps->entries[setup.mp_map]];
         listen();
         return ui_result_t::ok;
-    });
-    data.on_function(func_t::net_game_unjoin_player, [&e, &setup](UIFunctionCall const&) {
+    };
+    auto const leave_lobby = [&e, &setup](UIFunctionCall const&) {
         if(!std::exchange(setup.in_lobby, false))
             return ui_result_t::ok;
         setup.lobby_map.clear();
@@ -452,7 +539,9 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         ServerDisconnectEvent disconnect{};
         e.subsystem_cast<GameEventBus>().inject(ev, &disconnect);
         return ui_result_t::ok;
-    });
+    };
+    data.on_function(func_t::net_server_accept_conx, enter_lobby);
+    data.on_function(func_t::net_game_unjoin_player, leave_lobby);
     data.on_function(func_t::net_game_speed_start, [start_multiplayer, joined_lobby](UIFunctionCall const& call) {
         return joined_lobby() ? ui_result_t::failed : start_multiplayer(call);
     });
@@ -463,20 +552,66 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     e.subsystem_cast<GameEventBus>().addEventFunction<MapLoadByNameEvent>(
         0, [&setup](GameEvent&, MapLoadByNameEvent* load) {
             setup.in_lobby = false;
-            if(load->origin == MapLoadEvent::Remote && load->map_name.str() == "ui")
-                setup.open_in_menu("ui\\shell\\main_menu\\multiplayer_type_select\\connected\\pregame\\connected_pregame_screen");
+            if(load->origin != MapLoadEvent::Remote)
+                return;
+            setup.lobby_map.clear();
+            if(load->map_name.str() == "ui")
+                setup.open_in_menu(lobby_screen);
         });
-    /* PC's server setup has no pregame screen to join from: every
-     * controller plugged in plays */
-    data.on_function(func_t::ss_start_game, [&e, &data, start_multiplayer, listen](UIFunctionCall const& call) {
+    /* Whoever joins is told what the lobby is for */
+    auto& game_bus = e.subsystem_cast<GameEventBus>();
+    game_bus.addEventFunction<ServerStateUpdate>(
+        0, [&game_bus, &setup, joined_lobby](GameEvent&, ServerStateUpdate* update) {
+            if(joined_lobby())
+            {
+                if(update->type == ServerStateUpdate::LobbyMap)
+                    setup.lobby_map = std::string(update->string_field.str());
+                else if(update->type == ServerStateUpdate::LobbyGame && update->num_field >= 0)
+                    variants::apply(setup, static_cast<u16>(std::min(update->num_field, 0xFFFF)));
+                else if(update->type == ServerStateUpdate::LobbyGame)
+                    setup.game_type = magic_enum::enum_cast<GameSetup::game_type_t>(static_cast<u16>(-1 - update->num_field))
+                                          .value_or(GameSetup::game_type_t::slayer);
+                return;
+            }
+            if(update->type != ServerStateUpdate::PlayerCount || setup.lobby_map.empty())
+                return;
+            GameEvent         ev{.type = GameEvent::ServerStateUpdate};
+            ServerStateUpdate map{.type = ServerStateUpdate::LobbyMap};
+            map.string_field = blam::bl_string::from(setup.lobby_map).value_or(blam::bl_string{});
+            game_bus.inject(ev, &map);
+            ServerStateUpdate game{.type = ServerStateUpdate::LobbyGame};
+            game.num_field = setup.variant < variants::all.size() ? setup.variant : -1 - static_cast<i32>(setup.game_type);
+            game_bus.inject(ev, &game);
+        });
+    /* PC's lobby, opened by its server setup: every controller plugged in
+     * plays */
+    data.on_function(func_t::ss_start_game, [&e, &data, enter_lobby](UIFunctionCall const& call) {
         if(auto* pads = e.service<comp_app::ControllerInput>())
             for(u32 i = 0; i < pads->count(); ++i)
                 data.call(UIFunctionCall{.function = func_t::join_controller_to_mp_game, .seat = i});
-        auto const started = start_multiplayer(call);
-        if(started == ui_result_t::ok)
-            listen();
-        return started;
+        enter_lobby(call);
+        UIEvent      ev{.type = UIEvent::open_widget};
+        UIOpenWidget open{.widget = std::string(lobby_screen)};
+        e.subsystem_cast<UIEventBus>().inject(ev, &open);
+        return ui_result_t::ok;
     });
+    data.bind_canvas(
+        "lobby",
+        {
+            .elements = [&e, &data, &setup, joined_lobby] { return lobby_elements(e, data, setup, joined_lobby()); },
+            .press =
+                [&e, start_multiplayer, joined_lobby](u16 button) {
+                    if(button == 0 && !joined_lobby())
+                    {
+                        start_multiplayer({});
+                        return;
+                    }
+                    UIEvent      ev{.type = UIEvent::navigation};
+                    UINavigation back{.action = UINavigation::back};
+                    e.subsystem_cast<UIEventBus>().inject(ev, &back);
+                },
+            .leave = [leave_lobby] { leave_lobby({}); },
+        });
     data.on_function(func_t::server_settings_init, ok);
 
     /* QUIT / LEAVE GAME: disconnect, then load ui.map */
