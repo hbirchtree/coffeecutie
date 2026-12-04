@@ -75,6 +75,7 @@ struct BlamResources : compo::SubsystemBase
     std::shared_ptr<gfx::program_t> model_pipeline_base;
     std::shared_ptr<gfx::program_t> model_pipeline_chicago;
     std::shared_ptr<gfx::program_t> model_pipeline_sotr;
+    std::shared_ptr<gfx::program_t> model_pipeline_soso; /*!< Only with the full uber shaders */
 
     std::shared_ptr<gfx::program_t> camo;
     /* Depth-only object casters; only with the full uber shaders */
@@ -137,6 +138,7 @@ struct BlamResources : compo::SubsystemBase
                 named_t{"model_base", model_pipeline_base.get()},
                 named_t{"model_chicago", model_pipeline_chicago.get()},
                 named_t{"model_sotr", model_pipeline_sotr.get()},
+                named_t{"model_soso", model_pipeline_soso.get()},
                 named_t{"camo", camo.get()},
                 named_t{"chicago", chicago_pipeline.get()},
                 named_t{"water", water_pipeline.get()},
@@ -220,6 +222,7 @@ struct RenderingParameters : compo::SubsystemBase
     bool only_multipurpose2{false};
     bool render_model_bones{true};
     bool render_scenery{true};
+    bool render_transparent{true}; /*!< Off leaves the opaque world, to judge its cost */
     /* Also place what the scenario leaves to scripts (cutscene actors);
      * changing it reloads a Halo 2 map */
     bool show_scripted_placements{false};

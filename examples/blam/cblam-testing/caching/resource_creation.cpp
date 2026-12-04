@@ -517,6 +517,7 @@ void create_resources(compo::EntityContainer& e)
                      set_val("render_model_bones", rp.render_model_bones);
                      set_val("render_reflection", rp.render_reflection);
                      set_val("render_scenery", rp.render_scenery);
+                     set_val("render_transparent", rp.render_transparent);
                      set_val("show_scripted_placements", rp.show_scripted_placements);
                      set_val("legacy_enhanced", rp.legacy_enhanced);
                      set_val("meter_value", rp.meter_value);
@@ -1743,10 +1744,12 @@ static void create_uber_shaders(gfx::api& api, BlamResources& resources)
         is_xbox ? "scenery_uber_xbox"sv : "scenery_uber"sv;
     const auto scenery_frag_base =
         is_xbox ? "scenery_uber_xbox_base"sv : "scenery_uber_base"sv;
+    const auto scenery_frag_soso =
+        is_xbox ? "scenery_uber_xbox_soso"sv : "scenery_uber_soso"sv;
     const auto frag_sotr    = "uber_sotr"sv;
     const auto frag_chicago = "uber_chicago"sv;
 
-    std::array<shader_pair_t, 11> shaders = {{
+    std::array<shader_pair_t, 12> shaders = {{
         {
             .vertex_file   = "debug_lines"sv,
             .fragment_file = "debug_lines"sv,
@@ -1773,6 +1776,11 @@ static void create_uber_shaders(gfx::api& api, BlamResources& resources)
             .vertex_file   = scenery_vertex,
             .fragment_file = scenery_frag_base,
             .shader        = resources.model_pipeline_base,
+        },
+        {
+            .vertex_file   = scenery_vertex,
+            .fragment_file = scenery_frag_soso,
+            .shader        = resources.model_pipeline_soso,
         },
         {
             .vertex_file   = scenery_vertex,
@@ -1983,6 +1991,8 @@ void set_resource_labels(EntityContainer& e)
         debug.annotate(*resources.model_pipeline_chicago, "mod2_chicago");
     if(resources.model_pipeline_sotr)
         debug.annotate(*resources.model_pipeline_sotr, "mod2_sotr");
+    if(resources.model_pipeline_soso)
+        debug.annotate(*resources.model_pipeline_soso, "mod2_soso");
     if(resources.camo)
         debug.annotate(*resources.camo, "mod2_camo");
 

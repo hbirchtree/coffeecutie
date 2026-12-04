@@ -119,6 +119,8 @@ struct BlamBspWidget
                     ImGui::Checkbox(
                         "Render scenery", &rendering->render_scenery);
                     ImGui::Checkbox(
+                        "Render transparent", &rendering->render_transparent);
+                    ImGui::Checkbox(
                         "Scripted placements (reloads map)",
                         &rendering->show_scripted_placements);
                     ImGui::Checkbox(
