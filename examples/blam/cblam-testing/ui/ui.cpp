@@ -3388,6 +3388,10 @@ void load_ui_items(
     compo::EntityRecipe rec;
     rec.tags       = ObjectGC;
     rec.components = {compo::type_hash_v<UIScreen>()};
+    /* The UI map is the main menu, so it starts open; a game starts with
+     * any menu closed, also one a server sent us to */
+    bool const menu = data.container.map->map_type == blam::maptype_t::ui;
+    e.subsystem_cast<RenderingParameters>().render_ui = menu && selected_id.valid();
     if(selected_id.valid())
     {
         auto  ref    = e.create_entity(rec);
@@ -3395,12 +3399,8 @@ void load_ui_items(
         screen.home  = selected_id;
         for(auto const& v : pause_variants)
             screen.variants.emplace_back(v.players, v.id);
-        /* The UI map is the main menu, so it starts open */
-        if(data.container.map->map_type == blam::maptype_t::ui)
-        {
+        if(menu)
             screen.stack.push_back({.widget = selected_id});
-            e.subsystem_cast<RenderingParameters>().render_ui = true;
-        }
     }
 
     auto& bitmaps = e.subsystem_cast<BitmapCache<halo_version>>();
