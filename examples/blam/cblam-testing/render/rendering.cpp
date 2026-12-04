@@ -1422,15 +1422,16 @@ struct DrawListBuilder
      * clip distances can cut it; elsewhere it stays hidden */
     bool own_body(Proxy& p, u64 entity) const
     {
-        if(dead(p, entity))
+        /* Asked of every submodel, few of them players' */
+        auto const* info = p.template get<PlayerInfo>(entity);
+        if(!info || dead(p, entity))
             return false;
         if(!m_api->feature_info().draw.clip_distance ||
            !p.template subsystem<RenderingParameters>().first_person_legs)
             return false;
-        auto const* info = p.template get<PlayerInfo>(entity);
         auto const* cam  = p.template get<PlayerCamera>(entity);
         /* Only a body walking about has feet to look at; forge flies */
-        return !m_mirror && info && cam && !info->is_remote() &&
+        return !m_mirror && cam && !info->is_remote() &&
                info->seat_idx == m_seat && info->mode.physics &&
                !cam->cinematic &&
                (info->riding.vehicle == 0 || !info->riding.chase);
