@@ -1623,6 +1623,9 @@ void create_resources(compo::EntityContainer& e)
             magic_enum::enum_name(resources.color->m_format.pixfmt),
             magic_enum::enum_name(resources.depth->m_format.pixfmt));
         resources.offscreen->alloc();
+        /* The window's, which a resize follows */
+        if(auto* fb = e.service<comp_app::GraphicsFramebuffer>(); fb && fb->size().w > 0 && fb->size().h > 0)
+            resources.offscreen_size = Veci2(fb->size().w, fb->size().h);
         auto const& size = resources.offscreen_size;
         resources.color->alloc(size_3d<i32>{size.x, size.y}.convert<u32>());
         resources.depth->alloc(size_3d<i32>{size.x, size.y}.convert<u32>());
