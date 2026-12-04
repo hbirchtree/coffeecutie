@@ -241,9 +241,14 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
                     return browser.short_type(server.game_type);
                 if(widget == "server_item_players")
                     return to_u16(fmt::format("{}/{}", server.players, server.players_max));
-                if(widget == "server_item_locked")
-                    return server.locked ? u"*" : u"";
                 return {};
+            },
+            .picture = [&browser](std::string_view widget, u16 row) -> std::optional<libc_types::i32> {
+                if(row >= browser.servers.size())
+                    return std::nullopt;
+                if(widget == "server_item_locked")
+                    return browser.servers[row].locked ? UIDataSource::padlock : UIDataSource::no_picture;
+                return std::nullopt;
             },
         });
     /* Its filters and error sub-screens, which nothing here opens yet */

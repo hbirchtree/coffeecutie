@@ -284,6 +284,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     bool                            m_click_pending{false};
     CIMouseButtonEvent::MouseButton mouse_buttons{CIMouseButtonEvent::NoneBtn};
     generation_idx_t                m_cursor_bitmap;
+    generation_idx_t                m_padlock; /*!< UIDataSource::padlock */
     /* Xbox: the noise its selected items and their descriptions carry */
     generation_idx_t                m_plasma_noise;
     generation_idx_t                m_default_font; /*!< for text with none */
@@ -2151,7 +2152,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                             if(auto const* item = find_item(child); item && item->tag_name.starts_with("op_"))
                                 hidden.insert(item);
                 }
-                if(!el.background.empty())
+                auto const picture = layout.item && layout.list && layout.list->picture
+                                         ? layout.list->picture(el.tag_name, *layout.item)
+                                         : std::nullopt;
+                if(picture && *picture < 0)
+                {
+                    if(*picture == UIDataSource::padlock && m_padlock.valid())
+                        push_image(data, min, max, m_padlock);
+                } else if(!el.background.empty())
                 {
                     /* Description images hold one image per list item, as
                      * do a generated item's pictures; elsewhere image 1 is
@@ -2162,6 +2170,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                             ? std::optional<u16>(
                                   layout.list->image(*layout.item))
                             : std::nullopt;
+                    if(picture)
+                        item_image = static_cast<u16>(*picture);
                     /* A game data input may pick the picture, as it does text */
                     if(!item_image && m_data)
                         if(auto inputs = el.ui_element->data_inputs.data(bitm_cache.magic); inputs.has_value())
@@ -3502,17 +3512,17 @@ std::vector<std::u16string> texts;
     {
         if(!tag.matches(blam::tag_class_t::bitm))
             continue;
-        if(tag.to_name().to_string(data.container.magic) !=
-           "ui\\shell\\bitmaps\\cursor")
+        auto const name   = tag.to_name().to_string(data.container.magic);
+        bool const cursor = name == "ui\\shell\\bitmaps\\cursor";
+        if(!cursor && name != "ui\\shell\\bitmaps\\locked_gametype")
             continue;
         try
         {
-            e.subsystem_cast<UIRenderer>().m_cursor_bitmap =
-                bitmaps.predict(tag.as_ref(), 0);
+            auto& ui = e.subsystem_cast<UIRenderer>();
+            (cursor ? ui.m_cursor_bitmap : ui.m_padlock) = bitmaps.predict(tag.as_ref(), 0);
         } catch(...)
         {
         }
-        break;
     }
     try
     {
