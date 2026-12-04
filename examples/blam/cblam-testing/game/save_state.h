@@ -298,8 +298,14 @@ struct SaveState : compo::SubsystemBase
     void load_file(std::string path, u32 after = 0)
     {
         m_read_path  = std::move(path);
-        m_read_after = after;
+        /* A save already asked for is taken first, not over what is read */
+        m_read_after = std::max(after, 3u);
         m_play_wait  = 0;
+    }
+    /* One is on its way in: a save now would replace it */
+    bool loading() const
+    {
+        return m_read_path || m_release_wait > 0;
     }
     /* Then a WorldRestore puts it back */
     void read(compo::EntityContainer& e, nlohmann::json const& j, u32 generation);
