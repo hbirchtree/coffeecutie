@@ -38,16 +38,6 @@ using GameplayManifest = compo::SubsystemManifest<
         const NetworkState>,
     empty_list_t>;
 
-/* Seat labels as scripts spell them, whatever the case */
-static bool iequals(std::string_view a, std::string_view b)
-{
-    return a.size() == b.size() &&
-           std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-               return std::tolower(static_cast<unsigned char>(x)) ==
-                      std::tolower(static_cast<unsigned char>(y));
-           });
-}
-
 struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
 {
     using type  = Gameplay;
