@@ -79,6 +79,7 @@ struct HudScene : compo::SubsystemBase
         f32                    width{640.f};
         std::vector<sprite_t>  sprites;
         std::vector<text_t>    texts;
+        bool                   menu_font{false}; /*!< The texts are in the menus' font */
         std::vector<typeset_t> typeset;
         /* Screen effect masks, under the rest: a texel's brightness is how
          * dark it turns what is behind; its alpha is the scope's blur */
@@ -92,8 +93,10 @@ struct HudScene : compo::SubsystemBase
     /* Under every view, in clip space: a full screen page's panels */
     struct backdrop_t
     {
-        Vecf2 min{}, max{};
-        Vecf4 color{1.f};
+        Vecf2                 min{}, max{};
+        Vecf4                 color{1.f};
+        blam::tagref_t const* bitmap{nullptr}; /*!< Drawn in place of the colour, top-left at min */
+        Vecf4                 uv{0.f, 0.f, 1.f, 1.f};
     };
     std::vector<backdrop_t> backdrops;
 
