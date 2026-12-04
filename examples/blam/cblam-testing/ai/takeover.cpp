@@ -69,9 +69,7 @@ struct TakeoverSystem : compo::RestrictedSubsystem<TakeoverSystem, TakeoverManif
         Actor           from{}; /*!< The infection form's squad */
         u32             like{0};
         blam::tagref_t  burst{};
-        f32             in{rise_time};
-        i32             bursts{0};
-        bool            up{false};
+        i32             ticks{0}; /*!< Since it was taken */
     };
 
     TakeoverSystem()
@@ -97,14 +95,16 @@ struct TakeoverSystem : compo::RestrictedSubsystem<TakeoverSystem, TakeoverManif
             m_generation = files.load_generation;
             m_rising.clear();
             m_sent.clear();
+            m_spent.clear();
             learn(files);
         }
-        for(auto const& tick : ticks)
+        for(size_t i = 0; i < ticks.size(); i++)
         {
-            rise(p, tick.seconds);
+            rise(p);
             if(p.template subsystem<GameState>().flood_takeover)
                 seek(p);
         }
+        std::erase_if(m_spent, [&p](u64 form) { return !p.template get<Actor>(form); });
         /* Turned off, those on their way think for themselves again */
         if(!p.template subsystem<GameState>().flood_takeover)
             for(u64 form : std::exchange(m_sent, {}))
@@ -194,7 +194,7 @@ struct TakeoverSystem : compo::RestrictedSubsystem<TakeoverSystem, TakeoverManif
         for(auto ent : p.template select<Actor, Model, BipedStatus, NetworkInfo>())
         {
             auto [actor, model, status, net] = ent.components();
-            if(status.dead || kind_of(model) != kind_t::infection_form || !actor.active() ||
+            if(status.dead || m_spent.contains(ent.id()) || kind_of(model) != kind_t::infection_form || !actor.active() ||
                actor.scripted || actor.braindead)
                 continue;
             auto const* prey = actor.target ? p.template get<Model>(actor.target) : nullptr;
@@ -212,6 +212,7 @@ struct TakeoverSystem : compo::RestrictedSubsystem<TakeoverSystem, TakeoverManif
             if(best > reach)
                 continue;
             take(p, actor, status, net, goal->first);
+            m_spent.insert(ent.id());
             bodies.erase(goal);
         }
     }
@@ -237,7 +238,7 @@ struct TakeoverSystem : compo::RestrictedSubsystem<TakeoverSystem, TakeoverManif
     }
 
     /* Bursts along the body, and under them the swap */
-    void rise(Proxy& p, f32 dt)
+    void rise(Proxy& p)
     {
         for(auto it = m_rising.begin(); it != m_rising.end();)
         {
@@ -248,23 +249,22 @@ struct TakeoverSystem : compo::RestrictedSubsystem<TakeoverSystem, TakeoverManif
                 it = m_rising.erase(it);
                 continue;
             }
-            it->in -= dt;
-            for(; it->bursts < burst_count && rise_time - it->in >= it->bursts * burst_gap; it->bursts++)
-                burst(p, *it, *model);
+            if(it->ticks < rise_ticks && it->ticks % burst_ticks == 0)
+                burst(p, *it, *model, it->ticks / burst_ticks);
             /* Kept until the old body is gone, so no other form takes it */
-            if(it->in <= 0.f && !std::exchange(it->up, true))
+            if(++it->ticks == rise_ticks)
                 stand_up(p, *it, *model, *forms);
             ++it;
         }
     }
 
-    void burst(Proxy& p, rising_t const& r, Model const& model)
+    void burst(Proxy& p, rising_t const& r, Model const& model, i32 n)
     {
         if(!r.burst.valid())
             return;
         /* Out from the middle, to either end and side of it */
-        f32 const   turn = static_cast<f32>(r.bursts) * 2.4f;
-        f32 const   out  = burst_spread * std::sqrt(static_cast<f32>(r.bursts) / burst_count);
+        f32 const   turn = static_cast<f32>(n) * 2.4f;
+        f32 const   out  = burst_spread * std::sqrt(static_cast<f32>(n * burst_ticks) / rise_ticks);
         GameEvent        ev{.type = GameEvent::SpawnEffect};
         SpawnEffectEvent spawn{
             .effect    = r.burst,
@@ -341,9 +341,8 @@ struct TakeoverSystem : compo::RestrictedSubsystem<TakeoverSystem, TakeoverManif
     static constexpr f32 reach        = .7f;  /* wu from a body's origin */
     static constexpr f32 board_radius = .1f;
     static constexpr f32 weapon_range = 2.5f; /* wu a dropped weapon may lie from its body */
-    static constexpr f32 rise_time    = .6f;  /* s */
-    static constexpr i32 burst_count  = 10;
-    static constexpr f32 burst_gap    = .05f; /* s: the last ones go off with the swap */
+    static constexpr i32 rise_ticks   = 18;
+    static constexpr i32 burst_ticks  = 2;    /* between bursts: the last go off with the swap */
     static constexpr f32 burst_spread = .45f; /* wu */
     static constexpr f32 burst_lift   = .2f;
     static constexpr f32 stand_lift   = .05f;
@@ -354,6 +353,7 @@ struct TakeoverSystem : compo::RestrictedSubsystem<TakeoverSystem, TakeoverManif
     std::map<u32, kind_t>                                        m_bodies; /*!< Unit tag: what actor it is */
     std::map<form_t, std::vector<variant_t>>                     m_forms;
     std::vector<rising_t>                                        m_rising;
+    std::set<u64>                                                m_spent; /*!< Forms used up, until they are gone */
     std::set<u64>                                                m_sent; /*!< Forms told to go to a body */
 };
 
