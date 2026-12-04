@@ -2624,12 +2624,14 @@ struct EffectSystem
                 else
                     due.push_back({seen.looked[v.seat], static_cast<u32>(i), static_cast<u32>(vi)});
         }
-        if(due.size() > flare_rays_per_frame)
+        size_t const few = std::clamp<size_t>(
+            static_cast<size_t>(dt * flare_rays_per_second), 1, flare_rays_per_frame);
+        if(due.size() > few)
         {
-            std::nth_element(due.begin(), due.begin() + flare_rays_per_frame, due.end(), [](auto const& a, auto const& b) {
+            std::nth_element(due.begin(), due.begin() + few, due.end(), [](auto const& a, auto const& b) {
                 return a.last < b.last;
             });
-            due.resize(flare_rays_per_frame);
+            due.resize(few);
         }
         for(auto const& d : due)
         {
@@ -3037,6 +3039,7 @@ struct EffectSystem
     static constexpr f32    ticks_per_second     = 30.f;
     static constexpr f32    debris_lifetime      = 30.f; /* seconds */
     static constexpr size_t flare_rays_per_frame = 96;   /* occlusion looks */
+    static constexpr f32    flare_rays_per_second = 5760.f;
     static constexpr f32    flare_surface_slop   = .1f;  /* wu */
     static constexpr f32    rest_speed           = .3f;  /* wu/s after a bounce */
     static constexpr f32    rest_floor           = .7f;  /* normal's z: a floor, not a wall */
