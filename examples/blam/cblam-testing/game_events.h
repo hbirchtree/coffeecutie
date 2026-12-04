@@ -414,6 +414,7 @@ struct SpawnObjectEvent
     bool            local_only{false};
     libc_types::u64 owner{0};   /*!< Projectiles: the body they leave through */
     libc_types::u64 shooter{0}; /*!< Projectiles: the player who fired them */
+    libc_types::f32 power{1.f}; /*!< And how much of their damage they do */
     libc_types::u64 target{0};  /*!< Projectiles: the unit guided ones seek */
     Vecf3           velocity{};         /*!< wu/s, bodies with mass */
     Vecf3           angular_velocity{}; /*!< rad/s */
@@ -457,6 +458,7 @@ struct SpawnEffectEvent
     /*! Another view of an effect played elsewhere: only what is seen */
     bool visuals_only{false};
     libc_types::u64 shooter{0}; /*!< Whose shot it is: blamed for the damage it does */
+    libc_types::f32 power{1.f}; /*!< How much of its damage it does */
     /*! How what struck was travelling, for an impact's incident and
      *  reflection locations; zero for none */
     Vecf3 incident{};
@@ -559,6 +561,7 @@ struct WeaponFireEvent
     bool                 windup{false}; /*!< A strike begun: its swing plays, nothing lands yet */
     bool                 zoomed{false}; /*!< Through a scope: a trigger with error only unzoomed has none */
     libc_types::f32      error{0.f};    /*!< How far held fire has spread it, 0 to 1 of the error angles */
+    libc_types::f32      power{1.f};    /*!< How much of its damage it does: AI weapons do less */
     Vecf3                position{};           /*!< Where projectiles leave */
     Vecf3                direction{1.f, 0.f, 0.f}; /*!< Aim, before spread */
     libc_types::u64      target{0}; /*!< The unit the reticle rested on, which guided shots seek */
@@ -582,6 +585,7 @@ struct ObjectHitEvent
     blam::tagref_t       damage{};     /*!< jpt!, its impact damage */
     libc_types::u64      target{0};    /*!< Entity struck */
     libc_types::u64      shooter{0};   /*!< Player entity, 0 if unknown */
+    libc_types::f32      power{1.f};   /*!< How much of the damage lands */
     libc_types::u32      target_player{no_player};
     libc_types::u32      shooter_player{no_player};
     Vecf3                point{};
@@ -601,6 +605,7 @@ struct AreaDamageEvent
     blam::tagref_t  damage{}; /*!< jpt! */
     Vecf3           position{};
     libc_types::u64 shooter{0}; /*!< Player entity, 0 if unknown */
+    libc_types::f32 power{1.f}; /*!< How much of the damage it does */
 };
 
 /*! A unit's body and shield as the authority has them, fractions of its coll

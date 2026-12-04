@@ -2086,6 +2086,7 @@ struct ResourceLoader
             flight.tag                = proj;
             flight.owner              = spawn.owner;
             flight.shooter            = spawn.shooter;
+            flight.power              = spawn.power;
             flight.target             = spawn.target;
             flight.origin             = spawn.position;
             flight.end                = spawn.position;

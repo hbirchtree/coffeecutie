@@ -231,6 +231,7 @@ struct EffectSystem
         u64           parent{0};
         u64           marker_parent{0}; /* markers the parent lacks */
         u64           shooter{0}; /* blamed for its damage */
+        f32           power{1.f}; /* how much of it it does */
         Vecf3         incident{};  /* what struck's travel, for impact locations */
         bool          attached{false}; /* loops while its object lives */
         scale_t       scale{};
@@ -1305,6 +1306,7 @@ struct EffectSystem
                     .parent        = request.parent,
                     .marker_parent = request.marker_parent,
                     .shooter       = request.shooter,
+                    .power         = request.power,
                     .incident      = request.incident,
                 });
                 m_effects.back().audience     = audience_of(p, request.parent);
@@ -1599,7 +1601,7 @@ struct EffectSystem
                 case tag_class_t::jpt: {
                     /* The authority decides who it hurts */
                     GameEvent       ev{.type = GameEvent::AreaDamage};
-                    AreaDamageEvent area{.damage = part.type, .position = at.position, .shooter = fx.shooter};
+                    AreaDamageEvent area{.damage = part.type, .position = at.position, .shooter = fx.shooter, .power = fx.power};
                     p.template subsystem<GameEventBus>().inject(ev, &area);
                     break;
                 }

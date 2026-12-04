@@ -825,6 +825,7 @@ struct Projectile
     libc_types::f32              timer{-1.f}; /* seconds to detonation, <0 = not started */
     libc_types::u64              owner{0};    /* passes through its body */
     libc_types::u64              shooter{0};  /* credited with its hits */
+    libc_types::f32              power{1.f};  /* how much of its damage it does */
     libc_types::u64              target{0};   /* the unit a guided one seeks */
     libc_types::u32              bounces{0};
     bool                         attached{false}; /* stuck where it hit */
