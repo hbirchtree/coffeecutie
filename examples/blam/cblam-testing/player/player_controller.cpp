@@ -117,7 +117,10 @@ struct PlayerController
                 cam.controller.opts.sens.look.x = base.sens.look.x * scale;
                 cam.controller.opts.sens.look.y = base.sens.look.y * scale * (controls.invert_look == 0 ? 1.f : -1.f);
                 if(auto* input = p.template get<PlayerInput>(player.id()))
+                {
                     input->crouch_toggle = controls.crouch != 0;
+                    input->mouse_speed   = PlayerInput{}.mouse_speed * scale;
+                }
             }
         }
         std::optional<PostgameChoiceEvent> postgame;
@@ -1132,11 +1135,10 @@ void alloc_player_controller(compo::EntityContainer& e)
             auto* input = keyboard_input(input_mode_t::all);
             return input ? &input->keys : nullptr;
         }));
-    input_bus->addEventHandler(
-        1024, StandardCamera::MouseInput([keyboard_input] {
-            auto* input = keyboard_input(input_mode_t::physics_only);
-            return input ? &input->look_delta : nullptr;
-        }, CIMouseButtonEvent::NoneBtn));
+    input_bus->addEventFunction<CIMouseMoveEvent>(1024, [keyboard_input](CIEvent&, CIMouseMoveEvent* move) {
+        if(auto* input = keyboard_input(input_mode_t::physics_only))
+            input->look_delta -= move->delta * input->mouse_speed;
+    });
     input_bus->addEventHandler(
         1024, StandardCamera::MouseInput([keyboard_input] {
             auto* input = keyboard_input(input_mode_t::flycam_only);

@@ -400,7 +400,7 @@ void queue_input_event(
         ievent.type = CIEvent::MouseMove;
         CIMouseMoveEvent move;
         move.origin = {event.value("x", 0.f), event.value("y", 0.f)};
-        move.delta  = {};
+        move.delta  = {event.value("dx", 0.f), event.value("dy", 0.f)};
         emit_future_event(start_time, ievent, move);
         break;
     }
