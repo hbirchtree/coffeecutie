@@ -1065,9 +1065,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             }
             /* A forge camera passes through walls and voids at will, and a
              * cutscene holds units wherever it puts them, sections ahead of
-             * its switch_bsp */
+             * its switch_bsp; nor is a player waiting to spawn there yet */
             if(auto const* info = p.template get<PlayerInfo>(ent.id());
-               info && (!info->mode.physics || info->riding.vehicle || info->suspended))
+               info && (!info->mode.physics || info->riding.vehicle || info->suspended || !info->spawned))
                 continue;
             if(auto const* held = p.template get<ObjectPhysics>(ent.id()); held && held->scripted)
                 continue;
