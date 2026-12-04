@@ -5083,6 +5083,19 @@ struct BlamScript
         /* Its mass points rest on what is below, not on bodies */
         Physics::Event   ev{Physics::Event::Raycast};
         Physics::Raycast ray{
+        Physics::Event ev{Physics::Event::Raycast};
+        /* Its hull slides along a wall, rather than being set up on top */
+        if(f32 const speed = glm::length(f.velocity); speed > 1e-4f)
+        {
+            Physics::Raycast wall{
+                .from   = model.position,
+                .to     = model.position + f.velocity * (1.f + hull_reach / speed),
+                .ignore = id,
+            };
+            p.template subsystem<PhysicsBus>().process(ev, &wall);
+            if(wall.hit && wall.entity_id == 0 && std::abs(wall.normal.z) < wall_slope)
+                f.velocity -= wall.normal * std::min(glm::dot(f.velocity, wall.normal), 0.f);
+        }
             .from   = model.position + Vecf3{0.f, 0.f, ground_probe},
             .to     = model.position - Vecf3{0.f, 0.f, ground_probe},
             .ignore = id,
@@ -5878,6 +5891,8 @@ struct BlamScript
     static constexpr f32 rider_skip       = .01f; /* wu past a rider to look again */
     static constexpr f32 halo_gravity = .0035651792f; /* wu/tick^2 */
     /* Where a body is tested against volumes, above its feet */
+    static constexpr f32 hull_reach   = 2.f; /* wu, from the origin to its side */
+    static constexpr f32 wall_slope   = .7f; /* A face as steep or steeper, by its normal's z */
     static constexpr f32 body_middle = .3f;
     static constexpr f32 eye_height  = .6f;
     static constexpr f32 first_person_fov = 70.f;
