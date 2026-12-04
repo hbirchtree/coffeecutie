@@ -458,7 +458,6 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.on_function(func_t::checking_for_updates_ok, ok);
     data.on_function(func_t::checking_for_updates_dismiss, ok);
     data.on_function(func_t::mp_profiles_list_dispose, ok);
-    data.on_function(func_t::mp_profile_set_for_game, ok);
 
     /* The difficulty list is a plain column list; its focus is the pick */
     data.on_function(func_t::difficulty_menu_init, ok);
@@ -730,6 +729,12 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                 return u16(0);
             },
         };
+    /* Accepted as it came up highlighted, nothing has picked it yet */
+    data.on_function(func_t::mp_profile_set_for_game, [&setup, variant_list](UIFunctionCall const&) {
+        if(setup.variant >= variants::all.size())
+            variant_list.set(variant_list.get());
+        return ui_result_t::ok;
+    });
     data.bind_list(input_t::mp_profile_list_update, list_t(variant_list));
     data.bind_list(input_t::gt_select_list_update, column_of(variant_list));
 
