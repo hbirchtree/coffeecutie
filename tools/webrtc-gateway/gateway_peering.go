@@ -486,7 +486,7 @@ var peering peeringSettings
 
 func handleGatewaySignal(w http.ResponseWriter, r *http.Request) {
 	if peering.allowed == nil {
-		http.NotFound(w, r)
+		writeError(w, http.StatusNotFound, "this gateway does not accept peers")
 		return
 	}
 	conn, err := upgrader.Upgrade(w, r, nil)
