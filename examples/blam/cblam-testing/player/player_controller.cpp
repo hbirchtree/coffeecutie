@@ -631,6 +631,9 @@ struct PlayerController
                 else
                     mouse->setMouseGrab(false);
             }
+            /* Loading ui.map opens the menu outside of this */
+            if(in_menu && mouse->mouseGrabbed())
+                mouse->setMouseGrab(false);
         }
 
         /* Resampled every frame */
