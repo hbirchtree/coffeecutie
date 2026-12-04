@@ -2991,15 +2991,17 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
         auto const* equip = p.template get<BipedEquipment>(id);
         auto const* gun   = equip ? equip->held(files.load_generation) : nullptr;
-        /* Unarmed, or with a gun that has no blow of its own (a hunter's
-         * fuel rod), it strikes with its own melee damage */
-        blam::tagref_t with = gun && gun->tag && gun->weapon && gun->weapon->player_melee_damage.valid()
-                                  ? gun->tag->as_ref()
-                                  : blam::tagref_t{};
-        if(!with.valid())
-            if(auto const* body = p.template get<Model>(id); body && body->origin_object)
-                if(auto unit = body->origin_object->template data<blam::scn::unit>(*s_magic); unit.has_value())
-                    with = unit.value()[0].melee_damage;
+        /* Its own melee damage, but for a weapon AIs strike with (an energy
+         * sword) and a unit that has none */
+        using weapon_flags_t = blam::scn::weapon::weapon_flags_t;
+        blam::tagref_t with{};
+        if(model.origin_object)
+            if(auto unit = model.origin_object->template data<blam::scn::unit>(*s_magic); unit.has_value())
+                with = unit.value()[0].melee_damage;
+        if(gun && gun->tag && gun->weapon && gun->weapon->player_melee_damage.valid() &&
+           (!with.valid() ||
+            (gun->weapon->weapon_flags & weapon_flags_t::ais_use_weapon_melee_damage) != weapon_flags_t::none))
+            with = gun->tag->as_ref();
         if(!with.valid())
             return false;
         Vecf3 const eye = eye_of(p, id);
