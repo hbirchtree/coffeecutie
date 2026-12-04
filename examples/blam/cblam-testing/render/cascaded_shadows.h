@@ -334,6 +334,15 @@ struct CascadedShadowMap
                std::abs(p.z) <= 1.f + r;
     }
 
+    /*! Where a sphere's shadow lands in tile `i`: clip x, y and radius,
+     * with what receivers sample around them */
+    Vecf3 footprint(u32 i, Vecf3 const& center, f32 radius) const
+    {
+        Vecf4 const p     = m_light[i] * Vecf4(center, 1.f);
+        f32 const   reach = radius + m_config.occluder_softness + m_texel[i] * 4.f;
+        return {p.x, p.y, reach / std::max(m_texel[i] * m_config.resolution * .5f, 1e-6f)};
+    }
+
     Veci4 viewport(u32 i) const
     {
         auto const r = static_cast<i32>(m_config.resolution);
