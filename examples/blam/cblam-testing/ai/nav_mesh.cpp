@@ -66,6 +66,46 @@ void NavMesh::clear()
     vertices.clear();
     links.clear();
     m_grid.clear();
+    m_standing.clear();
+}
+
+void NavMesh::obstruct(std::vector<sphere_t> const& spheres)
+{
+    m_standing.clear();
+    for(auto const& s : spheres)
+        for(f32 y = std::floor((s.center.y - s.radius) / cell_size); y <= std::floor((s.center.y + s.radius) / cell_size); y++)
+            for(f32 x = std::floor((s.center.x - s.radius) / cell_size); x <= std::floor((s.center.x + s.radius) / cell_size);
+                x++)
+                if(auto const* here = cell(cell_of(x * cell_size, y * cell_size)))
+                    for(u32 n : *here)
+                        if(std::abs(height_at(nodes[n], Vecf2(s.center)) - s.center.z) < s.radius + 1.f)
+                        {
+                            auto& on = m_standing[n];
+                            /* Once for a floor over several cells */
+                            if(on.empty() || on.back().center != s.center)
+                                on.push_back(s);
+                        }
+}
+
+/* A walk across a node past what stands there, save what it starts or ends in */
+bool NavMesh::clear_walk(u32 node, Vecf3 const& a, Vecf3 const& b, Vecf3 const& from, Vecf3 const& to) const
+{
+    auto it = m_standing.find(node);
+    if(it == m_standing.end())
+        return true;
+    for(auto const& s : it->second)
+    {
+        Vecf2 const c{s.center};
+        f32 const   reach = s.radius + body_radius;
+        if(glm::distance(Vecf2(from), c) < reach || glm::distance(Vecf2(to), c) < reach)
+            continue;
+        Vecf2 const step = Vecf2(b) - Vecf2(a);
+        f32 const   len2 = glm::dot(step, step);
+        f32 const   t    = len2 > 0.f ? std::clamp(glm::dot(c - Vecf2(a), step) / len2, 0.f, 1.f) : 0.f;
+        if(glm::distance(Vecf2(a) + step * t, c) < reach)
+            return false;
+    }
+    return true;
 }
 
 void NavMesh::build(BSPItem const& item)
@@ -264,7 +304,24 @@ std::optional<u32> NavMesh::locate(Vecf3 const& feet) const
     return best;
 }
 
-std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, u32 max_expansions) const
+bool NavMesh::floored(Vecf3 const& from, Vecf3 const& to) const
+{
+    Vecf2 const way   = Vecf2(to) - Vecf2(from);
+    u32 const   steps = static_cast<u32>(glm::length(way) / stride) + 1;
+    Vecf3       feet  = from;
+    for(u32 i = 1; i <= steps; i++)
+    {
+        feet = Vecf3(Vecf2(from) + way * (static_cast<f32>(i) / steps), feet.z);
+        /* Uphill the next floor is over the feet, up to the steepest slope */
+        auto node = locate(feet + Vecf3{0.f, 0.f, stride});
+        if(!node)
+            return false;
+        feet.z = height_at(nodes[*node], Vecf2(feet));
+    }
+    return true;
+}
+
+std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to) const
 {
     auto const start = locate(from);
     auto const goal  = locate(to);
@@ -284,14 +341,14 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, u32 max_ex
         }
     };
     std::priority_queue<open_t, std::vector<open_t>, std::greater<>> open;
-    std::unordered_map<u32, f32>                                     cost;
-    std::unordered_map<u32, Vecf3>                                   at;
-    std::unordered_map<u32, std::pair<u32, u32>>                     came; /* node: link into it, from */
+    std::vector<f32>   cost(nodes.size(), std::numeric_limits<f32>::max());
+    std::vector<Vecf3> at(nodes.size());
+    std::vector<std::pair<u32, u32>> came(nodes.size()); /* node: link into it, from */
     cost[*start] = 0.f;
     at[*start]   = from;
     open.push({glm::distance(from, to), *start});
     bool found = false;
-    for(u32 expanded = 0; !open.empty() && expanded < max_expansions; expanded++)
+    while(!open.empty())
     {
         auto const [f, node] = open.top();
         open.pop();
@@ -300,13 +357,18 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, u32 max_ex
             found = true;
             break;
         }
+        /* Reached more cheaply since it was queued */
+        if(f > cost[node] + glm::distance(at[node], to) + 1e-3f)
+            continue;
         auto const& n = nodes[node];
         for(u32 l = n.first_link; l < n.first_link + n.link_count; l++)
         {
             auto const& link = links[l];
             Vecf3 const mid  = (link.left + link.right) * .5f;
-            f32 const   g    = cost[node] + glm::distance(at[node], mid);
-            if(auto it = cost.find(link.to); it != cost.end() && it->second <= g)
+            f32 const   past = cost[node] + glm::distance(at[node], mid);
+            /* Through something standing there only for want of a way round */
+            f32 const   g = past + (clear_walk(node, at[node], mid, from, to) ? 0.f : through_cost);
+            if(cost[link.to] <= g)
                 continue;
             cost[link.to] = g;
             at[link.to]   = mid;
@@ -322,11 +384,12 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, u32 max_ex
     std::vector<std::pair<Vecf3, Vecf3>> portals;
     for(u32 node = *goal; node != *start;)
     {
-        auto const& [l, previous] = came.at(node);
+        auto const& [l, previous] = came[node];
         auto const& link          = links[l];
         Vecf3 left = link.left, right = link.right;
         f32 const   width = glm::distance(left, right);
-        if(width > body_radius * 2.f)
+        /* Past what stands there as it was found, not pulled tight */
+        if(width > body_radius * 2.f && !m_standing.contains(node) && !m_standing.contains(previous))
         {
             Vecf3 const in = (right - left) / width * body_radius;
             left += in;

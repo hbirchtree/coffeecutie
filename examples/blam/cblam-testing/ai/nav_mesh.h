@@ -55,14 +55,27 @@ struct NavMesh
     /* The node under a pair of feet, if any */
     std::optional<u32> locate(Vecf3 const& feet) const;
 
+    /* What stands on the floors, for routes to keep clear of */
+    struct sphere_t
+    {
+        Vecf3 center;
+        f32   radius;
+    };
+    void obstruct(std::vector<sphere_t> const& spheres);
+
     /* Points to walk through from `from` to reach `to`, `to` last; empty
      * when either end is off the mesh or no way joins them */
-    std::vector<Vecf3> route(Vecf3 const& from, Vecf3 const& to, u32 max_expansions = 4000) const;
+    std::vector<Vecf3> route(Vecf3 const& from, Vecf3 const& to) const;
+
+    /* Floor all the way along a straight walk */
+    bool floored(Vecf3 const& from, Vecf3 const& to) const;
 
     /* A world unit is about three metres */
     static constexpr f32 min_normal_z = .7f;  /* a floor: no steeper than 45 degrees */
     static constexpr f32 step_height  = .15f; /* wu a riser may rise and be stepped over */
     static constexpr f32 body_radius  = .25f; /* wu a route keeps off an edge's ends, and the walls they meet */
+    static constexpr f32 through_cost = 50.f; /* wu a route goes round to miss an obstacle */
+    static constexpr f32 stride       = .5f;  /* wu between the spots a straight walk is tested at */
     static constexpr f32 cell_size    = 4.f;  /* wu, the lookup grid */
     static constexpr f32 feet_below   = .25f; /* wu a floor may lie over the feet and still be theirs */
     static constexpr f32 feet_above   = 1.f;  /* wu a floor may lie under the feet */
@@ -73,5 +86,8 @@ struct NavMesh
     bool contains(node_t const& node, Vecf2 const& at) const;
     f32  height_at(node_t const& node, Vecf2 const& at) const;
 
-    std::unordered_map<i64, std::vector<u32>> m_grid;
+    bool clear_walk(u32 node, Vecf3 const& a, Vecf3 const& b, Vecf3 const& from, Vecf3 const& to) const;
+
+    std::unordered_map<i64, std::vector<u32>>      m_grid;
+    std::unordered_map<u32, std::vector<sphere_t>> m_standing; /* by node */
 };
