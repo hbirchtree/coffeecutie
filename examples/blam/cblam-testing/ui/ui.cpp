@@ -2190,9 +2190,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                             if(auto const* item = find_item(child); item && item->tag_name.starts_with("op_"))
                                 hidden.insert(item);
                 }
-                auto const picture = layout.item && layout.list && layout.list->picture
-                                         ? layout.list->picture(el.tag_name, *layout.item)
-                                         : std::nullopt;
+                /* Rows, and what else is in their list, e.g. its headers */
+                auto const* from    = layout.list ? layout.list : layout.rows;
+                auto const  picture = from && from->picture ? from->picture(el.tag_name, layout.item.value_or(0))
+                                                            : std::nullopt;
                 if(picture && *picture < 0)
                 {
                     if(*picture == UIDataSource::padlock && m_padlock.valid())
