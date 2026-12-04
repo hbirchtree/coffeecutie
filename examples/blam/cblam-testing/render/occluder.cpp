@@ -530,7 +530,8 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
                                         bool in_section) -> model_vis {
             if(!view.f.sphere_visible(centre, radius))
                 return model_vis::frustum_culled;
-            if(cidx ? !cluster_ok(st, *cidx) : !in_section)
+            /* Seen from out there too: the RS2 world */
+            if(cidx ? !cluster_ok(st, *cidx) : !in_section && within_section(cull_bsp, view.pos))
                 return model_vis::pvs_culled;
             return in_draw_distance(view, model) ? model_vis::visible
                                                  : model_vis::dist_culled;
