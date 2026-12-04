@@ -46,7 +46,7 @@ struct FilmRecorder : compo::SubsystemBase
     {
         idle,
         saving,    /*!< The checkpoint is being written */
-        restoring, /*!< Gone back to it, waiting for the plug's sync point */
+        restoring, /*!< Going back to it */
         recording,
     };
 
@@ -373,10 +373,10 @@ void alloc_film_recorder(compo::EntityContainer& e, bool record)
 #if defined(FEATURE_ENABLE_ComponentBundleSetup_DummyPlug)
     film.m_plug = &e.subsystem_cast<comp_app::AppLoader>().config<comp_app::dummy_plug::Config>();
 #endif
-    e.subsystem_cast<GameEventBus>().addEventFunction<SyncPointEvent>(
-        0, [&e, &film](GameEvent&, SyncPointEvent* sync) {
-            if(!sync->released || sync->name != "checkpoint" ||
-               film.m_state != FilmRecorder::state_t::restoring || !film.m_plug)
+    /* From the restore, as playback is: what is played while the world settles counts */
+    e.subsystem_cast<GameEventBus>().addEventFunction<WorldRestoreEvent>(
+        0, [&e, &film](GameEvent&, WorldRestoreEvent*) {
+            if(film.m_state != FilmRecorder::state_t::restoring || !film.m_plug)
                 return;
             auto const& clock = e.subsystem_cast<TickClock>();
             film.m_first_tick = clock.simulated();
