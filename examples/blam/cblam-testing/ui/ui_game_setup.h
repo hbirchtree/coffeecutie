@@ -27,6 +27,8 @@ struct GameSetup : compo::SubsystemBase
     libc_types::u16 level{0};
     libc_types::u16 difficulty{1}; /* normal */
     libc_types::u16 mp_map{0};
+    std::string     lobby_map{};     /*!< What the players gathering in this host's lobby will play */
+    bool            in_lobby{false}; /*!< The lobby screen is open, a host's or a joined one's */
     game_type_t     game_type{game_type_t::slayer};
     /* Capture the flag's variant, defaults as the first built-in one */
     bool            ctf_flag_at_home{false};     /*!< A capture needs the team's own flag home */

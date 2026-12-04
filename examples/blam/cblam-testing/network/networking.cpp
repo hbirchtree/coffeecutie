@@ -1,5 +1,6 @@
 #include "game/game_mode.h"
 #include "game/teleporters.h"
+#include "game/variants.h"
 #include "world/devices.h"
 #include "ui/ui_profile.h"
 #include "network/networking.h"
@@ -455,6 +456,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 #endif
         if(m_listed_game)
         {
+            if(!m_listed_game->lobby_map.empty())
+                meta["map"] = m_listed_game->lobby_map;
             meta["game_type"] = magic_enum::enum_name(m_listed_game->type);
             meta["teams"]     = m_listed_game->teams;
             if(auto const& goal = m_listed_game->goal)
@@ -941,7 +944,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 .player_idx       = info.player_idx,
                 .loading_progress = 100,
                 .connected        = 0xFFFF,
-                .spawned          = info.spawned ? 0xFFFFu : 0x0u,
+                .spawned          = info.spawned && !in_menu() ? 0xFFFFu : 0x0u,
                 .color            = info.color,
             });
         }
@@ -1114,6 +1117,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         return spawns;
     }
 
+    bool in_menu() const
+    {
+        return m_map && m_map->map->map_type == blam::maptype_t::ui;
+    }
+
     static std::pair<Vecf3, Quatf> spawn_view(blam::scn::player_starting_location const& spawn, PlayerInfo const& info)
     {
         return {
@@ -1126,8 +1134,14 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
      * everyone go together once all players are ready */
     void player_init(compo::EntityContainer& e, PlayerInfo& player)
     {
+        player.spawned = false;
+        /* In the menu's lobby there is nowhere to be */
+        if(in_menu())
+        {
+            send_player_roster();
+            return;
+        }
         player.permissions.camera = false;
-        player.spawned            = false;
 
         /* From the session seed, so a film starts everyone where they were */
         auto spawn_loc =
@@ -1567,10 +1581,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             });
         m_game_bus.addEventFunction<MapLoadEvent>(
             0, [this](GameEvent&, MapLoadEvent* load) {
-                /* Only use this callback if we're the server */
-                if(!load->file || !is_server())
+                if(!load->file)
                     return;
                 auto map_name = (*load->file).path().fileBasename().removeExt();
+                m_to_menu     = map_name.internUrl == "ui";
+                /* The rest is the server's */
+                if(!is_server())
+                    return;
                 send_all(
                     Message<GameEventWrapper<MapLoadByNameEvent>>({
                         .event = {GameEvent::MapLoadByName},
@@ -2647,7 +2664,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             m_despawn_queue->poll();
         if(m_pickup_queue)
             m_pickup_queue->poll();
-        m_net_state.replica = !is_server() && m_connection;
+        /* The menu runs itself, also in a server's lobby */
+        m_net_state.replica = !is_server() && m_connection && !m_to_menu;
         if(m_net_state.replica)
             apply_lights(p);
         if(m_chat_queue)
@@ -2662,8 +2680,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         {
 #if defined(USE_WEBRTC_TRANSPORT)
             m_listed_game.reset();
+            auto const& setup = p.subsystem<GameSetup>();
             if(auto const& game = p.subsystem<GameState>(); game.kind == GameState::kind_t::multiplayer)
-                m_listed_game = {game.game_type, game.teams, score_goal(p.subsystem<GameSetup>())};
+                m_listed_game = {game.game_type, game.teams, score_goal(setup), {}};
+            else if(!setup.lobby_map.empty())
+                m_listed_game = {setup.game_type, variants::team_play(setup), score_goal(setup), setup.lobby_map};
             publish_server_metadata();
 #endif
             /* Local seats join the roster as they become active */
@@ -5156,6 +5177,9 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 server_close_peer_connection(connection, close_removed, true, "map differs");
                 break;
             }
+            /* The menu's lobby has no world to share */
+            if(in_menu())
+                break;
             player_info.verified = true;
             send_positions(p, connection);
             if(!m_dynamic_spawns.empty())
@@ -6284,6 +6308,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         GameSetup::game_type_t      type;
         bool                        teams;
         std::optional<score_goal_t> goal;
+        std::string                 lobby_map; /*!< Players gather for it in the menu */
     };
     std::optional<listed_game_t> m_listed_game;
 #endif
@@ -6303,6 +6328,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     u32         m_max_clients{3};  /*!< Listening: connections taken */
     std::string m_join_password;   /*!< Joining: what to give the server */
     bool        m_spectate{false}; /*!< Joining: watch, not play */
+    bool        m_to_menu{false};  /*!< The map last asked for is the menu's */
     std::string                  m_expected_server_identity;
     /* Base64 of the key pinned for the next connection. SetString keeps the
      * pointer rather than copying, so this has to outlive the connect call. */
