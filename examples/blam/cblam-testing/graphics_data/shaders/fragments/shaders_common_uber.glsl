@@ -910,6 +910,11 @@ vec4 chicago_framebuffer_alpha(vec4 color, in Material mat)
     return color;
 }
 
+vec4 chicago_map(in uint map_id, in vec2 offset, in Material mat)
+{
+    return (uint(mat.maps[map_id].layer) >> 24) != 0u ? get_color_with_offset(map_id, offset, mat) : vec4(1.0);
+}
+
 vec4 shader_chicago(in Material mat)
 {
     /* schi supports up to 4 maps just like scex — the Xbox sky dome chains
@@ -921,26 +926,9 @@ vec4 shader_chicago(in Material mat)
     vec2 o4 = mat.material.input3.xy;
 
     vec4 c1 = chicago_first_map(o1, mat);
-    vec4 c2 = get_color_with_offset(1u, o2, mat);
-    vec4 c3 = get_color_with_offset(2u, o3, mat);
-    vec4 c4 = get_color_with_offset(3u, o4, mat);
-
-    uint flags = uint(mat.lightmap.meta1);
-    return chicago_framebuffer_alpha(
-        chicago_blend(c1, c2, c3, c4, flags, mat), mat);
-}
-
-vec4 shader_chicago_extended(in Material mat)
-{
-    vec2 o1 = mat.material.input1.xy;
-    vec2 o2 = mat.material.input2.xy;
-    vec2 o3 = mat.material.input2.zw;
-    vec2 o4 = mat.material.input3.xy;
-
-    vec4 c1 = chicago_first_map(o1, mat);
-    vec4 c2 = get_color_with_offset(1u, o2, mat);
-    vec4 c3 = get_color_with_offset(2u, o3, mat);
-    vec4 c4 = get_color_with_offset(3u, o4, mat);
+    vec4 c2 = chicago_map(1u, o2, mat);
+    vec4 c3 = chicago_map(2u, o3, mat);
+    vec4 c4 = chicago_map(3u, o4, mat);
 
     uint flags = uint(mat.lightmap.meta1);
     return chicago_framebuffer_alpha(
@@ -954,38 +942,25 @@ vec4 shader_chicago(in Material mat)
     return vec4(shader_dummy(mat).rgb, 1.0);
 }
 
-vec4 shader_chicago_extended(in Material mat)
-{
-    return vec4(shader_dummy(mat).rgb, 1.0);
-}
-
 #endif
 
 /* Input mapping (shader_transparent::mapping_t) — NV register-combiner
  * input mappings. u = max(0,x) is the "unsigned" clamp the hardware applies. */
+vec2 sotr_mapping(uint m)
+{
+    float scale = (m == 2u || m == 3u ? 2.0 : 1.0) * ((m & 1u) != 0u ? -1.0 : 1.0);
+    float bias  = m == 1u || m == 3u ? 1.0 : m == 2u ? -1.0 : m == 4u ? -0.5 : m == 5u ? 0.5 : 0.0;
+    return vec2(scale, bias);
+}
 vec3 sotr_cmap(vec3 v, uint m)
 {
-    vec3 u = max(v, 0.0);
-    if(m == 1u) return 1.0 - clamp(v, 0.0, 1.0);
-    if(m == 2u) return 2.0 * u - 1.0;
-    if(m == 3u) return 1.0 - 2.0 * u;
-    if(m == 4u) return u - 0.5;
-    if(m == 5u) return 0.5 - u;
-    if(m == 6u) return v;
-    if(m == 7u) return -v;
-    return u;
+    vec2 sb = sotr_mapping(m);
+    return (m >= 6u ? v : clamp(v, 0.0, m == 1u ? 1.0 : 1e9)) * sb.x + sb.y;
 }
 float sotr_smap(float v, uint m)
 {
-    float u = max(v, 0.0);
-    if(m == 1u) return 1.0 - clamp(v, 0.0, 1.0);
-    if(m == 2u) return 2.0 * u - 1.0;
-    if(m == 3u) return 1.0 - 2.0 * u;
-    if(m == 4u) return u - 0.5;
-    if(m == 5u) return 0.5 - u;
-    if(m == 6u) return v;
-    if(m == 7u) return -v;
-    return u;
+    vec2 sb = sotr_mapping(m);
+    return (m >= 6u ? v : clamp(v, 0.0, m == 1u ? 1.0 : 1e9)) * sb.x + sb.y;
 }
 
 /* Apply output mapping (output_mapping_t) */
@@ -1021,21 +996,10 @@ float sotr_somap(float v, uint m)
  * Globals also avoid GLSL's by-value array copies into the input lookups. */
 vec4 sotr_r1, sotr_r2, sotr_r3, sotr_r4, sotr_r5, sotr_r6, sotr_r7, sotr_r8;
 
-vec4 sotr_get(uint i)
-{
-    if(i == 1u) return sotr_r1;
-    if(i == 2u) return sotr_r2;
-    if(i == 3u) return sotr_r3;
-    if(i == 4u) return sotr_r4;
-    if(i == 5u) return sotr_r5;
-    if(i == 6u) return sotr_r6;
-    if(i == 7u) return sotr_r7;
-    if(i == 8u) return sotr_r8;
-    return vec4(0);
-}
-
 void sotr_set_rgb(uint i, vec3 v)
 {
+    if(i == 0u)
+        return;
     if(i == 1u) sotr_r1.rgb = v;
     else if(i == 2u) sotr_r2.rgb = v;
     else if(i == 3u) sotr_r3.rgb = v;
@@ -1048,6 +1012,8 @@ void sotr_set_rgb(uint i, vec3 v)
 
 void sotr_set_a(uint i, float v)
 {
+    if(i == 0u)
+        return;
     if(i == 1u) sotr_r1.a = v;
     else if(i == 2u) sotr_r2.a = v;
     else if(i == 3u) sotr_r3.a = v;
@@ -1058,48 +1024,36 @@ void sotr_set_a(uint i, float v)
     else if(i == 8u) sotr_r8.a = v;
 }
 
-/* Get color input (blam::shader::color_input) as vec3. r3/r4 are the
- * vertex registers: vertex_color_0 is the diffuse light, vertex_color_1 the
- * perpendicular fade. */
-vec3 sotr_cin(uint i, vec4 c0, vec4 c1)
+/* What an input (blam::shader::color_input) reads. Both enums name the same
+ * registers; from 15 on, one channel of the registers 5 and up again. r3/r4 are
+ * the vertex registers: vertex_color_0 is the diffuse light, vertex_color_1
+ * the perpendicular fade. */
+vec4 sotr_in(uint i, vec4 c0, vec4 c1)
 {
-    if(i ==  1u) return vec3(1);
-    if(i ==  2u) return vec3(0.5);
-    if(i ==  3u) return vec3(-1);
-    if(i ==  4u) return vec3(-0.5);
-    if(i >=  5u && i <=  8u) return sotr_get(i).rgb;           // map_color_0..3
-    if(i ==  9u || i == 10u) return sotr_get(i - 6u).rgb;      // vertex_color_0/1
-    if(i == 11u || i == 12u) return sotr_get(i - 10u).rgb;     // scratch_color_0/1
-    if(i == 13u) return c0.rgb;                           // constant_color_0
-    if(i == 14u) return c1.rgb;                           // constant_color_1
-    if(i >= 15u && i <= 18u) return vec3(sotr_get(i - 10u).a); // map_alpha_0..3
-    if(i == 19u || i == 20u) return vec3(sotr_get(i - 16u).a); // vertex_alpha_0/1
-    if(i == 21u || i == 22u) return vec3(sotr_get(i - 20u).a); // scratch_alpha_0/1
-    if(i == 23u) return vec3(c0.a);                       // constant_alpha_0
-    if(i == 24u) return vec3(c1.a);                       // constant_alpha_1
-    return vec3(0); // zero
+    uint r = i >= 15u ? i - 10u : i;
+    if(r <  5u) return vec4(r == 1u ? 1.0 : r == 2u ? 0.5 : r == 3u ? -1.0 : r == 4u ? -0.5 : 0.0);
+    if(r == 5u) return sotr_r5; // map 0..3
+    if(r == 6u) return sotr_r6;
+    if(r == 7u) return sotr_r7;
+    if(r == 8u) return sotr_r8;
+    if(r == 9u) return sotr_r3; // vertex 0/1
+    if(r == 10u) return sotr_r4;
+    if(r == 11u) return sotr_r1; // scratch 0/1
+    if(r == 12u) return sotr_r2;
+    return r == 13u ? c0 : r == 14u ? c1 : vec4(0.0);
 }
 
-/* Get alpha input (blam::shader::color_input).
- * NOTE different enum from color: 5-8 map alpha, 15-18 map BLUE,
- * 19/20 vertex blue, 21/22 scratch BLUE, 23/24 constant BLUE. */
+/* 15 on: the colour's alpha, the alpha's blue */
+vec3 sotr_cin(uint i, vec4 c0, vec4 c1)
+{
+    vec4 v = sotr_in(i, c0, c1);
+    return i >= 15u ? v.aaa : v.rgb;
+}
+
 float sotr_ain(uint i, vec4 c0, vec4 c1)
 {
-    if(i ==  1u) return 1.0;
-    if(i ==  2u) return 0.5;
-    if(i ==  3u) return -1.0;
-    if(i ==  4u) return -0.5;
-    if(i >=  5u && i <= 8u)  return sotr_get(i).a;          // map_alpha_0..3
-    if(i ==  9u || i == 10u) return sotr_get(i - 6u).a;     // vertex_alpha_0/1
-    if(i == 11u || i == 12u) return sotr_get(i - 10u).a;    // scratch_alpha_0/1
-    if(i == 13u) return c0.a;
-    if(i == 14u) return c1.a;
-    if(i >= 15u && i <= 18u) return sotr_get(i - 10u).b;    // map_blue_0..3
-    if(i == 19u || i == 20u) return sotr_get(i - 16u).b;    // vertex_blue_0/1
-    if(i == 21u || i == 22u) return sotr_get(i - 20u).b;    // scratch_blue_0/1
-    if(i == 23u) return c0.b;    // constant_blue_0
-    if(i == 24u) return c1.b;    // constant_blue_1
-    return 0.0;
+    vec4 v = sotr_in(i, c0, c1);
+    return i >= 15u ? v.b : v.a;
 }
 
 /* Read the stage data straight out of the UBO. Copying it into a local first
@@ -1175,24 +1129,31 @@ vec4 shader_transparent(in Material mat)
         if((TR_STAGE.flags & 4u) != 0u)
             c0 = mix(TR_STAGE.color0, TR_STAGE.color0_up,
                      clamp(sotr_r1.a, 0.0, 1.0));
-        float aa = sotr_smap(sotr_ain(aa_i, c0, c1), aa_m);
-        float ab = sotr_smap(sotr_ain(ab_i, c0, c1), ab_m);
-        float ac = sotr_smap(sotr_ain(ac_i, c0, c1), ac_m);
-        float ad = sotr_smap(sotr_ain(ad_i, c0, c1), ad_m);
-
-        float a_ab = aa * ab;
-        float a_cd = ac * ad;
+        /* Pairs of zeroes, as most second ones are, are skipped */
+        float a_ab = 0.0;
+        float a_cd = 0.0;
+        if((ain & 0xFFFFu) != 0u)
+            a_ab = sotr_smap(sotr_ain(aa_i, c0, c1), aa_m) * sotr_smap(sotr_ain(ab_i, c0, c1), ab_m);
+        if((ain >> 16) != 0u)
+            a_cd = sotr_smap(sotr_ain(ac_i, c0, c1), ac_m) * sotr_smap(sotr_ain(ad_i, c0, c1), ad_m);
         float a_sum =
             alpha_mux ? (sotr_r1.a >= 0.5 ? a_cd : a_ab) : (a_ab + a_cd);
 
         /* Color: get + map inputs */
-        vec3 ca = sotr_cmap(sotr_cin(ca_i, c0, c1), ca_m);
-        vec3 cb = sotr_cmap(sotr_cin(cb_i, c0, c1), cb_m);
-        vec3 cc = sotr_cmap(sotr_cin(cc_i, c0, c1), cc_m);
-        vec3 cd = sotr_cmap(sotr_cin(cd_i, c0, c1), cd_m);
-
-        vec3 c_ab = c_ab_fn == 0u ? ca * cb : vec3(dot(ca, cb));
-        vec3 c_cd = c_cd_fn == 0u ? cc * cd : vec3(dot(cc, cd));
+        vec3 c_ab = vec3(0.0);
+        vec3 c_cd = vec3(0.0);
+        if((cin & 0xFFFFu) != 0u)
+        {
+            vec3 ca = sotr_cmap(sotr_cin(ca_i, c0, c1), ca_m);
+            vec3 cb = sotr_cmap(sotr_cin(cb_i, c0, c1), cb_m);
+            c_ab    = c_ab_fn == 0u ? ca * cb : vec3(dot(ca, cb));
+        }
+        if((cin >> 16) != 0u)
+        {
+            vec3 cc = sotr_cmap(sotr_cin(cc_i, c0, c1), cc_m);
+            vec3 cd = sotr_cmap(sotr_cin(cd_i, c0, c1), cd_m);
+            c_cd    = c_cd_fn == 0u ? cc * cd : vec3(dot(cc, cd));
+        }
 
         /* mux_sum destination: sum by default; with the color_mux/alpha_mux
          * stage flag it's the combiner MUX, selecting CD when r0.a ≥ 0.5,
@@ -1669,13 +1630,9 @@ void main()
     }
 #endif
 #if USE_CHICAGO == 1
-    else if(material_id == MATERIAL_SCHI)
+    else if(material_id == MATERIAL_SCHI || material_id == MATERIAL_SCEX)
     {
         final_color = shader_chicago(material);
-        return;
-    } else if(material_id == MATERIAL_SCEX)
-    {
-        final_color = shader_chicago_extended(material);
         return;
     }
 #endif
