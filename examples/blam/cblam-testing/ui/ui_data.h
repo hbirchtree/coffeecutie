@@ -3,6 +3,7 @@
 #include <blam/volta/blam_ui.h>
 #include <coffee/components/types.h>
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <string>
@@ -101,6 +102,39 @@ struct UIDataSource : compo::SubsystemBase
         std::string              list;   /*!< Its column list's tag name */
         std::vector<extra_row_t> rows;
     };
+
+    /* A screen the map lacks, put together from its bitmaps and text in the
+     * UI's 640x480; its buttons take the focus in their order */
+    struct canvas_t
+    {
+        struct element_t
+        {
+            std::array<libc_types::f32, 4> box; /*!< x, y, width, height */
+            std::string                    bitmap{};
+            libc_types::u16                image{0}; /*!< The next one while focused */
+            /* The image's used part, stretched to the box; else as much as fits */
+            std::array<libc_types::f32, 2> content{};
+            std::u16string                 text{};
+            bool                           bright{false}; /*!< White text, else the menu's blue */
+            bool                           centred{false};
+            bool                           button{false};
+        };
+        std::function<std::vector<element_t>()>    elements;
+        std::function<void(libc_types::u16 button)> press;
+        std::function<void()>                      leave; /*!< Back was pressed */
+    };
+
+    /* Opened by its name, as a widget by its path */
+    void bind_canvas(std::string name, canvas_t&& canvas)
+    {
+        m_canvases[std::move(name)] = std::move(canvas);
+    }
+
+    canvas_t const* canvas(std::string const& name) const
+    {
+        auto it = m_canvases.find(name);
+        return it != m_canvases.end() ? &it->second : nullptr;
+    }
 
     void bind_page(std::string name, page_t&& page)
     {
@@ -224,5 +258,6 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<std::string, std::function<bool()>> m_shown;
     std::unordered_map<std::string, std::vector<extra_row_t>> m_extra_rows;
     std::unordered_map<std::string, page_t>         m_pages;
+    std::unordered_map<std::string, canvas_t>       m_canvases;
     libc_types::u64                                 m_token{0};
 };

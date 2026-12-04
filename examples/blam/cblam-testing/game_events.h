@@ -1051,6 +1051,8 @@ struct ServerStateUpdate
         PlayerCount,
         PlayerMaxCount,
         ServerJoinable,
+        LobbyMap,  /*!< What the players gathering in a lobby will play */
+        LobbyGame, /*!< A built-in variant, or -1 - the game type */
     } type{None};
 
     union

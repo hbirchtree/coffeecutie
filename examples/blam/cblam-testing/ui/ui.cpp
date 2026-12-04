@@ -60,6 +60,8 @@ struct UIScreen
         std::optional<u16> extra{};
         /* The provider's page this screen shows, if any */
         std::string page{};
+        /* The provider's canvas drawn in place of the widget, if any */
+        std::string canvas{};
         /* replace_self_with_widget on a child swaps only that slot; slots
          * are child indices from the root. Quadrants share one tag, so this
          * can't live in the cache. */
@@ -310,6 +312,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     size_t m_instance_slots{512};
     /* Scroll position of each PC column list */
     std::map<blam::ui_element const*, u16> m_column_first;
+    std::map<std::string, std::vector<generation_idx_t>> m_named_images; /*!< This map's */
 
     /* Tokens become private-use characters until they are drawn */
     static constexpr char16_t first_icon_char = 0xE000;
@@ -1241,6 +1244,79 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             go_back(screen);
     }
 
+    void navigate_canvas(UIScreen& screen, UIDataSource::canvas_t const& canvas, UINavigation::action_t action)
+    {
+        auto const elements = canvas.elements();
+        auto const buttons  = static_cast<u16>(
+            std::count_if(elements.begin(), elements.end(), [](auto const& element) { return element.button; }));
+        u16 const focus = screen.stack.back().extra.value_or(0);
+        switch(action)
+        {
+        case UINavigation::up:
+        case UINavigation::left:
+            screen.stack.back().extra = focus > 0 ? focus - 1 : 0;
+            break;
+        case UINavigation::down:
+        case UINavigation::right:
+            screen.stack.back().extra = focus + 1 < buttons ? focus + 1 : focus;
+            break;
+        case UINavigation::accept:
+            if(focus < buttons)
+                canvas.press(focus);
+            break;
+        case UINavigation::back:
+            go_back(screen);
+            canvas.leave();
+            break;
+        default:
+            break;
+        }
+    }
+
+    void draw_canvas(widget_data_t data, UIDataSource::canvas_t const& canvas, u16 focus)
+    {
+        auto const font   = m_default_font.valid() ? font_cache.find(m_default_font) : font_cache.end();
+        u16        button = 0;
+        for(auto const& element : canvas.elements())
+        {
+            bool const  focused = element.button && button++ == focus;
+            Vecf2 const min     = Vecf2(data.box.x, data.box.y) + Vecf2(element.box[0], element.box[1]);
+            Vecf2 const size(element.box[2], element.box[3]);
+            if(auto const& images = images_of(element.bitmap); !images.empty())
+            {
+                auto const& image = images[std::min<size_t>(element.image + focused, images.size() - 1)];
+                push_image(
+                    data, min, min + size, image,
+                    element.content[0] > 0.f ? std::optional(Vecf2(element.content[0], element.content[1])) : std::nullopt);
+            }
+            if(element.text.empty() || font == font_cache.end() || !font->second.font)
+                continue;
+            f32 baseline = min.y + static_cast<f32>(font->second.font->ascend_height);
+            for(auto const& line : layout_lines(font->second, element.text, size.x))
+            {
+                f32 const indent = element.centred ? (size.x - text_width(font->second, line)) * .5f : 0.f;
+                push_text(
+                    data, font->second, line, min.x + indent, baseline,
+                    element.bright ? Vecf4(1.f) : Vecf4(.157f, .588f, 1.f, 1.f));
+                baseline += font->second.line_height();
+            }
+        }
+    }
+
+    /* A bitmap tag's images, by its path */
+    std::vector<generation_idx_t> const& images_of(std::string const& bitmap)
+    {
+        auto [it, fresh] = m_named_images.try_emplace(bitmap);
+        if(fresh && !bitmap.empty())
+            for(blam::tag_t const& tag : ui_cache.index)
+                if(tag.matches(blam::tag_class_t::bitm) && tag.to_name().to_string(ui_cache.magic) == bitmap)
+                {
+                    it->second = bitm_cache.resolve_all(tag.as_ref());
+                    break;
+                }
+        return it->second;
+    }
+
     void type_text(UIScreen& screen)
     {
         for(auto const& event : m_typed)
@@ -1283,6 +1359,11 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         }
         if(screen.stack.empty())
             return;
+        if(auto const* canvas = m_data ? m_data->canvas(screen.stack.back().canvas) : nullptr)
+        {
+            navigate_canvas(screen, *canvas, nav.action);
+            return;
+        }
         if(auto& keyboard = screen.stack.back().keyboard)
         {
             switch(nav.action)
@@ -2878,8 +2959,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
         for(auto const& open : m_open_events)
         {
-            auto const widget = find_widget(open.widget);
-            if(!widget.valid())
+            bool const canvas = m_data->canvas(open.widget) != nullptr;
+            auto const widget = canvas ? generation_idx_t{} : find_widget(open.widget);
+            if(!canvas && !widget.valid())
             {
                 cWarning("UI: no widget {}", open.widget);
                 continue;
@@ -2891,7 +2973,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     continue;
                 m_screen_id = entity.id();
                 m_seat      = open.seat_idx;
-                open_widget(screen, widget, false);
+                if(!canvas)
+                    open_widget(screen, widget, false);
+                else if(!screen.stack.empty())
+                    screen.stack.push_back({.widget = screen.stack.back().widget, .canvas = open.widget});
             }
         }
         m_open_events.clear();
@@ -2905,6 +2990,19 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
                 if(screen.stack.empty())
                     continue;
+
+                if(auto const* canvas = m_data->canvas(screen.stack.back().canvas))
+                {
+                    draw_canvas(
+                        widget_data_t{
+                            .vertex_data   = vertex_data,
+                            .instance_data = instance_vertex_data,
+                            .box           = screen.box,
+                        },
+                        *canvas,
+                        screen.stack.back().extra.value_or(0));
+                    continue;
+                }
 
                 /* The name screens close themselves at once; the keyboard
                  * brings its own full-screen background and header */
@@ -3594,6 +3692,7 @@ std::vector<std::u16string> texts;
     }
     try
     {
+        e.subsystem_cast<UIRenderer>().m_named_images.clear();
         e.subsystem_cast<UIRenderer>().m_default_font = large_ui_font;
         e.subsystem_cast<UIRenderer>().m_keyboard     = std::move(keyboard);
         e.subsystem_cast<UIRenderer>().m_button_icons = std::move(button_icons);
