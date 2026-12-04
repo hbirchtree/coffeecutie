@@ -1354,6 +1354,11 @@ struct PlayerInput
     bool               crouch_latched{false};
     bool               scores{false}; /*!< Held: the scoreboard */
 
+    /*! How long use is held to swap for the weapon on offer */
+    static constexpr libc_types::u32 swap_hold_ticks = 8;
+    f32  use_held{0.f};       /*!< Seconds a pad's use and reload button is down */
+    bool use_may_swap{false}; /*!< Pressed with a weapon on offer: only a tap reloads */
+
     /*! What the player wants, for whatever their input is routed to */
     struct intent_t
     {
