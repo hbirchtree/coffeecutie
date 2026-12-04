@@ -26,6 +26,8 @@ struct GameState : compo::SubsystemBase
 
     /*! A theater film held still: the world waits as in the pause menu */
     bool film_paused{false};
+    /*! Infection forms raise the dead: the debug UI's to turn on */
+    bool flood_takeover{false};
 
     enum class kind_t : libc_types::u8
     {

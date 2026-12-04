@@ -42,6 +42,7 @@ coffee_application(
   SOURCES
         ai/actors.cpp
         ai/nav_mesh.cpp
+        ai/takeover.cpp
         animation/animation_controller.cpp
         audio/impact_sounds.cpp
         audio/sounds.cpp
