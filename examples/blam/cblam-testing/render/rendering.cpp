@@ -2143,6 +2143,7 @@ struct MeshRenderer
     };
     std::vector<static_chunk_t> m_static_chunks;
     std::unordered_set<u64>         m_shadow_seen;
+    std::vector<std::vector<Vecf3>> m_shadow_casters; /*!< What each tile holds, as footprint() */
 
     EffectDrawer<Version> m_effects;
 
@@ -2363,7 +2364,10 @@ struct MeshRenderer
                             if(b.w < 0.f || !m_shadows.covers(tile, Vecf3(b), b.w))
                                 return false;
                             if(!once)
+                            {
+                                m_shadow_casters[tile].push_back(m_shadows.footprint(tile, Vecf3(b), b.w));
                                 return true;
+                            }
                             u64 key = d.elements.offset;
                             for(u32 c = 0; c < 3; c++)
                                 key = key * 0x9E3779B97F4A7C15ull ^ std::bit_cast<u32>(b[c]);
@@ -2427,6 +2431,9 @@ struct MeshRenderer
             }
         };
         m_shadow_seen.clear();
+        m_shadow_casters.resize(m_shadows.tiles());
+        for(auto& casters : m_shadow_casters)
+            casters.clear();
         for(u32 tile = 0; tile < m_shadows.config().shared_cascades; tile++)
             for(u32 v = 0; v < views; v++)
                 draw(v, tile, true);
@@ -2508,9 +2515,18 @@ struct MeshRenderer
             {
                 u32 const tile = m_shadows.view_tile(v, c);
                 m_shadow_draws.clear();
+                /* Read only where something casts a shadow */
+                auto const& casters = m_shadow_casters[tile];
                 for(auto const& chunk : m_static_chunks)
-                    if(m_shadows.covers(tile, chunk.center, chunk.radius))
+                {
+                    if(casters.empty() || !m_shadows.covers(tile, chunk.center, chunk.radius))
+                        continue;
+                    Vecf3 const at = m_shadows.footprint(tile, chunk.center, chunk.radius);
+                    if(std::any_of(casters.begin(), casters.end(), [&at](Vecf3 const& c) {
+                           return std::abs(c.x - at.x) <= c.z + at.z && std::abs(c.y - at.y) <= c.z + at.z;
+                       }))
                         m_shadow_draws.push_back(chunk.draw);
+                }
                 if(m_shadow_draws.empty())
                     continue;
                 Matf4 const light = m_shadows.light_matrix(tile);
