@@ -94,13 +94,30 @@
 #include <coffee/comp_app/dummy_plug.h>
 #endif
 
+#if defined(COFFEE_EMSCRIPTEN)
+#include <emscripten.h>
+#endif
+
 using namespace Coffee;
 
 void install_imgui_widgets(
     compo::EntityContainer& e, std::function<void(Url const&)>&& map_select);
 
+static bool is_server_link(std::string_view arg)
+{
+    return arg.starts_with("blam://") || arg.starts_with("halo://") || arg.starts_with("web+blam://");
+}
+
 i32 blam_main()
 {
+#if defined(COFFEE_EMSCRIPTEN)
+    /* Links to servers open this page; the browser asks its user first */
+    EM_ASM({
+        try {
+            navigator.registerProtocolHandler("web+blam", location.origin + location.pathname + "#server=%s");
+        } catch(e) {}
+    });
+#endif
     cxxopts::ParseResult arguments;
     {
         cxxopts::Options options(
@@ -255,6 +272,10 @@ i32 blam_main()
             options.add_options("Game")(
                 "map", "Which map file to load", cxxopts::value<std::string>());
         auto& args = GetInitArgs();
+        /* A link it was opened with names a server to join */
+        for(size_t i = 1; i < args.size(); i++)
+            if(is_server_link(args[i]) && !std::string_view(args[i - 1]).starts_with("--server"))
+                args.insert(args.begin() + i++, "--server");
         arguments  = options.parse(args.size(), args.data());
         if(BaseArgParser::PerformDefaults(options, args) >= 0)
             return 0;

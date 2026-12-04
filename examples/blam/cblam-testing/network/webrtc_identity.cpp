@@ -210,6 +210,9 @@ std::string join_string_from_uri(std::string_view uri)
            return a == std::tolower(static_cast<unsigned char>(b));
        }))
         uri.remove_prefix(4);
+    /* halo:// is the same, under its other name */
+    if(uri.starts_with("halo://"))
+        return join_string_from_uri("blam" + std::string(uri.substr(4)));
     constexpr std::string_view scheme = "blam://";
     if(uri.size() < scheme.size() ||
        !std::equal(scheme.begin(), scheme.end(), uri.begin(), [](char a, char b) {

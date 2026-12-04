@@ -50,6 +50,25 @@ foreach(perm ${ANDROID_PERMISSIONS_PRE})
         )
 endforeach()
 
+#########################################################
+#
+# Links it opens
+#
+#########################################################
+
+set ( ANDROID_INTENT_FILTERS "" )
+foreach(scheme ${ANDROID_SCHEMES})
+    set ( ANDROID_INTENT_FILTERS
+        "${ANDROID_INTENT_FILTERS}
+            <intent-filter>
+                <action android:name=\"android.intent.action.VIEW\" />
+                <category android:name=\"android.intent.category.DEFAULT\" />
+                <category android:name=\"android.intent.category.BROWSABLE\" />
+                <data android:scheme=\"${scheme}\" />
+            </intent-filter>"
+        )
+endforeach()
+
 configure_file (
     "${MANIFEST_TEMPLATE}"
     "${PROJECT_DIR}/@MANIFEST_PREFIX@/AndroidManifest.xml"

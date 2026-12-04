@@ -57,8 +57,17 @@ macro(
       COMPANY
       ICON_ASSET
   )
-  set(MULTI_OPTS RESOURCES BUNDLE_LIBRARIES)
+  set(MULTI_OPTS RESOURCES BUNDLE_LIBRARIES SCHEMES)
   cmake_parse_arguments(FLATPAK "" "${ONE_OPTS}" "${MULTI_OPTS}" ${ARGN})
+
+  # What opens its links: the desktop entry's extra lines, and their argument
+  set(FLATPAK_SCHEME_LINES)
+  if(FLATPAK_SCHEMES)
+    list(TRANSFORM FLATPAK_SCHEMES PREPEND "x-scheme-handler/" OUTPUT_VARIABLE FLATPAK_MIMES)
+    list(JOIN FLATPAK_MIMES "\;" FLATPAK_MIMES)
+    set(FLATPAK_SCHEME_LINES "MimeType=${FLATPAK_MIMES}\;")
+    set(FLATPAK_EXEC_ARGS " %u")
+  endif()
 
   set(FLATPAK_TARGET_BRANCH "master")
 
