@@ -1473,6 +1473,7 @@ struct PlayerCamera
     f32 split_aspect{0.f};
 
     bool left_out{false}; /*!< No view or part in the game: a spectator's other seats */
+    i32  watched{-1};     /*!< The player a spectator's camera orbits, -1 for nobody */
 
     bool is_active() const
     {
