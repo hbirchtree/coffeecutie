@@ -180,6 +180,8 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         auto config_serialized = config.dump(2);
         auto config_out = get_config();
         config_out.data_ro = semantic::SpanOver(config_serialized);
+        std::error_code ignored;
+        std::filesystem::create_directories(std::filesystem::path(config_out.resource()).parent_path(), ignored);
         if(!Coffee::FileCommit(config_out))
             cWarning("Failed to stash config to {}", config_out.resource());
     };

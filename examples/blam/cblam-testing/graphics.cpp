@@ -921,6 +921,10 @@ i32 blam_main()
                 {
                     map_dir      = map_filename;
                     map_filename = {};
+                    /* Asked for over the config's */
+                    map_was_selected = compile_info::supports_command_line &&
+                                       arguments.unmatched().size() >=
+                                           (compile_info::implicit_resource_dir ? 1 : 2);
                 } else if(info.value().mode == platform::file::mode_t::file)
                 {
                     map_dir =
