@@ -490,19 +490,19 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
 
     /* The authority hands out what bodies walk over, local and remote alike:
      * ammo for what they carry, a weapon into a free slot, or a swap when
-     * they press use. A weapon given up for ammo lies on with what is left */
+     * they hold use. A weapon given up for ammo lies on with what is left */
     void pick_up(Proxy& p, BlamFiles<halo_version> const& files)
     {
         std::set<u64> taken;
         for(auto ent : p.template select<PlayerInfo, PlayerCamera, NetworkInfo, BipedEquipment>())
         {
             auto [info, cam, net, equip] = ent.components();
-            bool const pressed           = std::exchange(m_use_pressed[ent.id()], false);
-            /* Held, it takes the next weapon it walks over, one a press */
-            bool& spent_press = m_swapped[ent.id()];
-            if(!m_using[ent.id()])
+            /* Held on, it takes the next weapon it walks over, one a press */
+            u32 const held_ticks  = m_using[ent.id()];
+            bool&     spent_press = m_swapped[ent.id()];
+            if(held_ticks == 0)
                 spent_press = false;
-            bool const held = m_using[ent.id()] && !spent_press;
+            bool const held = held_ticks >= PlayerInput::swap_hold_ticks && !spent_press;
             /* Back from the dead, it is still where it fell for a moment:
              * what it dropped there is not its own again */
             auto& grace = m_revived[ent.id()];
@@ -562,10 +562,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 if(fresher)
                     same = nullptr;
                 bool const carried = grenade || powerup || ammo || same;
-                /* A swap takes a press, and only for the weapon on offer:
+                /* A swap takes a held press, and only for the weapon on offer:
                  * a seat nearer the centre of the view wins the press */
                 bool const swap = !carried && (equip.weapons[1].weapon || fresher);
-                if(swap && (!(pressed || held) || info.offered.weapon != item.id()))
+                if(swap && (!held || info.offered.weapon != item.id()))
                     continue;
                 if(swap)
                     spent_press = true;
@@ -2154,10 +2154,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
 
     std::shared_ptr<GameEventBus::queue_type<WeaponFireEvent>> m_fire_queue;
-    /* Use presses per player, from every seat's and client's tick input */
+    /* Use per player, from every seat's and client's tick input */
     std::shared_ptr<GameEventBus::queue_type<PlayerTickInputEvent>> m_use_queue;
     std::map<u64, bool> m_swapped; /* this hold of use already swapped */
-    std::map<u64, bool> m_using, m_use_pressed;
+    std::map<u64, u32>  m_using;   /* ticks use is held for */
     std::map<u64, u32>  m_revived; /*!< Frames until it may pick things up */
     static constexpr u32 revive_grace = 30;
     std::unique_ptr<TickQueue>                                 m_ticks;
@@ -2181,7 +2181,7 @@ void alloc_weapons(compo::EntityContainer& e)
         e.subsystem_cast<GameEventBus>().addQueuedEventFunction<PlayerTickInputEvent>(
             0, [&weapons](GameEvent&, PlayerTickInputEvent* input) {
                 bool const use = (input->intents & InputIntent::use) != InputIntent::none;
-                if(!std::exchange(weapons.m_using[input->player], use) && use)
-                    weapons.m_use_pressed[input->player] = true;
+                auto&      held = weapons.m_using[input->player];
+                held            = use ? held + 1 : 0;
             });
 }

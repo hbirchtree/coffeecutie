@@ -59,6 +59,9 @@ struct TouchOverlay
         Vecf2                 origin{};
         Vecf2                 current{};
         std::optional<size_t> button;
+
+        pulse_clock::time_point since{pulse_clock::now()};
+        bool                    dragged{false};
     };
 
     TouchOverlay();

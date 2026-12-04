@@ -135,7 +135,14 @@ struct PlayerController
             auto [cam, input, info, net, model] = player.components();
             if(info.permissions.camera)
             {
-                sample(input, cam, controllers, by_tick ? tick_dt : dt, info.mode.physics, recording);
+                sample(
+                    input,
+                    cam,
+                    controllers,
+                    by_tick ? tick_dt : dt,
+                    info.mode.physics,
+                    recording,
+                    info.offered.weapon != 0);
                 if(by_tick && controllers && cam.controller.index)
                     look_past_tick(p, player.id(), input, cam, *controllers, recording);
                 /* Freecam's step is for one reference frame: as many as time
@@ -366,7 +373,8 @@ struct PlayerController
         comp_app::interfaces::ControllerInput* controllers,
         duration const&                        dt,
         bool                                   physics,
-        bool                                   coarse)
+        bool                                   coarse,
+        bool                                   weapon_offered)
     {
         using namespace Coffee::Input;
         bool const pad      = controllers && cam.controller.index.has_value();
@@ -427,7 +435,13 @@ struct PlayerController
             input.right |= b.p_right;
             input.jump |= b.a;
             input.swap |= b.y;
-            input.reload |= b.x;
+            if(b.x && input.use_held <= 0.f)
+                input.use_may_swap = weapon_offered;
+            bool const tapped =
+                !b.x && input.use_held > 0.f &&
+                input.use_held < PlayerInput::swap_hold_ticks * TickClock::tick_seconds;
+            input.reload |= input.use_may_swap ? tapped : b.x;
+            input.use_held = b.x ? input.use_held + std::chrono::duration<f32>(dt).count() : 0.f;
             input.grenade |= state.axes.e.t_l > trigger_pressed;
             input.grenade_switch |= b.p_left;
             input.flashlight |= b.p_right;

@@ -15,6 +15,8 @@ Vecf4 const   ring_sprite = {20, 20, 512, 512};
 Vecf4 const   knob_sprite = {567.6f, 35.6f, 224.8f, 224.8f};
 /* How long a tap holds its button, long enough for a tick to see it */
 constexpr auto tap_pulse = std::chrono::milliseconds(100);
+/* How long a finger rests on X, without dragging, before it holds it */
+constexpr auto rest_time = std::chrono::milliseconds(150);
 
 std::vector<button_t> default_buttons()
 {
@@ -266,6 +268,7 @@ void TouchOverlay::operator()(CIEvent& ev, CITouchMotionEvent* event)
     auto [it, down] = fingers.try_emplace(event->finger);
     auto& finger    = it->second;
     finger.current  = event->current;
+    finger.dragged |= glm::distance(event->current, event->origin) > stick_radius * .15f;
 
     if(down)
     {
@@ -354,6 +357,10 @@ TouchOverlay::controller_map TouchOverlay::touch_state() const
     }
     for(auto const& [id, finger] : fingers)
     {
+        /* Swapping weapons takes a hold */
+        if(!in_menu && finger.button && buttons[*finger.button].mapping == CK_BUTTON_X && !finger.dragged &&
+           now - finger.since > rest_time)
+            out.buttons.d |= button_bit(buttons[*finger.button]);
         Vecf2 const v = stick_value(finger, stick_radius);
         if(finger.role == role_t::move)
         {
