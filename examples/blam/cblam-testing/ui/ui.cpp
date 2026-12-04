@@ -365,6 +365,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         gsl::span<u16 const> focus;
         /* Item the owning list has focused, for extended descriptions */
         std::optional<u32> index;
+        /* And the string telling of it, where there is one to each */
+        std::optional<u32> told{};
         /* Stack entry whose slot replacements apply, and this widget's slot */
         UIScreen::frame_t const* stack_frame{nullptr};
         std::vector<u16>         slot{};
@@ -457,6 +459,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     .origin = layout.origin,
                     .frame  = layout.origin,
                     .index  = focused.value_or(0),
+                    .told   = describes_focus(el) ? focused : std::nullopt,
                     .list   = described,
                     .item   = described ? std::optional<u16>(described->get()) : std::nullopt,
                     .row    = described != nullptr,
@@ -539,6 +542,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     .focus  = focused == i ? layout.focus.subspan(1)
                                            : gsl::span<u16 const>{},
                     .index       = layout.index,
+                    .told        = layout.told,
                     .stack_frame = layout.stack_frame,
                     .slot        = std::move(slot),
                     .list        = from,
@@ -571,6 +575,21 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                has_flag(el, flags_t::dpad_lr_tabs_through_children) ||
                has_flag(el, flags_t::dpad_ud_tabs_through_items) ||
                has_flag(el, flags_t::dpad_lr_tabs_through_items);
+    }
+
+    /* A list whose description has a string to each entry, the focused
+     * one's shown */
+    bool describes_focus(UIElementItem const& el) const
+    {
+        using input_t = blam::ui_element::data_function_t;
+        auto inputs   = el.ui_element->data_inputs.data(bitm_cache.magic);
+        return inputs.has_value() && std::ranges::any_of(inputs.value(), [](auto const& input) {
+                   return input.function == input_t::player_settings_menu_update_desc ||
+                          input.function == input_t::playlist_settings_menu_update_desc ||
+                          input.function == input_t::gametype_select_menu_update_desc ||
+                          input.function == input_t::multiplayer_type_menu_update_desc ||
+                          input.function == input_t::difficulty_menu_update_desc;
+               });
     }
 
     static bool has_flag(UIElementItem const& el, blam::ui_element::flags_t f)
@@ -2376,6 +2395,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 /* A spinner shows its selected value from the same list */
                 i32 str_idx = is_spinner ? spinner_get(screen, el)
                                          : tb.string_list_index;
+                if(!is_spinner && layout.told)
+                    str_idx = static_cast<i32>(*layout.told);
                 /* A game data input may pick which of its strings shows */
                 if(!is_spinner && m_data)
                     if(auto inputs = el.ui_element->data_inputs.data(bitm_cache.magic); inputs.has_value())
