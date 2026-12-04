@@ -49,9 +49,10 @@ target_sources(BlamPoseDemo PRIVATE ${BLAMPD_CRUNCHED_SOURCES})
 target_compile_definitions(BlamPoseDemo
     PUBLIC
     -DBLAM_HALO_VERSION=${BLAM_HALO_VERSION}
-    -DDISABLE_LOADING_SCREEN=1
-    # Gravity storm and monitors draw game objects the demo has none of
+    -DDISABLE_CHECKPOINT_SYSTEM=1
+    -DDISABLE_FILM_SYSTEM=1
     -DDISABLE_GAMEPLAY_RENDERERS=1
+    -DDISABLE_LOADING_SCREEN=1
 )
 
 set_target_properties(

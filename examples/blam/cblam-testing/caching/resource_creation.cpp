@@ -423,6 +423,7 @@ void create_resources(compo::EntityContainer& e)
             }
         });
 #endif
+#if !defined(DISABLE_FILM_SYSTEM)
         /* F8 starts a theater film, or ends the one being recorded */
         eventhandler->addEventFunction<CIKeyEvent>(1024, [&e](CIEvent&, CIKeyEvent* key) {
             if(key->pressed() && key->key == Input::CK_F8)
@@ -432,6 +433,8 @@ void create_resources(compo::EntityContainer& e)
         eventhandler->addEventFunction<CIMouseMoveEvent>(1024, [](CIEvent&, CIMouseMoveEvent* move) {
             film::free_camera_look(move->delta);
         });
+#endif
+#if !defined(DISABLE_CHECKPOINT_SYSTEM)
         /* Debug checkpoints: F5 saves the world, F7 goes back to it */
         eventhandler->addEventFunction<CIKeyEvent>(1024, [&e](CIEvent&, CIKeyEvent* key) {
             if(!key->pressed() || (key->key != Input::CK_F5 && key->key != Input::CK_F7))
@@ -453,6 +456,7 @@ void create_resources(compo::EntityContainer& e)
                 game.inject(ev, &restore);
             }
         });
+#endif
 
         auto eventhandler_w = e.service<comp_app::BasicEventBus<Event>>();
 
