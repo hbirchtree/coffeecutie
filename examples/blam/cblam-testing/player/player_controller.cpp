@@ -37,6 +37,7 @@ struct PlayerController
     static constexpr duration coyote_time = 100ms;
     /* The dead's camera backs this far off over this long, rising a little */
     static constexpr f32 death_distance  = 2.5f; /* wu */
+    static constexpr f32 orbit_distance  = 2.5f; /* wu behind who a spectator watches */
     static constexpr f32 death_pull_time = 1.5f; /* s */
     static constexpr f32 death_rise      = .5f;
     static constexpr f32 death_wall_gap  = .2f;  /* wu */
@@ -604,7 +605,8 @@ struct PlayerController
             route_body(p, id, input, cam, info, net, physics, !in_menu, t);
             break;
         case seat_t::freecam:
-            route_freecam(input, cam, info, net, !in_menu);
+            if(!info.permissions.spectator || !orbit(p, input, cam, net, !in_menu))
+                route_freecam(input, cam, info, net, !in_menu);
             break;
         }
 
@@ -691,6 +693,36 @@ struct PlayerController
         for(auto const& [button, action] : actions)
             if(*button)
                 navigate(ui, info.seat_idx, action);
+    }
+
+    /* A spectator's camera around a player: swap goes on to the next one,
+     * moving lets go. False when it follows nobody */
+    bool orbit(Proxy& p, PlayerInput const& input, PlayerCamera& cam, NetworkInfo& net, bool playing)
+    {
+        std::map<i32, u64> players;
+        for(auto ent : p.template select<PlayerInfo, PlayerCamera>())
+            if(auto const& info = ent.template get<PlayerInfo>(); info.is_remote() && info.spawned)
+                players[static_cast<i32>(info.player_idx)] = ent.id();
+        if(playing && input.swap && !players.empty())
+        {
+            auto const next = players.upper_bound(cam.watched);
+            cam.watched     = next != players.end() ? next->first : players.begin()->first;
+        } else if((playing && input.movement != Vecf3{}) || !players.contains(cam.watched))
+            cam.watched = -1;
+        if(cam.watched < 0)
+            return false;
+
+        u64 const   watched = players[cam.watched];
+        Vecf3 const eye     = p.template get<PlayerCamera>(watched)->drawn_eye;
+        build_camera_matrix(cam, cam.camera.position); /* for the look as it turned */
+        Vecf3 const back = glm::transpose(Matf3(cam.rotation)) * Vecf3{0.f, 0.f, 1.f};
+        Physics::Event   ev{Physics::Event::Raycast};
+        Physics::Raycast ray{.from = eye, .to = eye + back * orbit_distance, .ignore = watched};
+        p.template subsystem<PhysicsBus>().process(ev, &ray);
+        f32 const reach     = ray.hit ? std::max(orbit_distance * ray.fraction - death_wall_gap, 0.f) : orbit_distance;
+        cam.camera.position = eye + back * reach;
+        net.changes.transform = net.changes.viewport = true;
+        return true;
     }
 
     /* Flying the camera itself */

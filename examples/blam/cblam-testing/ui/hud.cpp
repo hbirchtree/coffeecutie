@@ -1032,6 +1032,21 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         });
     }
 
+    /* Who a spectator follows, and the button to follow another */
+    void watched(Proxy& p, PlayerCamera const& cam, Vecf2 window)
+    {
+        f32 const      scale = window.y / HudScene::height;
+        std::u16string text  = u"%y-button Follow a player";
+        if(cam.watched >= 0)
+            text = wide(name_of(p, static_cast<u32>(cam.watched))) + u"   %y-button Next player";
+        p.template subsystem<ScreenText>().lines.push_back({
+            .text     = std::move(text),
+            .baseline = {window.x * .5f, window.y - 24.f * scale},
+            .color    = Vecf4(1.f, 1.f, 1.f, .8f),
+            .align    = .5f,
+        });
+    }
+
     /* In the bottom bar of the letterbox, right-aligned */
     void skip_prompt(Proxy& p, Vecf2 window)
     {
@@ -1674,6 +1689,16 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     static constexpr f32    feed_bottom  = 110.f; /* HUD px above the bottom, with no sensor seen yet */
     std::map<u32, f32>      m_sensor_top;         /* HUD y of each seat's motion sensor */
 
+    static std::string name_of(Proxy& p, u32 player_idx)
+    {
+        bool const generic = p.template subsystem<ChatState>().streamer_mode;
+        for(auto player : p.template select<PlayerInfo>())
+            if(auto const& info = player.template get<PlayerInfo>();
+               info.player_idx == player_idx && !info.name.empty() && !generic)
+                return std::string(info.name);
+        return fmt::format("Player {}", player_idx + 1);
+    }
+
     /* Everyone's score, best first */
     void scoreboard(Proxy& p, GameState const& game, Vecf2 window)
     {
@@ -1692,14 +1717,6 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             });
             lines.push_back({.text = wide(text), .baseline = at, .color = color, .align = align});
         };
-        auto name_of = [&p](u32 player_idx) {
-            bool const generic = p.template subsystem<ChatState>().streamer_mode;
-            for(auto player : p.template select<PlayerInfo>())
-                if(auto const& info = player.template get<PlayerInfo>();
-                   info.player_idx == player_idx && !info.name.empty() && !generic)
-                    return std::string(info.name);
-            return fmt::format("Player {}", player_idx + 1);
-        };
         static constexpr std::array<std::string_view, 2> team_names = {"Red", "Blue"};
 
         line(std::string(GameState::title(game.game_type, game.teams)), 0.f, heading, .5f);
@@ -1709,7 +1726,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             std::string const who =
                 game.winner < 0 ? std::string("Nobody")
                 : game.teams    ? std::string(team_names[game.winner % 2]) + " team"
-                                : name_of(static_cast<u32>(game.winner));
+                                : name_of(p, static_cast<u32>(game.winner));
             line(who + " wins", 0.f, highlight, .5f);
             y += scoreboard_row;
         } else if(game.time_left >= 0.f)
@@ -1740,7 +1757,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             Vecf4 const color = player.team == 0   ? red
                                 : player.team == 1 ? blue
                                                    : plain;
-            line(name_of(player.player_idx), -scoreboard_width, color, 0.f);
+            line(name_of(p, player.player_idx), -scoreboard_width, color, 0.f);
             line(std::to_string(player.score), score_column, color, 1.f);
             line(std::to_string(player.kills), kills_column, color, 1.f);
             line(std::to_string(player.deaths), deaths_column, color, 1.f);
@@ -1778,14 +1795,6 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                 .size   = size,
                 .shadow = true,
             });
-        };
-        auto name_of = [&p](u32 player_idx) {
-            bool const generic = p.template subsystem<ChatState>().streamer_mode;
-            for(auto player : p.template select<PlayerInfo>())
-                if(auto const& info = player.template get<PlayerInfo>();
-                   info.player_idx == player_idx && !info.name.empty() && !generic)
-                    return std::string(info.name);
-            return fmt::format("Player {}", player_idx + 1);
         };
         auto colour_of = [&](GameState::player_t const& player) {
             if(game.teams && player.team >= 0)
@@ -1829,7 +1838,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         {
             auto const& player = ranked[i];
             text(std::string(places[i]), 51.f, y, report_place);
-            text(name_of(player.player_idx), 127.f, y, colour_of(player));
+            text(name_of(p, player.player_idx), 127.f, y, colour_of(player));
             text(std::to_string(player.score), 253.f, y, plain);
             text(std::to_string(player.kills), 354.f, y, plain);
             text("0", 415.f, y, plain);
@@ -2027,6 +2036,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                     m_view  = &out;
                     m_width = out.width;
                     kill_feed(p, *info);
+                    if(info->permissions.spectator)
+                        watched(p, *cam, screen);
                 }
                 continue;
             }
