@@ -72,6 +72,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -536,6 +538,8 @@ func main() {
 
 	adminAddr := flag.String("admin-port", ":2222", "SSH port for admin interface")
 	adminPrivateKey := flag.String("admin-private-key", "id_ed25519", "Private key to use as host key for admin server")
+	adminAuthorizedKeys := flag.String("admin-authorized-keys", "", "authorized_keys file of who may log in to the admin interface (empty = anyone who can reach -admin-port, who then can't change anything)")
+	announcementFile := flag.String("announcement-file", "", "file the server list announcement is kept in (empty = announcement.txt next to -admin-private-key)")
 	masterGateway := flag.String("master-gateway", "", "address of the master gateway to peer with as a regional gateway (ws[s]://host[:port], or a bare host for wss); identifies with -admin-private-key")
 	masterGatewayKey := flag.String("master-gateway-key", "", "the master gateway's public key (authorized_keys line or base64 Ed25519); without it any key answering at -master-gateway is accepted")
 	peerGatewayKeys := flag.String("peer-gateway-keys", "", "authorized_keys-format file of regional gateway keys allowed to peer with this gateway at /gateway-signal (empty = peering refused)")
@@ -635,6 +639,18 @@ func main() {
 
 	stunProbe.perAddr = *stunProbeRate
 
+	if *announcementFile == "" {
+		*announcementFile = filepath.Join(filepath.Dir(*adminPrivateKey), "announcement.txt")
+	}
+	if err := announcement.load(*announcementFile); err != nil {
+		log.Fatalf("-announcement-file: %v", err)
+	}
+	if *adminAuthorizedKeys == "" {
+		log.Printf("WARNING: no -admin-authorized-keys, the admin interface on %s lets anyone in to look", *adminAddr)
+	} else if _, err := os.ReadFile(*adminAuthorizedKeys); err != nil {
+		log.Fatalf("-admin-authorized-keys: %v", err)
+	}
+
 	go sweepExpiredRegistrations()
 	go challengeListener()
 	adminHost, adminPort, err := net.SplitHostPort(*adminAddr)
@@ -643,6 +659,8 @@ func main() {
 			host:       adminHost,
 			port:       adminPort,
 			privateKey: *adminPrivateKey,
+
+			authorizedKeys: *adminAuthorizedKeys,
 		},
 		adminInterfaceModel{
 			workingSet: &workingSet,
@@ -688,7 +706,8 @@ type ServerListing struct {
 }
 
 type ServerList struct {
-	Servers []ServerListing `json:"servers"`
+	Servers      []ServerListing `json:"servers"`
+	Announcement string          `json:"announcement"`
 }
 
 func handleServerList(w http.ResponseWriter, r *http.Request) {
@@ -697,7 +716,8 @@ func handleServerList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	servers := ServerList{
-		Servers: make([]ServerListing, 0),
+		Servers:      make([]ServerListing, 0),
+		Announcement: announcement.get(),
 	}
 	workingSet.servers.RLock()
 	for id, srv := range workingSet.servers.registry {
