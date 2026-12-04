@@ -1546,6 +1546,8 @@ struct BipedStatus
     f32                  felled{0.f};
     bool                 feigned{false}; /*!< It has played dead before */
     static constexpr f32 rise_time = 1.f;
+    /*! Of the body, lost lately and not yet flinched hard from */
+    f32 recent_body{0.f};
     /*! Blows it flinched from, by `blow`: a new one plays its ping */
     libc_types::u8 pings{0};
     /*! Its flashlight is on: the "integrated light power" input */
