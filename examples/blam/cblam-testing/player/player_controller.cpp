@@ -120,6 +120,7 @@ struct PlayerController
                     input->crouch_toggle = controls.crouch != 0;
             }
         }
+        std::optional<PostgameChoiceEvent> postgame;
         for(auto player : p.select<
                           PlayerCamera,
                           PlayerInput,
@@ -187,9 +188,7 @@ struct PlayerController
                 else if(!info.is_remote() && !m_postgame_sent && (input.accept || input.back || input.melee))
                 {
                     m_postgame_sent = true;
-                    GameEvent           ev{.type = GameEvent::PostgameChoice};
-                    PostgameChoiceEvent choice{.pick_game = static_cast<bool>(input.accept)};
-                    p.subsystem<GameEventBus>().inject(ev, &choice);
+                    postgame        = PostgameChoiceEvent{.pick_game = static_cast<bool>(input.accept)};
                 }
                 if(auto const* status = p.template get<BipedStatus>(player.id());
                    ((status && status->dead) || over) && info.mode.physics)
@@ -237,6 +236,12 @@ struct PlayerController
         }
         menu_pads(p, controllers, ui, render);
         tick_inputs(p);
+        /* Leaving takes players away, so not while going through them */
+        if(postgame)
+        {
+            GameEvent ev{.type = GameEvent::PostgameChoice};
+            p.subsystem<GameEventBus>().inject(ev, &*postgame);
+        }
     }
 
     /* Each tick's input from what the frame sampled: held state repeats,
