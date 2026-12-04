@@ -449,6 +449,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         meta["player_count"]     = player_count;
         meta["player_count_max"] = 16;
         meta["password"]         = !m_server_password.empty();
+        /* A browser has no socket of its own to reach directly */
+#if defined(COFFEE_WASM)
+        meta["relayed"] = true;
+#else
+        meta["relayed"] = m_relay_only;
+#endif
         if(m_listed_game)
         {
             meta["game_type"] = magic_enum::enum_name(m_listed_game->first);

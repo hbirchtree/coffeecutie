@@ -30,6 +30,7 @@ struct server_t
     u32         players{0};
     u32         players_max{0};
     bool        locked{false};
+    bool        relayed{false}; /*!< Only reached through the gateway */
 };
 
 std::u16string to_u16(std::string_view text)
@@ -86,6 +87,7 @@ std::vector<server_t> parse(std::string_view body)
         {
             server.map         = field(*meta, "map", std::string());
             server.game_type   = field(*meta, "game_type", std::string());
+            server.relayed     = field(*meta, "relayed", false);
             server.players     = field(*meta, "player_count", 0u);
             server.players_max = field(*meta, "player_count_max", 0u);
         }
@@ -248,6 +250,9 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
                     return std::nullopt;
                 if(widget == "server_item_locked")
                     return browser.servers[row].locked ? UIDataSource::padlock : UIDataSource::no_picture;
+                /* dedicated_icon: blank, blue, green, red */
+                if(widget == "server_item_dedicated")
+                    return browser.servers[row].relayed ? 1 : UIDataSource::no_picture;
                 return std::nullopt;
             },
         });
