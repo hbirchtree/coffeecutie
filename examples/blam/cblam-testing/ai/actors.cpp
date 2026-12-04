@@ -422,7 +422,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     static constexpr f32 steer_ahead     = 2.f;  /* wu ahead obstacles are steered round */
     static constexpr f32 fallback_obstacle = 3.f; /* wu, the most an object's bounds count for */
     static constexpr f32 default_windup  = .35f; /* s before a blow lands, a swing without a key frame */
-    static constexpr f32 strike_reach    = 1.5f; /* wu, feet to feet, a blow lands within */
+    static constexpr f32 strike_reach    = .9f;  /* wu, feet to feet, a blow lands within: an arm past two bodies */
+    static constexpr f32 far_reach       = 1.5f; /* wu, for a carrier's burst, and across a vehicle to its rider */
     static constexpr f32 grenade_danger  = 2.5f; /* wu, a grenade without a danger radius is dived from within */
     static constexpr f32 dodge_lookahead = 1.5f; /* s ahead a shot's path is judged */
     static constexpr f32 grenade_notice  = 8.f;  /* wu, a grenade's AI perception radius, for slow shots without one */
@@ -2954,17 +2955,16 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     {
         actv_t const& actv = *kind.variant;
         actor.melee_in -= look_period / 8.f;
-        if(actor.no_melee || actv.melee_range <= 0.f || glm::distance(model.position, actor.last_seen) > strike_reach * 1.3f)
-        {
-            /* Out of reach: a swing under way is called off */
-            actor.swinging  = false;
-            actor.strike_in = 0.f;
-            return false;
-        }
-        if(!actor.swinging && glm::distance(model.position, actor.last_seen) > strike_reach)
+        bool const  carrier = kind.actor->type == blam::scn::actor_type_t::carrier_form;
+        auto const* target  = p.template get<Model>(actor.target);
+        auto const* player  = p.template get<PlayerInfo>(actor.target);
+        bool const  riding  = player && player->riding.vehicle;
+        bool const  near    = glm::distance(model.position, target ? target->position : actor.last_seen) <=
+                          (carrier || riding ? far_reach : strike_reach);
+        if(actor.no_melee || actv.melee_range <= 0.f || (!actor.swinging && !near))
             return false;
         /* A carrier form at its target falls over and bursts */
-        if(kind.actor->type == blam::scn::actor_type_t::carrier_form)
+        if(carrier)
         {
             GameEvent         ev{.type = GameEvent::UnitVitality};
             UnitVitalityEvent death{.unit = id, .body = 0.f, .shield = 0.f, .dead = true};
@@ -2978,6 +2978,13 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             if((actor.strike_in -= look_period / 8.f) > 0.f)
                 return true;
             actor.strike_in = 0.f;
+            /* Backed away from in time, it swings at air */
+            if(!near)
+            {
+                actor.swinging = false;
+                actor.melee_in = 1.5f;
+                return true;
+            }
         } else if(actor.melee_in > 0.f)
             return true;
         bool const windup = actor.strike_in == 0.f && actor.melee_in <= 0.f && !actor.swinging;
