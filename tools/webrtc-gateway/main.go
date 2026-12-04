@@ -227,6 +227,7 @@ var relayPunchMarker = []byte("COFFEE-NAT-PUNCH")
 var upgrader = websocket.Upgrader{
 	// See checkOrigin (access.go) and -allowed-origins.
 	CheckOrigin: checkOrigin,
+	Error:       upgradeError,
 }
 
 // clientSession is a registered /signal connection, keyed by session ID
@@ -659,6 +660,7 @@ func main() {
 	// Server browsing functions
 	http.HandleFunc("/server-list", handleServerList)
 	http.HandleFunc("/metadata", handleMetadataQuery)
+	http.HandleFunc("/", handleNotFound)
 
 	log.Printf("webrtc-gateway listening on %s", *listenAddr)
 	httpServer := &http.Server{
@@ -691,7 +693,7 @@ type ServerList struct {
 
 func handleServerList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	servers := ServerList{
@@ -723,7 +725,7 @@ func handleServerList(w http.ResponseWriter, r *http.Request) {
 	workingSet.servers.RUnlock()
 	serialized, err := json.Marshal(servers)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
+		writeError(w, http.StatusInternalServerError, "failed to serialize the server list")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -740,22 +742,19 @@ func handleServerList(w http.ResponseWriter, r *http.Request) {
 // capped at maxMetadataBytes on ingest.
 func handleMetadataQuery(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		w.Header().Set("Content-Type", "application/json")
-		http.Error(w, "{\"message\":\"method not allowed\"}", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	serverID := r.URL.Query().Get("server")
 	if serverID == "" {
-		w.Header().Set("Content-Type", "application/json")
-		http.Error(w, "{\"message\":\"missing ?server=<id>\"}", http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, "missing ?server=<id>")
 		return
 	}
 	workingSet.servers.RLock()
 	srv, ok := workingSet.servers.registry[serverID]
 	workingSet.servers.RUnlock()
 	if !ok {
-		w.Header().Set("Content-Type", "application/json")
-		http.Error(w, "{\"message\":\"unknown server\"}", http.StatusNotFound)
+		writeError(w, http.StatusNotFound, "the server does not exist or has gone offline")
 		return
 	}
 
@@ -764,7 +763,7 @@ func handleMetadataQuery(w http.ResponseWriter, r *http.Request) {
 	active := srv.active
 	srv.mu.Unlock()
 	if !active {
-		http.Error(w, "{\"message\":\"server not active\"}", http.StatusServiceUnavailable)
+		writeError(w, http.StatusServiceUnavailable, "the server is not ready yet")
 		return
 	}
 	if meta == nil || len(meta.raw) == 0 {
@@ -823,6 +822,7 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 	serverID := r.URL.Query().Get("server")
 	if serverID == "" {
 		log.Printf("rejecting /signal: missing ?server=<id>")
+		writeError(w, http.StatusBadRequest, "missing ?server=<id>")
 		return
 	}
 	workingSet.servers.RLock()
@@ -830,6 +830,7 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 	workingSet.servers.RUnlock()
 	if !ok {
 		log.Printf("rejecting /signal: unknown server %q", serverID)
+		writeError(w, http.StatusNotFound, "the server does not exist or has gone offline")
 		return
 	}
 	srv.mu.Lock()
@@ -838,13 +839,14 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 	transports := append([]string(nil), srv.transports...)
 	if !active {
 		log.Printf("%s rejecting /signal: server %q not active (challenge pending/failed)", srv.tag(), serverID)
+		writeError(w, http.StatusServiceUnavailable, "the server is not ready yet")
 		return
 	}
 
 	clientIP := clientAddr(r)
 	if !sessionLimiter.tryAcquire(clientIP, settings.maxSessionsPerIP, settings.maxSessions) {
 		log.Printf("%s rejecting /signal from %s: session cap reached", srv.tag(), signalOrigin(r))
-		http.Error(w, "too many sessions", http.StatusTooManyRequests)
+		writeError(w, http.StatusTooManyRequests, "too many players are connecting through the gateway")
 		return
 	}
 	defer sessionLimiter.release(clientIP)
@@ -1221,6 +1223,7 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 func handleHostSignal(w http.ResponseWriter, r *http.Request, sessionID, token string, iceUDPPortMin, iceUDPPortMax int) {
 	if sessionID == "" {
 		log.Printf("rejecting host /signal: missing ?session=<id>")
+		writeError(w, http.StatusBadRequest, "missing ?session=<id>")
 		return
 	}
 	workingSet.clients.RLock()
@@ -1228,11 +1231,13 @@ func handleHostSignal(w http.ResponseWriter, r *http.Request, sessionID, token s
 	workingSet.clients.RUnlock()
 	if !ok {
 		log.Printf("rejecting host /signal: unknown session %s", sessionID)
+		writeError(w, http.StatusNotFound, "unknown session")
 		return
 	}
 	if !hostTokenMatches(session, token) {
 		log.Printf("%s rejecting host /signal: bad host token", session.tag())
 		journalHostEvent(session, "host-attach", "rejected", "bad host token")
+		writeError(w, http.StatusForbidden, "bad host token")
 		return
 	}
 
@@ -1242,6 +1247,7 @@ func handleHostSignal(w http.ResponseWriter, r *http.Request, sessionID, token s
 	if !srvOK || !srv.supports(transportWebRTC) {
 		log.Printf("%s rejecting host /signal: server %q is not webrtc-hosted",
 			session.tag(), session.serverID)
+		writeError(w, http.StatusConflict, "server is not webrtc-hosted")
 		return
 	}
 
@@ -1251,6 +1257,7 @@ func handleHostSignal(w http.ResponseWriter, r *http.Request, sessionID, token s
 	if taken {
 		log.Printf("%s rejecting host /signal: session already has a host", session.tag())
 		journalHostEvent(session, "host-attach", "rejected", "session already has a host")
+		writeError(w, http.StatusConflict, "session already has a host")
 		return
 	}
 	journalHostEvent(session, "host-attach", "pending", "from "+signalOrigin(r))
