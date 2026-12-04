@@ -36,10 +36,39 @@ struct server_t
     bool        relayed{false}; /*!< Only reached through the gateway */
 };
 
+struct server_list_t
+{
+    std::vector<server_t> servers;
+    std::string           announcement; /*!< The gateway's word to everyone */
+};
+
 std::u16string to_u16(std::string_view text)
 {
     std::u16string out;
     utf8::unchecked::utf8to16(text.begin(), text.end(), std::back_inserter(out));
+    return out;
+}
+
+/* As much as the join screen's two lines hold */
+std::array<std::u16string, 2> two_lines(std::u16string_view text)
+{
+    constexpr size_t              width = 48;
+    std::array<std::u16string, 2> out;
+    for(auto& line : out)
+    {
+        auto end = std::min(text.find(u'\n'), text.size());
+        if(end > width)
+        {
+            auto const space = text.rfind(u' ', width);
+            end              = space == text.npos || space == 0 ? width : space;
+        }
+        line = text.substr(0, end);
+        text.remove_prefix(end);
+        if(!text.empty() && (text[0] == u'\n' || text[0] == u' '))
+            text.remove_prefix(1);
+    }
+    if(!text.empty())
+        out[1] += u"...";
     return out;
 }
 
@@ -96,12 +125,13 @@ T field(nlohmann::json const& from, char const* name, T missing)
         return it->is_number_unsigned() ? it->template get<T>() : missing;
 }
 
-std::vector<server_t> parse(std::string_view body)
+server_list_t parse(std::string_view body)
 {
-    std::vector<server_t> out;
+    server_list_t out;
     auto const json = nlohmann::json::parse(body, nullptr, false);
     if(!json.is_object() || !json.contains("servers") || !json["servers"].is_array())
         return out;
+    out.announcement = field(json, "announcement", std::string());
     for(auto const& entry : json["servers"])
     {
         if(!entry.is_object())
@@ -124,7 +154,7 @@ std::vector<server_t> parse(std::string_view body)
             server.players     = field(*meta, "player_count", 0u);
             server.players_max = field(*meta, "player_count_max", 0u);
         }
-        out.push_back(std::move(server));
+        out.servers.push_back(std::move(server));
     }
     return out;
 }
@@ -138,6 +168,7 @@ struct ServerBrowser : compo::SubsystemBase
 
     std::string           gateway;
     std::vector<server_t> servers;
+    std::array<std::u16string, 2> announcement; /*!< By line */
     u16                   selected{0};
     bool                  fetching{false};
     std::chrono::steady_clock::time_point fetched{};
@@ -207,8 +238,8 @@ struct ServerBrowser : compo::SubsystemBase
     }
 
 #if defined(FEATURE_ENABLE_Net)
-    rq::runtime_queue*                                         worker{};
-    std::function<void(std::shared_ptr<std::vector<server_t>>)> on_fetched;
+    rq::runtime_queue*                                  worker{};
+    std::function<void(std::shared_ptr<server_list_t>)> on_fetched;
 #endif
 
     void refresh()
@@ -221,7 +252,7 @@ struct ServerBrowser : compo::SubsystemBase
         fetched  = std::chrono::steady_clock::now();
         [[maybe_unused]] auto queued = rq::runtime_queue::QueueImmediate(
             worker, rq::detail::duration(), [url = *url, done = on_fetched] {
-                auto found = std::make_shared<std::vector<server_t>>();
+                auto found = std::make_shared<server_list_t>();
                 net::Resource list(net::create_curl_context(), net::MkUrl(url));
                 if(auto error = list.fetch(); !error.has_value() && list.data().has_value())
                 {
@@ -272,13 +303,14 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
     {
         browser.worker     = rq::runtime_queue::CreateNewThreadQueue("Server list").value();
         browser.on_fetched = rq::runtime_queue::BindToQueue(
-            std::function<void(std::shared_ptr<std::vector<server_t>>)>(
-                [&browser](std::shared_ptr<std::vector<server_t>> found) {
+            std::function<void(std::shared_ptr<server_list_t>)>(
+                [&browser](std::shared_ptr<server_list_t> found) {
                     browser.fetching = false;
                     /* The same server stays selected, e.g. while its password is typed */
                     auto const id    = browser.selected < browser.servers.size() ? browser.servers[browser.selected].id
                                                                                  : std::string();
-                    browser.servers  = std::move(*found);
+                    browser.servers  = std::move(found->servers);
+                    browser.announcement = two_lines(to_u16(found->announcement));
                     auto const at    = std::find_if(
                         browser.servers.begin(), browser.servers.end(), [&id](server_t const& s) { return s.id == id; });
                     browser.selected = at != browser.servers.end() ? static_cast<u16>(at - browser.servers.begin()) : 0;
@@ -391,6 +423,11 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
     /* Internet mode only, unsorted */
     data.bind_shown("header_lan", [] { return false; });
     data.bind_shown("header_sort_arrows", [] { return false; });
+    /* The two lines under the list hold the gateway's announcement */
+    for(auto const* label : {"ticker_player_info_label", "ticker_rules_info_label"})
+        data.bind_text(label, [](std::u16string_view) { return std::u16string(); });
+    data.bind_text("ticker_player_info", [&browser](std::u16string_view) { return browser.announcement[0]; });
+    data.bind_text("ticker_rules_info", [&browser](std::u16string_view) { return browser.announcement[1]; });
     data.bind_text("server_count_label", [&browser](std::u16string_view) {
         return to_u16(fmt::format("{}", browser.servers.size()));
     });
