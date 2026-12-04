@@ -369,6 +369,9 @@ i32 CoffeeMain(MainWithArgs mainfun, i32 argc, cstring_w* argv, u32 flags)
         arg_storage.push_back(fmt::format("--{}", key));
         arg_storage.push_back(value);
     }
+    /* A link it was opened with, given as a desktop gives it */
+    if(auto link = android::intent().data(); !link.empty())
+        arg_storage.push_back(std::move(link));
 #endif
 #if defined(COFFEE_EMSCRIPTEN)
     PrintArchitectureInfo();

@@ -43,7 +43,7 @@ function(
       TITLE
       ICON_ASSET
   )
-  set(MULTI_OPTS RESOURCES LIBRARIES BUNDLE_LIBRARIES)
+  set(MULTI_OPTS RESOURCES LIBRARIES BUNDLE_LIBRARIES SCHEMES)
   cmake_parse_arguments(
     APPIMAGE
     "${FLAG_OPTS}"
@@ -86,6 +86,15 @@ function(
 
   # Sets the launch variable in .desktop entry
   set(APPIMAGE_EXEC ${APPIMAGE_TARGET})
+
+  # What opens its links: the desktop entry's extra lines, and their argument
+  set(APPIMAGE_SCHEME_LINES)
+  if(APPIMAGE_SCHEMES)
+    list(TRANSFORM APPIMAGE_SCHEMES PREPEND "x-scheme-handler/" OUTPUT_VARIABLE APPIMAGE_MIMES)
+    list(JOIN APPIMAGE_MIMES "\;" APPIMAGE_MIMES)
+    set(APPIMAGE_SCHEME_LINES "MimeType=${APPIMAGE_MIMES}\;")
+    set(APPIMAGE_EXEC_ARGS " %u")
+  endif()
 
   # This directory is used for temporary files, might get messy
   set(APPIMAGE_CACHE_DIR
