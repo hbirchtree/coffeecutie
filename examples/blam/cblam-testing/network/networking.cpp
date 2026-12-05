@@ -2059,17 +2059,23 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             join_failed("The server key in the address isn't valid.");
             return;
         }
+        m_webrtc_handed_off = false;
+        start_webrtc_bootstrap(parsed.gateway_url, parsed.server_id);
+    }
+
+    void start_webrtc_bootstrap(std::string const& gateway, std::string const& server_id)
+    {
         cDebug(
             "Bootstrapping WebRTC DataChannel via gateway {} for serverId={} "
             "auth={}",
-            parsed.gateway_url,
-            parsed.server_id,
+            gateway,
+            server_id,
             m_client_auth.type == AuthType::Ed25519 ? "ed25519" : "none");
         m_utils->SetGlobalConfigValueInt32(
             k_ESteamNetworkingConfig_LogLevel_P2PRendezvous,
             k_ESteamNetworkingSocketsDebugOutputType_Verbose);
         m_webrtcBootstrap = new webrtc_signaling::GatewayConnectBootstrap(
-            parsed.gateway_url, parsed.server_id, m_client_auth);
+            gateway, server_id, m_client_auth);
         m_webrtcBootstrap->Start();
         m_net_state.client_state = NetworkState::ClientState::Establishing;
     }
@@ -2086,9 +2092,19 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             return;
         if(m_webrtcBootstrap->Failed())
         {
-            auto why = m_webrtcBootstrap->Error();
+            auto why       = m_webrtcBootstrap->Error();
+            auto next      = m_webrtcBootstrap->Redirect();
+            auto server_id = m_webrtcBootstrap->ServerId();
             m_webrtcBootstrap->Release(); // deletes itself
             m_webrtcBootstrap = nullptr;
+            /* Once: the server's key, not the gateway, says who answers */
+            if(!next.empty() && !m_webrtc_handed_off)
+            {
+                cDebug("The gateway sends the join for {} to {}", server_id, next);
+                m_webrtc_handed_off = true;
+                start_webrtc_bootstrap(next, server_id);
+                return;
+            }
             join_failed(fmt::format("Couldn't reach the game: {}.", why.empty() ? "the gateway failed" : why));
             return;
         }
@@ -6187,6 +6203,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     std::string m_pending_join_gateway; /*!< Its join string waits on the gateway's id */
 #if defined(USE_WEBRTC_TRANSPORT)
     webrtc_signaling::GatewayConnectBootstrap* m_webrtcBootstrap{nullptr};
+    bool m_webrtc_handed_off{false}; /*!< Followed a gateway's hand-off this join */
     webrtc_signaling::GatewayConnectBootstrap* m_webrtcDirectKeepAlive{nullptr};
     std::unique_ptr<webrtc_signaling::GatewayServerRegistration> m_webrtcServer;
     std::unique_ptr<webrtc_signaling::GatewayFleetRegistration>

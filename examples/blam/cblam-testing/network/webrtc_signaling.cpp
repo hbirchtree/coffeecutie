@@ -60,18 +60,29 @@ struct GatewayConnectBootstrap::RefusalQuery
         return answered || clock::now() > deadline;
     }
 
-    /* 400 is what a request for a server that is there gets */
-    std::string message() const
+    std::string field(char const* name) const
     {
         auto const data = request.data();
-        if(!answered || request.responseCode() <= 400 || !data)
+        if(!answered || !data)
             return {};
         auto const json = nlohmann::json::parse(
             std::string_view(reinterpret_cast<char const*>(data->view.data()), data->view.size()), nullptr, false);
-        if(!json.is_object() || !json.contains("message") || !json["message"].is_string())
+        if(!json.is_object() || !json.contains(name) || !json[name].is_string())
             return {};
-        auto message = json["message"].get<std::string>();
-        return message.size() <= 200 ? message : std::string();
+        auto value = json[name].get<std::string>();
+        return value.size() <= 200 ? value : std::string();
+    }
+
+    /* 400 is what a request for a server that is there gets */
+    std::string message() const
+    {
+        return request.responseCode() > 400 ? field("message") : std::string();
+    }
+
+    /* 421: the server is joined at another gateway */
+    std::string gateway() const
+    {
+        return request.responseCode() == 421 ? field("gateway") : std::string();
     }
 #else
     explicit RefusalQuery(std::string const&)
@@ -82,6 +93,10 @@ struct GatewayConnectBootstrap::RefusalQuery
         return true;
     }
     std::string message() const
+    {
+        return {};
+    }
+    std::string gateway() const
     {
         return {};
     }
@@ -352,7 +367,16 @@ bool GatewayConnectBootstrap::Failed()
         std::lock_guard<std::mutex> lock(m_mutex);
         m_error = std::move(why);
     }
+    auto next = m_refusal->gateway();
+    bool const secure = m_gatewayUrl.starts_with("wss://");
+    if(next.starts_with("wss://") || (!secure && next.starts_with("ws://")))
+        m_redirect = std::move(next);
     return true;
+}
+
+std::string GatewayConnectBootstrap::Redirect() const
+{
+    return m_redirect;
 }
 
 std::string GatewayConnectBootstrap::Error() const
