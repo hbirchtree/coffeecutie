@@ -101,6 +101,8 @@ void PlayerProfile::load()
             profile.controls.sensitivity   = controls->value("sensitivity", profile.controls.sensitivity);
             profile.controls.vibration     = controls->value("vibration", profile.controls.vibration);
             profile.controls.invert_flight = controls->value("invert_flight", profile.controls.invert_flight);
+            profile.controls.sticks        = controls->value("sticks", profile.controls.sticks);
+            profile.controls.buttons       = controls->value("buttons", profile.controls.buttons);
             profile.controls.auto_center   = controls->value("auto_center", profile.controls.auto_center);
             profile.controls.crouch        = controls->value("crouch", profile.controls.crouch);
         }
@@ -125,6 +127,8 @@ void PlayerProfile::save() const
                  {"sensitivity", profile.controls.sensitivity},
                  {"vibration", profile.controls.vibration},
                  {"invert_flight", profile.controls.invert_flight},
+                 {"sticks", profile.controls.sticks},
+                 {"buttons", profile.controls.buttons},
                  {"auto_center", profile.controls.auto_center},
                  {"crouch", profile.controls.crouch},
              }},
@@ -162,6 +166,11 @@ void alloc_profile_provider(compo::EntityContainer& e)
     bind("controller_vibration_spinner", &controls_t::vibration);
     bind("flight_controls_spinner", &controls_t::invert_flight);
     bind("auto_center_spinner", &controls_t::auto_center);
+    bind("joystick_config_spinner", &controls_t::sticks);
+    bind("button_config_spinner", &controls_t::buttons);
+    /* Past the Xbox's own layouts */
+    data.bind_extra_items("joystick_config_spinner", {u"ONE STICK"});
+    data.bind_extra_items("button_config_spinner", {u"BUMPER JUMPER"});
 
     /* Keyboard text; an empty name keeps the keyboard up */
     data.on_function(func_t::player_profile_change_name, [&profile](UIFunctionCall const& call) {

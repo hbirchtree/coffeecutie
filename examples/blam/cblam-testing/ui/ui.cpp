@@ -1471,11 +1471,13 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                has_flag(el, flags_t::dpad_lr_tabs_through_items))
             {
                 /* Clamped: the arrows mark the ends of the range */
-                auto const* list = list_of(el);
-                i32 const   last =
-                    static_cast<i32>(std::max<size_t>(
-                        list ? list->count() : el.text_strings.size(), 1)) -
-                    1;
+                auto const* list  = list_of(el);
+                auto const* extra = m_data ? m_data->extra_items(el.tag_name) : nullptr;
+                i32 const   last  = static_cast<i32>(std::max<size_t>(
+                                       list ? list->count()
+                                            : el.text_strings.size() + (extra ? extra->size() : 0),
+                                       1)) -
+                                   1;
                 spinner_set(
                     screen,
                     el,
@@ -2432,6 +2434,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 if(str_idx >= 0 &&
                    static_cast<size_t>(str_idx) < el.text_strings.size())
                     text = el.text_strings[static_cast<size_t>(str_idx)];
+                else if(auto const* extra = is_spinner && m_data ? m_data->extra_items(el.tag_name) : nullptr;
+                        extra && str_idx >= 0 &&
+                        static_cast<size_t>(str_idx) - el.text_strings.size() < extra->size())
+                    text = (*extra)[static_cast<size_t>(str_idx) - el.text_strings.size()];
                 /* Engine-filled text: the provider rewrites the tag's */
                 std::u16string provided;
                 if(m_data)

@@ -1,3 +1,4 @@
+#include <limits>
 #include "player/player_controller.h"
 #include "ticks.h"
 
@@ -120,6 +121,8 @@ struct PlayerController
                 if(auto* input = p.template get<PlayerInput>(player.id()))
                 {
                     input->crouch_toggle = controls.crouch != 0;
+                    input->stick_layout  = static_cast<PlayerInput::stick_layout_t>(controls.sticks);
+                    input->button_layout = static_cast<PlayerInput::button_layout_t>(controls.buttons);
                     input->mouse_speed   = PlayerInput{}.mouse_speed * scale;
                 }
             }
@@ -365,6 +368,63 @@ struct PlayerController
         return dt;
     }
 
+    /* The pad as the default layout reads it, from the profile's layouts */
+    static CIControllerState laid_out(CIControllerState in, PlayerInput const& input)
+    {
+        using sticks_t  = PlayerInput::stick_layout_t;
+        using buttons_t = PlayerInput::button_layout_t;
+        CIControllerState out = in;
+        auto&             a   = out.axes.e;
+        auto const&       raw = in.axes.e;
+        switch(input.stick_layout)
+        {
+        case sticks_t::southpaw:
+            a.l_x = raw.r_x, a.l_y = raw.r_y, a.r_x = raw.l_x, a.r_y = raw.l_y;
+            break;
+        case sticks_t::legacy:
+            a.l_x = raw.r_x, a.r_x = raw.l_x;
+            break;
+        case sticks_t::legacy_southpaw:
+            a.l_y = raw.r_y, a.r_y = raw.l_y;
+            break;
+        case sticks_t::one_stick:
+            a.l_x = raw.r_x, a.r_x = raw.l_x;
+            a.l_y = in.buttons.e.b_l ? 0 : raw.l_y;
+            a.r_y = in.buttons.e.b_l ? raw.l_y : raw.r_y;
+            break;
+        default:
+            break;
+        }
+        auto&       b       = out.buttons.e;
+        auto const& pressed = in.buttons.e;
+        auto const  trigger = [](bool on) { return on ? std::numeric_limits<i16>::max() : i16{0}; };
+        bool const  lt      = raw.t_l > trigger_pressed;
+        switch(input.button_layout)
+        {
+        case buttons_t::southpaw:
+            a.t_l = raw.t_r, a.t_r = raw.t_l;
+            break;
+        case buttons_t::jumpy:
+            b.a = lt, a.t_l = trigger(pressed.a);
+            break;
+        case buttons_t::boxer:
+            a.t_l = trigger(pressed.b), b.b = lt;
+            break;
+        case buttons_t::green_thumb:
+            b.s_r = pressed.b, b.b = pressed.s_r;
+            break;
+        case buttons_t::bumper_jumper:
+            b.a      = pressed.b_l;
+            b.b      = pressed.b_r;
+            b.x      = pressed.b || pressed.x;
+            b.p_left = pressed.a || pressed.p_left;
+            break;
+        default:
+            break;
+        }
+        return out;
+    }
+
     /* Local devices into the seat's input. Buttons are read in every mode
      * so a held one doesn't re-press after a mode change */
     static void sample(
@@ -382,7 +442,8 @@ struct PlayerController
         bool const in_menu =
             input.input_mode == PlayerInput::input_mode_t::menu;
         CIControllerState const state =
-            pad ? pad_state(*controllers, *cam.controller.index, coarse)
+            pad ? in_menu ? pad_state(*controllers, *cam.controller.index, coarse)
+                          : laid_out(pad_state(*controllers, *cam.controller.index, coarse), input)
                 : CIControllerState{};
         auto const& b   = state.buttons.e;
         auto        key = [&input](u16 k) {
