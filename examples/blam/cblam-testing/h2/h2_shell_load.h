@@ -386,75 +386,6 @@ struct ShellLoader
         }
     }
 
-    /* Permutation 0 of a snd!, its chunks joined: Xbox ADPCM blocks, or
-     * a WMA file for the "codec" encoding (whatever the compression byte
-     * says) */
-    bool sound_blocks(
-        dim::tag_reference<blam::tag_class_t::snd> const& ref,
-        dim::snd::gestalt const*                          gestalt,
-        H2Sound&                                          sound_out)
-    {
-        auto const* tag = map.tag_at(ref.tag_id);
-        auto const* sound =
-            tag && tag->matches(blam::tag_class_t::snd) ? tag->template data<dim::snd::sound>(map.magic())
-                                        : nullptr;
-        bool const wma = sound && sound->encoding == dim::snd::encoding_t::codec;
-        if(!sound || !gestalt ||
-           (!wma && sound->compression != dim::snd::compression_t::xbox_adpcm))
-        {
-            cDebug(
-                "H2: sound {}: {} (compression {}, encoding {})",
-                tag ? map.name_of(*tag) : std::string_view("<none>"),
-                !sound ? "no sound body" : !gestalt ? "no gestalt" : "unsupported",
-                sound ? static_cast<int>(sound->compression) : -1,
-                sound ? static_cast<int>(sound->encoding) : -1);
-            return false;
-        }
-        auto ranges = gestalt->pitch_ranges.data(map.magic());
-        auto perms  = gestalt->permutations.data(map.magic());
-        auto chunks = gestalt->chunks.data(map.magic());
-        if(ranges.has_error() || perms.has_error() || chunks.has_error())
-            return false;
-        auto ri = from_le(sound->pitch_range_index);
-        if(ri < 0 || static_cast<size_t>(ri) >= ranges.value().size())
-            return false;
-        auto const& range = ranges.value()[ri];
-        auto        pi    = from_le(range.first_permutation);
-        if(pi < 0 || static_cast<size_t>(pi) >= perms.value().size() ||
-           from_le(range.permutation_count) < 1)
-            return false;
-        auto const& perm   = perms.value()[pi];
-        auto&       blocks = sound_out.blocks;
-        blocks.clear();
-        blocks.reserve(perm.sample_size());
-        i16 first = from_le(perm.first_chunk), count = from_le(perm.chunk_count);
-        for(i16 c = first; c < first + count; c++)
-        {
-            if(c < 0 || static_cast<size_t>(c) >= chunks.value().size())
-                return false;
-            auto const& chunk = chunks.value()[c];
-            auto        raw   = pool.resolve(chunk.offset, chunk.size());
-            if(!raw)
-                return false;
-            blocks.insert(
-                blocks.end(),
-                reinterpret_cast<char const*>(raw->data()),
-                reinterpret_cast<char const*>(raw->data()) + raw->size());
-        }
-        sound_out.name     = std::string(map.name_of(*tag));
-        sound_out.wma      = wma;
-        sound_out.channels = sound->encoding == dim::snd::encoding_t::stereo ? 2 : 1;
-        sound_out.rate     = dim::snd::to_hertz(sound->sample_rate);
-        cDebug(
-            "H2: sound {}: {} Hz {}ch, {} bytes{}",
-            sound_out.name,
-            sound_out.rate,
-            sound_out.channels,
-            blocks.size(),
-            wma ? " (wma)" : "");
-        return !blocks.empty();
-    }
-
     std::string tag_label_or(dim::tag_t const* tag) const
     {
         return tag ? std::string(map.name_of(*tag)) : std::string("<none>");
@@ -473,13 +404,7 @@ struct ShellLoader
             cDebug("H2: sound: no menu music lsnd ({})", tag_label_or(lsnd_tag));
             return;
         }
-        dim::snd::gestalt const* gestalt = nullptr;
-        for(auto const& tag : map.tags())
-            if(tag.valid() && tag.matches(blam::tag_class_t::ugh))
-            {
-                gestalt = tag.template data<dim::snd::gestalt>(map.magic());
-                break;
-            }
+        auto const* gestalt = gestalt_of(map);
         auto tracks = lsnd->tracks.data(map.magic());
         if(tracks.has_error() || tracks.value().empty())
         {
@@ -489,8 +414,8 @@ struct ShellLoader
         auto const& track = tracks.value()[0];
         bank.music.name   = std::string(map.name_of(*lsnd_tag));
         bank.music.gain   = from_le(track.gain) > 0.f ? from_le(track.gain) : 1.f;
-        sound_blocks(track.in, gestalt, bank.music.in);
-        sound_blocks(track.loop, gestalt, bank.music.loop);
+        sound_blocks(map, pool, track.in.tag_id, gestalt, bank.music.in);
+        sound_blocks(map, pool, track.loop.tag_id, gestalt, bank.music.loop);
         bank.loaded = !bank.music.loop.blocks.empty();
     }
 

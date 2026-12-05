@@ -12,8 +12,41 @@
 #include <coffee/core/CDebug>
 
 #include "../world/looping_music.h"
+#include "audio/sound_cache.h"
+#include "selected_version.h"
 
 namespace h2 {
+
+#if defined(FEATURE_ENABLE_OAF)
+static std::shared_ptr<oaf::buffer_t> upload(oaf::api& api, H2Sound const& sound)
+{
+    if(sound.blocks.empty())
+        return nullptr;
+    if(sound.wma)
+    {
+#if defined(OAF_WMA_DECODER_ENABLED)
+        auto                        buffer = api.alloc_buffer();
+        oaf::decode::wma::decoder   wma;
+        if(!wma.decode(gsl::span<const char>(sound.blocks), *buffer))
+        {
+            cWarning("H2: sound {}: WMA decode failed", sound.name);
+            return nullptr;
+        }
+        return buffer;
+#else
+        cWarning("H2: sound {}: WMA, no decoder in this build", sound.name);
+        return nullptr;
+#endif
+    }
+    oaf::format_t fmt;
+    fmt.format    = oaf::Format::ima_adpcm;
+    fmt.frequency = sound.rate;
+    fmt.channels  = sound.channels;
+    auto buffer   = api.alloc_buffer();
+    buffer->upload(gsl::span<const char>(sound.blocks), fmt);
+    return buffer;
+}
+#endif
 
 using H2SoundManifest = compo::SubsystemManifest<
     compo::empty_list_t,
@@ -60,37 +93,6 @@ struct DimeterSoundSystem
     }
 
   private:
-#if defined(FEATURE_ENABLE_OAF)
-    std::shared_ptr<oaf::buffer_t> upload(oaf::api& api, H2Sound const& sound)
-    {
-        if(sound.blocks.empty())
-            return nullptr;
-        if(sound.wma)
-        {
-#if defined(OAF_WMA_DECODER_ENABLED)
-            auto                        buffer = api.alloc_buffer();
-            oaf::decode::wma::decoder   wma;
-            if(!wma.decode(gsl::span<const char>(sound.blocks), *buffer))
-            {
-                cWarning("H2: sound {}: WMA decode failed", sound.name);
-                return nullptr;
-            }
-            return buffer;
-#else
-            cWarning("H2: sound {}: WMA, no decoder in this build", sound.name);
-            return nullptr;
-#endif
-        }
-        oaf::format_t fmt;
-        fmt.format    = oaf::Format::ima_adpcm;
-        fmt.frequency = sound.rate;
-        fmt.channels  = sound.channels;
-        auto buffer   = api.alloc_buffer();
-        buffer->upload(gsl::span<const char>(sound.blocks), fmt);
-        return buffer;
-    }
-#endif
-
     void play_music(H2LoopingSound const& music)
     {
 #if defined(FEATURE_ENABLE_OAF)
@@ -138,6 +140,31 @@ struct DimeterSoundSystem
     world::LoopingMusic m_music;
 #endif
 };
+
+bool register_sound(compo::EntityContainer& e, H2Sound const& sound, u64 key)
+{
+#if defined(FEATURE_ENABLE_OAF)
+    auto& cache = e.subsystem_cast<SoundCache<halo_version>>();
+    if(!cache.api || (!sound.wma && !cache.api->formats().ima4_adpcm))
+        return false;
+    auto buffer = upload(*cache.api, sound);
+    if(!buffer)
+        return false;
+    SoundItem::pitch_range_t range{.count = 1};
+    range.permutations.push_back({.buffer = std::move(buffer)});
+    SoundItem::track_t track;
+    track.buffers[SoundItem::main].push_back(std::move(range));
+    /* Its playback distances are not decoded: audible across a room, gone
+     * across the level */
+    track.props[SoundItem::main] = {.min_distance = 1.f, .max_distance = 20.f};
+    SoundItem item{.name = sound.name};
+    item.tracks.push_back(std::move(track));
+    return cache.add_external(key, std::move(item)).valid();
+#else
+    (void)e, (void)sound, (void)key;
+    return false;
+#endif
+}
 
 void alloc_h2_sound(compo::EntityContainer& e, void* api)
 {

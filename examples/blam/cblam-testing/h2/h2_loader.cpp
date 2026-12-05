@@ -10,6 +10,7 @@
 #include <blam/common/vertex_pack.h>
 #include "h2_shell_load.h"
 #include "h2_sound.h"
+#include "audio/sound_cache.h"
 
 #include "components.h"
 #include "data.h"
@@ -718,6 +719,7 @@ struct H2MapLoader : compo::SubsystemBase
             load_sky(map, pool, *scenario);
             load_objects(map, pool, *scenario);
             load_first_person(map, pool, *scenario);
+            load_weapon_sounds(map, pool);
             load_switches(map, *scenario);
             if(auto locs = scenario->player_starting_locations.data(map.magic());
                !locs.has_error() && !locs.value().empty())
@@ -1611,6 +1613,34 @@ struct H2MapLoader : compo::SubsystemBase
                     std::clamp((*light)[c] * shade * 255.f, 0.f, 255.f));
             v.light[3] = 255;
         }
+    }
+
+    /* What the loadout's weapons play as they fire. The shared SoundSystem
+     * drops the last map's sounds, and its events stop queueing */
+    template<typename V>
+    void load_weapon_sounds(dim::map_container<V> const& map, dim::raw_pool const& pool)
+    {
+        m_container.subsystem_cast<SoundCache<halo_version>>().clear_external();
+        m_container.subsystem_cast<LoadingStatus>().loaded_sounds = LoadingStatus::loaded;
+        auto const* gestalt = gestalt_of(map);
+        u32         count   = 0;
+        for(auto const& carried : m_loadout)
+        {
+            if(!carried.id.valid())
+                continue;
+            auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(carried.id.tag));
+            if(!weapon)
+                continue;
+            for(auto const& mode : firing_modes(*weapon, map))
+                for(auto const* sound : firing_sounds(mode, map))
+                {
+                    H2Sound   decoded;
+                    u64 const key = ExternalSound{MapGameEvent::halo2, sound->tag_id.value()}.key();
+                    count += sound_blocks(map, pool, sound->tag_id, gestalt, decoded) &&
+                             register_sound(m_container, decoded, key);
+                }
+        }
+        cDebug("H2: {} weapon firing sounds", count);
     }
 
     /* The globals' player representation (hands, body) and the starting
