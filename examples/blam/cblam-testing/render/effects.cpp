@@ -1325,13 +1325,15 @@ struct EffectSystem
         return {.only_seat = vis->only_render_for, .skip_seat = vis->skip_render_for};
     }
 
-    /* On a first-person model, the sound stays with the one who made it */
+    /* On a first-person model, or a local player's own shot from a vehicle,
+     * the sound stays with the one who made it */
     void play_sound(
         Proxy&                p,
         blam::tagref_t const& sound,
         Vecf3 const&          at,
         u64                   parent    = 0,
-        bool                  on_marker = true)
+        bool                  on_marker = true,
+        u64                   shooter   = 0)
     {
         auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
         if(!sounds || !sound.valid())
@@ -1339,7 +1341,11 @@ struct EffectSystem
         SoundEvent     ev{.type = SoundEvent::play_sound};
         PlaySoundEvent play{.sound = &sound, .position = at};
         auto const*    held = parent ? p.template get<Attachment>(parent) : nullptr;
-        if(auto const* cam = held ? p.template get<PlayerCamera>(held->parent) : nullptr)
+        auto const*    cam  = held ? p.template get<PlayerCamera>(held->parent) : nullptr;
+        if(auto const* info = !cam && shooter ? p.template get<PlayerInfo>(shooter) : nullptr;
+           info && !info->is_remote())
+            cam = p.template get<PlayerCamera>(shooter);
+        if(cam)
         {
             /* Listener space: right, up, back */
             auto const& basis = cam->camera_.cached;
@@ -1559,7 +1565,8 @@ struct EffectSystem
                         part.type,
                         at.position,
                         fx.parent,
-                        has_marker(p, fx.parent, location_name(fx, part.location)));
+                        has_marker(p, fx.parent, location_name(fx, part.location)),
+                        fx.shooter);
                     break;
                 case tag_class_t::ligh:
                     if(auto const* tag = tag_data<light>(part.type, tag_class_t::ligh))

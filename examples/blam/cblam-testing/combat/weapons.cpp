@@ -898,6 +898,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     .parent        = parent,
                     .marker_parent = parent == first ? third : 0,
                     .visuals_only  = visuals_only,
+                    .shooter       = shot.shooter,
                 };
                 GameEvent ev{.type = GameEvent::SpawnEffect};
                 game.inject(ev, &spawn);
@@ -1168,6 +1169,13 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         return 0;
     }
 
+    /* A local player hears its own weapon in hand, wherever it is going */
+    static bool at_ear(Proxy& p, u64 unit)
+    {
+        auto const* info = p.template get<PlayerInfo>(unit);
+        return info && !info->is_remote();
+    }
+
     void zoom_sounds(Proxy& p, BlamFiles<halo_version> const& files)
     {
         auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
@@ -1184,9 +1192,11 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(!sound.valid())
                 continue;
             SoundEvent     ev{.type = SoundEvent::play_sound};
+            bool const     own = at_ear(p, ent.id());
             PlaySoundEvent play{
                 .sound    = &static_cast<blam::tagref_t const&>(sound),
-                .position = cam.camera.position,
+                .position = own ? PlaySoundEvent::in_hand : cam.camera.position,
+                .relative = own,
             };
             sounds->inject(ev, &play);
         }
@@ -1297,13 +1307,15 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(shot.trigger >= modes.size())
                 return;
             auto const&      mode  = modes[shot.trigger];
+            bool const own = at_ear(p, shot.shooter);
             if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
                 for(auto const* sound : firing_sounds(mode, map))
                 {
                     SoundEvent     ev{.type = SoundEvent::play_sound};
                     PlaySoundEvent play{
                         .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
-                        .position = shot.position,
+                        .position = own ? PlaySoundEvent::in_hand : shot.position,
+                        .relative = own,
                     };
                     sounds->inject(ev, &play);
                 }
@@ -2094,7 +2106,13 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(!loops.contains(loop))
             {
                 SoundEvent     ev{.type = SoundEvent::play_sound, .entity_id = loop};
-                PlaySoundEvent play{.sound = &sound, .position = cam->camera.position, .looping = true};
+                bool const     own = at_ear(p, player);
+                PlaySoundEvent play{
+                    .sound    = &sound,
+                    .position = own ? PlaySoundEvent::in_hand : cam->camera.position,
+                    .relative = own,
+                    .looping  = true,
+                };
                 sounds->inject(ev, &play);
                 loops.insert(loop);
             }
