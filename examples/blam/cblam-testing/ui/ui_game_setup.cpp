@@ -19,6 +19,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include <array>
+#include <fstream>
 #include <map>
 #include <span>
 
@@ -93,6 +94,19 @@ struct list_source_t
 
 /* PC's column list over an Xbox list's items: each row's text on one line,
  * none for the screen's other text boxes */
+/* The mission and difficulty of the checkpoint on disk, if a campaign's */
+std::optional<std::pair<std::string, u16>> saved_campaign()
+{
+    std::ifstream in(SaveState::checkpoint_path());
+    auto const    j = nlohmann::json::parse(in, nullptr, false);
+    if(!j.is_object() || !j.contains("difficulty") || !j.value("map", nlohmann::json()).is_object())
+        return std::nullopt;
+    auto name = j["map"].value("name", std::string());
+    if(std::ranges::find(campaign_maps, name) == campaign_maps.end())
+        return std::nullopt;
+    return std::pair{std::move(name), j["difficulty"].get<u16>()};
+}
+
 UIDataSource::list_t column_of(UIDataSource::list_t list)
 {
     list.text = [text = std::move(list.text)](std::string_view widget, u16 item) {
@@ -426,11 +440,19 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
 
     /* The list widgets' created handlers; the map directory or map may
      * have changed since last time */
-    auto init_levels = [&e, levels](UIFunctionCall const&) {
+    auto init_levels = [&e, &setup, levels](UIFunctionCall const&) {
         levels->entries      = available_maps(e, campaign_maps);
         levels->names        = strings_of(e, "ui\\shell\\main_menu\\map_list");
         levels->descriptions = strings_of(
             e, "ui\\shell\\main_menu\\solo_level_select\\map_data");
+        /* As on Xbox, the saved campaign's mission and difficulty are picked */
+        if(auto const saved = saved_campaign())
+            for(auto const& [i, entry] : stl_types::const_enumerate(levels->entries))
+                if(campaign_maps[entry] == saved->first)
+                {
+                    setup.level      = static_cast<u16>(i);
+                    setup.difficulty = saved->second;
+                }
         return ui_result_t::ok;
     };
     data.on_function(func_t::initialize_sp_level_list_solo, init_levels);
@@ -465,6 +487,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
 
     /* The difficulty list is a plain column list; its focus is the pick */
     data.on_function(func_t::difficulty_menu_init, ok);
+    data.bind_focus_start("difficulty_select_list", [&setup] { return setup.difficulty; });
     data.on_function(func_t::set_difficulty, [&setup](UIFunctionCall const& call) {
         if(call.selected)
             setup.difficulty = *call.selected;
@@ -480,6 +503,10 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         Coffee::Logging::cDebug(
             "UI: campaign {} on difficulty {}", map, setup.difficulty);
         setup.start(std::string(map));
+        /* The same mission and difficulty go on from its checkpoint */
+        if(auto const saved = saved_campaign(); saved && saved->first == map && saved->second == setup.difficulty)
+            e.subsystem_cast<SaveState>().load_file(
+                SaveState::checkpoint_path(), SaveState::file_settle_frames, std::string(map));
         return ui_result_t::ok;
     };
     data.on_function(func_t::main_menu_switch_to_solo_game, start_campaign);

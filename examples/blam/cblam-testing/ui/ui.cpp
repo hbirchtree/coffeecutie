@@ -739,6 +739,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             if(frame.focus.size() <= depth)
                 frame.focus.resize(depth + 1, u16(~0));
             auto& idx     = frame.focus[depth];
+            if(idx == u16(~0) && m_data)
+                if(auto const* start = m_data->focus_start(el->tag_name))
+                    idx = (*start)();
             auto* current = idx < el->children.size()
                                 ? find_item(el->children[idx])
                                 : nullptr;

@@ -3,6 +3,7 @@
 #include "loading/blam_files.h"
 #include "components.h"
 #include "data.h"
+#include "game/game_mode.h"
 #include "game_events.h"
 #include "network/networking.h"
 #include "selected_version.h"
@@ -133,6 +134,8 @@ nlohmann::json SaveState::write(compo::EntityContainer& e) const
     nlohmann::json out;
     out["version"] = 1;
     out["map"]     = map_stamp(e);
+    /* A campaign started again on this map and difficulty comes back here */
+    out["difficulty"] = e.subsystem_cast<GameState>().difficulty;
     auto& bindings = out["bindings"];
     bindings       = nlohmann::json::array();
     for(auto const& binding : m_entities)
@@ -219,7 +222,10 @@ SaveState& alloc_save_state(compo::EntityContainer& e)
             SyncPointEvent sync{.name = "checkpoint", .released = true};
             game.inject(ev, &sync);
         }
-        if(state.m_read_path && state.m_read_after > 0)
+        auto const* map = e.subsystem_cast<BlamFiles<halo_version>>().container.map;
+        if(state.m_read_path && state.m_read_map && (!map || map->name.str() != *state.m_read_map))
+            ;
+        else if(state.m_read_path && state.m_read_after > 0)
             state.m_read_after--;
         /* Our players spawn first, or the world they're put back into
          * spawns them again over it */

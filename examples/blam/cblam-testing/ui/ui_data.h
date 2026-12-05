@@ -183,6 +183,18 @@ struct UIDataSource : compo::SubsystemBase
         m_shown[std::string(widget)] = std::move(shown);
     }
 
+    /* Which child a widget, by tag name, first focuses, e.g. a saved pick */
+    void bind_focus_start(std::string_view widget, getter_t&& start)
+    {
+        m_focus_starts[std::string(widget)] = std::move(start);
+    }
+
+    getter_t const* focus_start(std::string_view widget) const
+    {
+        auto it = m_focus_starts.find(std::string(widget));
+        return it != m_focus_starts.end() ? &it->second : nullptr;
+    }
+
     bool shown(std::string_view widget) const
     {
         auto it = m_shown.find(std::string(widget));
@@ -259,6 +271,7 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<data_function_t, index_t>    m_indices;
     std::unordered_map<data_function_t, list_t>     m_lists;
     std::unordered_map<std::string, std::function<bool()>> m_shown;
+    std::unordered_map<std::string, getter_t>        m_focus_starts;
     std::unordered_map<std::string, std::vector<extra_row_t>> m_extra_rows;
     std::unordered_map<std::string, page_t>         m_pages;
     std::unordered_map<std::string, canvas_t>       m_canvases;

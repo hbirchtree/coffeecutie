@@ -295,9 +295,11 @@ struct SaveState : compo::SubsystemBase
     }
     /* Read once the map is loaded and `after` frames on, then gone back to */
     static constexpr u32 play_wait_frames = 600;
-    void load_file(std::string path, u32 after = 0)
+    /* With a map named, it waits for that map to be the one loaded */
+    void load_file(std::string path, u32 after = 0, std::optional<std::string> map = {})
     {
         m_read_path  = std::move(path);
+        m_read_map   = std::move(map);
         /* A save already asked for is taken first, not over what is read */
         m_read_after = std::max(after, 3u);
         m_play_wait  = 0;
@@ -404,7 +406,7 @@ struct SaveState : compo::SubsystemBase
         reader_t    read;
     };
     std::vector<part_t> m_parts;
-    std::optional<std::string> m_write_path, m_read_path;
+    std::optional<std::string> m_write_path, m_read_path, m_read_map;
     u32                        m_write_wait{0}, m_read_after{0};
     u32                        m_play_wait{0}; /*!< Frames a load waited for our players to be in play */
     u32                        m_release_wait{0}; /*!< Frames until a plug's "checkpoint" sync goes */
