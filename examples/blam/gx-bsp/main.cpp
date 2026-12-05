@@ -122,6 +122,28 @@ struct gx_vertex
 static_assert(sizeof(gx_vertex) == 32);
 
 /* A run of triangles in a page sharing one diffuse texture. */
+/* shader_water's look: the base map tints what's behind, the sky is added on
+ * top, thrown about by the ripple layers; see draw_water() */
+struct water_shader_t
+{
+    struct layer_t
+    {
+        f32   repeats{1.f};
+        Vecf2 offset{0.f};
+        Vecf2 flow{0.f}; // ripple tiles per second
+    };
+
+    blam::bitm::image_t const* ripple{nullptr};
+    blam::bitm::image_t const* base{nullptr};
+    blam::bitm::image_t const* reflection{nullptr};
+    f32                        scale{1.f};
+    Vecf2                      flow{0.f}; // the whole ripple map, per second
+    std::vector<layer_t>       layers;    // up to four
+    Vecf3                      steep{0.f}, grazing{0.f}; // looking down, along
+    bool tints_background{false}; // base map rgb multiplies what's behind
+    bool masks_reflection{false}; // base map alpha scales the reflection
+};
+
 struct submesh_t
 {
     u32                        index_offset{0};
@@ -131,19 +153,14 @@ struct submesh_t
     blam::bitm::image_t const* diffuse_img{nullptr};
     blam::bitm::image_t const* detail_img{nullptr};
 
-    /* shader_water: drawn after everything opaque, see water_info */
-    bool                       water{false};
-    blam::bitm::image_t const* ripple_img{nullptr};
-    f32                        ripple_scale{1.f};
-    Vecf2                      ripple_flow{0.f};
-    Vecf3                      water_tint{1.f};
-    blam::bitm::image_t const* water_reflection_img{nullptr};
-    Vecf3                      water_steep{0.f}, water_grazing{0.f};
+    /* shader_water: drawn after everything opaque */
+    std::shared_ptr<water_shader_t const> water;
 #if defined(FEATURE_ENABLE_Gexxo)
     std::shared_ptr<gexxo::texture_t> diffuse;
     std::shared_ptr<gexxo::texture_t> detail;
     std::shared_ptr<gexxo::texture_t> ripple;
-    std::shared_ptr<gexxo::texture_t> water_sky; // see bake_hemisphere()
+    std::shared_ptr<gexxo::texture_t> water_base; // clamped
+    std::shared_ptr<gexxo::texture_t> water_sky;  // see bake_hemisphere()
 #endif
 };
 
@@ -546,19 +563,7 @@ struct shader_info
     blam::bitm::image_t const* multipurpose{nullptr};
     Vecf3                      reflection_tint{0.f};
 
-    /* shader_water: its ripple map, how it tiles and flows, its colour */
-    struct water_info
-    {
-        blam::bitm::image_t const* ripple{nullptr};
-        f32                        scale{1.f};
-        Vecf2                      flow{0.f}; // per second
-        Vecf3                      tint{1.f};
-        /* Its reflection cube, from looking down to along the surface */
-        blam::bitm::image_t const* reflection{nullptr};
-        Vecf3                      steep{0.f}, grazing{0.f};
-    };
-
-    std::optional<water_info> water;
+    std::shared_ptr<water_shader_t const> water;
 
     std::vector<chicago_layer> chicago; // up to four
 
@@ -628,25 +633,45 @@ static shader_info resolve_shader(
         auto sh = st->template data<blam::shader::shader_water>(c.magic);
         if(sh.has_error())
             return out;
-        auto const& w     = *sh.value();
-        f32 const   angle = from_le(w.ripple.anim_angle);
-        f32 const   speed = from_le(w.ripple.anim_velocity);
-        auto        view  = [](auto const& props) {
+        auto const& w    = *sh.value();
+        auto        dir  = [](f32 angle, f32 speed) {
+            return Vecf2{std::cos(angle), std::sin(angle)} * speed;
+        };
+        auto view = [](auto const& props) {
             auto const& t = props.tint_color;
             return Vecf3{from_le(t.x), from_le(t.y), from_le(t.z)} *
                    from_le(props.brightness);
         };
-        out.water = shader_info::water_info{
-            .ripple     = first_image(c, resolve_bitm(c, w.ripple.map)),
-            .scale      = from_le(w.ripple.scale),
-            .flow       = Vecf2{std::cos(angle), std::sin(angle)} * speed,
-            .tint       = view(w.perpendicular),
-            .reflection = first_image(c, resolve_bitm(c, w.reflection_map)),
-            .steep      = view(w.perpendicular),
-            .grazing    = view(w.parallel),
-        };
-        if(out.water->scale == 0.f)
-            out.water->scale = 1.f;
+        using wf       = blam::shader::shader_water::water_flags;
+        u16 const flags = from_le(static_cast<u16>(w.flags));
+        auto      has   = [flags](wf f) { return (flags & u16(f)) != 0; };
+        auto  water = std::make_shared<water_shader_t>(water_shader_t{
+             .ripple     = first_image(c, resolve_bitm(c, w.ripple.map)),
+             .base       = first_image(c, resolve_bitm(c, w.base)),
+             .reflection = first_image(c, resolve_bitm(c, w.reflection_map)),
+             .scale      = from_le(w.ripple.scale),
+             .flow       = dir(
+                from_le(w.ripple.anim_angle), from_le(w.ripple.anim_velocity)),
+             // "parallel" to the surface normal, i.e. looking straight down
+             .steep            = view(w.parallel),
+             .grazing          = view(w.perpendicular),
+             .tints_background = has(wf::base_map_color_modulates_background),
+             .masks_reflection = has(wf::base_map_alpha_modulates_reflect),
+        });
+        if(water->scale == 0.f)
+            water->scale = 1.f;
+        if(auto layers = w.ripple.ripples.data(c.magic); !layers.has_error())
+            for(auto const& l : layers.value())
+                if(from_le(l.contribution) > 0.f && water->layers.size() < 4)
+                    water->layers.push_back({
+                        .repeats = std::max<f32>(from_le(l.map_repeats), 1.f),
+                        .offset  = {from_le(l.map_offset.x), from_le(l.map_offset.y)},
+                        .flow =
+                            dir(from_le(l.anim_angle), from_le(l.anim_velocity)),
+                    });
+        if(water->layers.empty())
+            water->layers.push_back({});
+        out.water = std::move(water);
     } else if(st->matches(blam::tag_class_t::schi))
     {
         auto sh = st->template data<blam::shader::shader_chicago<map_version>>(
@@ -2941,16 +2966,7 @@ static void build_objects(
 
 static void set_water(submesh_t& sm, shader_info const& si)
 {
-    if(!si.water)
-        return;
-    sm.water        = true;
-    sm.ripple_img   = si.water->ripple;
-    sm.ripple_scale = si.water->scale;
-    sm.ripple_flow  = si.water->flow;
-    sm.water_tint   = si.water->tint;
-    sm.water_reflection_img = si.water->reflection;
-    sm.water_steep          = si.water->steep;
-    sm.water_grazing        = si.water->grazing;
+    sm.water = si.water;
 }
 
 /* Transcoded offline: the material's vertices are GX arrays already and its
@@ -3818,19 +3834,17 @@ static constexpr u32 kWaterSkySize = 64;
 static constexpr f32 kWaterSkyExtent =
     4.f; // tan of 76 degrees from straight up
 
-static std::shared_ptr<gexxo::texture_t> load_water_sky(submesh_t const& sm)
+static std::shared_ptr<gexxo::texture_t> load_water_sky(water_shader_t const& w)
 {
     static std::map<
         std::tuple<blam::bitm::image_t const*, f32, f32>,
         std::shared_ptr<gexxo::texture_t>>
           skies;
     auto& slot = skies[{
-        sm.water_reflection_img,
-        glm::length(sm.water_steep),
-        glm::length(sm.water_grazing)}];
+        w.reflection, glm::length(w.steep), glm::length(w.grazing)}];
     if(slot)
         return slot;
-    auto cube = load_cube(sm.water_reflection_img);
+    auto cube = load_cube(w.reflection);
     if(!cube)
         return nullptr;
     auto tex = std::make_shared<gexxo::texture_t>(
@@ -3844,12 +3858,28 @@ static std::shared_ptr<gexxo::texture_t> load_water_sky(submesh_t const& sm)
         *cube,
         kWaterSkySize,
         kWaterSkyExtent,
-        sm.water_steep,
-        sm.water_grazing,
+        w.steep,
+        w.grazing,
         static_cast<u16*>(tex->m_storage));
     DCFlushRange(tex->m_storage, kWaterSkySize * kWaterSkySize * 2);
     slot = tex;
     return tex;
+}
+
+/* Water base maps clamp rather than tile */
+static std::shared_ptr<gexxo::texture_t> load_water_base(
+    blam::bitm::image_t const* img)
+{
+    static std::map<
+        blam::bitm::image_t const*,
+        std::shared_ptr<gexxo::texture_t>>
+        bases;
+    if(!img)
+        return nullptr;
+    auto& slot = bases[img];
+    if(!slot)
+        slot = load_texture(*img, g_internal_magic, GX_CLAMP);
+    return slot;
 }
 
 /* A few sphere maps per frame, in turn, for this frame's camera: at this
@@ -6009,69 +6039,16 @@ struct game_t
                       .c = GX_CC_ONE,
                       .d = GX_CC_CPREV}}};
 
-        /* Water: two ripple layers flowing apart, averaged, tinted, with the
-         * sky's colour on top; alpha from the material colour */
-        combiner_t const keep_alpha{
-            GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV};
-        prog_water           = gfx.alloc_program();
-        prog_water->channels = {channel_t{.channel = channel_t::color0a0}};
-        prog_water->stages   = {
-            stage_t{
-                  .stage    = stage_t::stage0,
-                  .op       = stage_t::custom,
-                  .texcoord = stage_t::texcoord0,
-                  .texmap   = stage_t::texmap0,
-                  .color_combiner =
-                      {GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC},
-                  .alpha_combiner =
-                      {GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_RASA}},
-            stage_t{
-                  .stage    = stage_t::stage1,
-                  .op       = stage_t::custom,
-                  .texcoord = stage_t::texcoord1,
-                  .texmap   = stage_t::texmap0,
-                  .color    = channel_t::color_null,
-                  .color_combiner =
-                      {GX_CC_CPREV, GX_CC_TEXC, GX_CC_HALF, GX_CC_ZERO},
-                  .alpha_combiner = keep_alpha},
-            stage_t{
-                  .stage = stage_t::stage2,
-                  .op    = stage_t::custom,
-                  .color = channel_t::color_null,
-                  .color_combiner =
-                      {.a     = GX_CC_ZERO,
-                       .b     = GX_CC_CPREV,
-                       .c     = GX_CC_KONST,
-                       .d     = GX_CC_ZERO,
-                       .scale = GX_CS_SCALE_2},
-                  .alpha_combiner = keep_alpha,
-                  .konst_color    = GX_TEV_KCSEL_K0},
-            stage_t{
-                  .stage = stage_t::stage3,
-                  .op    = stage_t::custom,
-                  .color = channel_t::color_null,
-                  .color_combiner =
-                      {GX_CC_ZERO, GX_CC_KONST, GX_CC_HALF, GX_CC_CPREV},
-                  .alpha_combiner = keep_alpha,
-                  .konst_color    = GX_TEV_KCSEL_K1},
-        };
-
-        /* With its reflection: the sky above added on top instead, its lookup
-         * thrown about by the first ripple layer */
-        prog_water_shiny            = gfx.alloc_program();
-        prog_water_shiny->channels  = prog_water->channels;
-        prog_water_shiny->stages    = prog_water->stages;
-        prog_water_shiny->stages[3] = stage_t{
-            .stage          = stage_t::stage3,
-            .op             = stage_t::custom,
-            .texcoord       = stage_t::texcoord2,
-            .texmap         = stage_t::texmap1,
-            .color          = channel_t::color_null,
-            .color_combiner = {GX_CC_TEXC, GX_CC_ZERO, GX_CC_ZERO, GX_CC_CPREV},
-            .alpha_combiner = keep_alpha,
-            .warp_by        = 0};
-        prog_water_shiny->indirect = {
-            {.texcoord = stage_t::texcoord0, .texmap = stage_t::texmap0}};
+        /* Water's first pass: the base map, multiplied into what's behind */
+        prog_water_tint           = gfx.alloc_program();
+        prog_water_tint->channels = {channel_t{.channel = channel_t::color0a0}};
+        prog_water_tint->stages   = {stage_t{
+              .stage          = stage_t::stage0,
+              .op             = stage_t::custom,
+              .texcoord       = stage_t::texcoord0,
+              .texmap         = stage_t::texmap0,
+              .color_combiner = {GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC},
+              .alpha_combiner = {GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_RASA}}};
         water_epoch = gettime();
 
         GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
@@ -6483,26 +6460,18 @@ struct game_t
 #endif
     }
 
+    /* Water: what's behind it multiplied by the base map, then the sky added
+     * on top through the ripples, over it without writing depth */
     void draw_water()
     {
-        // Water last, over what's beneath it, without writing depth
-        f32 const   secs = ticks_to_microsecs(gettime() - water_epoch) / 1e6f;
-        Vecf3 const sky_tint =
-            sky ? glm::mix(sky->fog_color, Vecf3{1.f}, 0.4f) : Vecf3{0.5f};
+        using stage_t = gexxo::program_t::stage_t;
+        using bind_t  = gexxo::texture_binding_t;
+        // Each layer's normal (green, blue) pushes the sky lookup this far
+        constexpr f32 warp = 1.f;
+        f32 const secs = ticks_to_microsecs(gettime() - water_epoch) / 1e6f;
         for(auto [page, sm] : water)
         {
-            if(!sm->ripple)
-                continue;
-            Vecf2 const flow  = sm->ripple_flow * secs;
-            auto        layer = [&](Vecf2 const& offset, f32 scale) {
-                return glm::scale(
-                    glm::translate(Matf4{1.f}, Vecf3{offset, 0.f}),
-                    Vecf3{scale, scale, 1.f});
-            };
-            Matf4 const ripples[3] = {
-                layer(flow, sm->ripple_scale),
-                layer(Vecf2{-flow.y, flow.x} * 0.7f, sm->ripple_scale * 0.83f),
-                gx_reflection::hemisphere_texgen(g_cam_pos, kWaterSkyExtent)};
+            auto const&         w = *sm->water;
             gexxo::draw_command cmd{
                 .call =
                     {.indexed   = true,
@@ -6518,49 +6487,61 @@ struct game_t
                             {.count = static_cast<u32>(page->verts.size())},
                         .instances = {.count = 1},
                     },
-                .program  = prog_water,
-                .vertices = page->vao,
-                .textures =
-                    {bind_t{
-                         .texture  = sm->ripple,
-                         .texmap   = stage_t::texmap0,
-                         .texcoord = stage_t::texcoord0,
-                         .gen_mtx  = GX_TEXMTX0},
-                     bind_t{
-                         .texture  = sm->ripple,
-                         .texmap   = stage_t::texmap0,
-                         .texcoord = stage_t::texcoord1,
-                         .gen_mtx  = GX_TEXMTX1}},
+                .vertices            = page->vao,
                 .instance_transforms = gsl::span<Matf4 const>(mvs, 1),
-                .material_color      = Vecf4{1.f, 1.f, 1.f, 0.7f},
-                .konst_colors =
-                    {Vecf4(sm->water_tint, 1.f), Vecf4(sky_tint, 1.f)},
-                .texture_transforms = gsl::span<Matf4 const>(ripples, 2),
+                .material_color      = Vecf4{1.f},
             };
-            if(sm->water_sky)
+            gexxo::cull_state const  cull{.front_face = false};
+            gexxo::depth_state const depth{.write = false};
+            if(w.tints_background && sm->water_base)
             {
-                // Ripple normals' green and blue push the lookup a few texels
-                constexpr f32 warp = 0.75f;
-                cmd.program        = prog_water_shiny;
-                cmd.textures.push_back(
-                    bind_t{
-                        .texture  = sm->water_sky,
-                        .texmap   = stage_t::texmap1,
-                        .texcoord = stage_t::texcoord2,
-                        .gen_type = bind_t::mtx3x4,
-                        .gen_src  = bind_t::src_position,
-                        .gen_mtx  = GX_TEXMTX0 + 2 * 3});
-                cmd.texture_transforms = gsl::span<Matf4 const>(ripples, 3);
-                cmd.indirect_matrix    = gexxo::draw_command::indirect_matrix_t{
-                       .rows  = {{{0.f, 0.f, warp}, {0.f, warp, 0.f}}},
-                       .scale = -5};
+                cmd.program  = prog_water_tint;
+                cmd.textures = {bind_t{
+                    .texture  = sm->water_base,
+                    .texmap   = stage_t::texmap0,
+                    .texcoord = stage_t::texcoord0}};
+                gfx.submit(cmd, cull, gexxo::blend_state{.multiply = true}, depth);
             }
-            // Over what's beneath it, without writing depth
-            gfx.submit(
-                cmd,
-                gexxo::cull_state{.front_face = false},
-                gexxo::blend_state{},
-                gexxo::depth_state{.write = false});
+            if(!sm->water_sky || !sm->ripple)
+                continue;
+
+            u32 const layers = static_cast<u32>(w.layers.size());
+            bool const mask  = w.masks_reflection && sm->water_base;
+            std::array<Matf4, 5> mtx;
+            mtx[0] = gx_reflection::hemisphere_texgen(g_cam_pos, kWaterSkyExtent);
+            cmd.textures = {bind_t{
+                .texture  = sm->water_sky,
+                .texmap   = stage_t::texmap1,
+                .texcoord = stage_t::texcoord0,
+                .gen_type = bind_t::mtx3x4,
+                .gen_src  = bind_t::src_position,
+                .gen_mtx  = GX_TEXMTX0}};
+            for(u32 i = 0; i < layers; i++)
+            {
+                auto const& l     = w.layers[i];
+                f32 const   scale = w.scale * l.repeats;
+                Vecf2 const at    = glm::fract(
+                    w.flow * secs * l.repeats + l.offset + l.flow * secs);
+                mtx[i + 1] = glm::scale(
+                    glm::translate(Matf4{1.f}, Vecf3{at, 0.f}),
+                    Vecf3{scale, scale, 1.f});
+                cmd.textures.push_back(bind_t{
+                    .texture  = sm->ripple,
+                    .texmap   = stage_t::texmap0,
+                    .texcoord = stage_t::texcoord_t(stage_t::texcoord1 + i),
+                    .gen_mtx  = u32(GX_TEXMTX0 + 3 * (i + 1))});
+            }
+            if(mask)
+                cmd.textures.push_back(bind_t{
+                    .texture  = sm->water_base,
+                    .texmap   = stage_t::texmap2,
+                    .texcoord = stage_t::texcoord_t(stage_t::texcoord1 + layers)});
+            cmd.program            = water_program(layers, mask);
+            cmd.texture_transforms = gsl::span<Matf4 const>(mtx.data(), layers + 1);
+            cmd.indirect_matrix    = gexxo::draw_command::indirect_matrix_t{
+                   .rows  = {{{0.f, 0.f, warp}, {0.f, warp, 0.f}}},
+                   .scale = -5};
+            gfx.submit(cmd, cull, gexxo::blend_state{.additive = true}, depth);
         }
     }
 
@@ -6685,8 +6666,52 @@ struct game_t
 
     std::shared_ptr<gexxo::program_t> prog_diff, prog_diff_det_lm, prog_diff_lm,
         prog_lm, prog_obj, prog_obj_flat, prog_shield, prog_reflect, prog_reflect_unmasked,
-        prog_water, prog_water_shiny;
+        prog_water_tint;
+    std::array<std::shared_ptr<gexxo::program_t>, 8> prog_water_sky; // see water_program()
     u64 water_epoch{0};
+
+    /* Water's second pass: the sky (texmap1, texcoord0), looked up once per
+     * ripple layer (texmap0, texcoords 1..), each adding its normal's offset
+     * to the last; with mask, times the base map's alpha (texmap2) */
+    std::shared_ptr<gexxo::program_t> water_program(u32 layers, bool mask)
+    {
+        using stage_t = gexxo::program_t::stage_t;
+        using channel_t = gexxo::program_t::channel_t;
+        auto& slot = prog_water_sky[(layers - 1) + (mask ? 4 : 0)];
+        if(slot)
+            return slot;
+        slot           = gfx.alloc_program();
+        slot->channels = {channel_t{.channel = channel_t::color0a0}};
+        for(u32 i = 0; i < layers; i++)
+        {
+            slot->indirect.push_back(
+                {.texcoord = stage_t::texcoord_t(stage_t::texcoord1 + i),
+                 .texmap   = stage_t::texmap0});
+            slot->stages.push_back(stage_t{
+                .stage    = stage_t::id_t(stage_t::stage0 + i),
+                .op       = stage_t::custom,
+                .texcoord = stage_t::texcoord0,
+                .texmap   = stage_t::texmap1,
+                .color = i == 0 ? channel_t::color0a0 : channel_t::color_null,
+                .color_combiner = {GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC},
+                .alpha_combiner =
+                    {GX_CA_ZERO,
+                     GX_CA_ZERO,
+                     GX_CA_ZERO,
+                     i == 0 ? u8(GX_CA_RASA) : u8(GX_CA_APREV)},
+                .warp_by        = u8(i),
+                .warp_adds_prev = i > 0});
+        }
+        if(mask)
+            slot->stages.push_back(stage_t{
+                .stage    = stage_t::id_t(stage_t::stage0 + layers),
+                .op       = stage_t::custom,
+                .texcoord = stage_t::texcoord_t(stage_t::texcoord1 + layers),
+                .texmap   = stage_t::texmap2,
+                .color    = channel_t::color_null,
+                .color_combiner = {GX_CC_ZERO, GX_CC_CPREV, GX_CC_TEXA, GX_CC_ZERO}});
+        return slot;
+    }
 
     f32                                         dt{0.f};
     u32                                         frame{0};
@@ -6898,9 +6923,12 @@ i32 coffee_main(i32 argc, cstring_w* argv)
             {
                 sm.diffuse = load_diffuse(sm.diffuse_img);
                 sm.detail  = load_diffuse(sm.detail_img);
-                sm.ripple  = load_diffuse(sm.ripple_img);
                 if(sm.water)
-                    sm.water_sky = load_water_sky(sm);
+                {
+                    sm.ripple     = load_diffuse(sm.water->ripple);
+                    sm.water_base = load_water_base(sm.water->base);
+                    sm.water_sky  = load_water_sky(*sm.water);
+                }
                 if(sm.diffuse)
                     diffuse_count++;
             }
