@@ -1450,11 +1450,13 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 return;
 
             /* Children here belong to controllers, not to focus: each
-             * player's quadrant takes that player's input */
+             * player's quadrant takes that player's input, and what none
+             * takes, back above all, falls through */
             if(has_flag(el, flags_t::pass_unhandled_events_to_all_children))
             {
-                dispatch_to_controller(screen, frame, el, slot, nav);
-                return;
+                if(dispatch_to_controller(screen, frame, el, slot, nav))
+                    return;
+                break;
             }
 
             if(horizontal &&
