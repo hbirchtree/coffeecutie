@@ -171,6 +171,7 @@ inline constexpr u64 first_person_entity = 0x4650'0000'0000'0000ull;
 struct Material
 {
     std::vector<gfx::draw_command::data_t> draws;
+    std::vector<Vecf4>                     bounds; /*!< Per draw, world sphere; w < 0 shades nothing */
     std::vector<ObjectDraws>               object_draws;
     std::string                            name;
     Variant                                variant{Variant::base};
