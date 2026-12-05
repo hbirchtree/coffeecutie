@@ -1203,6 +1203,7 @@ struct H3MapLoader : compo::SubsystemBase
 
         u32  clusters = 0, instances = 0;
         auto cluster_list = bsp->clusters.span(magic);
+        m_structure       = true;
         for(size_t i = 0; i < cluster_list.size(); i++)
         {
             auto const* mesh = cluster_list[i].mesh.resolve(meshes);
@@ -1282,6 +1283,7 @@ struct H3MapLoader : compo::SubsystemBase
                              uvs,
                              lights) > 0;
         }
+        m_structure = false;
         cDebug(
             "H3: {}: {} clusters, {} instances; collision {} world + {} instance triangles, {} seams open",
             map.name_of(*bsp.tag),
@@ -2077,6 +2079,15 @@ struct H3MapLoader : compo::SubsystemBase
                     },
                 .instances = {.count = 1, .offset = 0},
             });
+            if(!entity)
+            {
+                Vecf3 lo(std::numeric_limits<f32>::max()), hi(std::numeric_limits<f32>::lowest());
+                for(auto const& t : m_triangles)
+                    for(auto const i : t)
+                        lo = glm::min(lo, m_vertices[vbase + i].position),
+                        hi = glm::max(hi, m_vertices[vbase + i].position);
+                mat.bounds.push_back(Vecf4((lo + hi) * .5f, m_structure ? glm::distance(lo, hi) * .5f : -1.f));
+            }
             for(auto const& t : m_triangles)
                 m_indices.insert(m_indices.end(), t.begin(), t.end());
             keep_lit(m_triangles);
@@ -3228,6 +3239,7 @@ struct H3MapLoader : compo::SubsystemBase
     i32                     m_zone_set{-1};
     /* The BSP being loaded: its lightprobe slot and corner of the array */
     u32                     m_slot{0};
+    bool                    m_structure{false}; /*!< Appending BSP geometry, which shades the sun */
     Vecf2                   m_slot_uv{1.f, 1.f};
     Vecui2                  m_probe_extent{0};
     std::vector<std::vector<std::vector<u8>>> m_probe_layers;

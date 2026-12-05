@@ -100,8 +100,10 @@ layout(location=202) uniform vec4 intensity_scales[2];
 #define CSM_LOCATION 204
 #if H3_TERRAIN
 #define CSM_BINDING 10
+#define CSM_OCCLUDER_BINDING 11
 #else
 #define CSM_BINDING 7
+#define CSM_OCCLUDER_BINDING 8
 #endif
 /* Past every material sampler; CSM_BINDING + 2 would land on the lightprobe */
 #define CSM_OCCLUDER_TILES_BINDING 17
@@ -213,7 +215,7 @@ baked_light_t finish_baked_light(baked_light_t light)
     /* A cast shadow takes away the dominant light where that is the sun */
     float sunlit = smoothstep(0.85, 0.97, dot(light.dir, sun_direction)) *
                    smoothstep(0.02, 0.1, dot(light.intensity, lum));
-    light.shadow = 1.0 - csm_params.z * sunlit *
+    light.shadow = 1.0 - csm_params.y * sunlit *
                              cascade_occlusion(f_world_pos, surface_normal(), sun_direction, camera_position);
     return light;
 }
