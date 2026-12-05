@@ -6353,7 +6353,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     /* Client-side auth, from the join URL fragment or --server-key. */
     webrtc_signaling::WebrtcAuth m_client_auth;
     std::string m_server_password; /*!< Listening: what clients must give */
-    u32         m_max_clients{3};  /*!< Listening: connections taken */
+    u32         m_max_clients{ServerConnectEvent::default_max_clients}; /*!< Listening: connections taken */
     std::string m_join_password;   /*!< Joining: what to give the server */
     bool        m_spectate{false}; /*!< Joining: watch, not play */
     bool        m_to_menu{false};  /*!< The map last asked for is the menu's */
