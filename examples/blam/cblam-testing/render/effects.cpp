@@ -1817,6 +1817,27 @@ struct EffectSystem
         }
     }
 
+    /* How far along a beam the level lets it shine: the farthest wall
+     * met down its middle and around its cone, 0 if it reaches its end */
+    f32 beam_reach(Proxy& p, place_t const& at, f32 cone, f32 radius)
+    {
+        Vecf3 x, y;
+        basis(at.forward, x, y);
+        f32 const spread = std::tan(std::min(cone * .7f, 1.4f));
+        f32       reach  = 0.f;
+        for(Vecf2 const off : {Vecf2{0, 0}, Vecf2{1, 0}, Vecf2{-1, 0}, Vecf2{0, 1}, Vecf2{0, -1}})
+        {
+            Vecf3 const      dir = glm::normalize(at.forward + (x * off.x + y * off.y) * spread);
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{.from = at.position, .to = at.position + dir * radius, .structure_only = true};
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            if(!ray.hit)
+                return 0.f;
+            reach = std::max(reach, glm::dot(ray.point - at.position, at.forward));
+        }
+        return reach;
+    }
+
     void step_lights(Proxy& p, EffectScene& scene, f32 dt)
     {
         for(auto it = m_lights.begin(); it != m_lights.end();)
@@ -1850,6 +1871,10 @@ struct EffectSystem
                 ++it;
                 continue;
             }
+            /* A spot stops at the walls its beam meets */
+            f32 reach = 0.f;
+            if(l.tag->cos_cutoff_angle > -.99f && l.radius > 0.f)
+                reach = beam_reach(p, l.place, std::acos(std::clamp(l.tag->cos_cutoff_angle, -1.f, 1.f)), l.radius);
             scene.lights.push_back({
                 .position = l.place.position,
                 .radius   = l.radius,
@@ -1864,6 +1889,7 @@ struct EffectSystem
                 .gel         = l.tag->primary_cube_map.valid()
                                    ? &static_cast<blam::tagref_t const&>(l.tag->primary_cube_map)
                                    : nullptr,
+                .reach       = reach,
             });
             ++it;
         }

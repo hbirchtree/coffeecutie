@@ -305,6 +305,10 @@ vec3 point_lighting(vec3 position, vec3 normal)
             float ahead = dot(ray, spot.xyz);
             fall = clamp(1.0 - r * r, 0.0, 1.0) *
                    smoothstep(spot.w, max(world.points[i].color.a, spot.w + 0.001), ahead);
+            /* Nothing past the walls its beam meets */
+            float reach = world.points[i].gel.y;
+            if(reach > 0.0)
+                fall *= 1.0 - smoothstep(reach + 0.1, reach + 0.6, dist * ahead);
             /* The gel is round, so any basis across the beam will do */
             if(SCREEN_SAMPLERS && world.points[i].gel.x > 0.5 && ahead > 0.0)
             {
