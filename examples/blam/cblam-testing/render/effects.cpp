@@ -2157,7 +2157,7 @@ struct EffectSystem
                 if(s.motion.collides || s.dies_on_contact)
                 {
                     Physics::Event   ev{Physics::Event::Raycast};
-                    Physics::Raycast ray{.from = s.look.position, .to = to};
+                    Physics::Raycast ray{.from = s.look.position, .to = to, .structure_only = true};
                     physics.process(ev, &ray);
                     if(ray.hit && ray.entity_id == 0)
                     {

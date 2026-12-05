@@ -3583,6 +3583,18 @@ struct PhysicsSystem
         btVector3 const from(ray.from.x, ray.from.y, ray.from.z);
         btVector3 const to(ray.to.x, ray.to.y, ray.to.z);
         closest_t       closest(from, to);
+        if(ray.structure_only && m_world_body)
+        {
+            btTransform from_at, to_at;
+            from_at.setIdentity();
+            to_at.setIdentity();
+            from_at.setOrigin(from);
+            to_at.setOrigin(to);
+            btCollisionWorld::rayTestSingle(
+                from_at, to_at, m_world_body.get(), m_world_body->getCollisionShape(),
+                m_world_body->getWorldTransform(), closest);
+        } else
+        {
         if(auto it = m_bodies.find(ray.ignore);
            ray.ignore != 0 && it != m_bodies.end())
             closest.ignore = it->second.world_body.get();
@@ -3632,6 +3644,7 @@ struct PhysicsSystem
                     from_at, to_at, const_cast<btRigidBody*>(body),
                     body->getCollisionShape(), *where, closest);
             }
+        }
         if(!closest.hasHit())
             return;
         bool const structure = closest.m_collisionObject == m_world_body.get();
