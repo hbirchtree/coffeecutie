@@ -529,12 +529,12 @@ func handleGatewaySignal(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 	conn.SetReadLimit(maxSignalMessageBytes)
-	addr := clientAddr(r)
+	addr, origin := clientAddr(r), signalOrigin(r)
 
 	conn.SetReadDeadline(time.Now().Add(settings.offerTimeout))
 	name, pub, err := masterHandshake(conn, peering.key, peering.allowed)
 	if err != nil {
-		log.Printf("gateway peer %s: handshake failed: %v", addr, err)
+		log.Printf("gateway peer %s: handshake failed: %v", origin, err)
 		return
 	}
 	conn.SetReadLimit(peerLinkReadLimit)
@@ -545,7 +545,7 @@ func handleGatewaySignal(w http.ResponseWriter, r *http.Request) {
 	peerGateways.add(link)
 	defer peerGateways.remove(link)
 	defer federation.regionalDown(link)
-	log.Printf("gateway peer %q (%s) connected from %s", name, peerFingerprint(pub), addr)
+	log.Printf("gateway peer %q (%s) connected from %s", name, peerFingerprint(pub), origin)
 	err = runPeerLink(conn, link, nil)
 	log.Printf("gateway peer %q disconnected: %v", name, err)
 }
