@@ -2059,7 +2059,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             join_failed("The server key in the address isn't valid.");
             return;
         }
-        m_webrtc_handed_off = false;
+        m_webrtc_handoffs = 0;
         start_webrtc_bootstrap(parsed.gateway_url, parsed.server_id);
     }
 
@@ -2097,11 +2097,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             auto server_id = m_webrtcBootstrap->ServerId();
             m_webrtcBootstrap->Release(); // deletes itself
             m_webrtcBootstrap = nullptr;
-            /* Once: the server's key, not the gateway, says who answers */
-            if(!next.empty() && !m_webrtc_handed_off)
+            /* Twice at most: a nearer gateway, then the server's own. The
+             * server's key, not the gateway, says who answers. */
+            if(!next.empty() && m_webrtc_handoffs < 2)
             {
                 cDebug("The gateway sends the join for {} to {}", server_id, next);
-                m_webrtc_handed_off = true;
+                ++m_webrtc_handoffs;
                 start_webrtc_bootstrap(next, server_id);
                 return;
             }
@@ -6205,7 +6206,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     std::string m_pending_join_gateway; /*!< Its join string waits on the gateway's id */
 #if defined(USE_WEBRTC_TRANSPORT)
     webrtc_signaling::GatewayConnectBootstrap* m_webrtcBootstrap{nullptr};
-    bool m_webrtc_handed_off{false}; /*!< Followed a gateway's hand-off this join */
+    int m_webrtc_handoffs{0}; /*!< Gateway hand-offs followed this join */
     webrtc_signaling::GatewayConnectBootstrap* m_webrtcDirectKeepAlive{nullptr};
     std::unique_ptr<webrtc_signaling::GatewayServerRegistration> m_webrtcServer;
     std::unique_ptr<webrtc_signaling::GatewayFleetRegistration>
