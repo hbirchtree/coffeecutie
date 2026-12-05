@@ -502,7 +502,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         u32 player_count = static_cast<u32>(m_local_player_info.size()) +
                            static_cast<u32>(m_connections.size());
         meta["player_count"]     = player_count;
-        meta["player_count_max"] = 16;
+        /* The host and as many as it takes in */
+        meta["player_count_max"] = m_max_clients + 1;
         meta["password"]         = !m_server_password.empty();
         /* A browser has no socket of its own to reach directly */
 #if defined(COFFEE_WASM)
