@@ -75,8 +75,18 @@ void dispatch_map_loads(compo::EntityContainer& container)
                     mapper.read_head(*load->file, 0x3000),
                     [&container, load = *load](std::vector<char>* head) mutable {
                         load.game = detect_game(semantic::mem_chunk<const char>::ofContainer(*head));
+                        auto& bus = container.subsystem_cast<GameEventBus>();
+                        /* Halo 1 lists its directory as it opens a map; the others here */
+                        if(*load.game != MapGameEvent::halo1)
+                        {
+                            GameEvent              list_ev{GameEvent::MapRequestListing};
+                            MapRequestListingEvent request{
+                                .directory = load.file->path().dirname().url(load.file->flags),
+                            };
+                            bus.process(list_ev, &request);
+                        }
                         GameEvent ev{GameEvent::MapLoadStart};
-                        container.subsystem_cast<GameEventBus>().process(ev, &load);
+                        bus.process(ev, &load);
                     }))
                 .assume_value();
         });
