@@ -1,0 +1,243 @@
+name: Feature branch build
+'on':
+  push:
+    branches:
+      - feature**
+jobs:
+  WebRTCGateway:
+    # Standalone Go build, independent of the cb/vcpkg toolchain entirely --
+    # tools/webrtc-gateway (see examples/blam/cblam-testing/WEBRTC_TRANSPORT.md)
+    # is a separate process, not linked into BlamGraphics. Built once here,
+    # cached and uploaded as an artifact, so Test_webrtc_wasm_client doesn't
+    # pay for a Go module download + compile on every run.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - goarch: amd64
+          artifact: webrtc-gateway-linux-amd64
+        - goarch: arm64
+          artifact: webrtc-gateway-linux-arm64
+    name: "webrtc-gateway (linux/${{ matrix.goarch }})"
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        path: source
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: source/tools/webrtc-gateway/go.mod
+        cache-dependency-path: source/tools/webrtc-gateway/go.sum
+    - name: Build gateway
+      working-directory: source/tools/webrtc-gateway
+      env:
+        CGO_ENABLED: '0'
+        GOOS: linux
+        GOARCH: ${{ matrix.goarch }}
+      run: go build -o gateway .
+    - name: Uploading artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ matrix.artifact }}
+        path: source/tools/webrtc-gateway/gateway
+        if-no-files-found: error
+  Linux_HostTools:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    name: Linux host tools
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+        path: source
+    - uses: ./source/.github/actions/cmake-setup
+    - name: Installing build-essential
+      run: |
+        sudo rm /etc/apt/sources.list.d/microsoft-prod.list
+        sudo apt-get update
+        sudo apt install build-essential nasm autoconf automake autoconf-archive libtool
+    - uses: ./source/.github/actions/build-host-tools
+      with:
+        cache_path: source/multi_build/host-x64-linux-native
+  Linux:
+    runs-on: ubuntu-latest
+    needs: Linux_HostTools
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - variant: android:arm64:32:rel
+          artifact: android-arm64-32
+          args: -DBUILD_BLAM_DIMETER=ON -DBUILD_BLAM_ELEGY=ON
+        - variant: desktop:x86_64-buildroot-linux-gnu:multi:rel
+          artifact: desktop-x86_64-buildroot-linux-gnu-multi
+          args: -DBUILD_BLAM_DIMETER=ON -DBUILD_BLAM_ELEGY=ON
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MAP_ACCESS_TOKEN: ${{ secrets.MAP_ACCESS_TOKEN }}
+    name: ${{ matrix.variant }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+        path: source
+    - uses: ./source/.github/actions/cmake-setup
+    - uses: actions/setup-java@v5
+      if: startsWith(matrix.variant, 'android:')
+      with:
+        distribution: 'adopt'
+        java-version: '17'
+    - name: Installing build-essential
+      run: |
+        sudo rm /etc/apt/sources.list.d/microsoft-prod.list
+        sudo apt-get update
+        sudo apt install build-essential inkscape flatpak nasm squashfs-tools autoconf automake autoconf-archive libtool
+    - name: Host tools cache
+      uses: actions/cache@v5
+      with:
+        path: source/multi_build/host-x64-linux-native
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
+        fail-on-cache-miss: true
+    - name: Space summary
+      run: |
+        echo "::info::Total disk usage"
+        df -h
+        echo "::info::Source dir space usage"
+        df -h source/
+        echo "::info::du in source/"
+        du -hd2 source/
+        echo "::info::du in ."
+        du -hd2 .
+    - uses: ./source/.github/actions/build-project
+      with:
+        variant: ${{ matrix.variant }}
+        artifact: ${{ matrix.artifact }}
+        args: ${{ matrix.args }}
+        embedded_report_url: "https://reports.speen.dev"
+    - name: Summarize binary sizes
+      run: du -h source/multi_build/${{matrix.artifact}}/bin/* source/multi_build/${{matrix.artifact}}/lib/*.so* source/multi_build/${{matrix.artifact}}/packaged/*/* || true
+    - name: Uploading artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{matrix.artifact}}
+        path: |
+          source/multi_build/${{matrix.artifact}}/install/bin
+          source/multi_build/${{matrix.artifact}}/install/lib
+          !source/multi_build/${{matrix.artifact}}/install/lib/*.a
+          source/multi_build/${{matrix.artifact}}/install/packaged
+        if-no-files-found: error
+  WebAssembly:
+    runs-on: ubuntu-latest
+    needs: Linux_HostTools
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - variant: web:wasm32-emscripten:webgl2:rel
+          build: web-wasm32-emscripten-webgl2
+          args: -DBLAM_HALO_VERSION=xbox_version_t -DBUILD_BLAM_DIMETER=ON -DBUILD_BLAM_ELEGY=ON
+          artifact: web-wasm32-emscripten-webgl2-xbox
+        - variant: web:wasm32-emscripten:webgl2:rel
+          build: web-wasm32-emscripten-webgl2
+          args: -DBLAM_HALO_VERSION=pc_version_t
+          artifact: web-wasm32-emscripten-webgl2
+        - variant: web:wasm32-emscripten:webgl2:rel
+          build: web-wasm32-emscripten-webgl2
+          args: -DBLAM_HALO_VERSION=custom_version_t
+          artifact: web-wasm32-emscripten-webgl2-custom
+        - variant: web:wasm32-emscripten:webgl2:rel
+          build: web-wasm32-emscripten-webgl2
+          args: -DBLAM_HALO_VERSION=mcc_version_t
+          artifact: web-wasm32-emscripten-webgl2-mcc
+        - variant: web:wasm32-emscripten:webgl2:rel
+          build: web-wasm32-emscripten-webgl2
+          args: -DBLAM_HALO_VERSION=trial_version_t
+          artifact: web-wasm32-emscripten-webgl2-trial
+        - variant: web:wasm64-emscripten:webgl2:rel
+          build: web-wasm64-emscripten-webgl2
+          args: ''
+          artifact: web-wasm64-emscripten-webgl2
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MAP_ACCESS_TOKEN: ${{ secrets.MAP_ACCESS_TOKEN }}
+    name: ${{ matrix.artifact }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+        path: source
+    - uses: ./source/.github/actions/cmake-setup
+    - name: Installing build-essential
+      run: |
+        sudo rm /etc/apt/sources.list.d/microsoft-prod.list
+        sudo apt-get update
+        sudo apt install build-essential inkscape nasm autoconf automake autoconf-archive libtool
+    - name: Host tools cache
+      uses: actions/cache@v5
+      with:
+        path: source/multi_build/host-x64-linux-native
+        key: host-tools-${{ runner.os }}-${{ hashFiles('source/toolchain/building.py','source/.cmake/CMakePresets.linux.json','source/.cmake/CMakePresets.apple.json','source/tools/data-management/**','source/tools/blam/**') }}
+        fail-on-cache-miss: true
+    - uses: ./source/.github/actions/build-project
+      with:
+        variant: ${{ matrix.variant }}
+        artifact: ${{ matrix.artifact }}
+        args: ${{ matrix.args }}
+        embedded_report_url: "https://reports.speen.dev"
+    - name: Uploading artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{matrix.artifact}}
+        path: source/multi_build/${{matrix.build}}/install/bin
+        if-no-files-found: error
+  Test_webrtc_wasm_pair:
+    # Wasm on both sides: one page hosts (transport=webrtc), the other
+    # connects, and the gateway bridges the two DataChannels. The only
+    # coverage of handleHostSignal with a real browser at each end.
+    if: ${{ always() }}
+    name: "Wasm <-> GW <-> Wasm"
+    needs:
+    - WebAssembly
+    - WebRTCGateway
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MAP_ACCESS_TOKEN: ${{ secrets.MAP_ACCESS_TOKEN }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        path: source
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '22'
+    - name: Downloading web-wasm32-emscripten-webgl2-xbox artifacts (both roles)
+      uses: actions/download-artifact@v8
+      with:
+        name: web-wasm32-emscripten-webgl2-xbox
+        path: client_artifacts/
+    - name: Downloading webrtc-gateway-linux-amd64 artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: webrtc-gateway-linux-amd64
+        path: gateway_artifacts/
+    # Two software-rendered pages on one small runner tick slowly (64 s from
+    # connect request to SDP answer measured), and the host's heartbeats
+    # ride its frame loop, so the gateway's 30 s registration TTL is raised.
+    - name: Run WebRTC wasm-to-wasm test
+      run: >
+        python3 source/.github/tests/run.py web-client client_artifacts
+        --server-role wasm --gateway-bin gateway_artifacts/gateway
+        --boot-timeout-ms 90000 --connect-timeout-ms 240000 --host-ready-timeout-ms 180000
+        --gateway-args "-registration-ttl 180s"
+        --out /tmp/webrtc_wasm_pair_test
+    - name: Uploading test artifacts
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: dummy_plug_test_webrtc_wasm_pair
+        path: /tmp/webrtc_wasm_pair_test
+        if-no-files-found: error

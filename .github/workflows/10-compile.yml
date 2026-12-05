@@ -4,7 +4,6 @@ name: CMake Build
     branches:
     - master
     - testing
-    - feature**
     tags: '*'
 jobs:
   Release:
@@ -277,11 +276,6 @@ jobs:
         path: source/multi_build/${{matrix.artifact}}/bin
         if-no-files-found: error
   WebRTCGateway:
-    # Standalone Go build, independent of the cb/vcpkg toolchain entirely --
-    # tools/webrtc-gateway (see examples/blam/cblam-testing/WEBRTC_TRANSPORT.md)
-    # is a separate process, not linked into BlamGraphics. Built once here,
-    # cached and uploaded as an artifact, so Test_webrtc_wasm_client doesn't
-    # pay for a Go module download + compile on every run.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
