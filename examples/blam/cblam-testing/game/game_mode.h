@@ -8,6 +8,7 @@
 #include <peripherals/typing/vectors/vector_types.h>
 
 #include <array>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -24,6 +25,9 @@ struct GameState : compo::SubsystemBase
     using u16  = libc_types::u16;
     using u32  = libc_types::u32;
 
+    /*! Where the game mode first put each player, by player index: a
+     *  network join holding players lets them go there */
+    std::map<u32, std::pair<typing::vector_types::Vecf3, f32>> start_spots;
     /*! A theater film held still: the world waits as in the pause menu */
     bool film_paused{false};
     /*! Infection forms raise the dead: the debug UI's to turn on */

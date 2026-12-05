@@ -99,6 +99,7 @@ struct MultiplayerController
             {
                 m_waiting.clear();
                 m_placed.clear();
+                p.template subsystem<GameState>().start_spots.clear();
                 m_vm.reset();
                 m_local_vm.reset();
             }
@@ -144,6 +145,7 @@ struct MultiplayerController
         m_load_generation = files.load_generation;
         m_waiting.clear();
         m_placed.clear();
+        state.start_spots.clear();
         m_last_spot.clear();
         m_deaths.clear();
         /* Lives and respawn growth are the engine's, by the variant's word */
@@ -716,7 +718,7 @@ struct MultiplayerController
     }
 
     /* A team game puts each player first at one of its team's start points */
-    void place(Proxy& p, GameState const& state, BlamFiles<halo_version> const& files)
+    void place(Proxy& p, GameState& state, BlamFiles<halo_version> const& files)
     {
         if(!state.teams || state.phase == GameState::phase_t::over)
             return;
@@ -729,6 +731,8 @@ struct MultiplayerController
             if(!spot)
                 continue;
             m_placed.insert(info.player_idx);
+            /* A player still held by the network is let go there too */
+            state.start_spots[info.player_idx] = *spot;
             GameEvent        ev{.type = GameEvent::RespawnUnit};
             RespawnUnitEvent respawn{
                 .unit = ent.id(), .position = spot->first, .facing = spot->second, .place = true};
