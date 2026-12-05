@@ -35,6 +35,7 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <unordered_set>
 #include <vector>
 
 using namespace std::chrono;
@@ -1298,6 +1299,7 @@ struct PhysicsSystem
                     m_released.push_back(id);
                 m_player_bodies[id] = {
                     .kinematic = kinematic, .riding = riding, .shape = shape};
+                m_ray_sets_stale = true;
                 if(riding && m_bodies.contains(id))
                 {
                     auto& rider = *m_bodies.at(id).world_body;
@@ -1355,6 +1357,7 @@ struct PhysicsSystem
             if(PhysicsData* data = p.template get<PhysicsData>(it->first))
                 data->enabled = data->kinematic = false;
             it = m_player_bodies.erase(it);
+            m_ray_sets_stale = true;
         }
     }
 
@@ -2348,6 +2351,7 @@ struct PhysicsSystem
                 body->setFriction(1.f);
                 m_world->addRigidBody(body.get());
                 m_bounds.push_back({std::move(shape), std::move(body)});
+                m_ray_sets_stale = true;
             }
     }
 
@@ -2363,6 +2367,7 @@ struct PhysicsSystem
         for(auto& [shape, body] : m_bounds)
             m_world->removeRigidBody(body.get());
         m_bounds.clear();
+        m_ray_sets_stale = true;
     }
 
     void rebuild_world(BSPCache<V> const& cache)
@@ -2499,6 +2504,7 @@ struct PhysicsSystem
             entity_body.world_shape.get(),
         };
         entity_body.world_body = std::make_unique<btRigidBody>(info);
+        m_ray_sets_stale = true;
         entity_body.world_body->setFriction(1.f);
         entity_body.world_body->setUserPointer(
             reinterpret_cast<void*>(
@@ -2707,6 +2713,7 @@ struct PhysicsSystem
             local_inertia,
         };
         entity_body.world_body = std::make_unique<btRigidBody>(info);
+        m_ray_sets_stale = true;
         if(body_create.lock.rotation)
         {
             /* Upright biped: friction against the triangle soup makes the
@@ -3003,6 +3010,7 @@ struct PhysicsSystem
             body.world_shape.get(),
         };
         body.world_body = std::make_unique<btRigidBody>(info);
+        m_ray_sets_stale = true;
         body.world_body->setFriction(1.f);
         body.world_body->setUserPointer(
             reinterpret_cast<void*>(
@@ -3027,6 +3035,7 @@ struct PhysicsSystem
             m_markers->release_strip(it->second.debug_slot);
         m_bodies.erase(it);
         m_seated.erase(entity_id);
+        m_ray_sets_stale = true;
         wake_dynamic_bodies();
     }
 
@@ -3077,6 +3086,7 @@ struct PhysicsSystem
         }
         m_bodies.clear();
         m_player_bodies.clear();
+        m_ray_sets_stale = true;
         m_object_bodies.clear();
         m_object_sections.clear();
         m_world_item = nullptr;
@@ -3557,14 +3567,18 @@ struct PhysicsSystem
             /* Riders collide with nothing, and a remote player's body keeps
              * off what its owner pushes, but both are there to be hit */
             std::set<btCollisionObject const*> bipeds;
+            /* Shared by every ray until a body comes or goes */
+            std::unordered_set<btCollisionObject const*> const* players{nullptr};
+            std::unordered_set<btCollisionObject const*> const* bounds{nullptr};
 
             bool needsCollision(btBroadphaseProxy* proxy) const override
             {
                 auto const* object =
                     static_cast<btCollisionObject const*>(proxy->m_clientObject);
-                if(object == ignore || object == ignore_also || rewound.contains(object) || skip.contains(object))
+                if(object == ignore || object == ignore_also || rewound.contains(object) || skip.contains(object) ||
+                   (bounds && bounds->contains(object)))
                     return false;
-                return bipeds.contains(object) ||
+                return (players && players->contains(object)) || bipeds.contains(object) ||
                        (object->hasContactResponse() &&
                         ClosestRayResultCallback::needsCollision(proxy));
             }
@@ -3601,9 +3615,18 @@ struct PhysicsSystem
         if(auto it = m_bodies.find(ray.ignore_also);
            ray.ignore_also != 0 && it != m_bodies.end())
             closest.ignore_also = it->second.world_body.get();
-        for(auto const& [id, _] : m_player_bodies)
-            if(auto it = m_bodies.find(id); it != m_bodies.end())
-                closest.bipeds.insert(it->second.world_body.get());
+        if(std::exchange(m_ray_sets_stale, false))
+        {
+            m_ray_players.clear();
+            m_ray_bounds.clear();
+            for(auto const& [id, _] : m_player_bodies)
+                if(auto it = m_bodies.find(id); it != m_bodies.end())
+                    m_ray_players.insert(it->second.world_body.get());
+            for(auto const& bound : m_bounds)
+                m_ray_bounds.insert(bound.second.get());
+        }
+        closest.players = &m_ray_players;
+        closest.bounds  = &m_ray_bounds;
         /* Except those aboard what the ray passes through: a vehicle's
          * guns don't hit its own crew */
         for(auto const& [id, vehicle] : m_seated)
@@ -3618,9 +3641,6 @@ struct PhysicsSystem
             for(auto const& [id, _] : m_biped_history)
                 if(auto it = m_bodies.find(id); it != m_bodies.end())
                     closest.rewound.insert(it->second.world_body.get());
-        /* The bounds box only catches what falls out; nothing stands on it */
-        for(auto const& bound : m_bounds)
-            closest.skip.insert(bound.second.get());
         m_world->rayTest(from, to, closest);
         if(ray.rewind)
             for(auto const& [id, _] : m_biped_history)
@@ -3952,6 +3972,10 @@ struct PhysicsSystem
     static constexpr f32 unstick_depth      = .2f; /* wu behind a surface to count as in it */
     static constexpr u32 unstick_tries      = 3;
     std::map<u64, u64>                          m_seated; /*!< Riders and their vehicles: hit by rays though they push nothing */
+    /* Player bodies and the bounds box as rays see them; the bounds box
+     * only catches what falls out, nothing stands on it */
+    std::unordered_set<btCollisionObject const*> m_ray_players, m_ray_bounds;
+    bool                                         m_ray_sets_stale{true};
     std::unique_ptr<btSphereShape>              m_probe_shape;
     std::unique_ptr<btRigidBody>                m_probe_body;
 
