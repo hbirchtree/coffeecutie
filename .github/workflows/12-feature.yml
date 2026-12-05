@@ -138,26 +138,6 @@ jobs:
           build: web-wasm32-emscripten-webgl2
           args: -DBLAM_HALO_VERSION=xbox_version_t -DBUILD_BLAM_DIMETER=ON -DBUILD_BLAM_ELEGY=ON
           artifact: web-wasm32-emscripten-webgl2-xbox
-        - variant: web:wasm32-emscripten:webgl2:rel
-          build: web-wasm32-emscripten-webgl2
-          args: -DBLAM_HALO_VERSION=pc_version_t
-          artifact: web-wasm32-emscripten-webgl2
-        - variant: web:wasm32-emscripten:webgl2:rel
-          build: web-wasm32-emscripten-webgl2
-          args: -DBLAM_HALO_VERSION=custom_version_t
-          artifact: web-wasm32-emscripten-webgl2-custom
-        - variant: web:wasm32-emscripten:webgl2:rel
-          build: web-wasm32-emscripten-webgl2
-          args: -DBLAM_HALO_VERSION=mcc_version_t
-          artifact: web-wasm32-emscripten-webgl2-mcc
-        - variant: web:wasm32-emscripten:webgl2:rel
-          build: web-wasm32-emscripten-webgl2
-          args: -DBLAM_HALO_VERSION=trial_version_t
-          artifact: web-wasm32-emscripten-webgl2-trial
-        - variant: web:wasm64-emscripten:webgl2:rel
-          build: web-wasm64-emscripten-webgl2
-          args: ''
-          artifact: web-wasm64-emscripten-webgl2
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       MAP_ACCESS_TOKEN: ${{ secrets.MAP_ACCESS_TOKEN }}
