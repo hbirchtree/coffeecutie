@@ -3083,9 +3083,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 client_receive_payload(p, payload, message->GetSize());
                 message->Release();
             }
-            /* Others are shown where they were a few ticks ago */
-            u64 const tick = tick_now(p);
-            m_combat.viewing(tick > interp_ticks ? tick - interp_ticks : 0);
+            /* Others are shown where they were a few ticks before the
+             * newest of them got here */
+            u64 const behind = interp_ticks + static_cast<u64>(std::lround(m_sync_lag));
+            u64 const tick   = tick_now(p);
+            m_combat.viewing(tick > behind ? tick - behind : 0);
         }
 #if defined(USE_WEBRTC_TRANSPORT) && defined(COFFEE_WASM)
         SteamNetworkingSockets_Poll(0);
@@ -3285,12 +3287,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     /* Shots and hits, where CombatSync says they go */
     void send_combat(Proxy& p)
     {
-        /* The tick an object is played back at here, as apply_simulation
-         * shows it */
-        auto const shown_at = [this, &p](u32 net_id) -> u64 {
+        /* The tick an object or a player is played back at here, as
+         * ObjectFollower shows it */
+        auto const shown_at = [this, &p](u32 net_id, u32 player_idx) -> u64 {
             auto const& clock = p.subsystem<TickClock>();
             libc_types::f64 const at = static_cast<libc_types::f64>(clock.tick()) + clock.alpha() - m_sync_lag -
-                             stream_delay(m_object_spacing, net_id);
+                                       (net_id != 0 ? stream_delay(m_object_spacing, net_id)
+                                                    : stream_delay(m_player_spacing, player_idx));
             return at > 1. ? static_cast<u64>(std::lround(at)) : 1;
         };
         m_combat.collect(p, is_server(), m_connection && m_join_confirmed, shown_at);
