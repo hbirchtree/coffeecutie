@@ -74,13 +74,16 @@ stored one is transcoded is skipped.
 
 ## GameCube disc
 
-The GameCube section turns one Halo Xbox map into a bootable BlamGX `.gcm`,
-the same as `MapTranscode --target Gekko --gx-vertices` followed by
-`make_gcm.py`. Nothing is stored in OPFS. BlamGX and its apploader are
+The GameCube section turns Halo Xbox maps into BlamGX with those maps, the
+same as `MapTranscode --target Gekko --gx-vertices` for each: either a
+bootable `.gcm` for Dolphin (as `make_gcm.py` lays it out), or a `.zip` of
+the `BlamGX/` folder for the console's SD card, `BlamGX.dol` included. Each
+map keeps the name in its header (`bloodgulch.map`), so BlamGX can follow a
+server to it; `ui.map` adds the start menu. Nothing is stored in OPFS. BlamGX and its apploader are
 fetched from `gamecube/` next to the page, which the Deploy job fills from the
 same CI run. Without that folder, the section stays disabled.
 
-Filling in the gateway adds `gateway.txt` to the disc, see
+Filling in the gateway adds `gateway.txt` to the disc or folder, see
 `examples/blam/gx-bsp/README.md`. Left empty, BlamGX stays offline.
 
 `BlamMapUpload.html#gamecube` shows only this section, for embedding.
