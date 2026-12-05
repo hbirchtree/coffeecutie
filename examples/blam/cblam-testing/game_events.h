@@ -974,7 +974,7 @@ struct ServerConnectEvent
     std::string password;
 
     /* Only used with type == Listen: how many connections it takes */
-    libc_types::u32 max_clients{3};
+    libc_types::u32 max_clients{256};
 };
 
 struct ServerConnectedEvent
