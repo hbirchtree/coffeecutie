@@ -121,12 +121,20 @@ struct gx_vertex
 
 static_assert(sizeof(gx_vertex) == 32);
 
+/* How a map scrolls along u or v (animation_function, seconds, tiles) */
+struct uv_anim_t
+{
+    u16 function{0};
+    f32 period{0.f}, scale{1.f};
+};
+
 /* One map of a shader_transparent_chicago; its colour and alpha functions
  * combine the result so far with the next map */
 struct chicago_layer
 {
     blam::bitm::image_t const* image{nullptr};
     Vecf2                      scale{1.f}, offset{0.f};
+    uv_anim_t                  u, v;
     u16                        color_function{0}, alpha_function{0};
 };
 
@@ -227,11 +235,7 @@ struct reflection_t;
  * combiner stages and their constants (RGBA) */
 struct sotr_info
 {
-    struct uv_anim_t
-    {
-        u16 function{0};
-        f32 period{0.f}, scale{1.f};
-    };
+    using uv_anim_t = ::uv_anim_t;
 
     struct map_t
     {
@@ -580,6 +584,14 @@ struct shader_info
     bool hidden{false};
 };
 
+static uv_anim_t uv_anim(blam::shader::texture_property_anim const& a)
+{
+    return {
+        static_cast<u16>(from_le(a.function)),
+        from_le(a.period),
+        from_le(a.scale)};
+}
+
 static blend_t framebuffer_blend(blam::shader::chicago::framebuffer_blending f)
 {
     using fb = blam::shader::chicago::framebuffer_blending;
@@ -703,6 +715,8 @@ static shader_info resolve_shader(
                     .offset =
                         {from_le(m.map.uv_offset.x),
                          from_le(m.map.uv_offset.y)},
+                    .u = uv_anim(m.anim_2d.u),
+                    .v = uv_anim(m.anim_2d.v),
                     .color_function = static_cast<u16>(from_le(m.color_func)),
                     .alpha_function = static_cast<u16>(from_le(m.alpha_func)),
                 });
@@ -723,12 +737,6 @@ static shader_info resolve_shader(
         if(sh.has_error())
             return out;
         auto info = std::make_shared<sotr_info>();
-        auto anim = [](blam::shader::texture_property_anim const& a) {
-            return sotr_info::uv_anim_t{
-                static_cast<u16>(from_le(a.function)),
-                from_le(a.period),
-                from_le(a.scale)};
-        };
         if(auto maps = sh.value()->maps.data(c.magic); !maps.has_error())
             for(auto const& m : maps.value())
             {
@@ -744,8 +752,8 @@ static shader_info resolve_shader(
                     .offset =
                         {from_le(m.map.uv_offset.x),
                          from_le(m.map.uv_offset.y)},
-                    .u = anim(m.animation.u),
-                    .v = anim(m.animation.v),
+                    .u = uv_anim(m.animation.u),
+                    .v = uv_anim(m.animation.v),
                 });
             }
         // Tag colours are ARGB
@@ -4197,10 +4205,12 @@ static Vecf4 sotr_konst(
     return Vecf4(rgb, value(own).a);
 }
 
-static Matf4 sotr_uv(sotr_info::map_t const& m, f32 t)
+/* A map's texture matrix at t seconds: its scale and offset, scrolled */
+template<typename Map>
+static Matf4 map_uv(Map const& m, f32 t)
 {
     using fn    = blam::shader::animation_function;
-    auto offset = [t](sotr_info::uv_anim_t const& a) {
+    auto offset = [t](uv_anim_t const& a) {
         if(a.period == 0.f)
             return 0.f;
         f32 const phase = glm::fract(t / a.period);
@@ -6157,6 +6167,8 @@ struct game_t
             {
                 cmd.program            = part.chicago_program;
                 cmd.textures           = part.chicago_maps;
+                for(u32 i = 0; i < part.chicago_uv.size(); i++)
+                    part.chicago_uv[i] = map_uv(part.chicago[i], g_secs);
                 cmd.texture_transforms = part.chicago_uv;
             }
             Matf4 sotr_uvs[4];
@@ -6167,7 +6179,7 @@ struct game_t
                 cmd.textures       = part.sotr_maps;
                 cmd.material_color = gx_sotr::material_color();
                 for(u32 i = 0; i < info.maps.size(); i++)
-                    sotr_uvs[i] = sotr_uv(info.maps[i], g_secs);
+                    sotr_uvs[i] = map_uv(info.maps[i], g_secs);
                 cmd.texture_transforms =
                     gsl::span<Matf4 const>(sotr_uvs, info.maps.size());
                 for(u32 k = 0; k < part.sotr_konst.size(); k++)
@@ -6643,6 +6655,8 @@ struct game_t
             {
                 cmd.program            = sm->chicago_program;
                 cmd.textures           = sm->chicago_maps;
+                for(u32 i = 0; i < sm->chicago_uv.size(); i++)
+                    sm->chicago_uv[i] = map_uv(sm->chicago[i], g_secs);
                 cmd.texture_transforms = sm->chicago_uv;
             }
             gfx.submit(
