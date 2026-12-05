@@ -82,6 +82,31 @@ inline f32 illumination_recovery_time(firing_t const& f)
     return f.barrel->illumination_recovery_time.value();
 }
 
+inline i16 projectiles_per_shot(firing_t const& f)
+{
+    return f.barrel->projectiles_per_shot.value();
+}
+
+/*! Spread in radians, `t` from at rest (0) to fully spread (1); the
+ * barrel's second error pair holds it (the first is zero on the rifles) */
+inline f32 error_angle(firing_t const& f, f32 t)
+{
+    f32 const   least = f.barrel->minimum_error_2.value();
+    Vecf2 const range = f.barrel->error_angle_2.value();
+    return glm::mix(std::max(range.x, least), std::max(range.y, least), std::clamp(t, 0.f, 1.f));
+}
+
+inline f32 distribution_angle(firing_t const& f)
+{
+    return f.barrel->distribution_angle.value();
+}
+
+/*! No push yet: jpt! is not decoded for Halo 3 */
+inline f32 impact_acceleration(firing_t const&, map_container const&)
+{
+    return 0.f;
+}
+
 inline f32 heat_per_round(firing_t const& f)
 {
     return f.barrel->heat_generated_per_round.value();
