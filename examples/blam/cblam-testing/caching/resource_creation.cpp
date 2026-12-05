@@ -268,7 +268,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
     });
 }
 
-void create_resources(compo::EntityContainer& e)
+void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_worker)
 {
     ProfContext _(__FUNCTION__);
 
@@ -1303,8 +1303,7 @@ void create_resources(compo::EntityContainer& e)
 
     auto __ = api.debug().scope();
 
-    resources.background_worker =
-        rq::runtime_queue::CreateNewThreadQueue("Background Worker").value();
+    resources.background_worker = background_worker;
     /* Range reads of the Halo 2 side caches share it */
     auto& file_mapper = e.subsystem_cast<comp_app::FileMapper>();
     file_mapper.set_io_queue(resources.background_worker);

@@ -80,7 +80,7 @@ inline bool screen_samplers(gfx::api& api)
     return units > 20 || (decodes_bc(api) && units >= 16);
 }
 
-void create_resources(compo::EntityContainer& e);
+void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_worker);
 void create_shaders(compo::EntityContainer& e);
 void set_resource_labels(compo::EntityContainer& e);
 void create_camera(
