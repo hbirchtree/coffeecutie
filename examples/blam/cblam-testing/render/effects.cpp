@@ -2590,7 +2590,9 @@ struct EffectSystem
         Vecf3             color{1.f};
         u64               key{0};
         u64               ignore{0}; /* its own object does not hide it */
+        f32               scale{1.f};
     };
+    static constexpr f32 flashlight_flare_scale = 3.f;
 
     struct viewer_t
     {
@@ -2625,6 +2627,11 @@ struct EffectSystem
                     .color     = l.color * l.level,
                     .key       = l.id,
                     .ignore    = l.parent,
+                    /* The flashlight's own reflections are a few centimetres:
+                     * another player's would be lost at any range */
+                    .scale = (l.tag->flags & light::flags_t::first_person_flashlight) != light::flags_t::none
+                                 ? flashlight_flare_scale
+                                 : 1.f,
                 });
         structure_flares(p, viewers.front().eye, sources);
 
@@ -2673,6 +2680,7 @@ struct EffectSystem
                 .position = src.infinite ? src.direction : src.position,
                 .infinite = src.infinite,
                 .color    = src.color,
+                .scale    = src.scale,
             };
             bool any = false;
             for(auto const& v : viewers)
