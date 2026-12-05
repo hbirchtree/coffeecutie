@@ -1385,6 +1385,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             f32 const        error = error_angle(mode, shot.error);
             f32 const        push  = impact_acceleration(mode, map);
             std::minstd_rand rng(shot.seed);
+            bool             heard = false;
             for(i32 i = 0; i < count; i++)
             {
                 f32 const spread = count > 1 ? std::max(error, distribution_angle(mode) * .5f) : error;
@@ -1398,10 +1399,26 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 p.template subsystem<PhysicsBus>().process(ev, &ray);
                 if(!ray.hit)
                     continue;
-                cDebug("Shot {} lands at {} on {}, spread {}", shot.id.tag, ray.point, ray.entity_id, spread);
-                /* The level, whichever game's body holds it */
+                cDebug("Shot {} lands at {} on {}, material {}, spread {}", shot.id.tag, ray.point, ray.entity_id,
+                       static_cast<i16>(ray.material_type), spread);
+                /* The level, whichever game's body holds it: it sounds by its
+                 * material, once a shot however many pellets land */
                 if(ray.entity_id == 0 || !p.template get<Model>(ray.entity_id))
+                {
+                    auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
+                    if(!heard && sounds)
+                        for(auto const* sound : impact_sounds(mode, map, static_cast<i16>(ray.material_type)))
+                        {
+                            SoundEvent     sound_ev{.type = SoundEvent::play_sound};
+                            PlaySoundEvent play{
+                                .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
+                                .position = ray.point,
+                            };
+                            sounds->inject(sound_ev, &play);
+                            heard = true;
+                        }
                     continue;
+                }
                 auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
                 ObjectHitEvent hit{
                     .target         = ray.entity_id,
