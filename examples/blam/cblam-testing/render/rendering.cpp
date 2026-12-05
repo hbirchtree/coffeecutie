@@ -3223,7 +3223,7 @@ struct MeshRenderer
                 .direction =
                     spot ? Vecf4(glm::normalize(l.direction), l.cos_cutoff)
                          : Vecf4(0.f, 0.f, 0.f, -1.f),
-                .gel = Vecf4(gelled ? 1.f : 0.f, 0.f, 0.f, 0.f),
+                .gel = Vecf4(gelled ? 1.f : 0.f, spot ? l.reach : 0.f, 0.f, 0.f),
             };
         }
         bool const had = world.point_count.x > 0.f;

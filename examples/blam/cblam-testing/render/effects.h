@@ -80,6 +80,7 @@ struct EffectScene : compo::SubsystemBase
         f32                   cos_falloff{-1.f}; /* full brightness inside */
         f32                   cos_cutoff{-1.f};  /* dark outside, -1 = omni */
         blam::tagref_t const* gel{nullptr};      /* cube map it projects, ahead along +X */
+        f32                   reach{0.f};        /* spot: no light past this along its beam, 0 = none */
     };
 
     /* A mark on the structure: the world triangles it covers */
