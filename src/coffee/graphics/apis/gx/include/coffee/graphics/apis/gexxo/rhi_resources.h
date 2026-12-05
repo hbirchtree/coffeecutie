@@ -851,6 +851,9 @@ struct program_t
         /* An indirect stage offsetting this stage's lookup, through
          * draw_command::indirect_matrix */
         std::optional<u8> warp_by{};
+        /* With warp_by: the previous stage's warped lookup plus this offset,
+         * in place of this stage's own coordinate (sums several warps) */
+        bool warp_adds_prev{false};
     };
 
     std::vector<stage_t> stages;

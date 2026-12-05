@@ -395,7 +395,19 @@ inline std::optional<std::tuple<error, std::string_view>> api::submit(
     for(program_t::stage_t const& s : cmd.program->stages)
     {
         GX_SetTevOrder(s.stage, s.texcoord, s.texmap, s.color);
-        if(s.warp_by)
+        if(s.warp_by && s.warp_adds_prev)
+            GX_SetTevIndirect(
+                s.stage,
+                GX_INDTEXSTAGE0 + *s.warp_by,
+                GX_ITF_8,
+                GX_ITB_STU,
+                GX_ITM_0,
+                GX_ITW_0,
+                GX_ITW_0,
+                GX_TRUE,
+                GX_FALSE,
+                GX_ITBA_OFF);
+        else if(s.warp_by)
             GX_SetTevIndWarp(
                 s.stage,
                 GX_INDTEXSTAGE0 + *s.warp_by,
