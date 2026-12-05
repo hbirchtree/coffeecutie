@@ -192,7 +192,11 @@ class CombatSync
                         .target_player = target_player,
                         .shooter       = shooter,
                         .error         = shot.error,
-                        .target_tick   = server || target == 0 ? 0 : shown_at(target),
+                        /* Where this client drew what it aimed at, a player too */
+                        .target_tick = server                                         ? 0
+                                       : target != 0                                  ? shown_at(target, ObjectHitEvent::no_player)
+                                       : target_player != ObjectHitEvent::no_player ? shown_at(0, target_player)
+                                                                                      : 0,
                     },
                 .route = {server ? route_t::clients : route_t::server},
             });
@@ -252,7 +256,10 @@ class CombatSync
                  rewind_for(p, from, wire.target_tick));
         m_journal(
             fired ? "net_weapon_fire" : "net_weapon_fire_reject",
-            {{"player_idx", wire.player_idx}, {"weapon", wire.weapon}});
+            {{"player_idx", wire.player_idx},
+             {"weapon", wire.weapon},
+             {"target_player", wire.target_player},
+             {"target", wire.target}});
         if(fired)
             m_shots.push_back(
                 {.message = wire,
