@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -47,6 +48,12 @@ type peerMessage struct {
 	Signature string `json:"signature,omitempty"`
 	Seq       uint64 `json:"seq,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+
+	// Federation, see federation.go.
+	ServerID   string          `json:"serverId,omitempty"`
+	Transports []string        `json:"transports,omitempty"`
+	Data       string          `json:"data,omitempty"`
+	Servers    json.RawMessage `json:"servers,omitempty"`
 }
 
 type peerConn interface {
@@ -296,7 +303,20 @@ type peerLink struct {
 	connectedAt time.Time
 	close       func()
 
+	writerMu sync.Mutex
+	writer   func(peerMessage) error
+
 	rttStats
+}
+
+func (l *peerLink) send(m peerMessage) error {
+	l.writerMu.Lock()
+	w := l.writer
+	l.writerMu.Unlock()
+	if w == nil {
+		return errors.New("peer link not up")
+	}
+	return w(m)
 }
 
 // rttStats keeps round-trip samples for one link: peers, signaling sockets.
@@ -374,14 +394,21 @@ func (r *peerRegistry) snapshot() []*peerLink {
 	return out
 }
 
-// runPeerLink pings the far side and answers its pings until the socket dies.
-func runPeerLink(conn *websocket.Conn, link *peerLink) error {
+// runPeerLink pings the far side, answers its pings and hands everything
+// else to federation until the socket dies. up runs once link.send works.
+func runPeerLink(conn *websocket.Conn, link *peerLink, up func()) error {
 	var writeMu sync.Mutex
 	write := func(m peerMessage) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		conn.SetWriteDeadline(time.Now().Add(peerPingInterval))
 		return conn.WriteJSON(m)
+	}
+	link.writerMu.Lock()
+	link.writer = write
+	link.writerMu.Unlock()
+	if up != nil {
+		up()
 	}
 
 	var pendingMu sync.Mutex
@@ -432,6 +459,12 @@ func runPeerLink(conn *websocket.Conn, link *peerLink) error {
 			pendingMu.Unlock()
 			if ok {
 				link.recordRTT(time.Since(sent))
+			}
+		default:
+			if link.role == peerRoleRegional {
+				federation.fromRegional(link, m)
+			} else {
+				federation.fromMaster(m)
 			}
 		}
 	}
@@ -504,14 +537,16 @@ func handleGatewaySignal(w http.ResponseWriter, r *http.Request) {
 		log.Printf("gateway peer %s: handshake failed: %v", addr, err)
 		return
 	}
+	conn.SetReadLimit(peerLinkReadLimit)
 	link := &peerLink{
 		name: name, key: pub, role: peerRoleRegional, remoteAddr: addr,
 		connectedAt: time.Now(), close: func() { conn.Close() },
 	}
 	peerGateways.add(link)
 	defer peerGateways.remove(link)
+	defer federation.regionalDown(link)
 	log.Printf("gateway peer %q (%s) connected from %s", name, peerFingerprint(pub), addr)
-	err = runPeerLink(conn, link)
+	err = runPeerLink(conn, link, nil)
 	log.Printf("gateway peer %q disconnected: %v", name, err)
 }
 
@@ -629,6 +664,7 @@ func dialMasterOnce(signalURL, name string, self ed25519.PrivateKey, pin ed25519
 	if err != nil {
 		return fmt.Errorf("handshake: %w", err)
 	}
+	conn.SetReadLimit(peerLinkReadLimit)
 	link := &peerLink{
 		name: "master", key: masterKey, role: peerRoleMaster, remoteAddr: conn.RemoteAddr().String(),
 		connectedAt: time.Now(), close: func() { conn.Close() },
@@ -637,5 +673,6 @@ func dialMasterOnce(signalURL, name string, self ed25519.PrivateKey, pin ed25519
 	defer peerGateways.remove(link)
 	masterLink.setUp(link.connectedAt)
 	log.Printf("master gateway link up (%s, key %s)", signalURL, peerFingerprint(masterKey))
-	return runPeerLink(conn, link)
+	defer federation.masterDown(link)
+	return runPeerLink(conn, link, func() { go federation.masterUp(link) })
 }
