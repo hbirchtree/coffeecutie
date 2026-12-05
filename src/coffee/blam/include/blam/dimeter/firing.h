@@ -109,6 +109,13 @@ inline f32 impact_acceleration(firing_t const& f, map_container<V> const& map)
     return jpt ? from_le(jpt->instantaneous_acceleration) : 0.f;
 }
 
+/*! The sounds a barrel plays as it fires; effe is not decoded yet */
+template<typename V>
+inline std::vector<tag_reference<> const*> firing_sounds(firing_t const&, map_container<V> const&)
+{
+    return {};
+}
+
 inline f32 heat_per_round(firing_t const& f)
 {
     return from_le(f.barrel->heat_generated_per_round);
