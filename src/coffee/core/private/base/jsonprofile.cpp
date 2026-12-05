@@ -131,6 +131,13 @@ ProfileWriter::~ProfileWriter()
             getpid());
         write(BytesConst::ofContainer(thread_name));
     }
+    // Hardcode GPU to 0x8005
+    thread_name = fmt(
+        R"({{"name":"thread_name","ph":"M","pid":{2},"tid":{0},"args":{{"name":"{1}"}}}},)",
+        32773,
+        "GPU",
+        getpid());
+    write(BytesConst::ofContainer(thread_name));
 
     for(auto const& metric : metrics::data)
     {
