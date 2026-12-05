@@ -5,6 +5,7 @@
 
 #include "caching/data_cache.h"
 
+#include <algorithm>
 #include <string_view>
 
 using libc_types::f32;
@@ -20,6 +21,17 @@ using typing::vector_types::Vecf4;
 using typing::vector_types::Veci2;
 using typing::vector_types::Veci3;
 using typing::vector_types::Veci4;
+
+/* The Japanese and Korean fonts have no character tables; some of their
+ * strings name glyphs by their place in the font, counting from 0xA1 */
+template<typename Characters>
+inline bool names_glyphs_by_place(Characters const& chars)
+{
+    return std::any_of(std::begin(chars), std::end(chars), [](auto const& ch) {
+        auto const c = static_cast<libc_types::u32>(ch.character);
+        return (c >= 0x3000 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xFF00 && c <= 0xFFEF);
+    });
+}
 
 struct GlyphEntry
 {

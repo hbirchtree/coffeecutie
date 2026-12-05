@@ -9,6 +9,7 @@
 #include "world/devices.h"
 #include "selected_version.h"
 #include "ui/ui.h"
+#include "ui/ui_caching_item.h"
 #include "ui/ui_data.h"
 #include "combat/weapons.h"
 
@@ -2164,20 +2165,18 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                         auto s = ref.str(*m_magic);
                         m_game_text.emplace_back(s.has_value() ? std::u16string(s.value()) : std::u16string{});
                     }
-        /* Korean maps name most of these glyphs by their place in the font */
+        /* Japanese and Korean maps name most of these glyphs by their place in the font */
         for(auto const font_name : {"ui\\large_ui", "ui\\small_ui"})
             if(auto font = m_index.tag_of(font_name); font.has_value())
                 if(auto data = (*font)->template data<blam::font>(*m_magic); data.has_value())
                     if(auto chars = data.value()->characters.data(*m_magic); chars.has_value())
                     {
-                        bool const hangul = std::any_of(chars.value().begin(), chars.value().end(), [](auto const& ch) {
-                            return ch.character >= 0xAC00 && ch.character <= 0xD7A3;
-                        });
+                        bool const by_place = names_glyphs_by_place(chars.value());
                         for(auto& text : m_game_text)
                             for(char16_t& c : text)
-                                if(hangul && c >= 0x100 && c < 0xA1 + chars.value().size() && c < 0xAC00)
+                                if(by_place && c >= 0x100 && c < 0xA1 + chars.value().size() && c < 0x3000)
                                     c = static_cast<char16_t>(chars.value()[c - 0xA1].character);
-                        if(hangul)
+                        if(by_place)
                             break;
                     }
         m_unit_huds   = {};
