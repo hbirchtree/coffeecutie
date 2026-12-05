@@ -404,15 +404,27 @@ struct barrel_t
     be<u16>                firing_noise;
     be<f32>                error_acceleration_time;
     be<f32>                error_deceleration_time;
-    std::array<u8, 0xA0>   unknown_0; /*!< Error, projectile, damage */
+    std::array<u8, 0x24>   unknown_0;
+    be<f32>                minimum_error; /*!< Radians */
+    be<Vecf2>              error_angle;   /*!< Radians, at rest .. firing */
+    be<f32>                dual_wield_damage_scale;
+    be<u16>                distribution_function;
+    be<i16>                projectiles_per_shot;
+    be<f32>                distribution_angle; /*!< Radians */
+    be<f32>                minimum_error_2;
+    be<Vecf2>              error_angle_2;
+    std::array<u8, 0x58>   unknown_1; /*!< Projectile, damage */
     be<f32>                illumination_recovery_time;
     be<f32>                heat_generated_per_round;
     be<f32>                age_generated_per_round;
-    std::array<u8, 0x48>   unknown_1; /*!< Angle change, firing effects */
+    std::array<u8, 0x48>   unknown_2; /*!< Angle change, firing effects */
 };
 
 static_assert(offsetof(barrel_t, magazine) == 0x28);
 static_assert(offsetof(barrel_t, error_acceleration_time) == 0x38);
+static_assert(offsetof(barrel_t, minimum_error) == 0x64);
+static_assert(offsetof(barrel_t, projectiles_per_shot) == 0x76);
+static_assert(offsetof(barrel_t, error_angle_2) == 0x80);
 static_assert(offsetof(barrel_t, illumination_recovery_time) == 0xE0);
 static_assert(sizeof(barrel_t) == 0x134);
 

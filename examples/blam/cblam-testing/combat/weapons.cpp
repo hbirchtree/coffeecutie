@@ -190,15 +190,16 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         std::erase_if(m_states, [&live](auto const& e) {
             return !live.contains(e.first);
         });
-        if(!halo1)
-            return;
-        auto const& magic = files.container.magic;
-
-        drive_held(p, files.load_generation, magic);
-        hush(p);
+        if(halo1)
+        {
+            drive_held(p, files.load_generation, files.container.magic);
+            hush(p);
+        }
         m_fire_queue->poll();
         for(auto const& shot : std::exchange(m_shots, {}))
             fire(p, shot, files);
+        if(!halo1)
+            return;
 
         m_use_queue->poll();
         if(!p.template subsystem<NetworkState>().replica)
@@ -807,6 +808,13 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     {
         auto&       game  = p.template subsystem<GameEventBus>();
         auto const& magic = files.container.magic;
+        /* Another game's shot lands through its own tags */
+        if(shot.id.valid() && shot.id.game != MapGameEvent::halo1)
+        {
+            if(!shot.thrown && !shot.windup && !shot.melee)
+                world::with_map(p, shot.id.game, [&](auto const& map) { land(p, shot, map); });
+            return;
+        }
         if(shot.thrown)
             return thrown(p, shot, files);
         if(shot.windup)
@@ -1273,6 +1281,70 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         };
         GameEvent hit_ev{.type = GameEvent::ObjectHit};
         p.template subsystem<GameEventBus>().inject(hit_ev, &hit);
+    }
+
+    /* Another game's hitscan shot: each projectile along the barrel's
+     * spread to what it strikes, which it pushes by the damage effect */
+    template<typename Map>
+    void land(Proxy& p, WeaponFireEvent const& shot, Map const& map)
+    {
+        if constexpr(world::game_of<Map>::game != MapGameEvent::halo1)
+        {
+            auto const weapon = world::lookup<typename world::game_of<Map>::weapon>(map, shot.id);
+            if(!weapon)
+                return;
+            auto const modes = firing_modes(*weapon, map);
+            if(shot.trigger >= modes.size())
+                return;
+            auto const&      mode  = modes[shot.trigger];
+            i32 const        count = std::max<i32>(projectiles_per_shot(mode), 1);
+            f32 const        error = error_angle(mode, shot.error);
+            f32 const        push  = impact_acceleration(mode, map);
+            std::minstd_rand rng(shot.seed);
+            for(i32 i = 0; i < count; i++)
+            {
+                f32 const spread = count > 1 ? std::max(error, distribution_angle(mode) * .5f) : error;
+                Vecf3 const      dir = cone(rng, shot.direction, spread);
+                Physics::Event   ev{Physics::Event::Raycast};
+                Physics::Raycast ray{
+                    .from   = shot.position,
+                    .to     = shot.position + dir * aim_reach,
+                    .ignore = shot.shooter,
+                };
+                p.template subsystem<PhysicsBus>().process(ev, &ray);
+                if(!ray.hit)
+                    continue;
+                cDebug("Shot {} lands at {} on {}, spread {}", shot.id.tag, ray.point, ray.entity_id, spread);
+                /* The level, whichever game's body holds it */
+                if(ray.entity_id == 0 || !p.template get<Model>(ray.entity_id))
+                    continue;
+                auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
+                ObjectHitEvent hit{
+                    .target         = ray.entity_id,
+                    .shooter        = shot.shooter,
+                    .target_player  = target ? target->player_idx : ObjectHitEvent::no_player,
+                    .shooter_player = shot.player_idx,
+                    .point          = ray.point,
+                    .normal         = ray.normal,
+                    .direction      = dir,
+                    .part           = ray.part,
+                    .head           = ray.head,
+                    .hitscan        = true,
+                };
+                GameEvent hit_ev{.type = GameEvent::ObjectHit};
+                p.template subsystem<GameEventBus>().inject(hit_ev, &hit);
+                if(push == 0.f)
+                    continue;
+                Physics::Event blast_ev{Physics::Event::Blast};
+                Physics::Blast blast{
+                    .position  = ray.point,
+                    .speed     = push,
+                    .target    = ray.entity_id,
+                    .direction = dir,
+                };
+                p.template subsystem<PhysicsBus>().inject(blast_ev, &blast);
+            }
+        }
     }
 
     using fp_slot = blam::antr::first_person_weapon;
