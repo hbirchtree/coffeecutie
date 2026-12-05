@@ -1,0 +1,147 @@
+#pragma once
+
+#include "shader.h"
+#include "structures.h"
+
+#include <blam/common/mapping_function.h>
+
+namespace blam::elegy {
+
+/*! A particle property: a mapping function of an input, between its range,
+ * optionally added to or times another input */
+struct particle_property_t
+{
+    u8             input;
+    u8             range;
+    u8             modifier; /*!< 0 none, 1 plus, 2 times */
+    u8             modifier_input;
+    data_reference function;
+    be<f32>        constant; /*!< The value when it does not vary */
+    u8             runtime_flags;
+    u8             unknown_0;
+    be<i16>        unknown_1;
+
+    template<typename Map>
+    inline mapping_function decode(Map const& map) const
+    {
+        return mapping_function::decode(function.span(map.magic()), std::endian::big);
+    }
+};
+
+static_assert(sizeof(particle_property_t) == 0x20);
+
+/*! A vector property: its function moves it from one end to the other */
+struct particle_vector_t
+{
+    particle_property_t mapping;
+    be<Vecf3>           from;
+    be<Vecf3>           to;
+};
+
+static_assert(sizeof(particle_vector_t) == 0x38);
+
+enum class emission_shape_t : u8
+{
+    sprayer,
+    disc,
+    globe,
+    implode,
+    tube,
+    halo,
+    impact_contour,
+    impact_area,
+    debris,
+    line,
+    breakable_surface,
+};
+
+/*! One emitter of a particle system: where particles start, how many, and
+ * how each moves and looks over its life */
+struct particle_emitter_t
+{
+    string_id            name;
+    emission_shape_t     shape;
+    u8                   flags;
+    u8                   model_axis;
+    u8                   reference_axis;
+    be<f32>              bounding_radius;
+    be<f32>              bounding_radius_override;
+    be<Vecf2>            uv_scrolling;
+    particle_vector_t    offset;
+    particle_property_t  direction;
+    std::array<u8, 0x18> direction_ends; /*!< Radius and euler angles, from and to */
+    particle_property_t  emission_radius;
+    particle_property_t  emission_angle; /*!< Degrees */
+    particle_property_t  emission_axis_angle;
+    particle_property_t  starting_count;
+    particle_property_t  maximum_count; /*!< 0 = unlimited */
+    particle_property_t  emission_rate; /*!< Per second */
+    particle_property_t  lifespan;      /*!< Seconds */
+    tag_reference<>      movement_template; /*!< pmov */
+    be<u32>              movement_flags;
+    tag_block<u8>        movements;
+    particle_vector_t    self_acceleration;
+    particle_property_t  initial_velocity; /*!< World units per second */
+    particle_property_t  rotation;         /*!< Turns */
+    particle_property_t  rotation_rate;    /*!< Turns per second */
+    particle_property_t  size;             /*!< World units */
+    particle_property_t  scale;
+    particle_property_t  tint;
+    particle_property_t  alpha;
+    particle_property_t  alpha_black_point;
+    std::array<u8, 0x30> runtime;
+};
+
+static_assert(offsetof(particle_emitter_t, offset) == 0x18);
+static_assert(offsetof(particle_emitter_t, emission_radius) == 0x88);
+static_assert(offsetof(particle_emitter_t, lifespan) == 0x148);
+static_assert(offsetof(particle_emitter_t, movement_template) == 0x168);
+static_assert(offsetof(particle_emitter_t, self_acceleration) == 0x188);
+static_assert(offsetof(particle_emitter_t, initial_velocity) == 0x1C0);
+static_assert(offsetof(particle_emitter_t, alpha_black_point) == 0x2A0);
+static_assert(sizeof(particle_emitter_t) == 0x2F0);
+
+/*! An effect event's particle system: a prt3 and its emitters */
+struct particle_system_t
+{
+    u8                            priority;
+    u8                            unknown_0;
+    be<i16>                       unknown_1;
+    tag_reference<>               particle; /*!< prt3 */
+    be<i32>                       location;
+    be<u16>                       coordinate_system;
+    be<u16>                       environment;
+    be<u16>                       disposition;
+    be<u16>                       camera_mode;
+    be<i16>                       sort_bias;
+    be<u16>                       flags;
+    std::array<be<f32>, 10>       fades; /*!< Pixel budget, near fade, LOD in and out */
+    tag_block<particle_emitter_t> emitters;
+    be<u32>                       unknown_2;
+};
+
+static_assert(offsetof(particle_system_t, emitters) == 0x4C);
+static_assert(sizeof(particle_system_t) == 0x5C);
+
+/*! particle ("prt3"): how a particle looks; its own render method */
+struct particle_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::prt3;
+
+    be<u32>                 flags;
+    tag_block<u8>           attachments; /*!< 0x14 each */
+    be<u32>                 appearance_flags;
+    be<u16>                 billboard;
+    be<i16>                 first_sequence;
+    be<i16>                 sequence_count;
+    be<u16>                 unknown_0;
+    be<Vecf2>               center_offset;
+    be<f32>                 curvature;
+    std::array<be<f32>, 5>  fades_and_blur; /*!< Angle fade, motion blur scales */
+    render_method_t         method;
+};
+
+static_assert(offsetof(particle_t, billboard) == 0x14);
+static_assert(offsetof(particle_t, method) == 0x3C);
+
+} // namespace blam::elegy
