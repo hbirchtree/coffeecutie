@@ -545,7 +545,6 @@ func main() {
 	masterGatewayKey := flag.String("master-gateway-key", "", "the master gateway's public key (authorized_keys line or base64 Ed25519); without it any key answering at -master-gateway is accepted")
 	peerGatewayKeys := flag.String("peer-gateway-keys", "", "authorized_keys-format file of regional gateway keys allowed to peer with this gateway at /gateway-signal (empty = peering refused)")
 	stunProbeRate := flag.Int("stun-probe-rate", 30, "STUN Binding replies per public address (IPv6: per /64) per second on the challenge UDP port, for clients timing this gateway before connecting (0 = no STUN replies)")
-	flag.BoolVar(&chainJoins, "chain-joins", false, "relay joins for relay-only servers held at another gateway through that gateway, instead of sending the player there")
 	gatewayName := flag.String("gateway-name", "", "name this gateway gives itself when peering (empty = hostname)")
 
 	allowedOrigins := flag.String("allowed-origins", "", "comma-separated browser origins (scheme://host[:port]; no port = any port on that host) allowed to open signaling sockets. Empty = only pages served from the host this gateway is reached as; * = any origin")
@@ -684,6 +683,7 @@ func main() {
 	// Server browsing functions
 	http.HandleFunc("/server-list", handleServerList)
 	http.HandleFunc("/metadata", handleMetadataQuery)
+	http.HandleFunc("/gateways", handleGateways)
 	http.HandleFunc("/", handleNotFound)
 
 	log.Printf("webrtc-gateway listening on %s", *listenAddr)
@@ -873,11 +873,21 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 	srv, ok := workingSet.servers.registry[serverID]
 	workingSet.servers.RUnlock()
 	if !ok {
-		if target := findChainTarget(serverID); target != nil {
-			handleChainedSignal(w, r, target, iceUDPPortMin, iceUDPPortMax)
-			return
-		}
-		if home, listed := homeGateway(serverID); listed {
+		if _, listed := homeGateway(serverID); listed {
+			hints := parseRTTHints(r.URL.Query().Get("rtt"))
+			route := decideRoute(serverID, hints)
+			if len(hints) > 0 {
+				where := "to " + route.handoff
+				if route.chain != nil {
+					where = "chained here"
+				}
+				log.Printf("routing a join for %q from %s with %d round trips: %s", serverID, signalOrigin(r), len(hints), where)
+			}
+			if route.chain != nil {
+				handleChainedSignal(w, r, route.chain, iceUDPPortMin, iceUDPPortMax)
+				return
+			}
+			home := route.handoff
 			if home == "" {
 				log.Printf("rejecting /signal: server %q is on a gateway with no address for players", serverID)
 				writeError(w, http.StatusServiceUnavailable, "the server is on another gateway, which can't be joined through this one")

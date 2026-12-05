@@ -35,6 +35,8 @@ type meshPeer struct {
 	Name    string `json:"name"`
 	Addr    string `json:"addr"`
 	PairKey string `json:"pairKey"`
+	// URL is where players reach it, as the master's peer key file says.
+	URL string `json:"url,omitempty"`
 }
 
 type meshSample struct {
@@ -150,7 +152,11 @@ func (s *meshState) sendRosters() {
 			if b.link != nil {
 				name = b.link.name
 			}
-			roster = append(roster, meshPeer{Key: b.key, Name: name, Addr: b.addr, PairKey: pk})
+			url := ""
+			if b.link != nil {
+				url = peering.urls[string(b.link.key)]
+			}
+			roster = append(roster, meshPeer{Key: b.key, Name: name, Addr: b.addr, PairKey: pk, URL: url})
 		}
 		rosters[a.link] = roster
 	}
@@ -226,11 +232,15 @@ func (s *meshState) setRoster(roster []meshPeer) {
 // master's host is the one dialled for the peer link.
 func (s *meshState) peerAddr(peerKey string) *net.UDPAddr {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	p, ok := s.roster[peerKey]
-	s.mu.Unlock()
 	if !ok {
 		return nil
 	}
+	return s.peerAddrLocked(p)
+}
+
+func (s *meshState) peerAddrLocked(p meshPeer) *net.UDPAddr {
 	addr := p.Addr
 	if strings.HasPrefix(addr, ":") {
 		masterLink.mu.Lock()

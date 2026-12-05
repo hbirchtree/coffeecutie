@@ -39,8 +39,6 @@ const (
 	chainIdleTimeout = 60 * time.Second
 )
 
-var chainJoins bool
-
 func peerFingerprintB64(key string) string {
 	pub, err := parseServerPublicKey(key)
 	if err != nil {
@@ -357,9 +355,6 @@ type chainTarget struct {
 }
 
 func findChainTarget(serverID string) *chainTarget {
-	if !chainJoins {
-		return nil
-	}
 	info, ok := federation.remoteInfo(serverID)
 	if !ok || !hasTransport(info.Transports, transportRelay) ||
 		hasTransport(info.Transports, transportDirect) || hasTransport(info.Transports, transportWebRTC) {

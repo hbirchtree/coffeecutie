@@ -67,15 +67,12 @@ func TestForwardStampsSender(t *testing.T) {
 func TestChainTargets(t *testing.T) {
 	useMesh(t)
 	useFederation(t)
-	saved := chainJoins
-	t.Cleanup(func() { chainJoins = saved })
 	home := encodePeerKey(pubOf(newTestKey(t)))
 	federation.remotes = map[string]remoteServerInfo{
 		"relay-only": {Key: home, Transports: []string{transportRelay}},
 		"direct":     {Key: home, Transports: []string{transportRelay, transportDirect}},
 		"hosted":     {Key: home, Transports: []string{transportWebRTC}},
 	}
-	chainJoins = true
 	if findChainTarget("relay-only") != nil {
 		t.Fatal("chained without a pair key for the home gateway")
 	}
@@ -87,9 +84,5 @@ func TestChainTargets(t *testing.T) {
 		if findChainTarget(id) != nil {
 			t.Errorf("%s chained", id)
 		}
-	}
-	chainJoins = false
-	if findChainTarget("relay-only") != nil {
-		t.Fatal("chained with -chain-joins off")
 	}
 }
