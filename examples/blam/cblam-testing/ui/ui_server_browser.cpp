@@ -2,6 +2,7 @@
 #include "data.h"
 
 #include "game_events.h"
+#include "selected_version.h"
 #include "ui/ui_data.h"
 #include "ui/ui_game_setup.h"
 
@@ -145,6 +146,10 @@ server_list_t parse(std::string_view body)
             continue;
         if(auto meta = entry.find("metadata"); meta != entry.end() && meta->is_object())
         {
+            /* Older servers don't say */
+            if(auto const version = field(*meta, "game_version", std::string());
+               !version.empty() && version != halo_version_name)
+                continue;
             server.map         = field(*meta, "map", std::string());
             server.game_type   = field(*meta, "game_type", std::string());
             server.score_type  = field(*meta, "score_type", std::string());
