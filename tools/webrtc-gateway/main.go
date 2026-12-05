@@ -74,6 +74,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -636,6 +637,9 @@ func main() {
 	if *masterGateway != "" || *peerGatewayKeys != "" {
 		startPeering(*adminPrivateKey, *masterGateway, *masterGatewayKey, *peerGatewayKeys, *gatewayName)
 	}
+	if peering.allowed != nil {
+		go pushServerLists()
+	}
 
 	stunProbe.perAddr = *stunProbeRate
 
@@ -710,43 +714,54 @@ type ServerList struct {
 	Announcement string          `json:"announcement"`
 }
 
+func makeListing(id string, key ed25519.PublicKey, meta *serverMetadata) ServerListing {
+	listing := ServerListing{
+		Name: id,
+		Key:  base64.StdEncoding.EncodeToString(key),
+	}
+	if meta != nil && json.Valid(meta.raw) {
+		listing.Metadata = meta.raw
+		var flags struct {
+			Password bool `json:"password"`
+		}
+		if json.Unmarshal(meta.raw, &flags) == nil {
+			listing.Private = flags.Password
+		}
+	}
+	return listing
+}
+
+// buildServerList is this gateway's servers, and on a master those
+// registered at its regional gateways too.
+func buildServerList() ServerList {
+	servers := ServerList{
+		Servers:      make([]ServerListing, 0),
+		Announcement: announcement.get(),
+	}
+	for id, srv := range activeLocalServers() {
+		srv.mu.Lock()
+		meta := srv.metadata
+		srv.mu.Unlock()
+		servers.Servers = append(servers.Servers, makeListing(id, srv.publicKey, meta))
+	}
+	servers.Servers = append(servers.Servers, federation.remoteListings()...)
+	sort.Slice(servers.Servers, func(i, j int) bool { return servers.Servers[i].Name < servers.Servers[j].Name })
+	return servers
+}
+
 func handleServerList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	servers := ServerList{
-		Servers:      make([]ServerListing, 0),
-		Announcement: announcement.get(),
-	}
-	workingSet.servers.RLock()
-	for id, srv := range workingSet.servers.registry {
-		srv.mu.Lock()
-		active, meta := srv.active, srv.metadata
-		srv.mu.Unlock()
-		if !active {
-			continue
+	// A regional gateway serves the master's, its own only while cut off.
+	serialized := federation.masterList()
+	if serialized == nil {
+		var err error
+		if serialized, err = json.Marshal(buildServerList()); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to serialize the server list")
+			return
 		}
-		listing := ServerListing{
-			Name: id,
-			Key:  base64.StdEncoding.EncodeToString(srv.publicKey),
-		}
-		if meta != nil && json.Valid(meta.raw) {
-			listing.Metadata = meta.raw
-			var flags struct {
-				Password bool `json:"password"`
-			}
-			if json.Unmarshal(meta.raw, &flags) == nil {
-				listing.Private = flags.Password
-			}
-		}
-		servers.Servers = append(servers.Servers, listing)
-	}
-	workingSet.servers.RUnlock()
-	serialized, err := json.Marshal(servers)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to serialize the server list")
-		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(serialized)))
@@ -773,17 +788,24 @@ func handleMetadataQuery(w http.ResponseWriter, r *http.Request) {
 	workingSet.servers.RLock()
 	srv, ok := workingSet.servers.registry[serverID]
 	workingSet.servers.RUnlock()
-	if !ok {
+	var meta *serverMetadata
+	if ok {
+		srv.mu.Lock()
+		meta = srv.metadata
+		active := srv.active
+		srv.mu.Unlock()
+		if !active {
+			writeError(w, http.StatusServiceUnavailable, "the server is not ready yet")
+			return
+		}
+	} else if remote, found := federation.remoteMetadata(serverID); found {
+		meta = remote
+	} else if raw, found := listedMetadata(serverID); found {
+		if len(raw) > 0 {
+			meta = &serverMetadata{raw: raw}
+		}
+	} else {
 		writeError(w, http.StatusNotFound, "the server does not exist or has gone offline")
-		return
-	}
-
-	srv.mu.Lock()
-	meta := srv.metadata
-	active := srv.active
-	srv.mu.Unlock()
-	if !active {
-		writeError(w, http.StatusServiceUnavailable, "the server is not ready yet")
 		return
 	}
 	if meta == nil || len(meta.raw) == 0 {
@@ -849,6 +871,11 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 	srv, ok := workingSet.servers.registry[serverID]
 	workingSet.servers.RUnlock()
 	if !ok {
+		if listedElsewhere(serverID) {
+			log.Printf("rejecting /signal: server %q is on another gateway", serverID)
+			writeError(w, http.StatusServiceUnavailable, "the server is on another gateway, which can't be joined through this one yet")
+			return
+		}
 		log.Printf("rejecting /signal: unknown server %q", serverID)
 		writeError(w, http.StatusNotFound, "the server does not exist or has gone offline")
 		return
@@ -1576,6 +1603,9 @@ func beginRegistration(conn *websocket.Conn, m signalMessage, origin, originIP s
 	if err := serverIDOwners.check(m.ServerID, publicKey, time.Now()); err != nil {
 		return "", nil, fmt.Errorf("register: %w", err)
 	}
+	if federation.takenElsewhere(m.ServerID) {
+		return "", nil, fmt.Errorf("serverId %q already registered by another connection", m.ServerID)
+	}
 
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
@@ -1650,6 +1680,12 @@ func removeRegistration(id string, srv *registeredServer) bool {
 	if removed {
 		registrationLimiter.release(srv.originIP)
 		serverIDOwners.touch(id, time.Now())
+		srv.mu.Lock()
+		wasActive := srv.active
+		srv.mu.Unlock()
+		if wasActive {
+			federation.released(id)
+		}
 	}
 	return removed
 }
@@ -1722,6 +1758,31 @@ func completeChallenge(id string, srv *registeredServer, nonceHex, signature str
 		journalServerEvent(srv, id, "challenge-response", "error", err.Error())
 		return
 	}
+	if isRegional() {
+		// The master holds the binding; the challenge is ours.
+		transports := append([]string(nil), srv.transports...)
+		srv.mu.Unlock()
+		if err := federation.claim(id, srv.publicKey, transports); err != nil {
+			log.Printf("%s register %q: %v", srv.tag(), id, err)
+			journalServerEvent(srv, id, "register", "rejected", err.Error())
+			srv.writeMu.Lock()
+			srv.conn.WriteJSON(signalMessage{Type: "error", Data: "register: " + err.Error()})
+			srv.writeMu.Unlock()
+			srv.conn.Close()
+			return
+		}
+		workingSet.servers.RLock()
+		current := workingSet.servers.registry[id] == srv
+		workingSet.servers.RUnlock()
+		srv.mu.Lock()
+		if !current || srv.active {
+			srv.mu.Unlock()
+			if !current {
+				federation.released(id)
+			}
+			return
+		}
+	}
 	srv.active = true
 	srv.pendingNonce = nil
 	srv.expiresAt = time.Now().Add(settings.registrationTTL)
@@ -1766,6 +1827,7 @@ func acceptServerMetadata(id string, srv *registeredServer, raw []byte) {
 	}
 	log.Printf("%s server metadata verified for %s (%d bytes)", srv.tag(), id, len(raw))
 	stashServerMetadata(id, srv, raw)
+	federation.metadataChanged(id, raw)
 }
 
 func stashServerMetadata(id string, srv *registeredServer, raw []byte) {
