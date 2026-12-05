@@ -2,6 +2,7 @@
 
 #include <coffee/core/debug/logging.h>
 #include <peripherals/libc/types.h>
+#include <peripherals/stl/thread_types.h>
 
 #include <condition_variable>
 #include <functional>
@@ -25,7 +26,7 @@ struct worker_pool
     {
         m_threads.reserve(workers);
         for(libc_types::szptr i = 0; i < workers; i++)
-            m_threads.emplace_back([this]() { worker_main(); });
+            m_threads.emplace_back([this, i]() { worker_main(i); });
     }
 
     ~worker_pool()
@@ -192,8 +193,10 @@ struct worker_pool
         return true;
     }
 
-    void worker_main()
+    void worker_main(libc_types::szptr index)
     {
+        /* For the profiler and debuggers */
+        stl_types::CurrentThread::SetName("ECS Worker-" + std::to_string(index));
 #if defined(__linux__)
         sched_param sched{};
         pthread_setschedparam(pthread_self(), SCHED_IDLE, &sched);
