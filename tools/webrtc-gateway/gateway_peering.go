@@ -54,6 +54,12 @@ type peerMessage struct {
 	Transports []string        `json:"transports,omitempty"`
 	Data       string          `json:"data,omitempty"`
 	Servers    json.RawMessage `json:"servers,omitempty"`
+
+	// Mesh, see mesh.go.
+	ProbePort int                `json:"probePort,omitempty"`
+	ProbeHost string             `json:"probeHost,omitempty"`
+	Roster    []meshPeer         `json:"roster,omitempty"`
+	RTTs      map[string]float64 `json:"rtts,omitempty"`
 }
 
 type peerConn interface {
@@ -506,6 +512,7 @@ func startPeering(keyPath, master, masterKey, peerKeys, name string) {
 		name, _ = os.Hostname()
 	}
 	go runRegionalPeering(signalURL, name, key, pin)
+	go runMeshProbes(key.Public().(ed25519.PublicKey))
 }
 
 // Master side ------------------------------------------------------------
@@ -545,6 +552,7 @@ func handleGatewaySignal(w http.ResponseWriter, r *http.Request) {
 	peerGateways.add(link)
 	defer peerGateways.remove(link)
 	defer federation.regionalDown(link)
+	defer mesh.regionalDown(link)
 	log.Printf("gateway peer %q (%s) connected from %s", name, peerFingerprint(pub), origin)
 	err = runPeerLink(conn, link, nil)
 	log.Printf("gateway peer %q disconnected: %v", name, err)
