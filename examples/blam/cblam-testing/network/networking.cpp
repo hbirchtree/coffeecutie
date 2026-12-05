@@ -2902,6 +2902,15 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                         for(auto& [conn, state] : m_connections)
                             if(state.own(info.player_idx))
                                 send_single(conn, Message<CameraSync>(CameraSync(sync)));
+                    } else if(info.is_remote() && info.mode.simulated && info.mode.physics)
+                    {
+                        /* Walked here from its inputs: its owner hears of every
+                         * step, the others as send_streams schedules them */
+                        for(auto& [conn, state] : m_connections)
+                            if(state.own(info.player_idx))
+                                send_single(conn, Message<CameraSync>(CameraSync(sync)));
+                        m_latest_cameras[info.player_idx] = sync;
+                        m_moves.erase(info.player_idx);
                     } else if(info.is_remote())
                     {
                         send_all(Message<CameraSync>(CameraSync(sync)));
