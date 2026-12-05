@@ -102,6 +102,7 @@ struct EffectScene : compo::SubsystemBase
         bool                         infinite{false};
         Vecf3                        color{1.f};
         std::array<f32, 4>           visibility{};
+        f32                          scale{1.f}; /* on reflections that shrink with distance */
     };
 
     /* Textured triangles in the world, e.g. a flag's cloth */

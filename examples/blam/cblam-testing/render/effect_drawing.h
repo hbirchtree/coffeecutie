@@ -569,7 +569,7 @@ struct EffectDrawer
                     /* Screen fractions are NDC half-sizes; world radii shrink with depth */
                     f32 const half = fixed || flare.infinite
                                          ? radius
-                                         : radius * viewer.focal / clip.w;
+                                         : flare.scale * radius * viewer.focal / clip.w;
                     Vecf3 const tint(r.tint_color.y, r.tint_color.z, r.tint_color.w);
                     Vecf3 const rgb =
                         glm::mix(flare.color, tint, r.tint_color.x) *
