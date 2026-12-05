@@ -826,11 +826,13 @@ struct H2MapLoader : compo::SubsystemBase
 
     /* Appends a collision BSP's surfaces as fanned triangles */
     template<blam::heap_t Heap>
+    /* `materials` maps a surface's material to its global one; none, unknown */
     static void append_collision(
-        dim::coll::bsp_t<Heap> const&    bsp,
-        dim::magic_ptr_base<Heap> const& magic,
-        Matf4 const&                     transform,
-        CollisionMesh&                   out)
+        dim::coll::bsp_t<Heap> const&                  bsp,
+        dim::magic_ptr_base<Heap> const&               magic,
+        Matf4 const&                                   transform,
+        CollisionMesh&                                 out,
+        semantic::Span<geo::collision_material_t const> materials = {})
     {
         auto surfaces = bsp.surfaces.data(magic);
         auto edges    = bsp.edges.data(magic);
@@ -844,7 +846,14 @@ struct H2MapLoader : compo::SubsystemBase
             [](auto const& v) { return Vecf3{from_le(v.point[0]), from_le(v.point[1]), from_le(v.point[2])}; },
             surfaces.value(),
             edges.value(),
-            [&](u32 s) { return surfaces.value()[s].has(dim::coll::surface_flags_t::invalid); });
+            [&](u32 s) { return surfaces.value()[s].has(dim::coll::surface_flags_t::invalid); },
+            [&](u32 s) -> u16 {
+                i16 const material = surfaces.value()[s].material();
+                if(material < 0 || static_cast<size_t>(material) >= materials.size())
+                    return 0xFFFF;
+                i16 const global = materials[static_cast<size_t>(material)].global_material.value();
+                return global < 0 ? u16(0xFFFF) : static_cast<u16>(global);
+            });
     }
 
     /* The highest-priority fog plane with a fog tag: fills the space
@@ -908,9 +917,12 @@ struct H2MapLoader : compo::SubsystemBase
         CollisionMesh&           out)
     {
         size_t before = out.indices.size();
+        auto   materials = bsp.collision_materials.data(magic);
+        auto   table     = materials.has_error() ? semantic::Span<geo::collision_material_t const>()
+                                                 : materials.value();
         if(auto coll = bsp.collision.data(magic);
            !coll.has_error() && !coll.value().empty())
-            append_collision(coll.value()[0], magic, Matf4(1.f), out);
+            append_collision(coll.value()[0], magic, Matf4(1.f), out, table);
         size_t world = out.indices.size();
         auto   geom      = bsp.sections.data(magic);
         auto   instances = bsp.instances.data(magic);
@@ -924,7 +936,8 @@ struct H2MapLoader : compo::SubsystemBase
                     geom.value()[sidx].collision,
                     magic,
                     instance_transform(inst),
-                    out);
+                    out,
+                    table);
             }
         Vecf3 lo{1e9f}, hi{-1e9f};
         for(auto const& v : out.vertices)
@@ -1622,8 +1635,16 @@ struct H2MapLoader : compo::SubsystemBase
     {
         m_container.subsystem_cast<SoundCache<halo_version>>().clear_external();
         m_container.subsystem_cast<LoadingStatus>().loaded_sounds = LoadingStatus::loaded;
-        auto const* gestalt = gestalt_of(map);
-        u32         count   = 0;
+        auto const*   gestalt = gestalt_of(map);
+        u32           count = 0, impacts = 0;
+        std::set<u64> loaded;
+        auto load = [&](dim::tag_reference<> const& sound) {
+            u64 const key = ExternalSound{MapGameEvent::halo2, sound.tag_id.value()}.key();
+            if(!loaded.insert(key).second)
+                return false;
+            H2Sound decoded;
+            return sound_blocks(map, pool, sound.tag_id, gestalt, decoded) && register_sound(m_container, decoded, key);
+        };
         for(auto const& carried : m_loadout)
         {
             if(!carried.id.valid())
@@ -1632,15 +1653,14 @@ struct H2MapLoader : compo::SubsystemBase
             if(!weapon)
                 continue;
             for(auto const& mode : firing_modes(*weapon, map))
+            {
                 for(auto const* sound : firing_sounds(mode, map))
-                {
-                    H2Sound   decoded;
-                    u64 const key = ExternalSound{MapGameEvent::halo2, sound->tag_id.value()}.key();
-                    count += sound_blocks(map, pool, sound->tag_id, gestalt, decoded) &&
-                             register_sound(m_container, decoded, key);
-                }
+                    count += load(*sound);
+                for(auto const* sound : impact_sounds(mode, map))
+                    impacts += load(*sound);
+            }
         }
-        cDebug("H2: {} weapon firing sounds", count);
+        cDebug("H2: {} weapon firing sounds, {} impact sounds", count, impacts);
     }
 
     /* The globals' player representation (hands, body) and the starting
