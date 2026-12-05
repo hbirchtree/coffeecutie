@@ -65,7 +65,7 @@ inline bool decodes_bc(gfx::api& api)
     auto const& tex = api.feature_info().texture.tex;
     return !tex.ext.s3tc && !tex.angle.s3tc;
 #else
-    C_UNUSED(api);
+    (void)api;
     return false;
 #endif
 }
