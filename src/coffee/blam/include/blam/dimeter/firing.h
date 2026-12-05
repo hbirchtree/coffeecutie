@@ -79,6 +79,36 @@ inline f32 illumination_recovery_time(firing_t const& f)
     return from_le(f.barrel->illumination_recovery_time);
 }
 
+inline i16 projectiles_per_shot(firing_t const& f)
+{
+    return f.barrel->projectiles_per_shot();
+}
+
+/*! Spread in radians, `t` from at rest (0) to fully spread (1) */
+inline f32 error_angle(firing_t const& f, f32 t)
+{
+    f32 const least = from_le(f.barrel->minimum_error);
+    return glm::mix(
+        std::max(from_le(f.barrel->error_angle.x), least),
+        std::max(from_le(f.barrel->error_angle.y), least),
+        std::clamp(t, 0.f, 1.f));
+}
+
+/*! How far apart a shot's projectiles go, radians */
+inline f32 distribution_angle(firing_t const& f)
+{
+    return from_le(f.barrel->distribution_angle);
+}
+
+/*! What a hit pushes the struck along the shot by, from the barrel's
+ * damage effect */
+template<typename V>
+inline f32 impact_acceleration(firing_t const& f, map_container<V> const& map)
+{
+    auto const jpt = map.template get<damage_effect_t>(f.barrel->damage_effect);
+    return jpt ? from_le(jpt->instantaneous_acceleration) : 0.f;
+}
+
 inline f32 heat_per_round(firing_t const& f)
 {
     return from_le(f.barrel->heat_generated_per_round);
