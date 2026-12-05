@@ -441,7 +441,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 }
             }
         }
-        meta["map_type"] = map_type;
+        meta["map_type"]     = map_type;
+        meta["game_version"] = halo_version_name;
 
         u32 player_count = static_cast<u32>(m_local_player_info.size()) +
                            static_cast<u32>(m_connections.size());
