@@ -108,6 +108,7 @@
     defined(FEATURE_ENABLE_GLScreenshot_ESDynamic) ||  \
     defined(FEATURE_ENABLE_GLScreenshot_ES) ||         \
     defined(FEATURE_ENABLE_GLScreenshot_Dynamic)
+#define USES_GLSCREENSHOT 1
 #include <glscreenshot/screenshot.h>
 #endif
 
@@ -130,7 +131,14 @@ namespace comp_app {
 
 namespace {
 
-constexpr bool enable_screenshots = !compile_info::platform::is_emscripten;
+constexpr bool enable_screenshots =
+    !compile_info::platform::is_emscripten &&
+#if !defined(USES_GLSCREENSHOT)
+    false
+#else
+    true
+#endif
+    ;
 
 [[maybe_unused]] void printConfig(AppLoader& loader)
 {
