@@ -20,6 +20,7 @@
 #include <coffee/core/files/cfiles.h>
 #include <utf8cpp/utf8.h>
 #include <deque>
+#include <mutex>
 #include <gsl/span_ext>
 #include <peripherals/stl/base64.h>
 #include <peripherals/stl/string/replace.h>
@@ -66,6 +67,34 @@ extern "C" void SteamNetworkingSockets_SetManualPollMode(bool bFlag);
 extern "C" void SteamNetworkingSockets_Poll(int msMaxWaitTime);
 #endif
 
+/* What Networking has to send, handed to GNS by NetSend on a worker while
+ * the rest of the frame runs; closing a connection sends what it has first */
+struct NetOutbox : compo::SubsystemBase
+{
+    using type = NetOutbox;
+
+    void post(std::vector<SteamNetworkingMessage_t*>&& messages)
+    {
+        std::lock_guard lock(m_lock);
+        m_pending.insert(m_pending.end(), messages.begin(), messages.end());
+    }
+
+    /* Under the lock, so what is posted meanwhile goes after it */
+    void flush()
+    {
+        std::lock_guard lock(m_lock);
+        if(m_pending.empty() || !m_gns)
+            return;
+        /* bDeleteFailedMessages: added in GNS 1.6.0; true frees what fails */
+        m_gns->SendMessages(m_pending.size(), m_pending.data(), nullptr, true);
+        m_pending.clear();
+    }
+
+    ISteamNetworkingSockets*                m_gns{nullptr};
+    std::mutex                              m_lock;
+    std::vector<SteamNetworkingMessage_t*> m_pending;
+};
+
 using NetworkingManifest = compo::SubsystemManifest<
     type_list_t<
         PlayerInfo,
@@ -88,8 +117,34 @@ using NetworkingManifest = compo::SubsystemManifest<
         const PlayerProfile,
         const LocalLobby,
         const GameSetup,
-        const BlamFiles<halo_version>>,
+        const BlamFiles<halo_version>,
+        NetOutbox>,
     type_list_t<comp_app::ScreenshotProvider>>;
+
+using NetSendManifest = compo::SubsystemManifest<empty_list_t, type_list_t<NetOutbox>, empty_list_t>;
+
+/* The frame's sends, on a worker: after Networking, the only other one
+ * that touches the outbox */
+struct NetSend : compo::RestrictedSubsystem<NetSend, NetSendManifest>
+{
+    using type  = NetSend;
+    using Proxy = compo::proxy_of<NetSendManifest>;
+
+    NetSend()
+    {
+        this->priority = 1281;
+    }
+
+    bool parallel_safe() const override
+    {
+        return true;
+    }
+
+    void start_restricted(Proxy& p, compo::time_point const&)
+    {
+        p.subsystem<NetOutbox>().flush();
+    }
+};
 
 /* Lane 0 should be used for most common packets */
 constexpr u32 FRAME_UPDATE_LANE = 0;
@@ -1416,6 +1471,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     Networking(
         GameEventBus&      game_bus,
         NetworkState&      net_state,
+        NetOutbox&         outbox,
         std::string const& gateway_auth_key)
         : m_game_bus(game_bus)
         , m_net_state(net_state)
@@ -1479,6 +1535,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
         m_impl  = SteamNetworkingSockets();
         m_utils = SteamNetworkingUtils();
+        m_outbox        = &outbox;
+        m_outbox->m_gns = m_impl;
 
         /* No-op unless an Ed25519 key was configured, which is the only mode
          * that can authenticate a server to a client it shares no secret
@@ -2204,6 +2262,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
     void stop_server()
     {
+        m_outbox->flush();
         m_impl->CloseListenSocket(m_socket);
         m_impl->DestroyPollGroup(m_poll_group);
         m_session_start_us = 0;
@@ -2601,13 +2660,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         messages.back()->m_pfnFreeData = [](SteamNetworkingMessage_t* msg) {
             delete static_cast<char*>(msg->m_pData);
         };
-        /* bDeleteFailedMessages: added in GNS 1.6.0; true keeps the
-         * previous behaviour here. */
-        m_impl->SendMessages(
-            messages.size(),
-            messages.data(),
-            nullptr,
-            /*bDeleteFailedMessages*/ true);
+        m_outbox->post(std::move(messages));
     }
 
     template<typename T>
@@ -4545,6 +4598,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         m_sync_lag                      = 0.f;
         m_sync_newest                   = 0;
         m_net_state.server_clock_offset = std::nullopt;
+        m_outbox->flush();
         m_impl->CloseConnection(connection, 0, nullptr, linger);
         m_connections.erase(connection);
         m_connection  = {};
@@ -4702,6 +4756,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 #endif
         update_player_counts();
         send_player_roster();
+        m_outbox->flush();
         m_impl->CloseConnection(connection, code, reason, linger);
     }
 
@@ -6016,6 +6071,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     NetworkState&                     m_net_state;
     net_combat::CombatSync            m_combat;
     ISteamNetworkingSockets*          m_impl{nullptr};
+    NetOutbox*                        m_outbox{nullptr};
     ISteamNetworkingUtils*            m_utils{nullptr};
     SteamNetworkingIdentity           m_identity;
     HSteamListenSocket                m_socket{};
@@ -6659,10 +6715,13 @@ void alloc_networking(
     e.register_subsystem_inplace<NetworkState>();
     e.register_subsystem_inplace<PlayerRoster>(std::ref(e));
 #if defined(USE_NETWORKING)
+    auto& outbox     = e.register_subsystem_inplace<NetOutbox>();
     auto& networking = e.register_subsystem_inplace<Networking>(
         std::ref(e.subsystem_cast<GameEventBus>()),
         std::ref(e.subsystem_cast<NetworkState>()),
+        std::ref(outbox),
         gateway_auth_key);
+    e.register_subsystem_inplace<NetSend>();
     networking.m_journal = &e.subsystem_cast<Journal>();
     /* A checkpoint on disk brings its objects' net ids: new ones go past them */
     e.subsystem_cast<SaveState>().persist(
