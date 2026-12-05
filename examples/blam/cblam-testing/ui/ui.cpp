@@ -66,6 +66,8 @@ struct UIScreen
          * are child indices from the root. Quadrants share one tag, so this
          * can't live in the cache. */
         std::vector<std::pair<std::vector<u16>, generation_idx_t>> replaced{};
+        /* For widgets that close themselves after a while */
+        std::chrono::steady_clock::time_point opened{std::chrono::steady_clock::now()};
 
         generation_idx_t at(
             std::vector<u16> const& slot, generation_idx_t original) const
@@ -3019,6 +3021,24 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             }
         }
         m_open_events.clear();
+
+        /* A widget timed to close does, as if closed by a handler: a save
+         * dialog going on to the main menu */
+        for(auto const& entity : e.select<UIScreen>())
+        {
+            auto& screen = e.ref<Proxy>(entity.id()).get<UIScreen>();
+            if(screen.stack.empty())
+                continue;
+            auto const* top = find_item(screen.stack.back().widget);
+            if(!top || top->ui_element->millis_to_auto_close <= 0 ||
+               std::chrono::steady_clock::now() - screen.stack.back().opened <
+                   std::chrono::milliseconds(top->ui_element->millis_to_auto_close))
+                continue;
+            m_screen_id = entity.id();
+            m_seat      = screen.seat == UIScreen::any_seat ? 0 : screen.seat;
+            screen.stack.pop_back();
+            run_handlers(screen, *top, eh_t::type_t::deleted);
+        }
 
         if(render_ui)
         {
