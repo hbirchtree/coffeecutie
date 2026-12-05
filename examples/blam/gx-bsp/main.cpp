@@ -121,7 +121,24 @@ struct gx_vertex
 
 static_assert(sizeof(gx_vertex) == 32);
 
-/* A run of triangles in a page sharing one diffuse texture. */
+/* One map of a shader_transparent_chicago; its colour and alpha functions
+ * combine the result so far with the next map */
+struct chicago_layer
+{
+    blam::bitm::image_t const* image{nullptr};
+    Vecf2                      scale{1.f}, offset{0.f};
+    u16                        color_function{0}, alpha_function{0};
+};
+
+/* How a part or material goes onto the framebuffer */
+enum class blend_t
+{
+    opaque,
+    alpha,
+    add,
+    multiply,
+};
+
 /* shader_water's look: the base map tints what's behind, the sky is added on
  * top, thrown about by the ripple layers; see draw_water() */
 struct water_shader_t
@@ -144,6 +161,7 @@ struct water_shader_t
     bool masks_reflection{false}; // base map alpha scales the reflection
 };
 
+/* A run of triangles in a page sharing one diffuse texture. */
 struct submesh_t
 {
     u32                        index_offset{0};
@@ -155,12 +173,18 @@ struct submesh_t
 
     /* shader_water: drawn after everything opaque */
     std::shared_ptr<water_shader_t const> water;
+    /* Transparent shaders: drawn after the water, by their maps */
+    blend_t                    blend{blend_t::opaque};
+    std::vector<chicago_layer> chicago;
 #if defined(FEATURE_ENABLE_Gexxo)
     std::shared_ptr<gexxo::texture_t> diffuse;
     std::shared_ptr<gexxo::texture_t> detail;
     std::shared_ptr<gexxo::texture_t> ripple;
     std::shared_ptr<gexxo::texture_t> water_base; // clamped
     std::shared_ptr<gexxo::texture_t> water_sky;  // see bake_hemisphere()
+    std::shared_ptr<gexxo::program_t>     chicago_program; // see build_chicago()
+    std::vector<gexxo::texture_binding_t> chicago_maps;
+    std::vector<Matf4>                    chicago_uv;
 #endif
 };
 
@@ -198,24 +222,6 @@ struct mdl_vertex
 static_assert(sizeof(mdl_vertex) == 28);
 
 struct reflection_t;
-
-/* One map of a shader_transparent_chicago; its colour and alpha functions
- * combine the result so far with the next map */
-struct chicago_layer
-{
-    blam::bitm::image_t const* image{nullptr};
-    Vecf2                      scale{1.f}, offset{0.f};
-    u16                        color_function{0}, alpha_function{0};
-};
-
-/* How a part or material goes onto the framebuffer */
-enum class blend_t
-{
-    opaque,
-    alpha,
-    add,
-    multiply,
-};
 
 /* shader_transparent_generic, for gx_sotr: its maps and how they scroll, its
  * combiner stages and their constants (RGBA) */
@@ -2964,9 +2970,12 @@ static void build_objects(
 
 /* --- geometry ------------------------------------------------------------- */
 
-static void set_water(submesh_t& sm, shader_info const& si)
+static void set_shading(submesh_t& sm, shader_info const& si)
 {
-    sm.water = si.water;
+    sm.water  = si.water;
+    sm.blend  = si.blend;
+    if(si.blend != blend_t::opaque)
+        sm.chicago = si.chicago;
 }
 
 /* Transcoded offline: the material's vertices are GX arrays already and its
@@ -3017,7 +3026,7 @@ static void append_gx_material(
          glm::length(mx - center),
          si.diffuse,
          si.detail});
-    set_water(page.submeshes.back(), si);
+    set_shading(page.submeshes.back(), si);
 }
 
 static void append_material(
@@ -3093,7 +3102,7 @@ static void append_material(
         f32 const   radius = glm::length(mx - center);
         page.submeshes.push_back(
             {idx_start, idx_count, center, radius, si.diffuse, si.detail});
-        set_water(page.submeshes.back(), si);
+        set_shading(page.submeshes.back(), si);
     }
 }
 
@@ -3968,8 +3977,10 @@ static gexxo::program_t::stage_t::combiner_t chicago_combiner(
     return c;
 }
 
-/* A stage per map: the first is taken as is, the rest combined into it */
-static void build_chicago(gexxo::api& gfx, mdl_part& part)
+/* A stage per map: the first is taken as is, the rest combined into it; for
+ * model parts and structure submeshes */
+template<typename Part>
+static void build_chicago(gexxo::api& gfx, Part& part)
 {
     using stage_t   = gexxo::program_t::stage_t;
     using channel_t = gexxo::program_t::channel_t;
@@ -6233,6 +6244,7 @@ struct game_t
         fr     = make_frustum(g_proj * mv);
         drawn = culled = 0;
         water.clear();
+        see_through.clear();
     }
 
     void combat()
@@ -6310,6 +6322,11 @@ struct game_t
                 if(sm.water)
                 {
                     water.push_back({&page, &sm});
+                    continue;
+                }
+                if(sm.blend != blend_t::opaque)
+                {
+                    see_through.push_back({&page, &sm});
                     continue;
                 }
                 gexxo::draw_command cmd{
@@ -6545,6 +6562,52 @@ struct game_t
         }
     }
 
+    /* The structure's transparent shaders, over the water, by their maps and
+     * framebuffer blend, without writing depth */
+    void draw_see_through()
+    {
+        using bind_t = gexxo::texture_binding_t;
+        for(auto [page, sm] : see_through)
+        {
+            if(!sm->diffuse)
+                continue;
+            gexxo::draw_command cmd{
+                .call =
+                    {.indexed   = true,
+                     .instanced = true,
+                     .mode      = gexxo::drawing::primitive::triangle},
+                .data =
+                    {
+                        .elements =
+                            {.count  = sm->index_count,
+                             .offset = sm->index_offset,
+                             .type   = semantic::type_t::u16},
+                        .arrays =
+                            {.count = static_cast<u32>(page->verts.size())},
+                        .instances = {.count = 1},
+                    },
+                .program             = prog_diff,
+                .vertices            = page->vao,
+                .textures            = {bind_t{.texture = sm->diffuse}},
+                .instance_transforms = gsl::span<Matf4 const>(mvs, 1),
+                .material_color      = Vecf4{1.f},
+            };
+            if(sm->chicago_program)
+            {
+                cmd.program            = sm->chicago_program;
+                cmd.textures           = sm->chicago_maps;
+                cmd.texture_transforms = sm->chicago_uv;
+            }
+            gfx.submit(
+                cmd,
+                gexxo::cull_state{.front_face = false},
+                gexxo::blend_state{
+                    .additive = sm->blend == blend_t::add,
+                    .multiply = sm->blend == blend_t::multiply},
+                gexxo::depth_state{.write = false});
+        }
+    }
+
     void draw_flares()
     {
 #if defined(COFFEE_GEKKO)
@@ -6722,7 +6785,7 @@ struct game_t
     Matf4                                       mvs[1];
     frustum_t                                   fr{};
     u32                                         drawn{0}, culled{0};
-    std::vector<std::pair<page_t*, submesh_t*>> water;
+    std::vector<std::pair<page_t*, submesh_t*>> water, see_through;
     first_person_t const*                       held_view{nullptr};
 };
 
@@ -6763,6 +6826,7 @@ inline void game_t::add_stages(compo::EntityContainer& frames)
     add.template operator()<&game_t::draw_objects>();
     add.template operator()<&game_t::draw_shots>();
     add.template operator()<&game_t::draw_water>();
+    add.template operator()<&game_t::draw_see_through>();
     add.template operator()<&game_t::draw_sprites>();
     add.template operator()<&game_t::draw_flares>();
     add.template operator()<&game_t::draw_first_person>();
@@ -6929,6 +6993,8 @@ i32 coffee_main(i32 argc, cstring_w* argv)
                     sm.water_base = load_water_base(sm.water->base);
                     sm.water_sky  = load_water_sky(*sm.water);
                 }
+                if(sm.chicago.size() > 1)
+                    build_chicago(gfx, sm);
                 if(sm.diffuse)
                     diffuse_count++;
             }
