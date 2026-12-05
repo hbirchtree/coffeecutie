@@ -160,30 +160,66 @@ inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_
     return out;
 }
 
-/*! What a shot makes landing on global material `material`: that material's
- * response, else its parents' */
+/*! How a shot answers landing on global material `material`: that
+ * material's responses, else its nearest parent's */
 template<typename V>
-inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_container<V> const& map, i16 material)
+inline std::vector<material_response_t const*> impact_responses(
+    firing_t const& f, map_container<V> const& map, i16 material)
 {
-    std::vector<tag_reference<> const*> out;
+    std::vector<material_response_t const*> out;
     auto const* effect  = impact_effect_of(f, map);
     auto const  globals = map.template find<matg::globals_t>();
     if(!effect || !globals)
         return out;
-    auto const materials = map.span(globals->materials);
-    auto const* m = material >= 0 && static_cast<size_t>(material) < materials.size() ? &materials[static_cast<size_t>(material)] : nullptr;
+    auto const  materials = map.span(globals->materials);
+    auto const* m         = material >= 0 && static_cast<size_t>(material) < materials.size()
+                                ? &materials[static_cast<size_t>(material)]
+                                : nullptr;
     for(u32 depth = 0; m && out.empty() && depth < 8; depth++)
     {
         for(auto const* block : {&effect->sounds, &effect->effects})
             for(auto const& r : map.span(*block))
                 if(r.material.value() == m->name.value())
-                    response_sounds(map, r, out);
+                    out.push_back(&r);
         auto const parent = m->parent_name.value();
         m                 = nullptr;
         for(auto const& candidate : materials)
             if(parent && candidate.name.value() == parent)
                 m = &candidate;
     }
+    return out;
+}
+
+/*! What a shot sounds like landing on global material `material` */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_container<V> const& map, i16 material)
+{
+    std::vector<tag_reference<> const*> out;
+    for(auto const* r : impact_responses(f, map, material))
+        response_sounds(map, *r, out);
+    return out;
+}
+
+/*! The effects a shot plays landing on global material `material` */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map_container<V> const& map, i16 material)
+{
+    std::vector<tag_reference<> const*> out;
+    for(auto const* r : impact_responses(f, map, material))
+        if(r->tag.matches(tag_class_t::effe))
+            out.push_back(&r->tag);
+    return out;
+}
+
+/*! Every effect the barrel's shots can play landing, to load up front */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map_container<V> const& map)
+{
+    std::vector<tag_reference<> const*> out;
+    if(auto const* effect = impact_effect_of(f, map))
+        for(auto const& r : map.span(effect->effects))
+            if(r.tag.matches(tag_class_t::effe))
+                out.push_back(&r.tag);
     return out;
 }
 

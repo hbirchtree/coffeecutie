@@ -260,6 +260,10 @@ struct H3MapLoader : compo::SubsystemBase
         m_object_lights.clear();
         m_decorator_texels.clear();
         m_scene.decorators.clear();
+        m_scene.particle_systems.clear();
+        m_scene.particle_looks.clear();
+        m_scene.effect_particles.clear();
+        m_particle_looks.clear();
         m_indices.clear();
         m_material_index.clear();
         m_textures.clear();
@@ -451,6 +455,104 @@ struct H3MapLoader : compo::SubsystemBase
                             impacts += ensure_sound(*sound) != 0;
                     }
         cDebug("H3: {} weapon firing sounds, {} impact sounds", count, impacts);
+        for(auto const& profile : m_map->span(scnr->starting_profiles))
+            for(auto const* ref : {&profile.primary_weapon, &profile.secondary_weapon})
+                if(auto const weapon = m_map->get<el::weapon_t>(*ref))
+                    for(auto const& mode : firing_modes(*weapon, *m_map))
+                        for(auto const* effect : impact_effects(mode, *m_map))
+                            load_effect_particles(*effect);
+        cDebug("H3: {} impact particle systems, {} looks", m_scene.particle_systems.size(), m_scene.particle_looks.size());
+    }
+
+    static particles::input_t particle_input(u8 value)
+    {
+        return value < static_cast<u8>(particles::input_t::count) ? static_cast<particles::input_t>(value)
+                                                                  : particles::input_t::particle_age;
+    }
+
+    /* A property as the shared particles take it; a blob too short to read
+     * stands for its stored constant */
+    particles::property_t particle_property(el::particle_property_t const& in) const
+    {
+        particles::property_t out{
+            .input          = particle_input(in.input),
+            .range          = particle_input(in.range),
+            .modifier       = in.modifier <= 2 ? static_cast<particles::modifier_t>(in.modifier) : particles::modifier_t::none,
+            .modifier_input = particle_input(in.modifier_input),
+            .curve          = in.decode(*m_map),
+        };
+        if(!out.curve.valid)
+        {
+            out.curve.valid = true;
+            out.curve.lower = out.curve.upper = in.constant.value();
+        }
+        return out;
+    }
+
+    particles::vector_property_t particle_vector(el::particle_vector_t const& in) const
+    {
+        return {particle_property(in.mapping), in.from.value(), in.to.value()};
+    }
+
+    /* A prt3's look: its base map and blending, once each */
+    u32 particle_look(el::tag_reference<> const& ref)
+    {
+        auto const& map = *m_map;
+        auto const  particle = map.get<el::particle_t>(ref);
+        if(!particle)
+            return 0;
+        if(auto it = m_particle_looks.find(ref.tag_id.value()); it != m_particle_looks.end())
+            return it->second;
+        H3Scene::ParticleLook look;
+        auto const view = el::render_method_view::of(map, el::tagged<el::render_method_t>{particle.tag, &particle->method});
+        if(auto const* base = view ? view.texture("base_map") : nullptr)
+            if(auto const bitmap = map.get<el::bitmap_t>(base->bitmap))
+                if(auto tex = texture_for(*bitmap.tag))
+                {
+                    look.texture = *tex;
+                    look.curve   = curve_of(*bitmap.tag);
+                }
+        look.additive = !view || view.option("blend_mode") == "additive";
+        u32 const index = static_cast<u32>(m_scene.particle_looks.size());
+        m_scene.particle_looks.push_back(std::move(look));
+        m_particle_looks.emplace(ref.tag_id.value(), index);
+        return index;
+    }
+
+    /* An effe's particle systems, every event's, for spawning where it plays */
+    void load_effect_particles(el::tag_reference<> const& ref)
+    {
+        auto const& map    = *m_map;
+        auto const  effect = map.get<el::effect_t>(ref);
+        if(!effect || m_scene.effect_particles.contains(ref.tag_id.value()))
+            return;
+        auto& systems = m_scene.effect_particles[ref.tag_id.value()];
+        for(auto const& event : map.span(effect->events))
+            for(auto const& system : map.span(event.particle_systems))
+            {
+                particles::system_t out{.look = particle_look(system.particle)};
+                for(auto const& emitter : map.span(system.emitters))
+                    out.emitters.push_back({
+                        .shape             = static_cast<particles::shape_t>(std::min<u8>(static_cast<u8>(emitter.shape), 10)),
+                        .offset            = particle_vector(emitter.offset),
+                        .emission_radius   = particle_property(emitter.emission_radius),
+                        .emission_angle    = particle_property(emitter.emission_angle),
+                        .starting_count    = particle_property(emitter.starting_count),
+                        .maximum_count     = particle_property(emitter.maximum_count),
+                        .emission_rate     = particle_property(emitter.emission_rate),
+                        .lifespan          = particle_property(emitter.lifespan),
+                        .self_acceleration = particle_vector(emitter.self_acceleration),
+                        .initial_velocity  = particle_property(emitter.initial_velocity),
+                        .rotation          = particle_property(emitter.rotation),
+                        .rotation_rate     = particle_property(emitter.rotation_rate),
+                        .size              = particle_property(emitter.size),
+                        .scale             = particle_property(emitter.scale),
+                        .tint              = particle_property(emitter.tint),
+                        .alpha             = particle_property(emitter.alpha),
+                    });
+                systems.push_back(static_cast<u32>(m_scene.particle_systems.size()));
+                m_scene.particle_systems.push_back(std::move(out));
+            }
     }
 
     /* A snd! as a one-shot; its key, 0 if it does not play */
@@ -1037,6 +1139,10 @@ struct H3MapLoader : compo::SubsystemBase
         m_object_lights.clear();
         m_decorator_texels.clear();
         m_scene.decorators.clear();
+        m_scene.particle_systems.clear();
+        m_scene.particle_looks.clear();
+        m_scene.effect_particles.clear();
+        m_particle_looks.clear();
         m_indices.clear();
         build_zone(*scnr, m_zone_masks[static_cast<size_t>(zone_set)], eye);
         m_loader->trim();
@@ -3231,6 +3337,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::vector<Physics::Impact>          m_impacts;
 
     el::material_effects_t const* m_footsteps{nullptr}; /*!< The player unit's */
+    std::unordered_map<u32, u32>  m_particle_looks;     /*!< prt3 tag to look */
     WaterSurfaces                 m_water;
     std::optional<Vecf3>          m_step_from;
     time_point                    m_step_time{};
