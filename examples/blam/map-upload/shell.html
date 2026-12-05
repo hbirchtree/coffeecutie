@@ -402,9 +402,18 @@
   <section class="content" id="gamecube">
     <h2>GameCube disc</h2>
     <p>
-      Drop a Halo Xbox map to get a bootable <code>.gcm</code> of BlamGX with that map on it.
+      Drop Halo Xbox maps to get BlamGX with those maps, as a bootable <code>.gcm</code>
+      for Dolphin or as a folder for the console's SD card. Add <code>ui.map</code> for
+      the start menu, where a map is picked; without it BlamGX joins the gateway's server.
       In Dolphin, tick Config &gt; Advanced &gt; Enable MMU before opening the disc.
     </p>
+    <div class="options">
+      <label for="gc-output">Build</label>
+      <select id="gc-output">
+        <option value="gcm">a disc image (.gcm) for Dolphin</option>
+        <option value="sd">an SD card folder (.zip) for the console</option>
+      </select>
+    </div>
     <div class="options">
       <label for="gc-gateway">
         Gateway IP address for the console (empty to stay offline)
@@ -420,8 +429,8 @@
              placeholder="127.0.0.1:27105">
     </div>
     <div id="gc-drop" class="plasma drop-zone disabled" tabindex="0" role="button"
-         aria-label="Drop a map here to build a GameCube disc, or click to choose">
-      <strong>Drop a map for the disc</strong>
+         aria-label="Drop maps here to build BlamGX with them, or click to choose">
+      <strong>Drop maps for BlamGX</strong>
       <span>or click to choose files</span>
     </div>
     <input id="gc-picker" type="file" multiple hidden>
@@ -1399,8 +1408,8 @@
   const GC_DOL = 'BlamGX.dol';
   const GC_APPLOADER = 'gc_apploader.elf.img';
   const GC_LOADING = 'loading.tpl';
-  /* BlamGX opens this name, whichever map it is */
-  const GC_MAP_NAME = 'bloodgulch.map';
+  /* BlamGX looks for its files here when booted from the SD card */
+  const GC_SD_DIR = 'BlamGX/';
   const GC_DISC_SIZE = 1459978240;
   const GC_BOOT_SIZE = 0x2440;
 
@@ -1408,6 +1417,7 @@
   const gcPicker = document.getElementById('gc-picker');
   const gcGateway = document.getElementById('gc-gateway');
   const gcServer = document.getElementById('gc-server');
+  const gcOutput = document.getElementById('gc-output');
   const gcStatus = document.getElementById('gc-status');
   const gcDownload = document.getElementById('gc-download');
   const gcDownloadRow = document.getElementById('gc-download-row');
@@ -1503,6 +1513,79 @@
     return new Blob(parts, { type: 'application/octet-stream' });
   }
 
+  const gcCrcTable = new Uint32Array(256).map((_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++)
+      c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+
+  async function gcCrc32(blob) {
+    let crc = 0xFFFFFFFF;
+    const chunk = 16 << 20;
+    for (let at = 0; at < blob.size; at += chunk) {
+      const bytes = new Uint8Array(await blob.slice(at, at + chunk).arrayBuffer());
+      for (let i = 0; i < bytes.length; i++)
+        crc = gcCrcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  /* An uncompressed .zip of the files; maps barely compress */
+  async function buildZip(files) {
+    const encoder = new TextEncoder();
+    const parts = [], central = [];
+    let offset = 0;
+    const now = new Date();
+    const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) |
+                    (now.getSeconds() >> 1);
+    const dosDate = ((now.getFullYear() - 1980) << 9) |
+                    ((now.getMonth() + 1) << 5) | now.getDate();
+    for (const file of files) {
+      const name = encoder.encode(file.name);
+      const crc = await gcCrc32(file.data);
+      const size = file.data.size;
+      if (offset + size + 30 + name.length > 0xFFFFFFFF)
+        throw new Error('This is too large for one .zip, pick fewer maps');
+      const local = new Uint8Array(30 + name.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034B50, true);
+      lv.setUint16(4, 10, true);
+      lv.setUint16(10, dosTime, true);
+      lv.setUint16(12, dosDate, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, size, true);
+      lv.setUint32(22, size, true);
+      lv.setUint16(26, name.length, true);
+      local.set(name, 30);
+      const entry = new Uint8Array(46 + name.length);
+      const cv = new DataView(entry.buffer);
+      cv.setUint32(0, 0x02014B50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 10, true);
+      cv.setUint16(12, dosTime, true);
+      cv.setUint16(14, dosDate, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, size, true);
+      cv.setUint32(24, size, true);
+      cv.setUint16(28, name.length, true);
+      cv.setUint32(42, offset, true);
+      entry.set(name, 46);
+      parts.push(local, file.data);
+      central.push(entry);
+      offset += local.length + size;
+    }
+    const centralSize = central.reduce((sum, e) => sum + e.length, 0);
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054B50, true);
+    ev.setUint16(8, files.length, true);
+    ev.setUint16(10, files.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end], { type: 'application/zip' });
+  }
+
   async function gcFetch(name) {
     const response = await fetch(GC_DIR + name, { cache: 'no-cache' });
     if (!response.ok)
@@ -1528,42 +1611,67 @@
         items.push({ file, info, kind: KINDS[info.kind] || KINDS[0] });
       }
       const maps = items.filter(item => item.kind.prefix === 'xbox');
-      if (maps.length !== 1)
-        throw new Error('Drop exactly one Halo Xbox map');
-      const { file, info } = maps[0];
+      if (!maps.length)
+        throw new Error('Drop at least one Halo Xbox map');
+      /* As the server names its map, so BlamGX can follow it */
+      const mapName = ({ file, info }) =>
+        ((info.name || file.name.replace(/\.map$/i, ''))
+          .toLowerCase().replace(/[^a-z0-9_-]/g, '_')) + '.map';
+      const names = maps.map(mapName);
+      const twice = names.find((name, i) => names.indexOf(name) !== i);
+      if (twice)
+        throw new Error(`Two of these maps are both ${twice}`);
+      const sd = gcOutput.value === 'sd';
 
       gcSet('Fetching BlamGX...', 'busy');
       const [dol, apploader, loading] = await Promise.all(
         [GC_DOL, GC_APPLOADER, GC_LOADING].map(gcFetch));
 
-      gcSet('Transcoding...', 'busy');
       transcodeTarget('Gekko', true, true);
-      const bytes = new Uint8Array(
-        info.compressed ? await decompress(file) : await file.arrayBuffer());
-      const map = await transcodeMap(bytes, (done, total) => {
-        if (total)
-          gcSet(`Transcoding: ${done} of ${total} images`, 'busy');
-      });
-
-      const discFiles = [
-        { name: GC_MAP_NAME, data: new Blob([map.data]) },
-        { name: GC_LOADING, data: loading },
-      ];
+      const files = [{ name: GC_LOADING, data: loading }];
+      let converted = 0;
+      for (const [i, { file, info }] of maps.entries()) {
+        const which = maps.length > 1 ? ` ${names[i]} (${i + 1} of ${maps.length})` : '';
+        gcSet(`Transcoding${which}...`, 'busy');
+        const bytes = new Uint8Array(
+          info.compressed ? await decompress(file) : await file.arrayBuffer());
+        const map = await transcodeMap(bytes, (done, total) => {
+          if (total)
+            gcSet(`Transcoding${which}: ${done} of ${total} images`, 'busy');
+        });
+        files.push({ name: names[i], data: new Blob([map.data]) });
+        converted += map.converted;
+      }
       if (gatewayConfig !== null)
-        discFiles.push({ name: 'gateway.txt', data: new Blob([gatewayConfig]) });
-      const disc = buildGcm(dol, apploader, discFiles);
+        files.push({ name: 'gateway.txt', data: new Blob([gatewayConfig]) });
+
+      let output, extension;
+      if (sd) {
+        gcSet('Packing the folder...', 'busy');
+        output = await buildZip([
+          { name: GC_SD_DIR + GC_DOL, data: dol },
+          ...files.map(f => ({ name: GC_SD_DIR + f.name, data: f.data })),
+        ]);
+        extension = 'zip';
+      } else {
+        output = buildGcm(dol, apploader, files);
+        extension = 'gcm';
+      }
 
       if (gcDownload.href)
         URL.revokeObjectURL(gcDownload.href);
-      const stem = file.name.toLowerCase().replace(/\.map$/, '')
-        .replace(/[^a-z0-9_-]/g, '_');
-      gcDownload.href = URL.createObjectURL(disc);
-      gcDownload.download = `BlamGX-${stem}.gcm`;
+      const stem = names.length > 1
+        ? 'maps'
+        : names[0].replace(/\.map$/, '');
+      gcDownload.href = URL.createObjectURL(output);
+      gcDownload.download = `BlamGX-${stem}${sd ? '-sd' : ''}.${extension}`;
       gcDownload.textContent = `Download ${gcDownload.download}`;
       gcDownloadRow.hidden = false;
       gcDownload.click();
-      gcSet(`Done, ${(disc.size / 1048576).toFixed(0)} MiB, ` +
-            `${map.converted} images converted.`, 'ok');
+      gcSet(`Done, ${(output.size / 1048576).toFixed(0)} MiB, ` +
+            `${converted} images converted` +
+            (sd ? `. Unpack it to the SD card's root, then boot ${GC_SD_DIR}${GC_DOL} from Swiss.`
+                : '.'), 'ok');
     } catch (e) {
       gcSet(String(e.message || e), 'bad');
     } finally {
