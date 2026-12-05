@@ -6902,6 +6902,10 @@ i32 coffee_main(i32 argc, cstring_w* argv)
         g_map_name = "ui.map";
     else if(!g_launch.map.empty())
         g_map_name = g_launch.map;
+    // Without the default map, the first there is
+    if(!game_file_size(g_map_name.c_str()))
+        if(auto const maps = maps_on_disc(); !maps.empty())
+            g_map_name = maps.front();
 #if defined(FEATURE_ENABLE_Gexxo)
     gexxo::api gfx;
     gfx.load({});
