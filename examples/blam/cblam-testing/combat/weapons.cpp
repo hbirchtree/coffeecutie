@@ -1246,18 +1246,50 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         blam::scn::projectile const& proj,
         Vecf3 const&                 direction)
     {
-        Physics::Event   ev{Physics::Event::Raycast};
-        Physics::Raycast ray{
-            .from   = shot.position,
-            .to     = shot.position + direction * Projectile::reach(proj),
-            .ignore = shot.vehicle ? shot.vehicle : shot.shooter,
-            .rewind = shot.view_tick,
-            .rewind_unit = shot.target,
-            .unit_rewind = shot.target_tick,
-        };
-        p.template subsystem<PhysicsBus>().process(ev, &ray);
-        if(!ray.hit || ray.entity_id == 0)
-            return;
+        Vecf3 const end  = shot.position + direction * Projectile::reach(proj);
+        Vecf3       from = shot.position;
+        u64         past = shot.vehicle ? shot.vehicle : shot.shooter;
+        /* Through every body whose material the round overpenetrates */
+        for(u32 pierced = 0; pierced < max_pierced; pierced++)
+        {
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{
+                .from        = from,
+                .to          = end,
+                .ignore      = past,
+                .rewind      = shot.view_tick,
+                .rewind_unit = shot.target,
+                .unit_rewind = shot.target_tick,
+            };
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            if(!ray.hit || ray.entity_id == 0)
+                return;
+            strike(p, shot, projectile, proj, direction, ray);
+            if(!overpenetrates(p, proj, ray))
+                return;
+            past = ray.entity_id;
+            from = ray.point + direction * pierce_step;
+        }
+    }
+
+    bool overpenetrates(Proxy& p, blam::scn::projectile const& proj, Physics::Raycast const& ray)
+    {
+        auto const& files     = p.template subsystem<BlamFiles<halo_version>>();
+        auto        responses = proj.material_responses.data(files.container.magic);
+        auto const  material  = static_cast<size_t>(struck_material(p, ray, files));
+        return responses.has_value() && material < responses.value().size() &&
+               responses.value()[material].default_response ==
+                   blam::scn::projectile::response_t::overpenetrate;
+    }
+
+    void strike(
+        Proxy&                       p,
+        WeaponFireEvent const&       shot,
+        blam::tagref_t const&        projectile,
+        blam::scn::projectile const& proj,
+        Vecf3 const&                 direction,
+        Physics::Raycast const&      ray)
+    {
         auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
         ObjectHitEvent hit{
             .projectile     = projectile,
@@ -2149,6 +2181,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
 
     /* Ahead of the eye, clear of the body that fires */
     static constexpr f32 muzzle_distance = WeaponFireEvent::muzzle_distance;
+    static constexpr u32 max_pierced     = 8;
+    static constexpr f32 pierce_step     = .01f; /* wu past a body before tracing on */
     static constexpr f32 melee_time      = .8f;  /* s, a strike to the next */
     static constexpr f32 press_buffer    = .3f;  /* s a press waits for a busy hand */
     static constexpr f32 melee_reach     = 1.2f; /* wu, from the eye */
