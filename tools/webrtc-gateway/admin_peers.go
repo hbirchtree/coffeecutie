@@ -82,7 +82,11 @@ func (t peersTab) Update(msg tea.Msg) (peersTab, tea.Cmd) {
 }
 
 func (t peersTab) View() string {
-	return peerHeader(time.Now()) + "\n" + t.table.View() + "\n" + t.graphView()
+	view := peerHeader(time.Now()) + "\n" + t.table.View() + "\n" + t.graphView()
+	if rows := meshRows(time.Now()); len(rows) > 0 {
+		view += "\n\nGateway mesh (avg RTT, as measured by the first gateway)\n" + strings.Join(rows, "\n")
+	}
+	return view
 }
 
 // peerGraphLines is the rows graphView takes: title, plot, x axis.

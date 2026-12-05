@@ -123,6 +123,7 @@ func (f *federationState) masterUp(link *peerLink) {
 	f.mu.Lock()
 	f.master = link
 	f.mu.Unlock()
+	link.send(peerMessage{Type: "peer-info", ProbePort: settings.punchPortToAdvertise, ProbeHost: settings.publicIP})
 	for id, srv := range activeLocalServers() {
 		if err := f.claim(id, srv.publicKey, srv.transports); err != nil {
 			if errors.Is(err, errMasterUnreachable) {
@@ -147,6 +148,7 @@ func (f *federationState) masterDown(link *peerLink) {
 	defer f.mu.Unlock()
 	if f.master == link {
 		f.master, f.list = nil, nil
+		mesh.setRoster(nil)
 	}
 }
 
@@ -163,6 +165,8 @@ func (f *federationState) fromMaster(m peerMessage) {
 		f.mu.Lock()
 		f.list = append([]byte(nil), m.Servers...)
 		f.mu.Unlock()
+	case "peer-roster":
+		mesh.setRoster(m.Roster)
 	}
 }
 
@@ -221,6 +225,10 @@ func (f *federationState) fromRegional(link *peerLink, m peerMessage) {
 		}
 		f.mu.Unlock()
 		serverIDOwners.touch(m.ServerID, time.Now())
+	case "peer-info":
+		mesh.regionalInfo(link, m)
+	case "peer-rtt":
+		mesh.report(link, m.RTTs)
 	}
 }
 

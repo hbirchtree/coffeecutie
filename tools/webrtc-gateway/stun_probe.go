@@ -73,6 +73,9 @@ func (s *stunResponder) reply(packet []byte, addr *net.UDPAddr, now time.Time) [
 	if !s.allow(stunRateKey(addr.IP), now) {
 		return nil
 	}
+	if signed := mesh.answer(req, addr); signed != nil {
+		return signed
+	}
 	resp, err := stun.Build(
 		stun.NewTransactionIDSetter(req.TransactionID),
 		stun.BindingSuccess,

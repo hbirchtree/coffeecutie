@@ -1691,7 +1691,7 @@ func removeRegistration(id string, srv *registeredServer) bool {
 }
 
 func challengeListener() {
-	buf := make([]byte, 256)
+	buf := make([]byte, 512)
 	for {
 		n, addr, err := challengeSock.ReadFromUDP(buf)
 		if err != nil {
