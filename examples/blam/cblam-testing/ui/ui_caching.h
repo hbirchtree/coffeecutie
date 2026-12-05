@@ -254,12 +254,8 @@ return out;
                     font_item.glyph_map[ch.character] = entry;
                 });
 
-            /* Korean fonts have no character tables; some of their strings
-             * (keyboard labels) name glyphs by table position from 0xA1 */
-            bool const hangul = std::any_of(chars.begin(), chars.end(), [](auto const& ch) {
-                return ch.character >= 0xAC00 && ch.character <= 0xD7A3;
-            });
-            for(size_t i = 0; hangul && i < chars.size(); i++)
+            bool const by_place = names_glyphs_by_place(chars);
+            for(size_t i = 0; by_place && i < chars.size(); i++)
             {
                 auto const code = static_cast<u16>(0xA1 + i);
                 auto const glyph = font_item.glyph_map.find(chars[i].character);
