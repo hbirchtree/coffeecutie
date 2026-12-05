@@ -1297,6 +1297,16 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(shot.trigger >= modes.size())
                 return;
             auto const&      mode  = modes[shot.trigger];
+            if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
+                for(auto const* sound : firing_sounds(mode, map))
+                {
+                    SoundEvent     ev{.type = SoundEvent::play_sound};
+                    PlaySoundEvent play{
+                        .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
+                        .position = shot.position,
+                    };
+                    sounds->inject(ev, &play);
+                }
             i32 const        count = std::max<i32>(projectiles_per_shot(mode), 1);
             f32 const        error = error_angle(mode, shot.error);
             f32 const        push  = impact_acceleration(mode, map);
