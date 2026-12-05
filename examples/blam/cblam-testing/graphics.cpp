@@ -565,10 +565,13 @@ i32 blam_main()
                 snd.collect_info(*e.service<comp_app::AppInfo>());
             }
 #endif
+#if defined(FEATURE_ENABLE_DiscordLatte) || defined(FEATURE_ENABLE_Net)
+            auto online_worker = rq::runtime_queue::CreateNewThreadQueue("Online").value();
+#endif
 #if defined(FEATURE_ENABLE_DiscordLatte)
             using namespace net::url_literals;
             auto& discord = e.register_subsystem_inplace<discord::Subsystem>(
-                rq::runtime_queue::CreateNewThreadQueue("Online").value(),
+                online_worker,
                 discord::DiscordOptions("1194446879027646576"));
             discord.start();
 
@@ -752,7 +755,9 @@ i32 blam_main()
             alloc_ui_system(e);
             alloc_profile_provider(e);
             alloc_game_setup_provider(e);
-            alloc_server_browser(e, arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string());
+#if defined(FEATURE_ENABLE_Net)
+            alloc_server_browser(e, arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string(), online_worker);
+#endif
             /* The server decides the game; a client is told it */
             if(arguments.count("game-type") && !arguments.count("server"))
             {
