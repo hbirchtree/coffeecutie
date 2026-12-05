@@ -819,7 +819,8 @@ i32 blam_main()
                 e,
                 arguments.count("gateway-auth-key")
                     ? arguments["gateway-auth-key"].as<std::string>()
-                    : std::string());
+                    : std::string(),
+                background_worker);
             alloc_ticks(e);
 #if defined(FEATURE_ENABLE_ComponentBundleSetup_DummyPlug)
             /* Network scenarios script both ends on session time */

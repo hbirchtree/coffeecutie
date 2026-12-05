@@ -2075,7 +2075,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             k_ESteamNetworkingConfig_LogLevel_P2PRendezvous,
             k_ESteamNetworkingSocketsDebugOutputType_Verbose);
         m_webrtcBootstrap = new webrtc_signaling::GatewayConnectBootstrap(
-            gateway, server_id, m_client_auth);
+            gateway, server_id, m_client_auth, m_worker);
         m_webrtcBootstrap->Start();
         m_net_state.client_state = NetworkState::ClientState::Establishing;
     }
@@ -6180,6 +6180,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
      * rosters, connection changes) are invisible to the GameEventBus
      * catch-all recorder, so they're recorded here at the handler sites. */
     Journal* m_journal{nullptr};
+    /* Shared, for short network jobs */
+    rq::runtime_queue* m_worker{nullptr};
 
     void journal(std::string_view type, nlohmann::json data = {})
     {
@@ -6839,7 +6841,7 @@ std::vector<NetworkState::RosterEntry> PlayerRoster::roster(
 }
 
 void alloc_networking(
-    compo::EntityContainer& e, std::string const& gateway_auth_key)
+    compo::EntityContainer& e, std::string const& gateway_auth_key, rq::runtime_queue* worker)
 {
     ProfContext _;
     e.register_subsystem_inplace<NetworkState>();
@@ -6853,6 +6855,7 @@ void alloc_networking(
         gateway_auth_key);
     e.register_subsystem_inplace<NetSend>();
     networking.m_journal = &e.subsystem_cast<Journal>();
+    networking.m_worker  = worker;
     /* A checkpoint on disk brings its objects' net ids: new ones go past them */
     e.subsystem_cast<SaveState>().persist(
         "network",

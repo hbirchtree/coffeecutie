@@ -5,6 +5,7 @@
 #include <GameNetworkingSockets/steam/steamnetworkingsockets.h>
 
 #include <coffee/core/debug/formatting.h>
+#include <coffee/core/task_queue/task.h>
 #include <nlohmann/json.hpp>
 #include <peripherals/identify/system.h>
 #include <peripherals/semantic/chunk.h>
@@ -16,6 +17,22 @@
 #if defined(FEATURE_ENABLE_Net)
 #include <coffee/net/net_resource.h>
 #endif
+
+#if !defined(COFFEE_WASM) && !defined(_WIN32)
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+#include <array>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <random>
+#include <thread>
 
 using namespace Coffee::Logging;
 
@@ -103,11 +120,223 @@ struct GatewayConnectBootstrap::RefusalQuery
 #endif
 };
 
+/* Times the gateways a join could be routed through: /gateways lists them,
+ * three STUN Binding requests go to each, and the best round trip of each
+ * goes out with the join */
+struct GatewayConnectBootstrap::GatewayProbe
+{
+#if defined(FEATURE_ENABLE_Net) && defined(USE_CURL) && !defined(COFFEE_WASM) && !defined(_WIN32)
+    using clock = std::chrono::steady_clock;
+
+    struct target_t
+    {
+        std::string                 id;
+        sockaddr_in                 addr{};
+        std::optional<clock::duration> best;
+    };
+    struct sent_t
+    {
+        size_t            target;
+        clock::time_point at;
+    };
+
+    net::curl_context     context = std::make_shared<net::curl_data>(net::queue_behavior::none, std::chrono::milliseconds(10));
+    net::Resource         list;
+    std::string           host;
+    bool                  listed{false};
+    bool                  listFailed{false};
+    int                   sock{-1};
+    std::vector<target_t> targets;
+    std::map<std::array<uint8_t, 12>, sent_t> sent;
+    int                   rounds{0};
+
+    static std::string listUrl(std::string const& gateway)
+    {
+        for(auto [from, to] : {std::pair{"wss://", "https://"}, std::pair{"ws://", "http://"}})
+            if(gateway.starts_with(from))
+                return to + gateway.substr(std::string_view(from).size()) + "/gateways";
+        return {};
+    }
+
+    explicit GatewayProbe(std::string const& gateway)
+        : list(context, net::MkUrl(listUrl(gateway), semantic::HTTPAccess::GET | semantic::HTTPAccess::NoRedirect))
+    {
+        auto rest = gateway.substr(gateway.find("://") + 3);
+        host      = rest.substr(0, rest.find_first_of(":/"));
+        if(list.request().host.empty() || host.empty())
+        {
+            listFailed = true;
+            return;
+        }
+        list.pushAsync(
+            http::method_t::get, {}, [this] { listed = true; }, [this] { listFailed = true; });
+    }
+
+    ~GatewayProbe()
+    {
+        if(sock >= 0)
+            ::close(sock);
+    }
+
+    static std::optional<sockaddr_in> resolve(std::string const& host, std::string const& port)
+    {
+        addrinfo hints{};
+        hints.ai_family   = AF_INET;
+        hints.ai_socktype = SOCK_DGRAM;
+        addrinfo* found   = nullptr;
+        if(::getaddrinfo(host.c_str(), port.c_str(), &hints, &found) != 0 || !found)
+            return std::nullopt;
+        auto addr = *reinterpret_cast<sockaddr_in*>(found->ai_addr);
+        ::freeaddrinfo(found);
+        return addr;
+    }
+
+    void startProbes()
+    {
+        auto const data = list.data();
+        if(list.responseCode() != 200 || !data)
+            return;
+        auto const json = nlohmann::json::parse(
+            std::string_view(reinterpret_cast<char const*>(data->view.data()), data->view.size()), nullptr, false);
+        if(!json.is_object() || !json.contains("gateways") || !json["gateways"].is_array())
+            return;
+        for(auto const& entry : json["gateways"])
+        {
+            if(!entry.is_object() || !entry.contains("id") || !entry.contains("probe") ||
+               !entry["id"].is_string() || !entry["probe"].is_string() || targets.size() >= 16)
+                continue;
+            auto probe = entry["probe"].get<std::string>();
+            auto colon = probe.rfind(':');
+            if(colon == std::string::npos)
+                continue;
+            auto addr = resolve(colon == 0 ? host : probe.substr(0, colon), probe.substr(colon + 1));
+            if(addr)
+                targets.push_back({entry["id"].get<std::string>(), *addr});
+        }
+        sock = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if(sock < 0 || targets.empty())
+            return;
+        ::fcntl(sock, F_SETFL, ::fcntl(sock, F_GETFL) | O_NONBLOCK);
+    }
+
+    void sendProbes()
+    {
+        static std::mt19937 rng{std::random_device{}()};
+        for(size_t i = 0; i < targets.size(); ++i)
+        {
+            std::array<uint8_t, 20> req{0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42};
+            std::array<uint8_t, 12> txid;
+            for(auto& b : txid)
+                b = static_cast<uint8_t>(rng());
+            std::copy(txid.begin(), txid.end(), req.begin() + 8);
+            sent[txid] = {i, clock::now()};
+            ::sendto(sock, req.data(), req.size(), 0, reinterpret_cast<sockaddr const*>(&targets[i].addr), sizeof(sockaddr_in));
+        }
+    }
+
+    void readReplies()
+    {
+        std::array<uint8_t, 512> buf;
+        while(true)
+        {
+            auto n = ::recv(sock, buf.data(), buf.size(), 0);
+            if(n < 20)
+                return;
+            auto const arrived = clock::now();
+            if(buf[0] != 0x01 || buf[1] != 0x01)
+                continue;
+            std::array<uint8_t, 12> txid;
+            std::copy(buf.begin() + 8, buf.begin() + 20, txid.begin());
+            auto it = sent.find(txid);
+            if(it == sent.end())
+                continue;
+            auto  rtt  = arrived - it->second.at;
+            auto& best = targets[it->second.target].best;
+            if(!best || rtt < *best)
+                best = rtt;
+            sent.erase(it);
+        }
+    }
+
+    /* Blocking, on the shared worker: the list, then three probes to
+     * each gateway and up to 300 ms for their replies */
+    void run()
+    {
+        auto const until = clock::now() + std::chrono::milliseconds(1500);
+        while(!listed && !listFailed && clock::now() < until)
+        {
+            context->process();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if(!listed)
+            return;
+        startProbes();
+        if(sock < 0 || targets.empty())
+            return;
+        for(rounds = 0; rounds < 3; ++rounds)
+            sendProbes();
+        auto const replies = clock::now() + std::chrono::milliseconds(300);
+        while(!sent.empty())
+        {
+            auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(replies - clock::now()).count();
+            pollfd     ready{sock, POLLIN, 0};
+            if(left <= 0 || ::poll(&ready, 1, static_cast<int>(left)) <= 0)
+                break;
+            readReplies();
+        }
+    }
+
+    std::string why() const
+    {
+        if(listFailed || (listed && list.responseCode() != 200))
+            return fmt::format("no gateway list ({})", list.responseCode());
+        if(!listed)
+            return "the gateway list took too long";
+        return fmt::format("none of {} gateways answered in time ({} rounds)", targets.size(), rounds);
+    }
+
+    std::string hints() const
+    {
+        std::string out;
+        for(auto const& t : targets)
+            if(t.best)
+                out += fmt::format(
+                    "{}{}:{:.2f}", out.empty() ? "" : ",", t.id,
+                    std::chrono::duration<double, std::milli>(*t.best).count());
+        return out;
+    }
+#else
+    explicit GatewayProbe(std::string const&)
+    {
+    }
+    void run()
+    {
+    }
+    std::string why() const
+    {
+        return "not on this platform";
+    }
+    std::string hints() const
+    {
+        return {};
+    }
+#endif
+};
+
+/* What the probe job hands back to the main thread */
+struct GatewayConnectBootstrap::ProbeResult
+{
+    std::mutex  mutex;
+    bool        done{false};
+    std::string hints, why;
+};
+
 GatewayConnectBootstrap::GatewayConnectBootstrap(
-    std::string gatewayUrl, std::string serverId, WebrtcAuth auth)
+    std::string gatewayUrl, std::string serverId, WebrtcAuth auth, rq::runtime_queue* worker)
     : m_gatewayUrl(std::move(gatewayUrl))
     , m_serverId(std::move(serverId))
     , m_auth(std::move(auth))
+    , m_worker(worker)
 {
 }
 
@@ -192,13 +421,30 @@ void GatewayConnectBootstrap::Start()
         fail("the gateway closed the connection");
     });
 
-    m_ws->open(signalUrl());
+    if(!m_worker)
+    {
+        m_ws->open(signalUrl());
+        return;
+    }
+    /* Opened once the probe is done, see Failed() */
+    m_probe      = std::make_shared<ProbeResult>();
+    m_probeStart = std::chrono::steady_clock::now();
+    [[maybe_unused]] auto queued = rq::runtime_queue::QueueImmediate(
+        m_worker, rq::detail::duration(), [result = m_probe, gateway = m_gatewayUrl] {
+            GatewayProbe probe(gateway);
+            probe.run();
+            std::lock_guard<std::mutex> lock(result->mutex);
+            result->hints = probe.hints();
+            result->why   = probe.why();
+            result->done  = true;
+        });
 }
 
 std::string GatewayConnectBootstrap::signalUrl() const
 {
-    return m_gatewayUrl + "/signal" +
-           (m_serverId.empty() ? "" : "?server=" + m_serverId);
+    if(m_serverId.empty())
+        return m_gatewayUrl + "/signal";
+    return m_gatewayUrl + "/signal?server=" + m_serverId + (m_rttHints.empty() ? "" : "&rtt=" + m_rttHints);
 }
 
 void GatewayConnectBootstrap::onWebSocketOpen()
@@ -351,8 +597,27 @@ bool GatewayConnectBootstrap::Ready() const
     return m_haveSessionId && m_dataChannelOpen && !m_failed;
 }
 
+
+
 bool GatewayConnectBootstrap::Failed()
 {
+    if(m_probe)
+    {
+        std::string hints, why = "the background worker took too long";
+        {
+            std::lock_guard<std::mutex> lock(m_probe->mutex);
+            /* A worker busy with a map load doesn't hold the join up */
+            if(!m_probe->done && std::chrono::steady_clock::now() - m_probeStart < std::chrono::seconds(2))
+                return false;
+            if(m_probe->done)
+                hints = m_probe->hints, why = m_probe->why;
+        }
+        m_rttHints = std::move(hints);
+        cDebug("webrtc_signaling: gateway round trips: {}", m_rttHints.empty() ? why : m_rttHints);
+        m_probe.reset();
+        m_ws->open(signalUrl());
+    }
+
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if(!m_failed || m_wsOpen)
