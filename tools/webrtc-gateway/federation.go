@@ -47,8 +47,15 @@ type federationState struct {
 	waiting map[uint64]chan peerMessage
 	// list is the master's last pushed /server-list body, homes where its
 	// servers are joined.
-	list  []byte
-	homes map[string]string
+	list    []byte
+	homes   map[string]string
+	remotes map[string]remoteServerInfo
+}
+
+// remoteServerInfo is where a server is held, for chaining a join to it.
+type remoteServerInfo struct {
+	Key        string   `json:"key"` // the holding gateway's key, base64
+	Transports []string `json:"transports"`
 }
 
 var federation = &federationState{remote: map[string]*remoteServer{}, waiting: map[uint64]chan peerMessage{}}
@@ -150,7 +157,7 @@ func (f *federationState) masterDown(link *peerLink) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.master == link {
-		f.master, f.list, f.homes = nil, nil, nil
+		f.master, f.list, f.homes, f.remotes = nil, nil, nil, nil
 		mesh.setRoster(nil)
 	}
 }
@@ -166,10 +173,20 @@ func (f *federationState) fromMaster(m peerMessage) {
 		}
 	case "peer-servers":
 		f.mu.Lock()
-		f.list, f.homes = append([]byte(nil), m.Servers...), m.Homes
+		f.list, f.homes, f.remotes = append([]byte(nil), m.Servers...), m.Homes, m.Remotes
 		f.mu.Unlock()
 	case "peer-roster":
 		mesh.setRoster(m.Roster)
+	case "chain-open", "chain-ready", "chain-refused", "chain-close":
+		from := m.From
+		if from == "" {
+			f.mu.Lock()
+			if f.master != nil {
+				from = encodePeerKey(f.master.key)
+			}
+			f.mu.Unlock()
+		}
+		chainMessage(from, m)
 	}
 }
 
@@ -232,6 +249,10 @@ func (f *federationState) fromRegional(link *peerLink, m peerMessage) {
 		mesh.regionalInfo(link, m)
 	case "peer-rtt":
 		mesh.report(link, m.RTTs)
+	case "peer-forward":
+		forward(link, m)
+	case "chain-open", "chain-ready", "chain-refused", "chain-close":
+		chainMessage(encodePeerKey(link.key), m)
 	}
 }
 
@@ -316,7 +337,7 @@ func pushServerLists() {
 		if err != nil {
 			continue
 		}
-		msg := peerMessage{Type: "peer-servers", Servers: list, Homes: federation.remoteHomes()}
+		msg := peerMessage{Type: "peer-servers", Servers: list, Homes: federation.remoteHomes(), Remotes: federation.allRemotes()}
 		body, _ := json.Marshal(msg)
 		live := map[*peerLink][]byte{}
 		for _, link := range peerGateways.snapshot() {
@@ -336,6 +357,32 @@ func pushServerLists() {
 }
 
 // Shared ------------------------------------------------------------------
+
+// allRemotes says which gateway holds every server the master lists.
+func (f *federationState) allRemotes() map[string]remoteServerInfo {
+	self := encodePeerKey(peering.key.Public().(ed25519.PublicKey))
+	out := map[string]remoteServerInfo{}
+	for id, srv := range activeLocalServers() {
+		out[id] = remoteServerInfo{Key: self, Transports: srv.transports}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, srv := range f.remote {
+		out[id] = remoteServerInfo{Key: encodePeerKey(srv.link.key), Transports: srv.transports}
+	}
+	return out
+}
+
+// remoteInfo is where a server not registered here is held.
+func (f *federationState) remoteInfo(id string) (remoteServerInfo, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if srv, ok := f.remote[id]; ok {
+		return remoteServerInfo{Key: encodePeerKey(srv.link.key), Transports: srv.transports}, true
+	}
+	info, ok := f.remotes[id]
+	return info, ok
+}
 
 // remoteHomes maps each regional gateway's servers to its address for
 // players, where the operator gave one.

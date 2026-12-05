@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"log"
 	"net"
+	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,7 +120,18 @@ func (s *meshState) sendRosters() {
 	for link, addr := range s.probeAddrs {
 		members = append(members, member{link, encodePeerKey(link.key), addr})
 	}
+	// The master pairs up too; regional gateways know its host from the
+	// address they dial, so only the port goes out.
+	self := member{nil, encodePeerKey(peering.key.Public().(ed25519.PublicKey)), ":" + strconv.Itoa(settings.punchPortToAdvertise)}
+	if len(members) > 0 {
+		members = append(members, self)
+	}
 	rosters := map[*peerLink][]meshPeer{}
+	if len(members) == 0 {
+		s.mu.Unlock()
+		s.setRoster(nil)
+		return
+	}
 	for _, a := range members {
 		roster := []meshPeer{}
 		for _, b := range members {
@@ -133,12 +146,21 @@ func (s *meshState) sendRosters() {
 				pk = base64.StdEncoding.EncodeToString(raw)
 				s.pairKeys[id] = pk
 			}
-			roster = append(roster, meshPeer{Key: b.key, Name: b.link.name, Addr: b.addr, PairKey: pk})
+			name := "master"
+			if b.link != nil {
+				name = b.link.name
+			}
+			roster = append(roster, meshPeer{Key: b.key, Name: name, Addr: b.addr, PairKey: pk})
 		}
 		rosters[a.link] = roster
 	}
 	s.mu.Unlock()
+	s.setRoster(nil)
 	for link, roster := range rosters {
+		if link == nil {
+			s.setRoster(roster)
+			continue
+		}
 		link.send(peerMessage{Type: "peer-roster", Roster: roster})
 	}
 }
@@ -198,6 +220,32 @@ func (s *meshState) setRoster(roster []meshPeer) {
 			delete(s.rtts, key)
 		}
 	}
+}
+
+// peerAddr is where a roster gateway takes probes and chained packets; the
+// master's host is the one dialled for the peer link.
+func (s *meshState) peerAddr(peerKey string) *net.UDPAddr {
+	s.mu.Lock()
+	p, ok := s.roster[peerKey]
+	s.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	addr := p.Addr
+	if strings.HasPrefix(addr, ":") {
+		masterLink.mu.Lock()
+		u, err := url.Parse(masterLink.url)
+		masterLink.mu.Unlock()
+		if err != nil || u.Hostname() == "" {
+			return nil
+		}
+		addr = net.JoinHostPort(u.Hostname(), addr[1:])
+	}
+	resolved, err := net.ResolveUDPAddr("udp", addr)
+	if err != nil {
+		return nil
+	}
+	return resolved
 }
 
 func (s *meshState) pairKey(peerKey string) (string, bool) {
@@ -291,8 +339,8 @@ func runMeshProbes(self ed25519.PublicKey) {
 		pending = map[[stun.TransactionIDSize]byte]outstanding{}
 		mu.Unlock()
 		for _, p := range roster {
-			addr, err := net.ResolveUDPAddr("udp", p.Addr)
-			if err != nil {
+			addr := mesh.peerAddr(p.Key)
+			if addr == nil {
 				continue
 			}
 			req, err := stun.Build(stun.TransactionID, stun.BindingRequest,

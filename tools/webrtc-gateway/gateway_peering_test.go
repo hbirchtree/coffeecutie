@@ -218,7 +218,7 @@ func TestPeerLinkOverWebsocketMeasuresRTT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { awaitLinkGone(t, conn, pubOf(regional)) })
 	if _, err := regionalHandshake(conn, regional, "eu", pubOf(master)); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestPeerLinkSeesForwardedAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { awaitLinkGone(t, conn, pubOf(regional)) })
 	if _, err := regionalHandshake(conn, regional, "eu", pubOf(master)); err != nil {
 		t.Fatal(err)
 	}
@@ -383,4 +383,24 @@ func TestPeerLinkSeesForwardedAddress(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("link never registered")
+}
+
+// awaitLinkGone closes a test's peer link and waits for the gateway to let
+// go of it, so the globals it reads aren't restored under it.
+func awaitLinkGone(t *testing.T, conn *websocket.Conn, key ed25519.PublicKey) {
+	conn.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		gone := true
+		for _, l := range peerGateways.snapshot() {
+			if l.key.Equal(key) {
+				gone = false
+			}
+		}
+		if gone {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("peer link never released")
 }
