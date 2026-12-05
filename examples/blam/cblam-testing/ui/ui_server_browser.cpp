@@ -294,7 +294,7 @@ struct ServerBrowser : compo::SubsystemBase
     }
 };
 
-void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
+void alloc_server_browser(compo::EntityContainer& e, std::string gateway, rq::runtime_queue* queue)
 {
     using func_t  = blam::ui_element::function_t;
     using input_t = blam::ui_element::data_function_t;
@@ -306,7 +306,7 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway)
 #if defined(FEATURE_ENABLE_Net)
     if(!browser.gateway.empty())
     {
-        browser.worker     = rq::runtime_queue::CreateNewThreadQueue("Server list").value();
+        browser.worker     = queue;
         browser.on_fetched = rq::runtime_queue::BindToQueue(
             std::function<void(std::shared_ptr<server_list_t>)>(
                 [&browser](std::shared_ptr<server_list_t> found) {

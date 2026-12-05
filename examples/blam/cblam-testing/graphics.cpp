@@ -565,10 +565,12 @@ i32 blam_main()
                 snd.collect_info(*e.service<comp_app::AppInfo>());
             }
 #endif
+            /* Map reads, Halo 2 cache reads, the server list and Discord */
+            auto* background_worker = rq::runtime_queue::CreateNewThreadQueue("Background Worker").value();
 #if defined(FEATURE_ENABLE_DiscordLatte)
             using namespace net::url_literals;
             auto& discord = e.register_subsystem_inplace<discord::Subsystem>(
-                rq::runtime_queue::CreateNewThreadQueue("Online").value(),
+                background_worker,
                 discord::DiscordOptions("1194446879027646576"));
             discord.start();
 
@@ -736,7 +738,7 @@ i32 blam_main()
                     create_touch_overlay(e);
             }
             install_imgui_widgets(e, [](Url const&) {});
-            create_resources(e);
+            create_resources(e, background_worker);
             create_shaders(e);
             set_resource_labels(e);
             alloc_renderer(e);
@@ -752,7 +754,9 @@ i32 blam_main()
             alloc_ui_system(e);
             alloc_profile_provider(e);
             alloc_game_setup_provider(e);
-            alloc_server_browser(e, arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string());
+#if defined(FEATURE_ENABLE_Net)
+            alloc_server_browser(e, arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string(), background_worker);
+#endif
             /* The server decides the game; a client is told it */
             if(arguments.count("game-type") && !arguments.count("server"))
             {

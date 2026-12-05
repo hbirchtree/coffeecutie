@@ -217,7 +217,7 @@ i32 pose_demo_main()
             if(auto window = e.service<comp_app::WindowInfo>())
                 window->setName("Blam Pose Demo");
 
-            create_resources(e);
+            create_resources(e, rq::runtime_queue::CreateNewThreadQueue("Background Worker").value());
             create_shaders(e);
             set_resource_labels(e);
             alloc_renderer(e);
