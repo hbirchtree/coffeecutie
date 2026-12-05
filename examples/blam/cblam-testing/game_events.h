@@ -980,7 +980,7 @@ struct ServerConnectEvent
 
     /* Only used with type == Listen: how many connections it takes; with
      * the host, the 16 players the server list advertises */
-    static constexpr libc_types::u32 default_max_clients = 15;
+    static constexpr libc_types::u32 default_max_clients = 256;
     libc_types::u32 max_clients{default_max_clients};
 };
 
