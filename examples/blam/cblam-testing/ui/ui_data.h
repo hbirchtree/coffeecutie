@@ -160,6 +160,18 @@ struct UIDataSource : compo::SubsystemBase
         m_values[std::string(widget)] = {std::move(get), std::move(set)};
     }
 
+    /* Values a spinner offers past its own string list */
+    void bind_extra_items(std::string_view widget, std::vector<std::u16string> items)
+    {
+        m_extra_items[std::string(widget)] = std::move(items);
+    }
+
+    std::vector<std::u16string> const* extra_items(std::string_view widget) const
+    {
+        auto it = m_extra_items.find(std::string(widget));
+        return it != m_extra_items.end() ? &it->second : nullptr;
+    }
+
     void bind_text(std::string_view widget, text_t&& text)
     {
         m_texts[std::string(widget)] = std::move(text);
@@ -266,6 +278,7 @@ struct UIDataSource : compo::SubsystemBase
   private:
     std::unordered_map<blam::ui_element::function_t, function_t> m_functions;
     std::unordered_map<std::string, value_t>        m_values;
+    std::unordered_map<std::string, std::vector<std::u16string>> m_extra_items;
     std::unordered_map<std::string, text_t>         m_texts;
     std::unordered_map<std::string, seat_text_t>    m_seat_texts;
     std::unordered_map<data_function_t, index_t>    m_indices;

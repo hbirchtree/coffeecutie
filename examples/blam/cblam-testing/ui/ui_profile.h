@@ -23,6 +23,8 @@ struct PlayerProfile : compo::SubsystemBase
         libc_types::u16 invert_flight{1}; /* NO */
         libc_types::u16 auto_center{1};   /* NO */
         libc_types::u16 crouch{0};        /* HOLD */
+        libc_types::u16 sticks{0};        /* DEFAULT; see PlayerInput::stick_layout_t */
+        libc_types::u16 buttons{0};       /* DEFAULT; see PlayerInput::button_layout_t */
     };
 
     struct profile_t

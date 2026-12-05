@@ -1351,6 +1351,26 @@ struct PlayerInput
     bool               crouch{false}; /*!< Held */
     debounced_button_t crouch_press{};
     bool               crouch_toggle{false}; /*!< The profile's: a press crouches until the next */
+    /*! The profile's stick and button layouts: the Xbox's, then ours */
+    enum class stick_layout_t : u16
+    {
+        normal,
+        southpaw,
+        legacy,          /*!< Left: forward and turn; right: strafe and pitch */
+        legacy_southpaw,
+        one_stick,       /*!< Left: forward and turn; held left bumper pitches instead */
+    };
+    enum class button_layout_t : u16
+    {
+        normal,
+        southpaw,
+        jumpy,
+        boxer,
+        green_thumb,
+        bumper_jumper,
+    };
+    stick_layout_t  stick_layout{stick_layout_t::normal};
+    button_layout_t button_layout{button_layout_t::normal};
     bool               crouch_latched{false};
     bool               scores{false}; /*!< Held: the scoreboard */
 
