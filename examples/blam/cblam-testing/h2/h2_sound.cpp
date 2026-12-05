@@ -85,7 +85,6 @@ struct DimeterSoundSystem
         fmt.format    = oaf::Format::ima_adpcm;
         fmt.frequency = sound.rate;
         fmt.channels  = sound.channels;
-        fmt.bits      = 4;
         auto buffer   = api.alloc_buffer();
         buffer->upload(gsl::span<const char>(sound.blocks), fmt);
         return buffer;
