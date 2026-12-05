@@ -162,7 +162,13 @@ render_method_view render_method_view::of(
 render_method_view render_method_view::of(
     map_container const& map, tag_reference<> const& method, size_t postprocess)
 {
-    render_method_view out{.map = &map, .method = map.get<render_method_t>(method)};
+    return of(map, map.get<render_method_t>(method), postprocess);
+}
+
+render_method_view render_method_view::of(
+    map_container const& map, tagged<render_method_t> method, size_t postprocess)
+{
+    render_method_view out{.map = &map, .method = method};
     if(!out.method)
         return out;
     out.definition = map.get<render_method_definition_t>(out.method->definition);
