@@ -3500,6 +3500,7 @@ static u32 gx_level_bytes(u8 gxfmt, u16 w, u16 h)
     case GX_TF_CMPR:
         return static_cast<u32>(up(w, 8)) * up(h, 8) / 2;
     case GX_TF_RGB565:
+    case GX_TF_RGB5A3:
     case GX_TF_IA8:
         return static_cast<u32>(up(w, 4)) * up(h, 4) * 2;
     case GX_TF_I8:
@@ -3607,6 +3608,9 @@ static std::shared_ptr<gexxo::texture_t> load_texture(
         case blam::bitm::format_t::IA8_GX_TILED:
             gxfmt = GX_TF_IA8;
             break;
+        case blam::bitm::format_t::RGB5A3_GX_TILED:
+            gxfmt = GX_TF_RGB5A3;
+            break;
         default:
             return nullptr;
         }
@@ -3619,8 +3623,11 @@ static std::shared_ptr<gexxo::texture_t> load_texture(
         // dims.
         u32 const maxlod = from_le(img.mipmaps);
         u32 const skip   = std::min<u32>(g_mip_skip, maxlod);
-        u16       bw = w, bh = h;
-        u32       off = 0;
+        // RGB5A3 is stored from half the image's size down
+        bool const half = gxfmt == GX_TF_RGB5A3;
+        u16 bw = static_cast<u16>(half ? std::max(w / 2, 1) : w);
+        u16 bh = static_cast<u16>(half ? std::max(h / 2, 1) : h);
+        u32 off = 0;
         for(u32 k = 0; k < skip; k++)
         {
             off += gx_level_bytes(gxfmt, bw, bh);
@@ -6396,7 +6403,11 @@ struct game_t
                         .gen_src  = bind_t::src_tex1}};
                 } else
                     continue;
-                gfx.submit(cmd, gexxo::cull_state{.front_face = false});
+                // Base map alpha is a mask here, not coverage
+                gfx.submit(
+                    cmd,
+                    gexxo::cull_state{.front_face = false},
+                    gexxo::blend_state{.opaque = true});
             }
         }
     }
