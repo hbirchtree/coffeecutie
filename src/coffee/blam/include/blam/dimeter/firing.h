@@ -118,6 +118,75 @@ inline std::vector<tag_reference<> const*> firing_sounds(firing_t const& f, map_
     return effects.empty() ? std::vector<tag_reference<> const*>{} : effect_sounds(map, effects[0].firing_effect);
 }
 
+/*! The material effect a projectile makes landing (impact_bullet_medium and
+ * the like); the same slot in Halo 2 and 3 */
+inline constexpr size_t impact_effect_index = 15;
+
+/*! What the barrel's projectile makes landing, by material */
+template<typename V>
+inline material_effect_t const* impact_effect_of(firing_t const& f, map_container<V> const& map)
+{
+    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
+    if(!projectile)
+        return nullptr;
+    auto const foot = map.template get<material_effects_t>(projectile->material_effects.tag_id);
+    if(!foot)
+        return nullptr;
+    auto const effects = map.span(foot->effects);
+    return effects.size() > impact_effect_index ? &effects[impact_effect_index] : nullptr;
+}
+
+/*! A response's sounds: a sound itself, or an effect's */
+template<typename V>
+inline void response_sounds(
+    map_container<V> const& map, material_response_t const& r, std::vector<tag_reference<> const*>& out)
+{
+    if(r.tag.matches(tag_class_t::snd))
+        out.push_back(&r.tag);
+    else if(r.tag.matches(tag_class_t::effe))
+        for(auto const* sound : effect_sounds(map, r.tag))
+            out.push_back(sound);
+}
+
+/*! Every sound the barrel's shots can make landing, to load up front */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_container<V> const& map)
+{
+    std::vector<tag_reference<> const*> out;
+    if(auto const* effect = impact_effect_of(f, map))
+        for(auto const* block : {&effect->sounds, &effect->effects})
+            for(auto const& r : map.span(*block))
+                response_sounds(map, r, out);
+    return out;
+}
+
+/*! What a shot makes landing on global material `material`: that material's
+ * response, else its parents' */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_container<V> const& map, i16 material)
+{
+    std::vector<tag_reference<> const*> out;
+    auto const* effect  = impact_effect_of(f, map);
+    auto const  globals = map.template find<matg::globals_t>();
+    if(!effect || !globals)
+        return out;
+    auto const materials = map.span(globals->materials);
+    auto const* m = material >= 0 && static_cast<size_t>(material) < materials.size() ? &materials[static_cast<size_t>(material)] : nullptr;
+    for(u32 depth = 0; m && out.empty() && depth < 8; depth++)
+    {
+        for(auto const* block : {&effect->sounds, &effect->effects})
+            for(auto const& r : map.span(*block))
+                if(r.material.value() == m->name.value())
+                    response_sounds(map, r, out);
+        auto const parent = m->parent_name.value();
+        m                 = nullptr;
+        for(auto const& candidate : materials)
+            if(parent && candidate.name.value() == parent)
+                m = &candidate;
+    }
+    return out;
+}
+
 inline f32 heat_per_round(firing_t const& f)
 {
     return from_le(f.barrel->heat_generated_per_round);

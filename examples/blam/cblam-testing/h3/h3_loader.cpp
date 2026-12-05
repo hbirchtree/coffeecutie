@@ -439,14 +439,18 @@ struct H3MapLoader : compo::SubsystemBase
         auto const scnr = m_map->find<el::scenario_t>();
         if(!scnr)
             return;
-        u32 count = 0;
+        u32 count = 0, impacts = 0;
         for(auto const& profile : m_map->span(scnr->starting_profiles))
             for(auto const* ref : {&profile.primary_weapon, &profile.secondary_weapon})
                 if(auto const weapon = m_map->get<el::weapon_t>(*ref))
                     for(auto const& mode : firing_modes(*weapon, *m_map))
+                    {
                         for(auto const* sound : firing_sounds(mode, *m_map))
                             count += ensure_sound(*sound) != 0;
-        cDebug("H3: {} weapon firing sounds", count);
+                        for(auto const* sound : impact_sounds(mode, *m_map))
+                            impacts += ensure_sound(*sound) != 0;
+                    }
+        cDebug("H3: {} weapon firing sounds, {} impact sounds", count, impacts);
     }
 
     /* A snd! as a one-shot; its key, 0 if it does not play */

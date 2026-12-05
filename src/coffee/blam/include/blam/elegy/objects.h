@@ -426,7 +426,9 @@ struct barrel_t
     be<f32>                distribution_angle; /*!< Radians */
     be<f32>                minimum_error_2;
     be<Vecf2>              error_angle_2;
-    std::array<u8, 0x58>   unknown_1; /*!< Projectile, damage */
+    std::array<u8, 0x10>   unknown_1;
+    tag_reference<>        projectile; /*!< proj */
+    std::array<u8, 0x38>   unknown_7; /*!< Secondary projectile, damage */
     be<f32>                illumination_recovery_time;
     be<f32>                heat_generated_per_round;
     be<f32>                age_generated_per_round;
@@ -438,6 +440,7 @@ static_assert(offsetof(barrel_t, magazine) == 0x28);
 static_assert(offsetof(barrel_t, error_acceleration_time) == 0x38);
 static_assert(offsetof(barrel_t, minimum_error) == 0x64);
 static_assert(offsetof(barrel_t, projectiles_per_shot) == 0x76);
+static_assert(offsetof(barrel_t, projectile) == 0x98);
 static_assert(offsetof(barrel_t, error_angle_2) == 0x80);
 static_assert(offsetof(barrel_t, firing_effects) == 0x128);
 static_assert(offsetof(barrel_t, illumination_recovery_time) == 0xE0);

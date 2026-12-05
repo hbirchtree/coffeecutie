@@ -640,6 +640,37 @@ static_assert(offsetof(biped_t, jump_velocity) == 0x1F8);
 static_assert(offsetof(biped_t, height_standing) == 0x268);
 static_assert(sizeof(biped_t) == 0x314);
 
+/*! What a material sounds or looks like for one kind of effect */
+struct alignas(4) material_response_t
+{
+    tag_reference<> tag; /*!< snd! or effe */
+    tag_reference<> secondary;
+    string_id       material; /*!< Global material name */
+    i16             material_index;
+    u8              sweetener_mode;
+    u8              unknown_0;
+};
+
+static_assert(sizeof(material_response_t) == 0x18);
+
+/*! One kind of effect (a footstep, an impact, ...), per material */
+struct alignas(4) material_effect_t
+{
+    tag_block<u8>                  old_materials; /* elem 0x1C */
+    tag_block<material_response_t> sounds;
+    tag_block<material_response_t> effects;
+};
+
+static_assert(sizeof(material_effect_t) == 0x18);
+
+/*! foot: an object's footsteps and impacts by the material they land on */
+struct alignas(4) material_effects_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::foot;
+
+    tag_block<material_effect_t> effects;
+};
+
 /*! proj, as far as flying, detonating and damaging go */
 struct alignas(4) projectile_t : object_t
 {
