@@ -383,6 +383,19 @@ struct trigger_t
 
 static_assert(sizeof(trigger_t) == 0x90);
 
+/*! What a barrel plays as it fires, by shot count */
+struct barrel_firing_effect_t
+{
+    std::array<be<i16>, 2> shot_count; /*!< Lower, upper */
+    tag_reference<>        firing_effect;
+    tag_reference<>        misfire_effect;
+    tag_reference<>        empty_effect;
+    tag_reference<>        secondary_firing_effect;
+    std::array<u8, 0x80>   unknown_0; /*!< Damage effects */
+};
+
+static_assert(sizeof(barrel_firing_effect_t) == 0xC4);
+
 /*! A weapon's barrel: its rate, rounds and magazine */
 struct barrel_t
 {
@@ -417,7 +430,8 @@ struct barrel_t
     be<f32>                illumination_recovery_time;
     be<f32>                heat_generated_per_round;
     be<f32>                age_generated_per_round;
-    std::array<u8, 0x48>   unknown_2; /*!< Angle change, firing effects */
+    std::array<u8, 0x3C>   unknown_2; /*!< Angle change, recovery rates */
+    tag_block<barrel_firing_effect_t> firing_effects;
 };
 
 static_assert(offsetof(barrel_t, magazine) == 0x28);
@@ -425,6 +439,7 @@ static_assert(offsetof(barrel_t, error_acceleration_time) == 0x38);
 static_assert(offsetof(barrel_t, minimum_error) == 0x64);
 static_assert(offsetof(barrel_t, projectiles_per_shot) == 0x76);
 static_assert(offsetof(barrel_t, error_angle_2) == 0x80);
+static_assert(offsetof(barrel_t, firing_effects) == 0x128);
 static_assert(offsetof(barrel_t, illumination_recovery_time) == 0xE0);
 static_assert(sizeof(barrel_t) == 0x134);
 
