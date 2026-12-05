@@ -342,3 +342,37 @@ func TestLoadGatewayKeyMatchesWishHostKey(t *testing.T) {
 		t.Fatal("peer identity differs from the SSH host key")
 	}
 }
+
+func TestPeerLinkSeesForwardedAddress(t *testing.T) {
+	master, regional := newTestKey(t), newTestKey(t)
+	saved, savedTimeout, savedProxies := peering, settings.offerTimeout, settings.trustedProxies
+	t.Cleanup(func() { peering, settings.offerTimeout, settings.trustedProxies = saved, savedTimeout, savedProxies })
+	peering = peeringSettings{key: master, allowed: peerKeyList{string(pubOf(regional)): "eu"}}
+	settings.offerTimeout = 5 * time.Second
+	settings.trustedProxies, _ = parseAddrList("127.0.0.1")
+
+	srv := httptest.NewServer(http.HandlerFunc(handleGatewaySignal))
+	t.Cleanup(srv.Close)
+	url, _ := masterGatewayURL(srv.URL)
+	conn, _, err := websocket.DefaultDialer.Dial(url, http.Header{"X-Forwarded-For": {"203.0.113.7"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := regionalHandshake(conn, regional, "eu", pubOf(master)); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, l := range peerGateways.snapshot() {
+			if l.key.Equal(pubOf(regional)) {
+				if l.remoteAddr != "203.0.113.7" {
+					t.Fatalf("remoteAddr %q, want the forwarded address", l.remoteAddr)
+				}
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("link never registered")
+}
