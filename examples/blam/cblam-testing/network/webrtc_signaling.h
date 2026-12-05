@@ -59,6 +59,13 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
     bool Failed();
     /*! Why it failed, for the player */
     std::string Error() const;
+    /*! Once Failed(): the gateway the server is joined at, if this one
+     * named another. Never wss to ws. */
+    std::string Redirect() const;
+    std::string const& ServerId() const
+    {
+        return m_serverId;
+    }
 
     /*! What the server said it can speak, most-preferred first. Valid
      * once Ready(). */
@@ -129,6 +136,7 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
 
     struct RefusalQuery;
     std::unique_ptr<RefusalQuery> m_refusal;
+    std::string                   m_redirect;
 };
 
 class GatewayServerRegistration;
