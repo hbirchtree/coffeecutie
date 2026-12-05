@@ -191,6 +191,7 @@ struct PostProcessParameters : compo::SubsystemBase
     struct zoom_blur_t
     {
         Vecf4 view{0.f, 0.f, 1.f, 1.f}; /*!< min and size in the composite, from the bottom left */
+        Vecf4 mask_rect{0.f, 0.f, 1.f, 1.f}; /*!< where in the view the mask lies, from its top left, and its size */
         libc_types::f32 span{0.f}; /*!< how much of the way to the view's centre it smears, at full mask */
         blam::tagref_t const* mask{nullptr};
         libc_types::i16       image{0};

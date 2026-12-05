@@ -178,6 +178,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         premultiplied = 0x8, /* the texel's color is its coverage, and the
                               * color's alpha how much it covers */
         darken = 0x10, /* the texel's brightness is how dark what is behind turns */
+        clear_of = 0x40, /* the color where the texel is dark: a tint inside a mask */
         plasma = 0x20, /* Xbox: noise veins over the texel; y the noise's layer, z/w its atlas rect as halves,
                         * bits 16+ of x the time */
     };
@@ -1989,7 +1990,18 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     out.push_back({matrix, count, {.premultiplied = true}});
             }
             u32 const first = static_cast<u32>(data.vertex_data.size());
-            if(view.tint.a > 0.f)
+            if(view.tint.a > 0.f && view.tint_in_masks && !view.masks.empty())
+            {
+                for(auto const& mask : view.masks)
+                {
+                    auto const image = bitm_cache.resolve(*mask.bitmap, mask.image);
+                    if(!image.valid() || data.instance_data.size() >= m_instance_slots)
+                        continue;
+                    push_quad(data, mask.min, mask.max, image, mask.uv);
+                    data.instance_data.back().color    = view.tint;
+                    data.instance_data.back().extra[0] = clear_of;
+                }
+            } else if(view.tint.a > 0.f)
                 push_solid(data, {0.f, 0.f}, {view.width, HudScene::height}, view.tint);
             for(auto const& sprite : view.sprites)
             {

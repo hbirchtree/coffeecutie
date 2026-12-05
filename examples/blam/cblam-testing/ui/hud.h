@@ -86,6 +86,7 @@ struct HudScene : compo::SubsystemBase
         std::vector<sprite_t> masks;
         /* Over the whole view, under its HUD; premultiplied */
         Vecf4 tint{0.f};
+        bool  tint_in_masks{false}; /*!< Only where the masks leave the view clear: a scope's night vision */
     };
 
     std::vector<view_t> views;

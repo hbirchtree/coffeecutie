@@ -1418,9 +1418,27 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             auto frame = frame_of(bitmap, 0, 0);
             if(!frame)
                 continue;
-            frame->sprite.min = Vecf2(0.f);
-            frame->sprite.max = Vecf2(m_width, HudScene::height);
-            m_view->masks.push_back(frame->sprite);
+            /* At its own size in the Xbox's 480-line view, a split view's
+             * half as tall; centred, and its corner fills around it */
+            Vecf2 const size = frame->size / std::max(m_view_rect.w, .25f);
+            Vecf2 const at   = (Vecf2(m_width, HudScene::height) - size) * .5f;
+            sprite_t    mask = frame->sprite;
+            mask.min         = at;
+            mask.max         = at + size;
+            m_view->masks.push_back(mask);
+            sprite_t fill = mask;
+            fill.uv       = Vecf4(Vecf2(glm::mix(mask.uv.x, mask.uv.z, .002f), glm::mix(mask.uv.y, mask.uv.w, .002f)),
+                            Vecf2(glm::mix(mask.uv.x, mask.uv.z, .002f), glm::mix(mask.uv.y, mask.uv.w, .002f)));
+            for(Vecf4 const band : {Vecf4(0.f, 0.f, m_width, std::max(at.y, 0.f)),
+                                    Vecf4(0.f, at.y + size.y, m_width, HudScene::height),
+                                    Vecf4(0.f, at.y, std::max(at.x, 0.f), at.y + size.y),
+                                    Vecf4(at.x + size.x, at.y, m_width, at.y + size.y)})
+                if(band.z > band.x && band.w > band.y)
+                {
+                    fill.min = Vecf2(band.x, band.y);
+                    fill.max = Vecf2(band.z, band.w);
+                    m_view->masks.push_back(fill);
+                }
             /* Its blur grows as the view narrows */
             auto const& conv = fx.convolution;
             if((static_cast<u16>(conv.flags) & static_cast<u16>(flags_t::only_when_zoomed)) && !zoomed)
@@ -1431,6 +1449,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             if(radius > 0.f && m_post)
                 m_post->zoom_blurs.push_back({
                     .view  = m_view_rect,
+                    .mask_rect = Vecf4(at.x / m_width, at.y / HudScene::height, size.x / m_width, size.y / HudScene::height),
                     .span  = radius * blur_span,
                     .mask  = &static_cast<blam::tagref_t const&>(bitmap),
                     .image = 0,
@@ -2008,7 +2027,10 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             auto const* status = p.template get<BipedStatus>(id);
             /* Full spectrum vision, fading out over its last second */
             if(info && (info->powerups.vision > 0.f || info->night_vision))
-                out.tint = vision_tint * (info->night_vision ? 1.f : std::min(info->powerups.vision, 1.f));
+            {
+                out.tint          = vision_tint * (info->night_vision ? 1.f : std::min(info->powerups.vision, 1.f));
+                out.tint_in_masks = info->night_vision;
+            }
             /* A damage effect's flash, fading: lighten adds its colour,
              * darken dims, the rest lay their colour over */
             if(info && info->damage_flash.left > 0.f && info->damage_flash.duration > 0.f)
