@@ -2234,6 +2234,12 @@ struct ResourceLoader
             if(r >= 8 || change.all || (!change.region.empty() && region.name.str() != change.region))
                 continue;
             auto perms = region.permutations.data(magic);
+            if(perms.has_value() && !change.from.empty())
+            {
+                u32 const now = (model->permutations >> (4 * r)) & 0xFu;
+                if(now >= perms.value().size() || perms.value()[now].name.str() != change.from)
+                    continue;
+            }
             if(perms.has_value())
                 for(auto const& [k, perm] : stl_types::const_enumerate(perms.value()))
                     if(k < 16 && perm.name.str() == change.permutation)

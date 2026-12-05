@@ -1977,7 +1977,7 @@ struct AnimationController
         else
             m_blurred.erase(id);
         GameEvent           ev{.type = GameEvent::SetPermutation};
-        SetPermutationEvent change{.object = id, .permutation = now ? "~blur" : "__base"};
+        SetPermutationEvent change{.object = id, .permutation = now ? "~blur" : "__base", .from = now ? "" : "~blur"};
         p.template subsystem<GameEventBus>().inject(ev, &change);
     }
     /* Steering pose per rad/s a hovercraft turns at */

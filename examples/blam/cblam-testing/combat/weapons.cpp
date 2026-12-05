@@ -114,6 +114,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         {
             m_generation = files.load_generation;
             m_states.clear();
+            m_blurred_guns.clear();
             m_throws.clear();
             m_fire_queue->poll();
             m_shots.clear();
@@ -1895,6 +1896,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         std::array<f32, 4> gun{};
         for(size_t i = 0; i < gun.size(); i++)
             gun[i] = input_value(weapon.weapon_inputs[i], state, held, nullptr, 0.f, 1.f);
+        if(auto triggers = weapon.triggers.data(magic); triggers.has_value() && !triggers.value().empty())
+            blur_barrels(
+                p, vehicle, input_value(input_t::primary_rate_of_fire, state, held, nullptr, 0.f, 1.f),
+                triggers.value()[0].blurred_rate_of_fire);
         std::array<f32, 4> gun_out = gun;
         if(auto functions = weapon.functions.data(magic); functions.has_value())
             for(size_t i = 0; i < gun_out.size() && i < functions.value().size(); i++)
@@ -1959,6 +1964,26 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 out[i]        = sum - std::floor(sum);
             }
         model->object_function = out;
+    }
+
+    /* Spun past the trigger's blurred rate (a share of its spin-up), the
+     * barrels show their ~primary-blur permutation; a little under, back */
+    void blur_barrels(Proxy& p, u64 vehicle, f32 rate, f32 blurred)
+    {
+        if(blurred <= 0.f)
+            return;
+        bool const was = m_blurred_guns.contains(vehicle);
+        bool const now = rate > blurred * (was ? .9f : 1.f);
+        if(now == was)
+            return;
+        if(now)
+            m_blurred_guns.insert(vehicle);
+        else
+            m_blurred_guns.erase(vehicle);
+        GameEvent           ev{.type = GameEvent::SetPermutation};
+        SetPermutationEvent change{
+            .object = vehicle, .permutation = now ? "~primary-blur" : "__base", .from = now ? "" : "~primary-blur"};
+        p.template subsystem<GameEventBus>().inject(ev, &change);
     }
 
     /* What a unit other than a player holds exports as well: its charge,
@@ -2146,6 +2171,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     std::set<u64>             m_hold_fire;     /*!< Let go of a flag with the trigger still held */
     u32                       m_flag_generation{0};
     std::map<u64, state_t>    m_states;
+    std::set<u64>             m_blurred_guns; /*!< Vehicles showing their barrels' blur */
     /*! The held weapon and its zoom level as last heard, by body */
     std::map<u64, std::pair<blam::tag_t const*, u8>> m_zooms_heard;
     std::map<u64, throw_t>    m_throws;

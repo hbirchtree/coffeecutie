@@ -620,6 +620,7 @@ struct SetPermutationEvent
     libc_types::u64 object{0};
     std::string     region;
     std::string     permutation;
+    std::string     from; /*!< Only regions now showing this permutation */
     /*! In place of a name: every region's permutation, as Model keeps them */
     std::optional<libc_types::u32> all;
 };
