@@ -2356,6 +2356,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             break;
         }
         case k_ESteamNetworkingConnectionState_Connected: {
+            /* One turned away as the server was full still gets here; taking
+             * it in would hold every joiner's spawn for it */
+            if(!m_connections.contains(info->m_hConn))
+                break;
             cDebug(
                 "Connection to peer={} established ({})",
                 info->m_hConn,
