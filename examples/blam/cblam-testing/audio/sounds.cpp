@@ -274,6 +274,10 @@ struct SoundSystem
     u32 stat_bg_with_snd{0}; /* ...of which resolved to a non-null sound   */
     u32 stat_started{0};     /* sound_units actually inserted as active   */
     u32 stat_replayed{0};    /* queued events replayed after load         */
+    u32 stat_unheard{0};     /* one-shots dropped as out of earshot       */
+    /* wu a one-shot may start beyond its reach and still be kept, for a
+     * listener coming closer while it plays */
+    static constexpr f32 unheard_margin = 2.f;
 
     BSPItem const* pending_bsp{nullptr};
     u32            pending_cluster{std::numeric_limits<u32>::max()};
@@ -1122,6 +1126,21 @@ struct SoundSystem
                        std::pow(occlusion, occlusion_tuning.curve)));
     }
 
+    /* Past every track's max distance nothing of it is heard */
+    bool out_of_range(sound_unit_t const& unit, f32 margin = 0.f) const
+    {
+        if(!unit.position || !has_listener || unit.tracks.empty())
+            return false;
+        f32 reach = 0.f;
+        for(auto const& track : unit.tracks)
+        {
+            if(track.max_distance <= 0.f)
+                return false;
+            reach = std::max(reach, track.max_distance);
+        }
+        return glm::distance(*unit.position, listener_pos) > reach + margin;
+    }
+
     /* Fades out over the last part of max distance instead of cutting */
     f32 range_gain(
         sound_unit_t const& unit, sound_unit_t::track_t const& meta) const
@@ -1528,6 +1547,12 @@ struct SoundSystem
         auto update = [&](sound_unit_t& unit) {
             if(!unit.position)
                 return;
+            /* Unheard: no trace or route until it is in reach */
+            if(out_of_range(unit))
+            {
+                apply_range(unit);
+                return;
+            }
             update_route(unit, bsp);
             f32 target = trace
                              ? occlusion_fraction(
@@ -1711,6 +1736,12 @@ struct SoundSystem
                 unit.position_applied = play->position;
                 attach_environment(unit);
             }
+            /* A one-shot too far off to be heard by the time it ends */
+            if(!play->looping && out_of_range(unit, unheard_margin))
+            {
+                stat_unheard++;
+                return;
+            }
             if(play->looping)
             {
                 if(auto const* lsnd = (*sound_cache.find(unit.index)).second.looping_sound;
@@ -1781,11 +1812,12 @@ struct SoundUISystem
                         (int)(loading.loaded_sounds == LoadingStatus::loaded));
                     ImGui::Text(
                         "lifetime: bg_transitions=%u (with_sound=%u) "
-                        "started=%u replayed=%u",
+                        "started=%u replayed=%u unheard=%u",
                         snd.stat_bg_total,
                         snd.stat_bg_with_snd,
                         snd.stat_started,
-                        snd.stat_replayed);
+                        snd.stat_replayed,
+                        snd.stat_unheard);
                     {
                         auto const& env = snd.environment;
                         std::string_view env_name =
