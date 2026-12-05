@@ -1123,6 +1123,18 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         return m_map && m_map->map->map_type == blam::maptype_t::ui;
     }
 
+    /* Where the game mode put this player already, e.g. its team's base */
+    static std::optional<blam::scn::player_starting_location> start_spot(GameState const& state, u32 player_idx)
+    {
+        auto const it = state.start_spots.find(player_idx);
+        if(it == state.start_spots.end())
+            return std::nullopt;
+        blam::scn::player_starting_location spot{};
+        spot.pos = it->second.first;
+        spot.rot = it->second.second;
+        return spot;
+    }
+
     static std::pair<Vecf3, Quatf> spawn_view(blam::scn::player_starting_location const& spawn, PlayerInfo const& info)
     {
         return {
@@ -1154,6 +1166,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 e.subsystem_cast<GameRandom>().seed_for("initial_spawn/" + std::to_string(player.player_idx)));
             return spawns[std::uniform_int_distribution<size_t>(0, spawns.size() - 1)(pick)];
         }();
+        if(auto const start = start_spot(e.subsystem_cast<GameState>(), player.player_idx))
+            spawn_loc = start;
 
         /* create_camera() set the map's basis before this player came */
         std::optional<glm::mat3> basis;
@@ -1200,8 +1214,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 auto [info, cam] = player.components();
                 if(info.player_idx != held.player_idx)
                     continue;
-                if(held.spawn)
-                    std::tie(cam.camera.position, cam.camera.rotation) = spawn_view(*held.spawn, info);
+                auto const spawn = start_spot(p.subsystem<GameState>(), held.player_idx).or_else([&held] {
+                    return held.spawn;
+                });
+                if(spawn)
+                    std::tie(cam.camera.position, cam.camera.rotation) = spawn_view(*spawn, info);
                 info.permissions.camera = true;
                 info.spawned            = true;
                 if(auto* net = p.get<NetworkInfo>(player.id()))
