@@ -56,6 +56,7 @@ const uint SOLID     = 4u;
 const uint PREMULTIPLIED = 8u;
 const uint DARKEN    = 16u;
 const uint PLASMA    = 32u;
+const uint CLEAR_OF  = 64u;
 
 vec4 unpack_rgba8(uint v)
 {
@@ -192,6 +193,8 @@ void main()
     /* Screen effect masks: grey halves what is behind, white blacks it out */
     else if((extra.x & DARKEN) != 0u)
         out_color = vec4(0.0, 0.0, 0.0, max(background_color.r, max(background_color.g, background_color.b)));
+    else if((extra.x & CLEAR_OF) != 0u)
+        out_color = color * (1.0 - smoothstep(0.1, 0.4, max(background_color.r, max(background_color.g, background_color.b))));
     else if((extra.x & USE_ALPHA) != 0u)
         out_color = vec4(color.rgb * background_color.rgb, background_color.a * color.a);
     else

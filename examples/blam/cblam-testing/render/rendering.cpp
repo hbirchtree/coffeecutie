@@ -5701,6 +5701,8 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
     /* Scopes' blurs, all with the first's mask */
     std::array<Vecf4, 4> zoom_views{};
     Vecf4                zoom_spans{0.f};
+    Vecf4                zoom_mask_at{0.f};
+    Vecf4                zoom_mask_width{1.f};
     i32                  zoom_count = 0;
     for(auto const& blur : postprocess.zoom_blurs)
         if(zoom_count < 4 && blur.mask &&
@@ -5708,6 +5710,8 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         {
             zoom_views[zoom_count] = blur.view;
             zoom_spans[zoom_count] = blur.span;
+            zoom_mask_at[zoom_count]    = blur.mask_x.x;
+            zoom_mask_width[zoom_count] = blur.mask_x.y;
             zoom_count++;
         }
     i32 const no_zoom = 0;
@@ -5732,6 +5736,8 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"tonemap"}, semantic::SpanOne(tonemap)},
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
+        gfx::uniform_pair{{"zoom_mask_at"}, semantic::SpanOne(zoom_mask_at)},
+        gfx::uniform_pair{{"zoom_mask_width"}, semantic::SpanOne(zoom_mask_width)},
         gfx::uniform_pair{{"zoom_count"}, semantic::SpanOne(zoom_count)});
 
     // clang-format off
@@ -5787,6 +5793,8 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"tonemap"}, semantic::SpanOne(overlay_tonemap)},
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
+        gfx::uniform_pair{{"zoom_mask_at"}, semantic::SpanOne(zoom_mask_at)},
+        gfx::uniform_pair{{"zoom_mask_width"}, semantic::SpanOne(zoom_mask_width)},
         gfx::uniform_pair{{"zoom_count"}, semantic::SpanOne(no_zoom)});
 
     for(screen_quad_t const& draw : extra_quads)

@@ -1418,9 +1418,23 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             auto frame = frame_of(bitmap, 0, 0);
             if(!frame)
                 continue;
-            frame->sprite.min = Vecf2(0.f);
-            frame->sprite.max = Vecf2(m_width, HudScene::height);
-            m_view->masks.push_back(frame->sprite);
+            /* Drawn for the Xbox's viewport shape, centred; the sides take its edge */
+            Vecf2 const shape = Vecf2(4.f / 3.f, 1.f) * Vecf2(m_view_rect.z, m_view_rect.w);
+            f32 const   wide  = HudScene::height * shape.x / shape.y;
+            f32 const   left  = (m_width - wide) * .5f;
+            sprite_t    mask  = frame->sprite;
+            mask.min          = Vecf2(left, 0.f);
+            mask.max          = Vecf2(left + wide, HudScene::height);
+            m_view->masks.push_back(mask);
+            if(left > 0.f)
+                for(f32 const edge : {mask.uv.x, mask.uv.z})
+                {
+                    sprite_t side = mask;
+                    side.uv.x = side.uv.z = glm::mix(edge, (mask.uv.x + mask.uv.z) * .5f, .002f);
+                    side.min.x = edge == mask.uv.x ? 0.f : left + wide;
+                    side.max.x = edge == mask.uv.x ? left : m_width;
+                    m_view->masks.push_back(side);
+                }
             /* Its blur grows as the view narrows */
             auto const& conv = fx.convolution;
             if((static_cast<u16>(conv.flags) & static_cast<u16>(flags_t::only_when_zoomed)) && !zoomed)
@@ -1431,6 +1445,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             if(radius > 0.f && m_post)
                 m_post->zoom_blurs.push_back({
                     .view  = m_view_rect,
+                    .mask_x = Vecf2(left, wide) / m_width,
                     .span  = radius * blur_span,
                     .mask  = &static_cast<blam::tagref_t const&>(bitmap),
                     .image = 0,
@@ -2008,7 +2023,10 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             auto const* status = p.template get<BipedStatus>(id);
             /* Full spectrum vision, fading out over its last second */
             if(info && (info->powerups.vision > 0.f || info->night_vision))
-                out.tint = vision_tint * (info->night_vision ? 1.f : std::min(info->powerups.vision, 1.f));
+            {
+                out.tint          = vision_tint * (info->night_vision ? 1.f : std::min(info->powerups.vision, 1.f));
+                out.tint_in_masks = info->night_vision;
+            }
             /* A damage effect's flash, fading: lighten adds its colour,
              * darken dims, the rest lay their colour over */
             if(info && info->damage_flash.left > 0.f && info->damage_flash.duration > 0.f)

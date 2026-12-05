@@ -29,6 +29,8 @@ uniform vec2 blur_distance;
 uniform sampler2D zoom_mask;
 uniform vec4      zoom_views[4];
 uniform vec4      zoom_spans;
+uniform vec4      zoom_mask_at;    /* per view, where across it the mask lies */
+uniform vec4      zoom_mask_width; /* and how much of it the mask spans */
 uniform int       zoom_count;
 
 // Creates chromatic aberration
@@ -101,7 +103,8 @@ vec4 zoom_blur(vec4 color)
         if(local.x < 0.0 || local.y < 0.0 || local.x > 1.0 || local.y > 1.0)
             continue;
         // The mask's first row is the view's top
-        float reach = zoom_spans[i] * texture2D(zoom_mask, vec2(local.x, 1.0 - local.y)).r;
+        vec2  at    = vec2((local.x - zoom_mask_at[i]) / zoom_mask_width[i], 1.0 - local.y);
+        float reach = zoom_spans[i] * texture2D(zoom_mask, at).r;
         if(reach <= 0.0)
             return color;
         vec2 centre = view.xy + view.zw * 0.5;
