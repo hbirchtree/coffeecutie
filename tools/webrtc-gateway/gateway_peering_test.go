@@ -296,13 +296,13 @@ func TestMasterGatewayURL(t *testing.T) {
 func TestLoadPeerKeys(t *testing.T) {
 	a, b := newTestKey(t), newTestKey(t)
 	spk, _ := ssh.NewPublicKey(pubOf(a))
-	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(spk))) + " eu-west"
+	line := `url="gateway-a.example.com/" ` + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(spk))) + " eu-west"
 	path := filepath.Join(t.TempDir(), "peers")
 	content := "# regional gateways\n\n" + line + "\n" + encodePeerKey(pubOf(b)) + "\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := loadPeerKeys(path)
+	keys, urls, err := loadPeerKeys(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,9 +312,17 @@ func TestLoadPeerKeys(t *testing.T) {
 	if _, ok := keys.lookup(pubOf(b)); !ok {
 		t.Fatal("raw base64 key not loaded")
 	}
+	if len(urls) != 1 || urls[string(pubOf(a))] != "wss://gateway-a.example.com" {
+		t.Fatalf("urls %v", urls)
+	}
+
+	os.WriteFile(path, []byte(`url="ftp://x" `+line[len(`url="gateway-a.example.com/" `):]+"\n"), 0o600)
+	if _, _, err := loadPeerKeys(path); err == nil {
+		t.Fatal("accepted a url players can't join at")
+	}
 
 	os.WriteFile(path, []byte("ssh-rsa AAAAnotakey\n"), 0o600)
-	if _, err := loadPeerKeys(path); err == nil {
+	if _, _, err := loadPeerKeys(path); err == nil {
 		t.Fatal("accepted a malformed line")
 	}
 }

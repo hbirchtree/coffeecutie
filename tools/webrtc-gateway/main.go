@@ -871,9 +871,14 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 	srv, ok := workingSet.servers.registry[serverID]
 	workingSet.servers.RUnlock()
 	if !ok {
-		if listedElsewhere(serverID) {
-			log.Printf("rejecting /signal: server %q is on another gateway", serverID)
-			writeError(w, http.StatusServiceUnavailable, "the server is on another gateway, which can't be joined through this one yet")
+		if home, listed := homeGateway(serverID); listed {
+			if home == "" {
+				log.Printf("rejecting /signal: server %q is on a gateway with no address for players", serverID)
+				writeError(w, http.StatusServiceUnavailable, "the server is on another gateway, which can't be joined through this one")
+				return
+			}
+			log.Printf("sending /signal for %q to %s", serverID, home)
+			writeElsewhere(w, home)
 			return
 		}
 		log.Printf("rejecting /signal: unknown server %q", serverID)

@@ -54,6 +54,8 @@ type peerMessage struct {
 	Transports []string        `json:"transports,omitempty"`
 	Data       string          `json:"data,omitempty"`
 	Servers    json.RawMessage `json:"servers,omitempty"`
+	// Homes is the gateway each listed server is joined at; "" is the master.
+	Homes map[string]string `json:"homes,omitempty"`
 
 	// Mesh, see mesh.go.
 	ProbePort int                `json:"probePort,omitempty"`
@@ -147,13 +149,15 @@ func (l peerKeyList) lookup(pub ed25519.PublicKey) (string, bool) {
 	return name, ok
 }
 
-func loadPeerKeys(path string) (peerKeyList, error) {
+// loadPeerKeys also returns each key's url="..." option: the address the
+// operator gave that gateway's players.
+func loadPeerKeys(path string) (peerKeyList, map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
-	keys := peerKeyList{}
+	keys, urls := peerKeyList{}, map[string]string{}
 	sc := bufio.NewScanner(f)
 	for line := 1; sc.Scan(); line++ {
 		text := strings.TrimSpace(sc.Text())
@@ -162,11 +166,32 @@ func loadPeerKeys(path string) (peerKeyList, error) {
 		}
 		pub, comment, err := parsePeerKey(text)
 		if err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", path, line, err)
+			return nil, nil, fmt.Errorf("%s:%d: %w", path, line, err)
 		}
 		keys[string(pub)] = comment
+		if _, _, options, _, err := ssh.ParseAuthorizedKey([]byte(text)); err == nil {
+			for _, opt := range options {
+				if raw, ok := strings.CutPrefix(opt, "url="); ok {
+					u, err := gatewayBaseURL(strings.Trim(raw, `"`))
+					if err != nil {
+						return nil, nil, fmt.Errorf("%s:%d: url: %w", path, line, err)
+					}
+					urls[string(pub)] = u
+				}
+			}
+		}
 	}
-	return keys, sc.Err()
+	return keys, urls, sc.Err()
+}
+
+// gatewayBaseURL is the ws(s):// address players reach a gateway at, without
+// a trailing slash; a bare host means wss.
+func gatewayBaseURL(raw string) (string, error) {
+	signal, err := masterGatewayURL(raw)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(signal, "/gateway-signal"), nil
 }
 
 // loadGatewayKey reads the admin host key, creating it the way wish would if
@@ -488,11 +513,11 @@ func startPeering(keyPath, master, masterKey, peerKeys, name string) {
 		log.Printf("gateway peer key: %s", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(spk))))
 	}
 	if peerKeys != "" {
-		allowed, err := loadPeerKeys(peerKeys)
+		allowed, urls, err := loadPeerKeys(peerKeys)
 		if err != nil {
 			log.Fatalf("gateway peering: %v", err)
 		}
-		peering.allowed = allowed
+		peering.allowed, peering.urls = allowed, urls
 		log.Printf("accepting %d regional gateway keys at /gateway-signal", len(allowed))
 	}
 	if master == "" {
@@ -520,6 +545,8 @@ func startPeering(keyPath, master, masterKey, peerKeys, name string) {
 type peeringSettings struct {
 	key     ed25519.PrivateKey
 	allowed peerKeyList // nil = this gateway accepts no regional gateways
+	// urls is each regional gateway's address for players, by raw key.
+	urls map[string]string
 }
 
 var peering peeringSettings
