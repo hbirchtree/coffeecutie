@@ -249,6 +249,8 @@ struct Raycast
     Vecf3                 to{};
     u64                   ignore{0}; /*!< Entity the ray passes through */
     u64                   ignore_also{0}; /*!< And another, e.g. a vehicle's shooter */
+    /*! Only the level's own surfaces, for what nothing else stops (particles) */
+    bool                  structure_only{false};
     /*! Trace bipeds where they were at this tick */
     std::optional<libc_types::u64> rewind{};
     /*! And this one where it was at its own tick */
