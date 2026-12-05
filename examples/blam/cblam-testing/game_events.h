@@ -113,6 +113,7 @@ struct GameEvent
         PostgameChoice,
         PlayerSuspend,
         WorldReady,
+        ImpactEffect,
     };
 
     EventType type{None};
@@ -572,6 +573,17 @@ struct WeaponFireEvent
 /*! A shot struck an object or a biped, as the authority (the server, or a
  *  peer on its own) decides. Every peer gets each hit once, replicas as
  *  Remote: what shields, health and damage go by */
+/*! A Halo 2/3 effect played where a shot lands, local only; Halo 1's go
+ * through SpawnEffectEvent */
+struct ImpactEffectEvent
+{
+    static constexpr auto event_type = GameEvent::ImpactEffect;
+
+    GameTag<blam::tag_class_t::effe> effect{};
+    Vecf3                            position{};
+    Vecf3                            normal{0.f, 0.f, 1.f};
+};
+
 struct ObjectHitEvent
 {
     static constexpr auto event_type = GameEvent::ObjectHit;

@@ -1343,9 +1343,12 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                  * material, once a shot however many pellets land */
                 if(ray.entity_id == 0 || !p.template get<Model>(ray.entity_id))
                 {
-                    auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
-                    if(!heard && sounds)
-                        for(auto const* sound : impact_sounds(mode, map, static_cast<i16>(ray.material_type)))
+                    if(heard)
+                        continue;
+                    heard          = true;
+                    auto const hit = static_cast<i16>(ray.material_type);
+                    if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
+                        for(auto const* sound : impact_sounds(mode, map, hit))
                         {
                             SoundEvent     sound_ev{.type = SoundEvent::play_sound};
                             PlaySoundEvent play{
@@ -1353,8 +1356,17 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                                 .position = ray.point,
                             };
                             sounds->inject(sound_ev, &play);
-                            heard = true;
                         }
+                    for(auto const* effect : impact_effects(mode, map, hit))
+                    {
+                        GameEvent         fx_ev{.type = GameEvent::ImpactEffect};
+                        ImpactEffectEvent fx{
+                            .effect   = {world::game_of<Map>::game, effect->tag_id.value()},
+                            .position = ray.point,
+                            .normal   = ray.normal,
+                        };
+                        p.template subsystem<GameEventBus>().inject(fx_ev, &fx);
+                    }
                     continue;
                 }
                 auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
