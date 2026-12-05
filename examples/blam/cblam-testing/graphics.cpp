@@ -194,7 +194,7 @@ i32 blam_main()
              cxxopts::value<std::string>())
             //
             ("max-clients",
-             "With --listen, how many connections it takes (default 3)",
+             "With --listen, how many connections it takes (default 15)",
              cxxopts::value<libc_types::u32>())
             //
             ("gateway-server-id",

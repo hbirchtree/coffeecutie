@@ -978,8 +978,10 @@ struct ServerConnectEvent
      * to a server whose key the address pins. Empty = none */
     std::string password;
 
-    /* Only used with type == Listen: how many connections it takes */
-    libc_types::u32 max_clients{256};
+    /* Only used with type == Listen: how many connections it takes; with
+     * the host, the 16 players the server list advertises */
+    static constexpr libc_types::u32 default_max_clients = 15;
+    libc_types::u32 max_clients{default_max_clients};
 };
 
 struct ServerConnectedEvent
