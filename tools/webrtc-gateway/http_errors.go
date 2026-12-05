@@ -17,6 +17,18 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	w.Write(body)
 }
 
+// writeElsewhere sends a join to the gateway the server is registered at.
+func writeElsewhere(w http.ResponseWriter, gateway string) {
+	body, _ := json.Marshal(struct {
+		Message string `json:"message"`
+		Gateway string `json:"gateway"`
+	}{"the server is on another gateway", gateway})
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusMisdirectedRequest)
+	w.Write(body)
+}
+
 // upgradeError is the websocket upgrader's refusal, e.g. a plain GET or a
 // disallowed origin.
 func upgradeError(w http.ResponseWriter, _ *http.Request, status int, reason error) {

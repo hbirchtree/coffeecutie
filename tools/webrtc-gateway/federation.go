@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 )
@@ -44,8 +45,10 @@ type federationState struct {
 	master  *peerLink
 	seq     uint64
 	waiting map[uint64]chan peerMessage
-	// list is the master's last pushed /server-list body.
-	list []byte
+	// list is the master's last pushed /server-list body, homes where its
+	// servers are joined.
+	list  []byte
+	homes map[string]string
 }
 
 var federation = &federationState{remote: map[string]*remoteServer{}, waiting: map[uint64]chan peerMessage{}}
@@ -147,7 +150,7 @@ func (f *federationState) masterDown(link *peerLink) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.master == link {
-		f.master, f.list = nil, nil
+		f.master, f.list, f.homes = nil, nil, nil
 		mesh.setRoster(nil)
 	}
 }
@@ -163,7 +166,7 @@ func (f *federationState) fromMaster(m peerMessage) {
 		}
 	case "peer-servers":
 		f.mu.Lock()
-		f.list = append([]byte(nil), m.Servers...)
+		f.list, f.homes = append([]byte(nil), m.Servers...), m.Homes
 		f.mu.Unlock()
 	case "peer-roster":
 		mesh.setRoster(m.Roster)
@@ -309,10 +312,12 @@ func (f *federationState) remoteMetadata(id string) (*serverMetadata, bool) {
 func pushServerLists() {
 	sent := map[*peerLink][]byte{}
 	for range time.Tick(federationPushInterval) {
-		body, err := json.Marshal(buildServerList())
+		list, err := json.Marshal(buildServerList())
 		if err != nil {
 			continue
 		}
+		msg := peerMessage{Type: "peer-servers", Servers: list, Homes: federation.remoteHomes()}
+		body, _ := json.Marshal(msg)
 		live := map[*peerLink][]byte{}
 		for _, link := range peerGateways.snapshot() {
 			if link.role != peerRoleRegional {
@@ -322,7 +327,7 @@ func pushServerLists() {
 				live[link] = last
 				continue
 			}
-			if link.send(peerMessage{Type: "peer-servers", Servers: body}) == nil {
+			if link.send(msg) == nil {
 				live[link] = body
 			}
 		}
@@ -332,22 +337,36 @@ func pushServerLists() {
 
 // Shared ------------------------------------------------------------------
 
-// listedElsewhere reports a server this gateway lists but cannot reach.
-func listedElsewhere(id string) bool {
+// remoteHomes maps each regional gateway's servers to its address for
+// players, where the operator gave one.
+func (f *federationState) remoteHomes() map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	homes := map[string]string{}
+	for id, srv := range f.remote {
+		homes[id] = peering.urls[string(srv.link.key)]
+	}
+	return homes
+}
+
+// homeGateway is where a server listed here but registered elsewhere is
+// joined; url is empty when that gateway has no address for players.
+func homeGateway(id string) (url string, listed bool) {
 	if federation.takenElsewhere(id) {
-		return true
+		return federation.remoteHomes()[id], true
 	}
-	if list := federation.masterList(); list != nil {
-		var parsed ServerList
-		if json.Unmarshal(list, &parsed) == nil {
-			for _, s := range parsed.Servers {
-				if s.Name == id {
-					return true
-				}
-			}
+	federation.mu.Lock()
+	home, ok := federation.homes[id]
+	federation.mu.Unlock()
+	if ok {
+		if home == "" {
+			masterLink.mu.Lock()
+			home = strings.TrimSuffix(masterLink.url, "/gateway-signal")
+			masterLink.mu.Unlock()
 		}
+		return home, true
 	}
-	return false
+	return "", false
 }
 
 // listedMetadata finds a server's metadata in what the master pushed.

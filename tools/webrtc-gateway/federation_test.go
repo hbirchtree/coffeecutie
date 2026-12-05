@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -157,9 +159,13 @@ func TestRegionalClaim(t *testing.T) {
 		t.Fatalf("refusal: %v", err)
 	}
 
-	federation.fromMaster(peerMessage{Type: "peer-servers", Servers: []byte(`{"servers":[{"name":"far","key":"k","private":false,"metadata":{"map":"x"}}],"announcement":"hi"}`)})
-	if !listedElsewhere("far") || listedElsewhere("nope") {
-		t.Fatal("master's list not consulted")
+	federation.fromMaster(peerMessage{Type: "peer-servers", Servers: []byte(`{"servers":[{"name":"far","key":"k","private":false,"metadata":{"map":"x"}}],"announcement":"hi"}`),
+		Homes: map[string]string{"far": "wss://far.example.com"}})
+	if home, listed := homeGateway("far"); !listed || home != "wss://far.example.com" {
+		t.Fatalf("master's list not consulted: %q", home)
+	}
+	if _, listed := homeGateway("nope"); listed {
+		t.Fatal("unlisted server has a home")
 	}
 	if raw, ok := listedMetadata("far"); !ok || string(raw) != `{"map":"x"}` {
 		t.Fatalf("metadata %s", raw)
@@ -167,5 +173,47 @@ func TestRegionalClaim(t *testing.T) {
 	federation.masterDown(federation.master)
 	if federation.masterList() != nil {
 		t.Fatal("kept serving the master's list with the link down")
+	}
+}
+
+func TestJoinsGoToTheHomeGateway(t *testing.T) {
+	useFederation(t)
+	savedPeering := peering
+	t.Cleanup(func() { peering = savedPeering })
+	eu, asia := &peerLink{name: "eu", key: pubOf(newTestKey(t))}, &peerLink{name: "asia", key: pubOf(newTestKey(t))}
+	peering.urls = map[string]string{string(eu.key): "wss://gateway-a.example.com"}
+	federation.acceptClaim(eu, claimMsg("at-eu", pubOf(newTestKey(t))))
+	federation.acceptClaim(asia, claimMsg("at-asia", pubOf(newTestKey(t))))
+
+	signal := func(id string) (int, map[string]string) {
+		rec := httptest.NewRecorder()
+		handleSignal(rec, httptest.NewRequest("GET", "/signal?server="+id, nil), 0, 0)
+		var body map[string]string
+		json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body
+	}
+	if code, body := signal("at-eu"); code != http.StatusMisdirectedRequest || body["gateway"] != "wss://gateway-a.example.com" {
+		t.Errorf("master: %d %v", code, body)
+	}
+	if code, body := signal("at-asia"); code != http.StatusServiceUnavailable || body["gateway"] != "" {
+		t.Errorf("gateway with no url: %d %v", code, body)
+	}
+
+	// A regional gateway sends joins for the master's servers to the master.
+	useFederation(t)
+	masterLink.mu.Lock()
+	savedURL := masterLink.url
+	masterLink.url = "wss://master.example.com/gateway-signal"
+	masterLink.mu.Unlock()
+	t.Cleanup(func() { masterLink.mu.Lock(); masterLink.url = savedURL; masterLink.mu.Unlock() })
+	federation.fromMaster(peerMessage{Type: "peer-servers", Servers: []byte(`{"servers":[]}`),
+		Homes: map[string]string{"at-master": "", "at-eu": "wss://gateway-a.example.com"}})
+	for id, want := range map[string]string{"at-master": "wss://master.example.com", "at-eu": "wss://gateway-a.example.com"} {
+		if code, body := signal(id); code != http.StatusMisdirectedRequest || body["gateway"] != want {
+			t.Errorf("regional, %s: %d %v", id, code, body)
+		}
+	}
+	if code, _ := signal("nowhere"); code != http.StatusNotFound {
+		t.Errorf("unknown: %d", code)
 	}
 }
