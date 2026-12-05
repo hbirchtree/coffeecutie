@@ -9,6 +9,8 @@
 #include "ui/ui_caching.h"
 #include "ui/ui_data.h"
 #include "ui/ui_profile.h"
+#include "game/game_mode.h"
+#include "game/save_state.h"
 #include "game/variants.h"
 
 #include <utf8cpp/utf8.h>
@@ -268,6 +270,8 @@ void GameSetup::leave(std::string message)
 
 void GameSetup::start_frame(ContainerProxy&, time_point const&)
 {
+    if(m_pending && m_container.subsystem_cast<SaveState>().writing())
+        return;
     if(m_pending)
     {
         auto const map = *std::exchange(m_pending, std::nullopt);
@@ -613,8 +617,12 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         });
     data.on_function(func_t::server_settings_init, ok);
 
-    /* QUIT / LEAVE GAME: disconnect, then load ui.map */
+    /* QUIT / LEAVE GAME: disconnect, then load ui.map; a campaign is saved
+     * first, where F7 and --checkpoint last find it */
     auto leave_game = [&e, &setup](UIFunctionCall const&) {
+        if(e.subsystem_cast<GameState>().kind == GameState::kind_t::campaign &&
+           e.subsystem_cast<NetworkState>().client_state == NetworkState::ClientState::None)
+            e.subsystem_cast<SaveState>().save_file(SaveState::checkpoint_path());
         GameEvent             ev{GameEvent::ServerDisconnect};
         ServerDisconnectEvent disconnect{};
         e.subsystem_cast<GameEventBus>().inject(ev, &disconnect);

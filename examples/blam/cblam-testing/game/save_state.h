@@ -302,6 +302,11 @@ struct SaveState : compo::SubsystemBase
         m_read_after = std::max(after, 3u);
         m_play_wait  = 0;
     }
+    /* One is on its way out to disk */
+    bool writing() const
+    {
+        return m_write_path.has_value();
+    }
     /* One is on its way in: a save now would replace it */
     bool loading() const
     {
