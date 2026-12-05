@@ -567,7 +567,8 @@ struct EffectDrawer
                         reflection_flags::none;
                     f32 const radius = std::max(r.radius.x, r.radius.y);
                     /* Screen fractions are NDC half-sizes; world radii shrink with depth */
-                    f32 const half = fixed || flare.infinite
+                    f32 const half = flare.screen ? flare.scale * radius
+                                     : fixed || flare.infinite
                                          ? radius
                                          : flare.scale * radius * viewer.focal / clip.w;
                     Vecf3 const tint(r.tint_color.y, r.tint_color.z, r.tint_color.w);

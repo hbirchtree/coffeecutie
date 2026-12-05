@@ -359,6 +359,7 @@ struct EffectSystem
             m_antennas.clear();
             m_flags.clear();
             m_hills.reset();
+            m_glint_lens.reset();
             m_sprite_pixels.clear();
             m_animations.clear();
         }
@@ -2591,8 +2592,15 @@ struct EffectSystem
         u64               key{0};
         u64               ignore{0}; /* its own object does not hide it */
         f32               scale{1.f};
+        u64               owner{0}; /* the player it is unseen by */
+        bool              glint{false}; /* a scope: seen down its aim from any distance */
     };
     static constexpr f32 flashlight_flare_scale = 3.f;
+    /* A scope glints toward whoever it is aimed near */
+    static constexpr f32 glint_magnification = 4.f;
+    static constexpr f32 glint_scale         = .7f;
+    static constexpr f32 glint_cone          = .14f; /* radians, full brightness inside half */
+    static constexpr f32 glint_ahead         = .3f; /* the scope's lens, off the eye */
 
     struct viewer_t
     {
@@ -2634,6 +2642,7 @@ struct EffectSystem
                                  : 1.f,
                 });
         structure_flares(p, viewers.front().eye, sources);
+        scope_glints(p, sources);
 
         auto& physics = p.template subsystem<PhysicsBus>();
         f32 const step = std::min(1.f, dt * flare_fade_rate);
@@ -2669,7 +2678,9 @@ struct EffectSystem
         for(auto const& d : due)
         {
             auto const& v                  = viewers[d.viewer];
-            seen_of[d.source]->target[v.seat] = flare_target(physics, sources[d.source], v.eye, v.body);
+            seen_of[d.source]->target[v.seat] = sources[d.source].owner == v.body
+                                                    ? 0.f
+                                                    : flare_target(physics, sources[d.source], v.eye, v.body);
             seen_of[d.source]->looked[v.seat] = m_flare_frame;
         }
         for(auto const& [i, src] : stl_types::const_enumerate(sources))
@@ -2681,6 +2692,7 @@ struct EffectSystem
                 .infinite = src.infinite,
                 .color    = src.color,
                 .scale    = src.scale,
+                .screen   = src.glint,
             };
             bool any = false;
             for(auto const& v : viewers)
@@ -2699,6 +2711,48 @@ struct EffectSystem
         std::erase_if(m_flare_seen, [&live](auto const& entry) {
             return !live.contains(entry.first);
         });
+    }
+
+    /* Players looking through a strong scope, seen along their aim */
+    void scope_glints(Proxy& p, std::vector<flare_source_t>& sources)
+    {
+        if(!m_glint_lens)
+        {
+            m_glint_lens = nullptr;
+            /* A light of the same name comes first */
+            if(auto it = m_index.find("characters\\cyborg\\flashlight_cyborg", blam::tag_class_t::lens); it != m_index.end())
+                if(auto data = (*it).template data<lens_flare>(*m_magic); data.has_value())
+                    m_glint_lens = data.value();
+        }
+        lens_flare const* lens = *m_glint_lens;
+        if(!lens)
+            return;
+        for(auto ent : p.template select<PlayerInfo, BipedEquipment>())
+        {
+            auto const& equip = ent.template get<BipedEquipment>();
+            auto const* gun   = equip.held(m_generation);
+            if(equip.zoom == 0 || !gun || !gun->held ||
+               gun->weapon->zoom_magnification_range.y < glint_magnification)
+                continue;
+            auto const* cam = p.template get<PlayerCamera>(ent.id());
+            if(!cam)
+                continue;
+            /* The view, not the gun's pose, which trails it */
+            Matf3 const basis{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}};
+            Vecf3 const aim = glm::normalize(
+                glm::inverse(basis) * (glm::conjugate(cam->camera.rotation) * Vecf3{0.f, 0.f, -1.f}));
+            sources.push_back({
+                .tag       = lens,
+                .position  = cam->camera.position + aim * glint_ahead,
+                .direction = aim,
+                .color     = Vecf3(2.f, 1.95f, 1.8f),
+                .key       = gun->held ^ 0x676c696e74ull,
+                .ignore    = ent.id(),
+                .scale     = glint_scale,
+                .owner     = ent.id(),
+                .glint     = true,
+            });
+        }
     }
 
     /* Off screen a flare cannot be seen, so it needs no occlusion ray */
@@ -2727,13 +2781,17 @@ struct EffectSystem
             if(distance < 1e-3f)
                 return 0.f;
             to_eye /= distance;
-            if(lens.far_fade_distance > lens.near_fade_distance)
+            if(src.glint)
+                out *= glm::smoothstep(
+                    std::cos(glint_cone), std::cos(glint_cone * .5f),
+                    glm::dot(glm::normalize(src.direction), to_eye));
+            else if(lens.far_fade_distance > lens.near_fade_distance)
                 out *= 1.f - std::clamp(
                                  (distance - lens.near_fade_distance) /
                                      (lens.far_fade_distance - lens.near_fade_distance),
                                  0.f,
                                  1.f);
-            if(lens.cutoff_angle > 0.f && glm::length(src.direction) > 0.f)
+            if(!src.glint && lens.cutoff_angle > 0.f && glm::length(src.direction) > 0.f)
             {
                 f32 const c = glm::dot(glm::normalize(src.direction), to_eye);
                 out *= glm::smoothstep(
@@ -3107,6 +3165,7 @@ struct EffectSystem
     std::vector<system_instance_t>   m_systems;
     std::vector<contrail_instance_t> m_contrails;
     std::optional<std::vector<hills::hill_t>> m_hills; /* built once a map is loaded */
+    std::optional<lens_flare const*>          m_glint_lens; /* looked up once a map is loaded */
     f32                                       m_hill_slide{0.f};
     std::vector<volume_instance_t>   m_volumes;
     std::vector<lightning_instance_t> m_lightning;
