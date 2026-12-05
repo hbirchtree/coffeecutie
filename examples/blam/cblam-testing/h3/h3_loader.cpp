@@ -331,6 +331,8 @@ struct H3MapLoader : compo::SubsystemBase
             load_music();
         if(ok)
             load_world_sounds();
+        if(ok)
+            load_weapon_sounds();
         m_loader->trim();
         if(!ok)
         {
@@ -428,6 +430,23 @@ struct H3MapLoader : compo::SubsystemBase
                         m_container.subsystem_cast<SoundCache<halo_version>>().add_external(key, std::move(item)).valid();
         m_sound_keys[key] = ok;
         return ok ? key : 0;
+    }
+
+    /* What the starting profiles' weapons play as they fire, decoded while
+     * the resources are open */
+    void load_weapon_sounds()
+    {
+        auto const scnr = m_map->find<el::scenario_t>();
+        if(!scnr)
+            return;
+        u32 count = 0;
+        for(auto const& profile : m_map->span(scnr->starting_profiles))
+            for(auto const* ref : {&profile.primary_weapon, &profile.secondary_weapon})
+                if(auto const weapon = m_map->get<el::weapon_t>(*ref))
+                    for(auto const& mode : firing_modes(*weapon, *m_map))
+                        for(auto const* sound : firing_sounds(mode, *m_map))
+                            count += ensure_sound(*sound) != 0;
+        cDebug("H3: {} weapon firing sounds", count);
     }
 
     /* A snd! as a one-shot; its key, 0 if it does not play */
