@@ -223,6 +223,7 @@ inline u32 tiled_size(blam::bitm::format_t t, u16 w, u16 h)
         return static_cast<u32>(align_up(w, 8)) * align_up(h, 8) / 2;
     case blam::bitm::format_t::RGB565_GX_TILED: // 4x4 tile, 16bpp
     case blam::bitm::format_t::IA8_GX_TILED:    // 4x4 tile, 16bpp
+    case blam::bitm::format_t::RGB5A3_GX_TILED: // 4x4 tile, 16bpp
         return static_cast<u32>(align_up(w, 4)) * align_up(h, 4) * 2;
     case blam::bitm::format_t::I8_GX_TILED: // 8x4 tile, 8bpp
         return static_cast<u32>(align_up(w, 8)) * align_up(h, 4);
@@ -355,6 +356,95 @@ inline void rgba_to_cmpr(
     blam::gx::dxt_to_cmpr(bc1.data(), dst.data(), w, h, 8, 0);
 }
 
+/* --- RGB5A3, for BC2/BC3 whose alpha matters ----------------------------- */
+
+/* Any texel short of opaque */
+inline bool has_alpha(gsl::span<u8 const> rgba)
+{
+    for(size_t i = 3; i < rgba.size(); i += 4)
+        if(rgba[i] < 0xE0)
+            return true;
+    return false;
+}
+
+/* Half size, each texel the average of four */
+inline std::vector<u8> halve(gsl::span<u8 const> rgba, u16 w, u16 h)
+{
+    u16 const       hw = std::max<u16>(w / 2, 1), hh = std::max<u16>(h / 2, 1);
+    std::vector<u8> out(static_cast<size_t>(hw) * hh * 4);
+    for(u32 y = 0; y < hh; y++)
+        for(u32 x = 0; x < hw; x++)
+            for(u32 c = 0; c < 4; c++)
+            {
+                u32 sum = 0;
+                for(u32 k = 0; k < 4; k++)
+                {
+                    u32 const sx = std::min<u32>(x * 2 + (k & 1), w - 1);
+                    u32 const sy = std::min<u32>(y * 2 + (k >> 1), h - 1);
+                    sum += rgba[(sy * w + sx) * 4 + c];
+                }
+                out[(y * hw + x) * 4 + c] = static_cast<u8>((sum + 2) / 4);
+            }
+    return out;
+}
+
+/* Opaque texels as 1:5:5:5, the rest as 0:3:4:4:4 */
+inline void rgba_to_rgb5a3(
+    gsl::span<u8 const> rgba, gsl::span<u8> dst, u16 w, u16 h)
+{
+    std::vector<u16> linear(static_cast<size_t>(w) * h);
+    for(size_t i = 0; i < linear.size(); i++)
+    {
+        u8 const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+        u8 const a = rgba[i * 4 + 3];
+        linear[i]  = a >= 0xE0
+                         ? static_cast<u16>(
+                              0x8000 | ((r >> 3) << 10) | ((g >> 3) << 5) |
+                              (b >> 3))
+                         : static_cast<u16>(
+                              ((a >> 5) << 12) | ((r >> 4) << 8) |
+                              ((g >> 4) << 4) | (b >> 4));
+    }
+    blam::gx::tile_rgb565(
+        linear.data(), reinterpret_cast<u16*>(dst.data()), w, h, true);
+}
+
+/* BC2/BC3 with alpha to RGB5A3 from half size down, which fits where the
+ * source was; false if it has no alpha worth keeping */
+inline bool transcode_rgb5a3(
+    format_t            src,
+    gsl::span<u8 const> px,
+    u32                 px_size,
+    u16                 w,
+    u16                 h,
+    std::vector<u8>&    dst,
+    u32&                out_levels)
+{
+    if(w < 8 || h < 8 || px_size < src_level_bytes(src, w, h))
+        return false;
+    auto rgba = decode_uncompressed_rgba(
+        src, px.subspan(0, src_level_bytes(src, w, h)), w, h);
+    if(rgba.empty() || !has_alpha(rgba))
+        return false;
+    dst.clear();
+    out_levels = 0;
+    for(u16 lw = w, lh = h; lw > 1 || lh > 1;)
+    {
+        rgba = halve(rgba, lw, lh);
+        lw   = std::max<u16>(lw / 2, 1);
+        lh   = std::max<u16>(lh / 2, 1);
+        u32 const gsz =
+            tiled_size(blam::bitm::format_t::RGB5A3_GX_TILED, lw, lh);
+        if(dst.size() + gsz > px_size)
+            break;
+        size_t const at = dst.size();
+        dst.resize(at + gsz, 0);
+        rgba_to_rgb5a3(rgba, gsl::span<u8>(dst.data() + at, gsz), lw, lh);
+        out_levels++;
+    }
+    return out_levels > 0;
+}
+
 /* --- dispatch ------------------------------------------------------------- */
 
 /* Transcode one mip level (w x h) of source pixels to GX-native `tgt` into the
@@ -478,6 +568,12 @@ inline bool transcode_mipped(
         out = blam::bitm::format_t::BC1_GX_TILED;
     out_levels = 0;
     dst.clear();
+    if((src == format_t::BC2 || src == format_t::BC3) &&
+       transcode_rgb5a3(src, px, px_size, base_w, base_h, dst, out_levels))
+    {
+        out = blam::bitm::format_t::RGB5A3_GX_TILED;
+        return true;
+    }
 
     u16 const levels  = src_mip_count < 1 ? 1 : src_mip_count;
     u32       src_off = 0;

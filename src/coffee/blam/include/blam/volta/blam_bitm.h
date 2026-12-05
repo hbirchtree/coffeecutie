@@ -57,6 +57,9 @@ enum class format_t : u16
     RGB565_GX_TILED = 0x200, /*!< RGB565 tiled for GX */
     I8_GX_TILED     = 0x300, /*!< I8 tiled for GX */
     IA8_GX_TILED    = 0x400, /*!< IA8 tiled for GX*/
+    /*! RGB5A3 tiled for GX, from half the image's size down: alpha kept
+     * where BC1_GX_TILED would drop it, in the same bytes */
+    RGB5A3_GX_TILED = 0x500,
 
     /* For OpenGL ES targets */
     PVRTCV1_RGBA = 0x100, /*!< PVRTCv1 RGBA format */
@@ -295,6 +298,7 @@ struct image_t
         case format_t::ARGB4:
         case format_t::RGB565_GX_TILED:
         case format_t::IA8_GX_TILED:
+        case format_t::RGB5A3_GX_TILED:
             return w * h * 2u;
         case format_t::ARGB8:
         case format_t::XRGB8:
