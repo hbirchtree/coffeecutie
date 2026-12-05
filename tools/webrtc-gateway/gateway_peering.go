@@ -56,6 +56,14 @@ type peerMessage struct {
 	Servers    json.RawMessage `json:"servers,omitempty"`
 	// Homes is the gateway each listed server is joined at; "" is the master.
 	Homes map[string]string `json:"homes,omitempty"`
+	// Remotes says, for each listed server, which gateway holds it.
+	Remotes map[string]remoteServerInfo `json:"remotes,omitempty"`
+
+	// Chains, see chain.go. From is stamped by whoever forwards.
+	To    string          `json:"to,omitempty"`
+	From  string          `json:"from,omitempty"`
+	Inner json.RawMessage `json:"inner,omitempty"`
+	Chain uint64          `json:"chain,omitempty"`
 
 	// Mesh, see mesh.go.
 	ProbePort int                `json:"probePort,omitempty"`

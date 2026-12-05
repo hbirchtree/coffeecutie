@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,10 +11,11 @@ import (
 
 func useMesh(t *testing.T) {
 	t.Helper()
-	saved, savedPeers := mesh, peerGateways
+	saved, savedPeers, savedPeering := mesh, peerGateways, peering
 	mesh = newMeshState()
 	peerGateways = &peerRegistry{links: map[string]*peerLink{}}
-	t.Cleanup(func() { mesh, peerGateways = saved, savedPeers })
+	peering.key = newTestKey(t)
+	t.Cleanup(func() { mesh, peerGateways, peering = saved, savedPeers, savedPeering })
 }
 
 // rosterLink records the rosters the master sends it.
@@ -37,7 +39,7 @@ func TestMeshRosters(t *testing.T) {
 	us, usRoster := rosterLink(t, "us")
 
 	mesh.regionalInfo(eu, peerMessage{ProbePort: 3478})
-	if len(*euRoster) != 0 {
+	if len(*euRoster) != 1 || (*euRoster)[0].Name != "master" || !strings.HasPrefix((*euRoster)[0].Addr, ":") {
 		t.Fatalf("alone, got %+v", *euRoster)
 	}
 	mesh.regionalInfo(asia, peerMessage{ProbePort: 3478, ProbeHost: "203.0.113.9"})
@@ -45,10 +47,22 @@ func TestMeshRosters(t *testing.T) {
 	if len(*usRoster) != 0 {
 		t.Fatal("a gateway with no usable address got a roster")
 	}
-	if len(*euRoster) != 1 || len(*asiaRoster) != 1 {
+	if len(*euRoster) != 2 || len(*asiaRoster) != 2 {
 		t.Fatalf("eu %+v asia %+v", *euRoster, *asiaRoster)
 	}
-	e, a := (*euRoster)[0], (*asiaRoster)[0]
+	byName := func(r []meshPeer, name string) meshPeer {
+		for _, p := range r {
+			if p.Name == name {
+				return p
+			}
+		}
+		t.Fatalf("%s missing from %+v", name, r)
+		return meshPeer{}
+	}
+	e, a := byName(*euRoster, "asia"), byName(*asiaRoster, "eu")
+	if _, ok := mesh.pairKey(encodePeerKey(eu.key)); !ok {
+		t.Fatal("the master holds no pair key for eu")
+	}
 	if e.Name != "asia" || e.Addr != "203.0.113.9:3478" || a.Addr != "198.51.100.1:3478" {
 		t.Fatalf("eu sees %+v, asia sees %+v", e, a)
 	}
@@ -57,11 +71,11 @@ func TestMeshRosters(t *testing.T) {
 	}
 
 	mesh.regionalInfo(eu, peerMessage{ProbePort: 3479})
-	if (*asiaRoster)[0].PairKey != e.PairKey {
+	if byName(*asiaRoster, "eu").PairKey != e.PairKey {
 		t.Fatal("pair key changed while both stayed up")
 	}
 	mesh.regionalDown(asia)
-	if len(*euRoster) != 0 || len(mesh.pairKeys) != 0 {
+	if len(*euRoster) != 1 || len(mesh.pairKeys) != 1 {
 		t.Fatal("a dropped gateway's pair keys stay")
 	}
 }
