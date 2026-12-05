@@ -644,6 +644,42 @@ void create_resources(compo::EntityContainer& e)
                      target_info->mode.physics =
                          ev.data.value("physics", target_info->mode.physics);
                  }
+                 /* Turns a seat to the nearest other living player, at the
+                  * chest, where it is drawn here: shooting at moving players */
+                 if(ev.event == "aim")
+                 {
+                     u32 const     seat = ev.data.value("seat", 0u);
+                     PlayerCamera* own  = nullptr;
+                     u64           self = 0;
+                     for(auto const& en : e.select<PlayerCamera, PlayerInfo>())
+                         if(auto [cam, info] = en.components(); !info.is_remote() && info.seat_idx == seat)
+                         {
+                             own  = &cam;
+                             self = en.id();
+                         }
+                     if(!own)
+                         return;
+                     Vecf3 const eye  = own->camera.position;
+                     f32         best = std::numeric_limits<f32>::max();
+                     Vecf3       to{};
+                     for(auto const& en : e.select<PlayerCamera, PlayerInfo, BipedStatus>())
+                     {
+                         auto [cam, info, status] = en.components();
+                         f32 const d = glm::distance(cam.camera.position, eye);
+                         if(en.id() == self || status.dead || !info.spawned || d >= best)
+                             continue;
+                         best = d;
+                         to   = cam.camera.position - Vecf3{0.f, 0.f, .2f};
+                     }
+                     if(best == std::numeric_limits<f32>::max())
+                         return;
+                     /* The inverse of build_camera_matrix's basis fold */
+                     Matf3 const basis{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}};
+                     own->camera.rotation = glm::quat_cast(
+                         Matf3(glm::lookAt(Vecf3{}, basis * glm::normalize(to - eye), basis * Vecf3{0.f, 0.f, 1.f})));
+                     if(auto* net = e.get<NetworkInfo>(self))
+                         net->changes.viewport = true;
+                 }
                  /* A checkpoint to disk, or back to one; the path is
                   * relative to the working directory */
                  if(ev.event == "checkpoint_save")
