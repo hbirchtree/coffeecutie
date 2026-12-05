@@ -109,7 +109,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         {
             auto const _     = m_api->debug().scope("H3Renderer shadows");
             auto const timer = m_system->gpu_timer("H3Renderer shadows");
-            render_shadows(p, scene, *camera);
+            render_shadows(p, scene, params, *camera);
         }
         gather_lights(p, scene);
         Model first_person{};
@@ -118,6 +118,10 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         ease_first_person_light(scene, camera->drawn_eye, now);
         auto const& first_person_light = m_first_person_light;
         auto const& csm_atlas = m_shadows.valid() ? m_shadows.sampler() : m_fallback.white_sampler;
+        auto const& csm_occluder =
+            m_shadows.occluder_sampler() ? m_shadows.occluder_sampler() : m_fallback.white_sampler;
+        auto const& csm_occluder_tiles =
+            m_shadows.occluder_tiles_sampler() ? m_shadows.occluder_tiles_sampler() : m_fallback.white_sampler;
         /* Opaque first, then water over a copy of the scene, then alpha
          * blended, then additive */
         static constexpr std::array<char const*, 3> pass_names = {
@@ -326,7 +330,9 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                         gfx::sampler_definition_t{stage_t::Fragment, {"detail_m3", 7}, or_white(l[3].detail)},
                         gfx::sampler_definition_t{stage_t::Fragment, {"blend_map", 8}, or_white(mat.blend)},
                         gfx::sampler_definition_t{stage_t::Fragment, {"lightprobe", 9}, lightprobe},
-                        gfx::sampler_definition_t{stage_t::Fragment, {"csm_atlas", 10}, csm_atlas});
+                        gfx::sampler_definition_t{stage_t::Fragment, {"csm_atlas", 10}, csm_atlas},
+                        gfx::sampler_definition_t{stage_t::Fragment, {"csm_occluder_atlas", 11}, csm_occluder},
+                        gfx::sampler_definition_t{stage_t::Fragment, {"csm_occluder_tiles", 17}, csm_occluder_tiles});
                     res = submit(frag_u, samplers);
                 } else
                 {
@@ -434,6 +440,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                             stage_t::Fragment, {"alpha_test_map", 5}, or_white(mat.alpha_test_map)},
                         gfx::sampler_definition_t{stage_t::Fragment, {"lightprobe", 9}, lightprobe},
                         gfx::sampler_definition_t{stage_t::Fragment, {"csm_atlas", 7}, csm_atlas},
+                        gfx::sampler_definition_t{stage_t::Fragment, {"csm_occluder_atlas", 8}, csm_occluder},
+                        gfx::sampler_definition_t{stage_t::Fragment, {"csm_occluder_tiles", 17}, csm_occluder_tiles},
                         gfx::sampler_definition_t{
                             stage_t::Fragment, {"specular_mask_map", 10}, or_white(mat.specular_mask_map)},
                         gfx::sampler_definition_t{
@@ -619,22 +627,61 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
 
     /* Moving objects cast into the cascades; the level's own shadows, and
      * those of what never moves, are baked into its lightmaps */
-    void render_shadows(Proxy& p, H3Scene const& scene, PlayerCamera const& camera)
+    void render_shadows(Proxy& p, H3Scene const& scene, RenderingParameters const& params, PlayerCamera const& camera)
     {
+        using Shadows = blam_render::CascadedShadowMap;
         auto casts = [](Material const& mat) {
             return mat.visible && !mat.additive && !mat.blended && !mat.object_draws.empty();
         };
-        if(!m_shadow_program || std::none_of(scene.materials.begin(), scene.materials.end(), casts))
+        if(!params.shadows || !m_shadow_program ||
+           std::none_of(scene.materials.begin(), scene.materials.end(), casts))
         {
             m_shadow_sampling = {};
             return;
         }
-        if(!m_shadows.valid())
-            m_shadows.alloc(*m_api, {.shared_cascades = 0});
+        /* Halo 3's sun shadows are hard: a caster takes all of the sun */
+        Shadows::config_t const want{
+            .view_cascades       = std::clamp<u32>(params.shadow_cascades, 1, 3),
+            .shared_cascades     = 0,
+            .resolution          = std::clamp<u32>(params.shadow_resolution, 256, 4096),
+            .strength            = 1.f,
+            .occluder_resolution = 4096,
+            .occluder_tiles      = true,
+        };
+        auto const& have = m_shadows.config();
+        if(!m_shadows.valid() || have.view_cascades != want.view_cascades || have.resolution != want.resolution)
+            m_shadows.alloc(*m_api, want);
+        m_shadows.tune(params.shadow_distance, params.shadow_split);
         m_shadows.update_view(
             0,
             blam_render::CascadedShadowMap::frustum_from(glm::inverse(camera.matrix), camera.camera.position),
             scene.sun_direction);
+
+        /* The level's opaque geometry: a caster's shadow only takes the sun
+         * where it gets through, so shade the lightmap holds stays as it is */
+        if(m_static_generation != scene.generation)
+        {
+            m_static_generation = scene.generation;
+            m_static.clear();
+            m_static_lo = Vecf3(std::numeric_limits<f32>::max());
+            m_static_hi = Vecf3(std::numeric_limits<f32>::lowest());
+            for(auto const& mat : scene.materials)
+            {
+                if(mat.additive || mat.blended || mat.alpha_test || mat.variant == Variant::water)
+                    continue;
+                for(size_t i = 0; i < mat.draws.size() && i < mat.bounds.size(); i++)
+                    if(mat.bounds[i].w >= 0.f)
+                    {
+                        m_static.push_back({mat.draws[i], mat.bounds[i]});
+                        m_static_lo = glm::min(m_static_lo, Vecf3(mat.bounds[i]) - mat.bounds[i].w);
+                        m_static_hi = glm::max(m_static_hi, Vecf3(mat.bounds[i]) + mat.bounds[i].w);
+                    }
+            }
+        }
+        bool const  level  = !m_static.empty();
+        Vecf3 const center = level ? (m_static_lo + m_static_hi) * .5f : camera.camera.position;
+        f32 const   radius = std::max(level ? glm::distance(m_static_lo, m_static_hi) * .5f : 0.f, params.shadow_distance);
+        bool const  redraw_level = m_shadows.update_occluder(center, radius, scene.sun_direction);
         m_shadow_sampling = m_shadows.sampling(0);
         m_shadows.clear();
         Matf4 light(1.f), model(1.f);
@@ -642,6 +689,41 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             typing::graphics::ShaderStage::Vertex,
             gfx::uniform_pair<Matf4 const>{{"light", 0}, semantic::SpanOne<const Matf4>(light)},
             gfx::uniform_pair<Matf4 const>{{"model", 4}, semantic::SpanOne<const Matf4>(model)});
+        auto depth = [&](std::shared_ptr<gfx::rendertarget_t> const& target,
+                         typing::vector_types::Veci4 const&          view,
+                         std::vector<gfx::draw_command::data_t> const& data) {
+            if(data.empty())
+                return;
+            m_api->submit(
+                {
+                    .program       = m_shadow_program,
+                    .vertices      = m_vao,
+                    .render_target = target,
+                    .call          = {.indexed = true, .instanced = true},
+                    .data          = data,
+                },
+                vert_u,
+                gfx::view_state{.view = view, .depth = gfx::depth_state{}});
+        };
+        /* The world map when the sun or level changes, the tiles around the camera every frame */
+        if(redraw_level)
+        {
+            light = m_shadows.occluder_matrix();
+            m_draws_scratch.clear();
+            for(auto const& d : m_static)
+                m_draws_scratch.push_back(d.draw);
+            depth(m_shadows.occluder_target(), m_shadows.occluder_viewport(), m_draws_scratch);
+        }
+        for(u32 c = 0; c < m_shadows.config().view_cascades; c++)
+        {
+            u32 const tile = m_shadows.view_tile(0, c);
+            light          = m_shadows.light_matrix(tile);
+            m_draws_scratch.clear();
+            for(auto const& d : m_static)
+                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w))
+                    m_draws_scratch.push_back(d.draw);
+            depth(m_shadows.occluder_tiles_target(), m_shadows.viewport(tile), m_draws_scratch);
+        }
         for(u32 c = 0; c < m_shadows.tiles(); c++)
         {
             light = m_shadows.light_matrix(c);
@@ -1239,6 +1321,15 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     std::shared_ptr<gfx::program_t>             m_decorator_program;
     std::shared_ptr<gfx::program_t>             m_shadow_program;
     blam_render::CascadedShadowMap              m_shadows;
+    struct StaticDraw
+    {
+        gfx::draw_command::data_t draw;
+        Vecf4                     bounds;
+    };
+    std::vector<StaticDraw>                     m_static; /*!< The level's sun occluders */
+    Vecf3                                       m_static_lo{0.f}, m_static_hi{0.f};
+    u32                                         m_static_generation{~0u};
+    std::vector<gfx::draw_command::data_t>      m_draws_scratch;
     u32                                 m_first_person_generation{0};
     time_point                          m_first_person_sampled{};
     time_point                          m_first_person_time{};
