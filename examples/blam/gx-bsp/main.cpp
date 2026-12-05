@@ -4476,10 +4476,14 @@ static void menu_pieces(std::vector<gx_hud::reticle_t>& out)
         text_pieces(g_menu.note, {72.f, 300.f + line * (shown + 1)}, {1.f, .4f, .3f}, out);
 }
 
+/* D-pad up held: draw the scores */
+static bool g_show_scores = false;
+
 /* Update the fly-cam from the controller: left stick = move/strafe, C-stick =
  * look, A/B = up/down, R = speed boost, Z = walk/fly when joined. Walking:
  * X jumps, B strikes, A uses and reloads, Y swaps weapons, D-pad left the
- * grenade type, D-pad down toggles crouch. dt in seconds. No-op without a pad (headless), so the camera just
+ * grenade type, D-pad right the flashlight, D-pad down toggles crouch, D-pad
+ * up shows the scores. dt in seconds. No-op without a pad (headless), so the camera just
  * sits at the spawn. */
 static void update_camera(f32 dt)
 {
@@ -4507,6 +4511,7 @@ static void update_camera(f32 dt)
     }
 
     u16 const btn  = PAD_ButtonsHeld(0);
+    g_show_scores  = !g_in_menu && (btn & PAD_BUTTON_UP);
     u16 const down = PAD_ButtonsDown(0);
     if(g_in_menu)
     {
@@ -4539,6 +4544,7 @@ static void update_camera(f32 dt)
                 std::pair{PAD_BUTTON_A, InputIntent::use | InputIntent::reload},
                 std::pair{PAD_BUTTON_Y, InputIntent::swap},
                 std::pair{PAD_BUTTON_LEFT, InputIntent::grenade_switch},
+                std::pair{PAD_BUTTON_RIGHT, InputIntent::flashlight},
             })
             if(btn & button)
                 g_walk_intents |= std::to_underlying(intent);
@@ -4651,6 +4657,36 @@ static void set_fog(sky_t const* sky)
 static gx_net::client_t      g_net;
 static std::map<u32, size_t> g_net_objects;    // net id -> g_objects
 static std::map<u32, size_t> g_remote_players; // player idx -> g_objects
+
+/* The score table drawn while D-pad up is held, best first, ours lit */
+static void score_pieces(std::vector<gx_hud::reticle_t>& out)
+{
+    auto rows = g_net.scores();
+    if(rows.empty())
+        return;
+    std::ranges::sort(
+        rows, [](auto const& a, auto const& b) { return a.score > b.score; });
+    Vecf3 const head{.7f, .75f, .8f}, own{1.f, .85f, .35f}, other{1.f};
+    Vecf2       at{96.f, 96.f};
+    auto        row = [&](std::string_view name,
+                   std::string const& kills,
+                   std::string const& deaths,
+                   std::string const& score,
+                   Vecf3 const&       color) {
+        text_pieces(name.substr(0, 20), at, color, out);
+        text_pieces(kills, at + Vecf2(290.f, 0.f), color, out);
+        text_pieces(deaths, at + Vecf2(350.f, 0.f), color, out);
+        text_pieces(score, at + Vecf2(410.f, 0.f), color, out);
+        at.y += g_font.line;
+    };
+    row("Player", "Kills", "Deaths", "Score", head);
+    for(auto const& r : rows)
+        row(g_net.player_name(r.player_idx),
+            std::to_string(r.kills),
+            std::to_string(r.deaths),
+            std::to_string(r.score),
+            r.player_idx == g_net.player_idx() ? own : other);
+}
 
 /* Riders, by their g_objects index: which object they sit in, which seat */
 struct rider_t
@@ -6671,8 +6707,14 @@ struct game_t
                 pieces, g_fx_lib.frames, static_cast<f32>(fb.w), static_cast<f32>(fb.h));
             return;
         }
+        if(g_show_scores)
+            score_pieces(pieces);
         if(!g_walking)
+        {
+            g_hud.draw(
+                pieces, g_fx_lib.frames, static_cast<f32>(fb.w), static_cast<f32>(fb.h));
             return;
+        }
         unit_hud_pieces(g_vitality.x, g_vitality.y, pieces);
         weapon_hud_pieces(pieces);
         // As the server picks: whichever is nearer the centre of the view

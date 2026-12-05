@@ -221,6 +221,24 @@ class client_t
         return m_state;
     }
 
+    /* The server's score table, as last sent */
+    struct score_t
+    {
+        u32 player_idx;
+        libc_types::i16 team, score, kills, deaths;
+    };
+
+    std::vector<score_t> const& scores() const
+    {
+        return m_scores;
+    }
+
+    std::string player_name(u32 player_idx) const
+    {
+        auto it = m_names.find(player_idx);
+        return it != m_names.end() ? it->second : "Player " + std::to_string(player_idx);
+    }
+
     /* The server's map, as its GameJoin names it; empty until then */
     std::string const& server_map() const
     {
@@ -607,6 +625,25 @@ class client_t
             m_state = state_t::offline;
             break;
         }
+        case msg::GameScoreSync:
+            m_scores.clear();
+            values.template operator()<nm::GameScoreSync>(
+                [&](nm::GameScoreSync const& s) {
+                    m_scores.push_back(
+                        {le(s.player_idx),
+                         le(s.team),
+                         le(s.score),
+                         le(s.kills),
+                         le(s.deaths)});
+                });
+            break;
+        case msg::PlayerSync:
+            values.template operator()<nm::PlayerSyncEntry>(
+                [&](nm::PlayerSyncEntry const& p) {
+                    m_names[le(p.player_idx)] =
+                        text(p.name.data.data(), sizeof(p.name));
+                });
+            break;
         case msg::PlayerJoinConfirm:
             m_player_idx = le(read<nm::PlayerJoinConfirm>(v).player_idx);
             cDebug("net: we are player {}", m_player_idx);
@@ -753,6 +790,8 @@ class client_t
     std::string m_server;
     state_t     m_state{state_t::offline};
     std::string m_server_map;
+    std::vector<score_t>       m_scores;
+    std::map<u32, std::string> m_names;
     static constexpr u32 no_player = nm::CameraSync::self_id;
     u32                  m_player_idx{no_player};
     u64                  m_input_tick{0};

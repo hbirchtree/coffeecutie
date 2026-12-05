@@ -491,6 +491,8 @@ enum class InputIntent : libc_types::u32
     crouch = 0x100,
     /* Press: the next grenade type */
     grenade_switch = 0x200,
+    /* Press: the flashlight on or off */
+    flashlight = 0x400,
 };
 
 C_FLAGS(InputIntent, libc_types::u32)
