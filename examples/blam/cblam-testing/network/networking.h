@@ -154,5 +154,10 @@ struct PlayerRoster : compo::SubsystemBase
     compo::EntityContainer& m_container;
 };
 
+namespace rq {
+class runtime_queue;
+}
+
+/*! worker takes short network jobs, such as probing gateways before a join */
 void alloc_networking(
-    compo::EntityContainer& e, std::string const& gateway_auth_key = {});
+    compo::EntityContainer& e, std::string const& gateway_auth_key = {}, rq::runtime_queue* worker = nullptr);

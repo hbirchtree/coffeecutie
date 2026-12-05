@@ -18,6 +18,10 @@
 #include <unordered_set>
 #include <vector>
 
+namespace rq {
+class runtime_queue;
+}
+
 namespace webrtc_signaling {
 
 /*!
@@ -45,10 +49,12 @@ namespace webrtc_signaling {
 class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
 {
   public:
+    /*! worker runs the gateway probe; without one the join goes unprobed */
     explicit GatewayConnectBootstrap(
-        std::string gatewayUrl,
-        std::string serverId = "",
-        WebrtcAuth  auth     = {});
+        std::string        gatewayUrl,
+        std::string        serverId = "",
+        WebrtcAuth         auth     = {},
+        rq::runtime_queue* worker   = nullptr);
     ~GatewayConnectBootstrap();
 
     void Start();
@@ -137,6 +143,15 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
     struct RefusalQuery;
     std::unique_ptr<RefusalQuery> m_refusal;
     std::string                   m_redirect;
+
+    /* Round trips to the gateways it could be routed through, sent with
+     * the join (rtt=id:ms,...) */
+    struct GatewayProbe;
+    struct ProbeResult;
+    rq::runtime_queue*                    m_worker{nullptr};
+    std::shared_ptr<ProbeResult>          m_probe;
+    std::chrono::steady_clock::time_point m_probeStart;
+    std::string                           m_rttHints;
 };
 
 class GatewayServerRegistration;
