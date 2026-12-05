@@ -1,5 +1,6 @@
 #pragma once
 
+#include "effect.h"
 #include "map.h"
 #include "objects.h"
 
@@ -109,11 +110,12 @@ inline f32 impact_acceleration(firing_t const& f, map_container<V> const& map)
     return jpt ? from_le(jpt->instantaneous_acceleration) : 0.f;
 }
 
-/*! The sounds a barrel plays as it fires; effe is not decoded yet */
+/*! The sounds a barrel plays as it fires: its first firing effect's */
 template<typename V>
-inline std::vector<tag_reference<> const*> firing_sounds(firing_t const&, map_container<V> const&)
+inline std::vector<tag_reference<> const*> firing_sounds(firing_t const& f, map_container<V> const& map)
 {
-    return {};
+    auto const effects = map.span(f.barrel->firing_effects);
+    return effects.empty() ? std::vector<tag_reference<> const*>{} : effect_sounds(map, effects[0].firing_effect);
 }
 
 inline f32 heat_per_round(firing_t const& f)
