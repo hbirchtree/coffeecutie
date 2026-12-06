@@ -1,6 +1,7 @@
 #pragma once
 
 #include "map.h"
+#include "particle.h"
 
 #include <vector>
 
@@ -27,8 +28,10 @@ struct alignas(4) effect_event_t
     f32                      skip_fraction;
     Vecf2                    delay;
     Vecf2                    duration;
-    tag_block<effect_part_t> parts;
-    std::array<u8, 0x18>     unknown_0; /*!< Beams, accelerations, particle systems */
+    tag_block<effect_part_t>     parts;
+    tag_block<u8>                beams;
+    tag_block<u8>                accelerations;
+    tag_block<particle_system_t> particle_systems;
 };
 
 static_assert(offsetof(effect_event_t, parts) == 0x18);

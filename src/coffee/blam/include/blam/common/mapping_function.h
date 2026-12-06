@@ -35,6 +35,7 @@ struct mapping_function
         multi_spline,
         exponent,
         spline2,
+        keyed = 0x40, /*!< Halo 2's keyed curves, as points */
     };
 
     enum class shape_t : u8
@@ -69,6 +70,92 @@ struct mapping_function
         f32                end{0.f};
         std::array<f32, 4> c{}; /*!< x^3, x^2, x, 1 */
     };
+
+    /*! Keyed curves, lower and upper: points joined straight */
+    using Vecf2 = typing::vector_types::Vecf2;
+    std::array<std::array<Vecf2, 4>, 2> keys{};
+    std::array<u8, 2>                   key_count{};
+    bool                                blend_range{false}; /*!< Halo 2 constants: the range input is the value */
+
+    f32 keyed_curve(size_t which, f32 x) const
+    {
+        auto const& k = keys[which];
+        auto const  n = key_count[which];
+        if(n == 0)
+            return 0.f;
+        if(x <= k[0].x)
+            return k[0].y;
+        for(u8 i = 1; i < n; i++)
+            if(x <= k[i].x)
+            {
+                f32 const span = k[i].x - k[i - 1].x;
+                return span > 0.f ? k[i - 1].y + (k[i].y - k[i - 1].y) * (x - k[i - 1].x) / span : k[i].y;
+            }
+        return k[n - 1].y;
+    }
+
+    /*! Halo 2's blob: a 0x14 header (type, flags, bounds, colours at 4 and
+     * 0x10), its types one below Halo 3's, then keys per curve */
+    static mapping_function decode_halo2(semantic::Span<u8 const> data)
+    {
+        mapping_function out;
+        if(data.size() < 0x14)
+            return out;
+        auto real = [&](size_t at) {
+            if(at + 4 > data.size())
+                return 0.f;
+            std::array<u8, 4> raw;
+            std::memcpy(raw.data(), data.data() + at, 4);
+            if(std::endian::native != std::endian::little)
+                std::reverse(raw.begin(), raw.end());
+            return std::bit_cast<f32>(raw);
+        };
+        u8 const kind = data[0];
+        out.flags     = data[1] & has_range;
+        out.lower     = real(4);
+        out.upper     = real(8);
+        if(data[1] & 0x30)
+        {
+            out.colors = 2;
+            for(size_t i = 0; i < 2; i++)
+            {
+                size_t const at = i == 0 ? 4 : 16;
+                out.palette[i]  = Vecf4(data[at + 2] / 255.f, data[at + 1] / 255.f, data[at] / 255.f, data[at + 3] / 255.f);
+            }
+        }
+        out.valid = true;
+        auto points = [&](size_t which, size_t at, u8 count) {
+            for(u8 i = 0; i < count; i++)
+                out.keys[which][i] = Vecf2(real(at + i * 8), real(at + i * 8 + 4));
+            out.key_count[which] = count;
+        };
+        size_t const body = 0x14;
+        switch(kind)
+        {
+        case 4: /* Two keys, then slope and intercept */
+            out.type = type_t::keyed;
+            points(0, body, 2);
+            points(1, body + 6 * 4, 2);
+            break;
+        case 5: /* Four keys, then ramps */
+            out.type = type_t::keyed;
+            points(0, body, 4);
+            points(1, body + 20 * 4, 4);
+            break;
+        case 6:
+        case 7: /* Splines through four keys, joined straight */
+            out.type = type_t::keyed;
+            points(0, body, 4);
+            points(1, body + 12 * 4, 4);
+            break;
+        default:
+            /* Constants and the rest: the range input picks between the bounds */
+            out.type        = type_t::constant;
+            out.blend_range = true;
+            break;
+        }
+        return out;
+    }
 
     static constexpr size_t   max_segments = 8;
     std::array<std::array<segment_t, max_segments>, 2> segments{};
@@ -216,6 +303,8 @@ struct mapping_function
         }
         case type_t::multi_spline:
             return multi_spline(which, x);
+        case type_t::keyed:
+            return keyed_curve(which, x);
         default:
             /* Periodic, exponent and multi-linear keys: their middle */
             return .5f;
@@ -225,6 +314,8 @@ struct mapping_function
     /*! 0..1 at input x, `range` picking between the curves */
     f32 unit(f32 x, f32 range) const
     {
+        if(blend_range)
+            return range;
         f32 out = curve(0, x);
         if(flags & has_range)
             out = type == type_t::constant ? range : out + (curve(1, x) - out) * range;

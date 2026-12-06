@@ -466,6 +466,8 @@ struct H2MapLoader : compo::SubsystemBase
         m_scene.sections.clear();
         m_scene.switches.clear();
         m_scene.materials.clear();
+        m_scene.particles.clear();
+        m_particle_looks.clear();
         m_scene.moving_objects.clear();
         m_scene.animations.clear();
         m_scene.animated_objects.clear();
@@ -1661,6 +1663,13 @@ struct H2MapLoader : compo::SubsystemBase
             }
         }
         cDebug("H2: {} weapon firing sounds, {} impact sounds", count, impacts);
+        for(auto const& carried : m_loadout)
+            if(carried.id.valid())
+                if(auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(carried.id.tag)))
+                    for(auto const& mode : firing_modes(*weapon, map))
+                        for(auto const* effect : impact_effects(mode, map))
+                            load_effect_particles(map, pool, *effect);
+        cDebug("H2: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
     }
 
     /* The globals' player representation (hands, body) and the starting
@@ -3532,6 +3541,116 @@ struct H2MapLoader : compo::SubsystemBase
         mat.env_glancing = Vecf4(rgb(constant(1)), constant(3)[3] / 255.f);
     }
 
+    /* Halo 2's particle inputs, onto the shared list */
+    static particles::input_t particle_input(u16 value)
+    {
+        using in = particles::input_t;
+        static constexpr std::array<in, 17> halo2{
+            in::particle_age,
+            in::emission_time,
+            in::particle_random,
+            in::particle_correlation_1,
+            in::system_age,
+            in::system_random,
+            in::system_correlation_1,
+            in::location_lod,
+            in::game_time,
+            in::effect_a,
+            in::effect_b,
+            in::particle_rotation,
+            in::explosion_animation,
+            in::explosion_rotation,
+            in::particle_correlation_2,
+            in::particle_correlation_3,
+            in::location_random,
+        };
+        return value < halo2.size() ? halo2[value] : in::particle_age;
+    }
+
+    template<typename V>
+    static particles::property_t particle_property(dim::map_container<V> const& map, dim::obj::particle_property_t const& in)
+    {
+        return {
+            .input          = particle_input(in.input),
+            .range          = particle_input(in.range),
+            .modifier       = in.modifier <= 2 ? static_cast<particles::modifier_t>(in.modifier) : particles::modifier_t::none,
+            .modifier_input = particle_input(in.modifier_input),
+            .curve          = in.decode(map),
+        };
+    }
+
+    /* A property that is always `value` */
+    static particles::property_t particle_constant(f32 value)
+    {
+        particles::property_t out{};
+        out.curve.valid = true;
+        out.curve.lower = out.curve.upper = value;
+        return out;
+    }
+
+    /* A prt3's look: its base map, and blending by its shader template */
+    template<typename V>
+    u32 particle_look(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref)
+    {
+        auto const particle = map.template get<dim::obj::particle_t>(ref.tag_id);
+        if(!particle)
+            return 0;
+        if(auto it = m_particle_looks.find(ref.tag_id.value()); it != m_particle_looks.end())
+            return it->second;
+        particles::look_t look{.curve = 1.f, .billboard = particle->billboard};
+        dim::tag_t const* bitmap = nullptr;
+        for(auto const& parameter : map.span(particle->parameters))
+            if(auto const* tag = map.tag_at(parameter.bitmap.tag_id); tag && tag->matches(blam::tag_class_t::bitm))
+                if(!bitmap || map.string(parameter.name) == "base_map")
+                    bitmap = tag;
+        if(auto tex = texture_for(map, pool, bitmap))
+            look.texture = *tex;
+        auto const* shader = map.tag_at(particle->shader_template.tag_id);
+        auto const  name   = shader ? std::string(map.name_of(*shader)) : std::string();
+        look.additive      = name.find("additive") != std::string::npos;
+        u32 const index = static_cast<u32>(m_scene.particles.looks.size());
+        m_scene.particles.looks.push_back(std::move(look));
+        m_particle_looks.emplace(ref.tag_id.value(), index);
+        return index;
+    }
+
+    /* An effe's particle systems, every event's, for spawning where it plays */
+    template<typename V>
+    void load_effect_particles(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref)
+    {
+        auto const effect = map.template get<dim::obj::effect_t>(ref.tag_id);
+        if(!effect || m_scene.particles.effects.contains(ref.tag_id.value()))
+            return;
+        auto& systems = m_scene.particles.effects[ref.tag_id.value()];
+        for(auto const& event : map.span(effect->events))
+            for(auto const& system : map.span(event.particle_systems))
+            {
+                particles::system_t out{
+                    .look       = particle_look(map, pool, system.particle),
+                    .duration   = std::max(event.duration.x, event.duration.y),
+                    .rate_scale = 30.f, /* Halo 2 emits per tick */
+                };
+                for(auto const& emitter : map.span(system.emitters))
+                    out.emitters.push_back({
+                        .shape            = static_cast<particles::shape_t>(std::min<u32>(emitter.shape, 10)),
+                        .offset           = {particle_constant(0.f), emitter.offset, emitter.offset},
+                        .emission_radius  = particle_property(map, emitter.emission_radius),
+                        .emission_angle   = particle_property(map, emitter.emission_angle),
+                        .starting_count   = particle_constant(0.f),
+                        .maximum_count    = particle_constant(0.f),
+                        .emission_rate    = particle_property(map, emitter.emission_rate),
+                        .lifespan         = particle_property(map, emitter.lifespan),
+                        .initial_velocity = particle_property(map, emitter.velocity),
+                        .size             = particle_property(map, emitter.size),
+                        .scale            = particle_constant(1.f),
+                        .tint             = particle_property(map, emitter.tint),
+                        .alpha            = particle_property(map, emitter.alpha),
+                    });
+                systems.push_back(static_cast<u32>(m_scene.particles.systems.size()));
+                m_scene.particles.systems.push_back(std::move(out));
+            }
+    }
+
     /* Uploaded once per bitm tag; detail maps are shared by many shaders */
     template<typename V>
     std::optional<Texture> texture_for(
@@ -3665,6 +3784,7 @@ struct H2MapLoader : compo::SubsystemBase
     /* (jmad, mode) -> H2Scene::animations slot */
     std::unordered_map<u64, std::optional<u32>> m_animation_index;
     std::unordered_map<u32, Texture> m_textures; /* bitm tag | image << 16 -> gpu */
+    std::unordered_map<u32, u32>     m_particle_looks; /*!< prt3 tag to look */
     std::unordered_map<
         u16,
         std::pair<std::shared_ptr<gfx::texture_cube_t>, std::shared_ptr<gfx::sampler_t>>>
