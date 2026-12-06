@@ -424,6 +424,20 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 }
             }
         }
+        prof.emplace("H2 particles");
+        m_particles.draw(
+            scene.particles,
+            scene.generation,
+            *camera,
+            {
+                .api      = m_api,
+                .program  = m_particle_program,
+                .vertices = m_vao,
+                .target   = resources.offscreen,
+                .size     = resources.offscreen_size,
+                .white    = m_fallback.white_sampler,
+            },
+            now);
         prof.emplace("H2 flares");
         draw_flares(scene, *camera, resources);
         if(vis.camera_cluster != m_logged_cluster)
@@ -954,6 +968,13 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         create_program(
             api,
             shader_pair_t{
+                .vertex_file   = "h3_particle",
+                .fragment_file = "h3_particle",
+                .shader        = m_particle_program,
+            });
+        create_program(
+            api,
+            shader_pair_t{
                 .vertex_file   = "h2_fog",
                 .fragment_file = "h2_fog",
                 .shader        = m_fog_program,
@@ -1000,6 +1021,12 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     bool m_draw_error_logged{false};
 
     std::shared_ptr<gfx::program_t>              m_flare_program;
+    std::shared_ptr<gfx::program_t>              m_particle_program;
+
+  public:
+    particles::drawer_t m_particles;
+
+  private:
     std::shared_ptr<gfx::vertex_array_t>         m_flare_vao;
     std::shared_ptr<gfx::buffer_t>               m_flare_buf;
     std::vector<FlareVertex>                     m_flare_vertices;
@@ -1058,7 +1085,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
 
 void alloc_h2_renderer(compo::EntityContainer& e)
 {
-    e.register_subsystem_inplace<H2Renderer>(std::ref(e));
+    auto& renderer = e.register_subsystem_inplace<H2Renderer>(std::ref(e));
+    renderer.m_particles.listen(e, MapGameEvent::halo2);
 }
 
 } // namespace h2

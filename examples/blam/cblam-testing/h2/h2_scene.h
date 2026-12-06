@@ -1,6 +1,7 @@
 #pragma once
 
 #include "components.h"
+#include "render/particle_drawer.h"
 #include "world/types.h"
 
 #include <blam/dimeter/collision.h>
@@ -303,6 +304,8 @@ struct H2Scene : compo::SubsystemBase
     bool loaded{false};
     u32  generation{0}; /*!< Bumped per load, so readers can resync */
     i32  start_section{0};
+    /* Impact particles: each loaded effe's systems, ready to spawn */
+    particles::library_t particles;
 
     std::vector<Section>       sections;
     std::vector<SwitchTrigger> switches;
