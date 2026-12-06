@@ -914,125 +914,24 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         }
     }
 
-    /* Impact particles: spawned where shots land, aged by the frame, drawn
-     * as camera-facing quads grouped by look */
+    /* Impact particles, drawn by the shared drawer */
     void draw_particles(
         H3Scene const& scene, BlamResources const& resources, PlayerCamera const& camera, f32 exposure, time_point const& now)
     {
-        using stage_t = typing::graphics::ShaderStage;
-        if(m_particle_generation != scene.generation)
-        {
-            m_particles.clear();
-            m_impacts.clear();
-            m_particle_generation = scene.generation;
-        }
-        if(m_impact_queue)
-            m_impact_queue->poll();
-        for(auto const& impact : std::exchange(m_impacts, {}))
-            if(auto it = scene.effect_particles.find(impact.effect.tag); it != scene.effect_particles.end())
-                for(u32 system : it->second)
-                    m_particles.spawn(&scene.particle_systems[system], impact.position, impact.normal);
-        f32 const dt = m_particle_time == time_point{}
-                           ? 0.f
-                           : std::clamp(std::chrono::duration<f32>(now - m_particle_time).count(), 0.f, .1f);
-        m_particle_time = now;
-        m_particles.step(dt);
-        m_particle_sprites.clear();
-        m_particles.sprites(m_particle_sprites);
-        if(m_particle_sprites.empty() || !m_particle_program)
-            return;
-        std::stable_sort(m_particle_sprites.begin(), m_particle_sprites.end(), [](auto const& a, auto const& b) {
-            return a.look < b.look;
-        });
-
-        /* Three texels a particle, rows of a fixed width */
-        constexpr u32 width = 3 * 1024;
-        size_t const  count = std::min(m_particle_sprites.size(), m_particles.budget);
-        u32 const     rows  = static_cast<u32>((count * 3 + width - 1) / width);
-        if(!m_particle_texture || m_particle_rows < rows)
-        {
-            m_particle_rows    = std::max<u32>(rows, 2);
-            m_particle_texture = m_api->alloc_texture(
-                gfx::textures::d2, typing::pixels::PixDesc(typing::pixels::pix_fmt::RGBA32F), 1);
-            m_particle_texture->alloc(size_3d<u32>{width, m_particle_rows, 1});
-            m_particle_sampler = m_particle_texture->sampler();
-            m_particle_sampler->alloc();
-            m_particle_sampler->set_filtering(typing::Filtering::Nearest, typing::Filtering::Nearest);
-        }
-        m_particle_texels.assign(size_t(rows) * width, Vecf4(0.f));
-        for(size_t i = 0; i < count; i++)
-        {
-            auto const& sprite          = m_particle_sprites[i];
-            m_particle_texels[i * 3]     = Vecf4(sprite.position, sprite.size);
-            m_particle_texels[i * 3 + 1] = sprite.color;
-            m_particle_texels[i * 3 + 2] = Vecf4(sprite.axis * std::max(glm::length(sprite.velocity), 1e-4f), sprite.rotation);
-        }
-        auto const* bytes = reinterpret_cast<u8 const*>(m_particle_texels.data());
-        m_particle_texture->upload(
-            std::vector<u8>(bytes, bytes + m_particle_texels.size() * sizeof(Vecf4)),
-            Veci2{0, 0},
-            Veci2{static_cast<i32>(width), static_cast<i32>(rows)},
-            0);
-
-        auto const& basis = camera.camera_.cached;
-        Vecf3 const right = basis.right, up = basis.up;
-        Vecf3 const eye   = camera.camera.position;
-        i32         first = 0, billboard = 0;
-        f32         curve = 2.f, stretch = 0.f;
-        auto vert_u = gfx::make_uniform_list(
-            stage_t::Vertex,
-            gfx::uniform_pair<Matf4 const>{{"camera"}, semantic::SpanOne<const Matf4>(camera.matrix)},
-            gfx::uniform_pair<Vecf3 const>{{"right"}, semantic::SpanOne<const Vecf3>(right)},
-            gfx::uniform_pair<Vecf3 const>{{"up"}, semantic::SpanOne<const Vecf3>(up)},
-            gfx::uniform_pair<const i32>{{"first_instance"}, semantic::SpanOne<const i32>(first)},
-            gfx::uniform_pair<Vecf3 const>{{"eye"}, semantic::SpanOne<const Vecf3>(eye)},
-            gfx::uniform_pair<const i32>{{"billboard"}, semantic::SpanOne<const i32>(billboard)},
-            gfx::uniform_pair<const f32>{{"stretch"}, semantic::SpanOne<const f32>(stretch)});
-        auto frag_u = gfx::make_uniform_list(
-            stage_t::Fragment,
-            gfx::uniform_pair<const f32>{{"exposure"}, semantic::SpanOne<const f32>(exposure)},
-            gfx::uniform_pair<const f32>{{"diffuse_curve"}, semantic::SpanOne<const f32>(curve)});
-        auto view = gfx::view_state{
-            .view  = typing::vector_types::Veci4{0, 0, resources.offscreen_size.x, resources.offscreen_size.y},
-            .depth = gfx::depth_state{.range = typing::vector_types::Vecd2{0.0, 1.0}, .reversed = true},
-        };
-        for(size_t from = 0; from < count;)
-        {
-            u32 const look = m_particle_sprites[from].look;
-            size_t    to   = from;
-            while(to < count && m_particle_sprites[to].look == look)
-                to++;
-            H3Scene::ParticleLook const* style = look < scene.particle_looks.size() ? &scene.particle_looks[look] : nullptr;
-            first     = static_cast<i32>(from);
-            curve     = style ? style->curve : 2.f;
-            billboard = style ? style->billboard : 0;
-            /* Motion blur as Halo 3 frames it: the distance of a 30 Hz frame */
-            stretch = style ? style->stretch / 30.f : 0.f;
-            auto samplers = gfx::make_sampler_list(
-                gfx::sampler_definition_t{stage_t::Vertex, {"instances", 0}, m_particle_sampler},
-                gfx::sampler_definition_t{
-                    stage_t::Fragment,
-                    {"diffuse", 1},
-                    style && style->texture.sampler ? style->texture.sampler : m_fallback.white_sampler});
-            m_particle_draw.resize(1);
-            m_particle_draw[0].arrays    = {.count = 6, .offset = 0};
-            m_particle_draw[0].instances = {.count = static_cast<u32>(to - from), .offset = 0};
-            m_api->submit(
-                {
-                    .program       = m_particle_program,
-                    .vertices      = m_vao,
-                    .render_target = resources.offscreen,
-                    .call          = {.indexed = false, .instanced = true},
-                    .data          = m_particle_draw,
-                },
-                vert_u,
-                frag_u,
-                samplers,
-                view,
-                gfx::depth_extended_state{.depth_write = false},
-                gfx::blend_state{.additive = !style || style->additive});
-            from = to;
-        }
+        m_particles.draw(
+            scene.particles,
+            scene.generation,
+            camera,
+            {
+                .api      = m_api,
+                .program  = m_particle_program,
+                .vertices = m_vao,
+                .target   = resources.offscreen,
+                .size     = resources.offscreen_size,
+                .white    = m_fallback.white_sampler,
+                .exposure = exposure,
+            },
+            now);
     }
 
     /* Camouflaged objects, after everything else: the scene behind them,
@@ -1454,19 +1353,9 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     std::shared_ptr<gfx::program_t>             m_copy_program;
     std::shared_ptr<gfx::program_t>             m_decorator_program;
     std::shared_ptr<gfx::program_t>             m_particle_program;
-    particles::simulation_t                     m_particles;
-    std::vector<particles::sprite_t>            m_particle_sprites;
-    std::vector<Vecf4>                          m_particle_texels;
-    std::shared_ptr<gfx::texture_2d_t>          m_particle_texture;
-    std::shared_ptr<gfx::sampler_t>             m_particle_sampler;
-    u32                                         m_particle_rows{0};
-    u32                                         m_particle_generation{~0u};
-    time_point                                  m_particle_time{};
-    std::vector<gfx::draw_command::data_t>      m_particle_draw;
 
   public:
-    std::shared_ptr<GameEventBus::queue_type<ImpactEffectEvent>> m_impact_queue;
-    std::vector<ImpactEffectEvent>                               m_impacts;
+    particles::drawer_t m_particles;
 
   private:
     std::shared_ptr<gfx::program_t>             m_shadow_program;
@@ -1537,11 +1426,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
 void alloc_h3_renderer(compo::EntityContainer& e)
 {
     auto& renderer = e.register_subsystem_inplace<H3Renderer>(std::ref(e));
-    renderer.m_impact_queue = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<ImpactEffectEvent>(
-        0, [&renderer](GameEvent&, ImpactEffectEvent* impact) {
-            if(impact->effect.game == MapGameEvent::halo3)
-                renderer.m_impacts.push_back(*impact);
-        });
+    renderer.m_particles.listen(e, MapGameEvent::halo3);
 }
 
 } // namespace h3
