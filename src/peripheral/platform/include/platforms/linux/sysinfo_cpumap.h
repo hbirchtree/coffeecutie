@@ -29,6 +29,7 @@ inline std::optional<std::string_view> map_cpu_part(
     /* Sourced from
      * - gcc/config/aarch64/aarch64-cores.def
      * - gcc/config/arm/arm-cpus.in
+     * - https://github.com/util-linux/util-linux/blob/master/sys-utils/lscpu-arm.c
      */
 
     // clang-format off
@@ -108,13 +109,32 @@ inline std::optional<std::string_view> map_cpu_part(
 
         /* ARMv9.2-A */
         if(part == "0xd80") return "Cortex-A520";
-        if(part == "0xd81") return "Cortex-X4";
         if(part == "0xd81") return "Cortex-A720";
+        if(part == "0xd82") return "Cortex-X4";
+
+        if(part == "0xd83") return "Neoverse-V3AE";
+        if(part == "0xd84") return "Neoverse-V3";
+
+        if(part == "0xd85") return "Cortex-X925";
+        if(part == "0xd87") return "Cortex-A725";
+        if(part == "0xd88") return "Cortex-A520AE";
+        if(part == "0xd89") return "Cortex-A720AE";
+
+        if(part == "0xd8a") return "C1-Nano";
+        if(part == "0xd8b") return "C1-Pro";
+        if(part == "0xd8c") return "C1-Ultra";
+
+        if(part == "0xd8e") return "Neoverse-N3";
+        if(part == "0xd8f") return "Cortex-A320";
+
+        if(part == "0xd8c") return "C1-Premium";
+
     } else if(imp == "0x4E") // NVIDIA
     {
         if(part == "0x000") return "Denver";
         if(part == "0x003") return "Denver2";
         if(part == "0x004") return "Carmel";
+        if(part == "0x010") return "Olympus";
     } else if(imp == "0x51") // QCOM
     {
         /* From pytorch/cpuinfo/src/arm/uarch.c */
@@ -138,6 +158,9 @@ inline std::optional<std::string_view> map_cpu_part(
         if(part == "0x803") return "Kryo 385 Silver";
         if(part == "0x804") return "Kryo 485 Gold";
         if(part == "0x805") return "Kryo 485 Silver";
+
+        if(part == "0x001") return "Oryon";
+        if(part == "0x002") return "Oryon-2";
 
     } else if(imp == "0x53") // Samsung
     {
