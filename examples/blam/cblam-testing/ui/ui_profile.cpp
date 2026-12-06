@@ -154,12 +154,15 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto& data    = e.subsystem_cast<UIDataSource>();
     profile.load();
 
-    /* The control spinners edit the profile being edited */
+    /* The control spinners edit the profile being edited, kept on disk as they change */
     auto bind = [&data, &profile](std::string_view widget, u16 controls_t::* field) {
         data.bind_value(
             widget,
             [&profile, field] { return profile.edited().controls.*field; },
-            [&profile, field](u16 value) { profile.edited().controls.*field = value; });
+            [&profile, field](u16 value) {
+                profile.edited().controls.*field = value;
+                profile.save();
+            });
     };
     bind("invert_joystick_spinner", &controls_t::invert_look);
     bind("controller_sensitivity_spinner", &controls_t::sensitivity);
@@ -319,6 +322,22 @@ void alloc_profile_provider(compo::EntityContainer& e)
         if(call.seat >= lobby.joined.size() || !lobby.joined[call.seat])
             return ui_result_t::failed;
         lobby.team[call.seat] ^= 1;
+        return ui_result_t::ok;
+    });
+    /* The campaign's profile screen: each controller picks its own */
+    data.on_function(func_t::sp_reset_controller_choices, [&lobby](UIFunctionCall const&) {
+        lobby.profile        = {};
+        lobby.profile_chosen = {};
+        return ui_result_t::ok;
+    });
+    data.on_function(func_t::sp_set_p1_controller_choice, [](UIFunctionCall const&) { return ui_result_t::ok; });
+    data.on_function(func_t::plyr_prof_set_for_game_3wide, [&lobby, &profile](UIFunctionCall const& call) {
+        if(call.seat >= lobby.profile.size())
+            return ui_result_t::failed;
+        lobby.profile_chosen[call.seat] = true;
+        lobby.profile[call.seat] =
+            call.selected && *call.selected < profile.profiles.size() ? *call.selected : profile.selected;
+        Coffee::Logging::cDebug("UI: controller {} plays profile {}", call.seat, lobby.profile[call.seat]);
         return ui_result_t::ok;
     });
     data.on_function(

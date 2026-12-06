@@ -494,9 +494,18 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         return ui_result_t::ok;
     });
 
-    auto start_campaign = [&e, &setup, levels](UIFunctionCall const&) {
-        /* Seats come from the split screen lobby, which this isn't */
-        e.subsystem_cast<LocalLobby>() = {};
+    auto start_campaign = [&e, &setup, levels](UIFunctionCall const& call) {
+        /* Seats come from the split screen lobby, which this isn't; the
+         * profiles picked on the way here stay, the starter's at least */
+        auto&      lobby  = e.subsystem_cast<LocalLobby>();
+        auto const chosen = std::pair{lobby.profile, lobby.profile_chosen};
+        lobby             = {};
+        std::tie(lobby.profile, lobby.profile_chosen) = chosen;
+        if(call.seat < lobby.profile.size() && !lobby.profile_chosen[call.seat])
+        {
+            lobby.profile[call.seat]        = e.subsystem_cast<PlayerProfile>().selected;
+            lobby.profile_chosen[call.seat] = true;
+        }
         if(setup.level >= levels->entries.size())
             return ui_result_t::failed;
         auto const map = campaign_maps[levels->entries[setup.level]];
