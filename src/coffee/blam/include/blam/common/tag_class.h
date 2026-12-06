@@ -45,6 +45,7 @@ enum class tag_class_t : libc_types::u32
     colo    = tag_fourcc("colo"), /* Color group */
     comment = tag_fourcc("/**/"),
     cont    = tag_fourcc("cont"), /* Contrail */
+    cntl    = tag_fourcc("cntl"), /* Contrail system (Halo 3) */
     crea    = tag_fourcc("crea"),
     ctrl    = tag_fourcc("ctrl"), /* Control/button/panel */
     dc_s    = tag_fourcc("dc*s"),

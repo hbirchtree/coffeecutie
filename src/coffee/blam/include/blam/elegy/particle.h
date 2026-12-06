@@ -123,6 +123,50 @@ struct particle_system_t
 static_assert(offsetof(particle_system_t, emitters) == 0x4C);
 static_assert(sizeof(particle_system_t) == 0x5C);
 
+/*! One contrail of a contrail system: profiles left along the path, each
+ * living and looking by its properties */
+struct contrail_t
+{
+    string_id               name;
+    std::array<be<f32>, 8>  fades; /*!< Origin and edge fade, LOD */
+    particle_property_t     emission_rate; /*!< Profiles per second */
+    particle_property_t     lifespan;
+    particle_vector_t       self_acceleration;
+    particle_property_t     size;
+    particle_property_t     offset;
+    be<Vecf2>               offset_from;
+    be<Vecf2>               offset_to;
+    particle_property_t     rotation;
+    particle_property_t     rotation_rate;
+    be<u16>                 appearance_flags;
+    u8                      shape;
+    u8                      sides;
+    render_method_t         method;
+    std::array<u8, 0x10>    unknown_0;
+    particle_property_t     color;
+    particle_property_t     alpha;
+    particle_property_t     secondary_alpha;
+    particle_property_t     black_point;
+    particle_property_t     palette;
+    particle_property_t     intensity;
+    std::array<u8, 0x2C>    runtime;
+};
+
+static_assert(offsetof(contrail_t, emission_rate) == 0x24);
+static_assert(offsetof(contrail_t, size) == 0x9C);
+static_assert(offsetof(contrail_t, rotation) == 0xEC);
+static_assert(offsetof(contrail_t, method) == 0x130);
+static_assert(offsetof(contrail_t, color) == 0x180);
+static_assert(sizeof(contrail_t) == 0x26C);
+
+/*! contrail system ("cntl") */
+struct contrail_system_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::cntl;
+
+    tag_block<contrail_t> contrails;
+};
+
 /*! particle ("prt3"): how a particle looks; its own render method */
 struct particle_t
 {

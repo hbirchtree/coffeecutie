@@ -120,9 +120,16 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             m_fire_queue->poll();
             m_shots.clear();
             m_grenades.clear();
+            m_landings.clear();
         }
         if(!world::world_loaded(p))
             return;
+        {
+            f32 elapsed = 0.f;
+            for(auto const& tick : ticks)
+                elapsed += tick.seconds;
+            advance_landings(p, elapsed);
+        }
         bool const halo1 =
             p.template subsystem<LoadingStatus>().loaded_map == LoadingStatus::loaded;
         if(halo1)
@@ -1384,6 +1391,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             i32 const        count = std::max<i32>(projectiles_per_shot(mode), 1);
             f32 const        error = error_angle(mode, shot.error);
             f32 const        push  = impact_acceleration(mode, map);
+            f32 const        speed = projectile_speed(mode, map);
             std::minstd_rand rng(shot.seed);
             bool             heard = false;
             for(i32 i = 0; i < count; i++)
@@ -1397,67 +1405,113 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     .ignore = shot.shooter,
                 };
                 p.template subsystem<PhysicsBus>().process(ev, &ray);
+                /* What rides on the projectile flies to where it lands */
+                Vecf3 const end = ray.hit ? ray.point : ray.to;
+                for(auto const* effect : projectile_effects(mode, map))
+                {
+                    GameEvent             fly_ev{.type = GameEvent::ProjectileFlight};
+                    ProjectileFlightEvent fly{
+                        .effect = {world::game_of<Map>::game, effect->tag_id.value()},
+                        .from   = shot.position,
+                        .to     = end,
+                        .speed  = speed,
+                    };
+                    p.template subsystem<GameEventBus>().inject(fly_ev, &fly);
+                }
                 if(!ray.hit)
                     continue;
                 cDebug("Shot {} lands at {} on {}, material {}, spread {}", shot.id.tag, ray.point, ray.entity_id,
                        static_cast<i16>(ray.material_type), spread);
-                /* The level, whichever game's body holds it: it sounds by its
+                /* The level, whichever game's body holds it, sounds by its
                  * material, once a shot however many pellets land */
-                if(ray.entity_id == 0 || !p.template get<Model>(ray.entity_id))
-                {
-                    if(heard)
-                        continue;
-                    heard          = true;
-                    auto const hit = static_cast<i16>(ray.material_type);
-                    if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
-                        for(auto const* sound : impact_sounds(mode, map, hit))
-                        {
-                            SoundEvent     sound_ev{.type = SoundEvent::play_sound};
-                            PlaySoundEvent play{
-                                .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
-                                .position = ray.point,
-                            };
-                            sounds->inject(sound_ev, &play);
-                        }
-                    for(auto const* effect : impact_effects(mode, map, hit))
-                    {
-                        GameEvent         fx_ev{.type = GameEvent::ImpactEffect};
-                        ImpactEffectEvent fx{
-                            .effect   = {world::game_of<Map>::game, effect->tag_id.value()},
-                            .position = ray.point,
-                            .normal   = ray.normal,
-                        };
-                        p.template subsystem<GameEventBus>().inject(fx_ev, &fx);
-                    }
+                bool const level = ray.entity_id == 0 || !p.template get<Model>(ray.entity_id);
+                if(level && std::exchange(heard, true))
                     continue;
-                }
-                auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
-                ObjectHitEvent hit{
-                    .target         = ray.entity_id,
-                    .shooter        = shot.shooter,
-                    .target_player  = target ? target->player_idx : ObjectHitEvent::no_player,
-                    .shooter_player = shot.player_idx,
-                    .point          = ray.point,
-                    .normal         = ray.normal,
-                    .direction      = dir,
-                    .part           = ray.part,
-                    .head           = ray.head,
-                    .hitscan        = true,
-                };
-                GameEvent hit_ev{.type = GameEvent::ObjectHit};
-                p.template subsystem<GameEventBus>().inject(hit_ev, &hit);
-                if(push == 0.f)
-                    continue;
-                Physics::Event blast_ev{Physics::Event::Blast};
-                Physics::Blast blast{
-                    .position  = ray.point,
-                    .speed     = push,
-                    .target    = ray.entity_id,
-                    .direction = dir,
-                };
-                p.template subsystem<PhysicsBus>().inject(blast_ev, &blast);
+                f32 const after = speed > 0.f ? glm::distance(shot.position, ray.point) / speed : 0.f;
+                m_landings.push_back({after, [this, &map, mode, ray, dir, shot, push, level](Proxy& p) {
+                    strike(p, map, mode, ray, dir, shot, push, level);
+                }});
             }
         }
+    }
+
+    /* A shot arriving: the level sounds and shows its impact, an object is
+     * hit and pushed */
+    template<typename Map, typename Firing>
+    void strike(
+        Proxy&                  p,
+        Map const&              map,
+        Firing const&           mode,
+        Physics::Raycast const& ray,
+        Vecf3 const&            dir,
+        WeaponFireEvent const&  shot,
+        f32                     push,
+        bool                    level)
+    {
+        if(level)
+        {
+            auto const hit = static_cast<i16>(ray.material_type);
+            if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
+                for(auto const* sound : impact_sounds(mode, map, hit))
+                {
+                    SoundEvent     sound_ev{.type = SoundEvent::play_sound};
+                    PlaySoundEvent play{
+                        .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
+                        .position = ray.point,
+                    };
+                    sounds->inject(sound_ev, &play);
+                }
+            for(auto const* effect : impact_effects(mode, map, hit))
+            {
+                GameEvent         fx_ev{.type = GameEvent::ImpactEffect};
+                ImpactEffectEvent fx{
+                    .effect   = {world::game_of<Map>::game, effect->tag_id.value()},
+                    .position = ray.point,
+                    .normal   = ray.normal,
+                };
+                p.template subsystem<GameEventBus>().inject(fx_ev, &fx);
+            }
+            return;
+        }
+        if(!p.template get<Model>(ray.entity_id))
+            return;
+        auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
+        ObjectHitEvent hit{
+            .target         = ray.entity_id,
+            .shooter        = shot.shooter,
+            .target_player  = target ? target->player_idx : ObjectHitEvent::no_player,
+            .shooter_player = shot.player_idx,
+            .point          = ray.point,
+            .normal         = ray.normal,
+            .direction      = dir,
+            .part           = ray.part,
+            .head           = ray.head,
+            .hitscan        = true,
+        };
+        GameEvent hit_ev{.type = GameEvent::ObjectHit};
+        p.template subsystem<GameEventBus>().inject(hit_ev, &hit);
+        if(push == 0.f)
+            return;
+        Physics::Event blast_ev{Physics::Event::Blast};
+        Physics::Blast blast{
+            .position  = ray.point,
+            .speed     = push,
+            .target    = ray.entity_id,
+            .direction = dir,
+        };
+        p.template subsystem<PhysicsBus>().inject(blast_ev, &blast);
+    }
+
+    /* Shots in flight land as their time comes */
+    void advance_landings(Proxy& p, f32 dt)
+    {
+        std::vector<std::function<void(Proxy&)>> due;
+        for(auto& landing : m_landings)
+            if((landing.first -= dt) <= 0.f)
+                due.push_back(std::move(landing.second));
+        std::erase_if(m_landings, [](auto const& landing) { return landing.first <= 0.f; });
+        for(auto& land_now : due)
+            land_now(p);
     }
 
     using fp_slot = blam::antr::first_person_weapon;
@@ -2384,6 +2438,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     std::map<u64, u32>  m_revived; /*!< Frames until it may pick things up */
     static constexpr u32 revive_grace = 30;
     std::unique_ptr<TickQueue>                                 m_ticks;
+    /*! Another game's shots in flight: seconds until each lands, and its landing */
+    std::vector<std::pair<f32, std::function<void(Proxy&)>>> m_landings;
     std::vector<WeaponFireEvent>                               m_shots;
     std::map<u64, std::set<u64>>                               m_hums; /*!< By fp model */
     static constexpr u64 hum_base = 0x48554d0000000000ULL; /* 'HUM' */

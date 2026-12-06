@@ -115,6 +115,7 @@ struct GameEvent
         WorldReady,
         PlayerHop,
         ImpactEffect,
+        ProjectileFlight,
     };
 
     EventType type{None};
@@ -588,6 +589,18 @@ struct ImpactEffectEvent
     GameTag<blam::tag_class_t::effe> effect{};
     Vecf3                            position{};
     Vecf3                            normal{0.f, 0.f, 1.f};
+};
+
+/*! A Halo 2/3 projectile's effect flying from the barrel to where the shot
+ * lands, for drawing; local only */
+struct ProjectileFlightEvent
+{
+    static constexpr auto event_type = GameEvent::ProjectileFlight;
+
+    GameTag<blam::tag_class_t::effe, blam::tag_class_t::cont> effect{}; /*!< Effect or contrail */
+    Vecf3                                                     from{};
+    Vecf3                            to{};
+    libc_types::f32                  speed{0.f}; /*!< World units per second */
 };
 
 struct ObjectHitEvent

@@ -457,8 +457,12 @@ struct H3MapLoader : compo::SubsystemBase
             for(auto const* ref : {&profile.primary_weapon, &profile.secondary_weapon})
                 if(auto const weapon = m_map->get<el::weapon_t>(*ref))
                     for(auto const& mode : firing_modes(*weapon, *m_map))
+                    {
                         for(auto const* effect : impact_effects(mode, *m_map))
                             load_effect_particles(*effect);
+                        for(auto const* effect : projectile_effects(mode, *m_map))
+                            load_effect_particles(*effect);
+                    }
         cDebug("H3: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
     }
 
@@ -468,15 +472,40 @@ struct H3MapLoader : compo::SubsystemBase
                                                                   : particles::input_t::particle_age;
     }
 
+    /* A contrail's inputs: its profiles are particles, the contrail the system */
+    static particles::input_t contrail_input(u8 value)
+    {
+        using in = particles::input_t;
+        static constexpr std::array<in, 15> contrail{
+            in::particle_age,
+            in::particle_random,
+            in::particle_correlation_1,
+            in::particle_correlation_2,
+            in::particle_correlation_3,
+            in::particle_correlation_4,
+            in::game_time,
+            in::system_age,
+            in::system_random,
+            in::system_correlation_1,
+            in::system_correlation_2,
+            in::location_lod, /* Its speed: taken as full */
+            in::location_lod,
+            in::effect_a,
+            in::effect_b,
+        };
+        return value < contrail.size() ? contrail[value] : in::particle_age;
+    }
+
     /* A property as the shared particles take it; a blob too short to read
      * stands for its stored constant */
-    particles::property_t particle_property(el::particle_property_t const& in) const
+    particles::property_t particle_property(
+        el::particle_property_t const& in, particles::input_t (*input)(u8) = &particle_input) const
     {
         particles::property_t out{
-            .input          = particle_input(in.input),
-            .range          = particle_input(in.range),
+            .input          = input(in.input),
+            .range          = input(in.range),
             .modifier       = in.modifier <= 2 ? static_cast<particles::modifier_t>(in.modifier) : particles::modifier_t::none,
-            .modifier_input = particle_input(in.modifier_input),
+            .modifier_input = input(in.modifier_input),
             .curve          = in.decode(*m_map),
         };
         if(!out.curve.valid)
@@ -487,9 +516,65 @@ struct H3MapLoader : compo::SubsystemBase
         return out;
     }
 
-    particles::vector_property_t particle_vector(el::particle_vector_t const& in) const
+    particles::vector_property_t particle_vector(
+        el::particle_vector_t const& in, particles::input_t (*input)(u8) = &particle_input) const
     {
-        return {particle_property(in.mapping), in.from.value(), in.to.value()};
+        return {particle_property(in.mapping, input), in.from.value(), in.to.value()};
+    }
+
+    /* A render method's look: its base map and blending */
+    particles::look_t method_look(el::tagged<el::render_method_t> method)
+    {
+        auto const&       map = *m_map;
+        particles::look_t look;
+        auto const        view = el::render_method_view::of(map, method);
+        if(auto const* base = view ? view.texture("base_map") : nullptr)
+            if(auto const bitmap = map.get<el::bitmap_t>(base->bitmap))
+                if(auto tex = texture_for(*bitmap.tag))
+                {
+                    look.texture = *tex;
+                    look.curve   = curve_of(*bitmap.tag);
+                }
+        auto const blend = view ? view.option("blend_mode") : std::string_view("additive");
+        look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
+        return look;
+    }
+
+    /* A contrail system's contrails, as ribbons of profiles left behind */
+    void load_contrails(el::tag_reference<> const& ref, std::vector<u32>& systems)
+    {
+        auto const& map    = *m_map;
+        auto const  system = map.get<el::contrail_system_t>(ref);
+        if(!system)
+            return;
+        for(auto const& contrail : map.span(system->contrails))
+        {
+            auto look   = method_look(el::tagged<el::render_method_t>{system.tag, &contrail.method});
+            look.ribbon = true;
+            particles::system_t out{.look = static_cast<u32>(m_scene.particles.looks.size()), .ribbon = true};
+            m_scene.particles.looks.push_back(std::move(look));
+            particles::property_t none{}, one{};
+            none.curve = blam::mapping_function::between(0.f, 0.f);
+            one.curve  = blam::mapping_function::between(1.f, 1.f);
+            out.emitters.push_back({
+                .emission_radius   = none,
+                .emission_angle    = none,
+                .starting_count    = none,
+                .maximum_count     = none,
+                .emission_rate     = particle_property(contrail.emission_rate, &contrail_input),
+                .lifespan          = particle_property(contrail.lifespan, &contrail_input),
+                .self_acceleration = particle_vector(contrail.self_acceleration, &contrail_input),
+                .initial_velocity  = none,
+                .rotation          = none,
+                .rotation_rate     = none,
+                .size              = particle_property(contrail.size, &contrail_input),
+                .scale             = one,
+                .tint              = particle_property(contrail.color, &contrail_input),
+                .alpha             = particle_property(contrail.alpha, &contrail_input),
+            });
+            systems.push_back(static_cast<u32>(m_scene.particles.systems.size()));
+            m_scene.particles.systems.push_back(std::move(out));
+        }
     }
 
     /* A prt3's look: its base map and blending, once each */
@@ -528,6 +613,10 @@ struct H3MapLoader : compo::SubsystemBase
         if(!effect || m_scene.particles.effects.contains(ref.tag_id.value()))
             return;
         auto& systems = m_scene.particles.effects[ref.tag_id.value()];
+        for(auto const& event : map.span(effect->events))
+            for(auto const& part : map.span(event.parts))
+                if(part.type.matches(blam::tag_class_t::cntl))
+                    load_contrails(part.type, systems);
         for(auto const& event : map.span(effect->events))
             for(auto const& system : map.span(event.particle_systems))
             {

@@ -1667,8 +1667,12 @@ struct H2MapLoader : compo::SubsystemBase
             if(carried.id.valid())
                 if(auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(carried.id.tag)))
                     for(auto const& mode : firing_modes(*weapon, map))
+                    {
                         for(auto const* effect : impact_effects(mode, map))
                             load_effect_particles(map, pool, *effect);
+                        for(auto const* effect : projectile_effects(mode, map))
+                            load_effect_particles(map, pool, *effect);
+                    }
         cDebug("H2: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
     }
 
@@ -3614,10 +3618,74 @@ struct H2MapLoader : compo::SubsystemBase
         return index;
     }
 
+    /* A contrail, as a ribbon of points left behind: Halo 1's fixed widths
+     * and colours, as curves over each point's life */
+    template<typename V>
+    void load_contrail(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref)
+    {
+        auto const contrail = map.template get<dim::obj::contrail_t>(ref.tag_id);
+        auto const states   = contrail ? map.span(contrail->states) : decltype(map.span(contrail->states)){};
+        if(!contrail || states.empty() || m_scene.particles.effects.contains(ref.tag_id.value()))
+            return;
+        particles::look_t look{.curve = 1.f, .additive = contrail->blend == 3 || contrail->blend == 7, .ribbon = true};
+        if(auto tex = texture_for(map, pool, map.tag_at(contrail->bitmap.tag_id)))
+            look.texture = *tex;
+        /* Each state holds, then blends into the next; the last state's
+         * start or end is where points go, as Halo 1 times them */
+        std::vector<f32> starts;
+        f32              at = 0.f, life = 0.f;
+        for(auto const& state : states)
+        {
+            starts.push_back(at);
+            life = std::max(at, at + (state.duration.x + state.duration.y) * .5f);
+            at   = at + (state.duration.x + state.duration.y + state.transition_duration.x + state.transition_duration.y) * .5f;
+        }
+        /* Widths and alphas at each state's start, over the point's life */
+        std::vector<Vecf2> widths, alphas;
+        for(size_t i = 0; i < states.size(); i++)
+        {
+            f32 const x = life > 0.f ? starts[i] / life : 0.f;
+            widths.push_back({x, states[i].width});
+            alphas.push_back({x, (states[i].color_lower.x + states[i].color_upper.x) * .5f});
+        }
+        auto curve = [](std::vector<Vecf2> const& points) {
+            auto out = blam::mapping_function::through({});
+            for(auto const& point : points)
+                if(out.key_count[0] < 4)
+                    out.keys[0][out.key_count[0]++] = point;
+            return out;
+        };
+        auto property = [](blam::mapping_function const& curve, particles::input_t input = particles::input_t::particle_age) {
+            return particles::property_t{.input = input, .range = particles::input_t::particle_random, .curve = curve};
+        };
+        auto const& first = states[0];
+        particles::system_t out{.look = static_cast<u32>(m_scene.particles.looks.size()), .ribbon = true};
+        m_scene.particles.looks.push_back(std::move(look));
+        out.emitters.push_back({
+            .emission_radius  = property(blam::mapping_function::between(0.f, 0.f)),
+            .emission_angle   = property(blam::mapping_function::between(0.f, glm::degrees(contrail->point_velocity_cone))),
+            .starting_count   = property(blam::mapping_function::between(0.f, 0.f)),
+            .maximum_count    = property(blam::mapping_function::between(0.f, 0.f)),
+            .emission_rate    = property(blam::mapping_function::between(contrail->point_rate, contrail->point_rate)),
+            .lifespan         = property(blam::mapping_function::between(std::max(life, .05f), std::max(life, .05f))),
+            .initial_velocity = property(blam::mapping_function::between(contrail->point_velocity.x, contrail->point_velocity.y)),
+            .size             = property(curve(widths)),
+            .scale            = property(blam::mapping_function::between(1.f, 1.f)),
+            .tint             = property(blam::mapping_function::colors_between(
+                Vecf4(first.color_lower.y, first.color_lower.z, first.color_lower.w, 1.f),
+                Vecf4(first.color_upper.y, first.color_upper.z, first.color_upper.w, 1.f))),
+            .alpha            = property(curve(alphas)),
+        });
+        m_scene.particles.effects[ref.tag_id.value()].push_back(static_cast<u32>(m_scene.particles.systems.size()));
+        m_scene.particles.systems.push_back(std::move(out));
+    }
+
     /* An effe's particle systems, every event's, for spawning where it plays */
     template<typename V>
     void load_effect_particles(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref)
     {
+        if(ref.matches(blam::tag_class_t::cont))
+            return load_contrail(map, pool, ref);
         auto const effect = map.template get<dim::obj::effect_t>(ref.tag_id);
         if(!effect || m_scene.particles.effects.contains(ref.tag_id.value()))
             return;
