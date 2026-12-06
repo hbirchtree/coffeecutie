@@ -2,7 +2,7 @@
 
 #include "../world/placement.h"
 #include "../world/types.h"
-#include "../render/particle_sim.h"
+#include "../render/particle_drawer.h"
 #include "h3_lighting.h"
 
 #include <coffee/components/subsystem.h>
@@ -311,20 +311,8 @@ struct H3Scene : compo::SubsystemBase
     std::shared_ptr<gfx::sampler_t>    decorator_instances_sampler;
     std::shared_ptr<gfx::buffer_t> element_buf;
 
-    /*! How a prt3 draws: its base map and blending */
-    struct ParticleLook
-    {
-        Texture texture;
-        f32     curve{2.f};
-        bool    additive{true};
-        u16     billboard{0}; /*!< 2 along its travel, 3 across it, 4 upright, 5 flat */
-        f32     stretch{0.f}; /*!< Lengthens along its travel by speed, as motion blur */
-    };
-
     /* Impact particles: each loaded effe's systems, ready to spawn */
-    std::vector<particles::system_t>                    particle_systems;
-    std::vector<ParticleLook>                           particle_looks;
-    std::unordered_map<u32, std::vector<u32>>           effect_particles; /*!< effe tag to systems */
+    particles::library_t particles;
 };
 
 void alloc_h3(compo::EntityContainer& e);

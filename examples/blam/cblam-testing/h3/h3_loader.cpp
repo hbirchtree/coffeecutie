@@ -260,9 +260,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_object_lights.clear();
         m_decorator_texels.clear();
         m_scene.decorators.clear();
-        m_scene.particle_systems.clear();
-        m_scene.particle_looks.clear();
-        m_scene.effect_particles.clear();
+        m_scene.particles.clear();
         m_particle_looks.clear();
         m_indices.clear();
         m_material_index.clear();
@@ -461,7 +459,7 @@ struct H3MapLoader : compo::SubsystemBase
                     for(auto const& mode : firing_modes(*weapon, *m_map))
                         for(auto const* effect : impact_effects(mode, *m_map))
                             load_effect_particles(*effect);
-        cDebug("H3: {} impact particle systems, {} looks", m_scene.particle_systems.size(), m_scene.particle_looks.size());
+        cDebug("H3: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
     }
 
     static particles::input_t particle_input(u8 value)
@@ -503,7 +501,7 @@ struct H3MapLoader : compo::SubsystemBase
             return 0;
         if(auto it = m_particle_looks.find(ref.tag_id.value()); it != m_particle_looks.end())
             return it->second;
-        H3Scene::ParticleLook look;
+        particles::look_t look;
         auto const view = el::render_method_view::of(map, el::tagged<el::render_method_t>{particle.tag, &particle->method});
         if(auto const* base = view ? view.texture("base_map") : nullptr)
             if(auto const bitmap = map.get<el::bitmap_t>(base->bitmap))
@@ -516,8 +514,8 @@ struct H3MapLoader : compo::SubsystemBase
         look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
         look.billboard   = particle->billboard.value();
         look.stretch     = particle->fades_and_blur[2].value();
-        u32 const index = static_cast<u32>(m_scene.particle_looks.size());
-        m_scene.particle_looks.push_back(std::move(look));
+        u32 const index = static_cast<u32>(m_scene.particles.looks.size());
+        m_scene.particles.looks.push_back(std::move(look));
         m_particle_looks.emplace(ref.tag_id.value(), index);
         return index;
     }
@@ -527,13 +525,16 @@ struct H3MapLoader : compo::SubsystemBase
     {
         auto const& map    = *m_map;
         auto const  effect = map.get<el::effect_t>(ref);
-        if(!effect || m_scene.effect_particles.contains(ref.tag_id.value()))
+        if(!effect || m_scene.particles.effects.contains(ref.tag_id.value()))
             return;
-        auto& systems = m_scene.effect_particles[ref.tag_id.value()];
+        auto& systems = m_scene.particles.effects[ref.tag_id.value()];
         for(auto const& event : map.span(effect->events))
             for(auto const& system : map.span(event.particle_systems))
             {
-                particles::system_t out{.look = particle_look(system.particle)};
+                particles::system_t out{
+                    .look     = particle_look(system.particle),
+                    .duration = std::max(event.duration.value().x, event.duration.value().y),
+                };
                 for(auto const& emitter : map.span(system.emitters))
                     out.emitters.push_back({
                         .shape             = static_cast<particles::shape_t>(std::min<u8>(static_cast<u8>(emitter.shape), 10)),
@@ -553,8 +554,8 @@ struct H3MapLoader : compo::SubsystemBase
                         .tint              = particle_property(emitter.tint),
                         .alpha             = particle_property(emitter.alpha),
                     });
-                systems.push_back(static_cast<u32>(m_scene.particle_systems.size()));
-                m_scene.particle_systems.push_back(std::move(out));
+                systems.push_back(static_cast<u32>(m_scene.particles.systems.size()));
+                m_scene.particles.systems.push_back(std::move(out));
             }
     }
 
@@ -1142,9 +1143,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_object_lights.clear();
         m_decorator_texels.clear();
         m_scene.decorators.clear();
-        m_scene.particle_systems.clear();
-        m_scene.particle_looks.clear();
-        m_scene.effect_particles.clear();
+        m_scene.particles.clear();
         m_particle_looks.clear();
         m_indices.clear();
         build_zone(*scnr, m_zone_masks[static_cast<size_t>(zone_set)], eye);
