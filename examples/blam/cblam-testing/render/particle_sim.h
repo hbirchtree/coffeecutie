@@ -145,6 +145,8 @@ struct emitter_t
 struct system_t
 {
     u32                    look{0};
+    f32                    duration{0.f}; /*!< Seconds its emitters run, as its effect event */
+    f32                    rate_scale{1.f}; /*!< Emission rate to per second (Halo 2's is per tick) */
     std::vector<emitter_t> emitters;
 };
 
@@ -211,7 +213,7 @@ struct simulation_t
     }
 
     /*! Starts `def` at `position`, emitting along `axis` */
-    void spawn(system_t const* def, Vecf3 const& position, Vecf3 const& axis, f32 duration = 0.f, f32 effect_a = 1.f, f32 effect_b = 1.f)
+    void spawn(system_t const* def, Vecf3 const& position, Vecf3 const& axis, f32 effect_a = 1.f, f32 effect_b = 1.f)
     {
         if(!def || def->emitters.empty())
             return;
@@ -219,7 +221,7 @@ struct simulation_t
             .def           = def,
             .position      = position,
             .axis          = glm::length(axis) > 0.f ? glm::normalize(axis) : Vecf3(0.f, 0.f, 1.f),
-            .duration      = duration,
+            .duration      = def->duration,
             .effect_a      = effect_a,
             .effect_b      = effect_b,
             .system_random = unit(),
@@ -300,14 +302,17 @@ struct simulation_t
     {
         for(u32 i = 0; i < systems.size(); i++)
         {
-            auto& s = systems[i];
+            auto&     s    = systems[i];
+            f32 const from = s.age;
             s.age += dt;
-            if(s.age > s.duration)
+            /* The part of the frame before it stops emitting */
+            f32 const span = std::min(s.age, s.duration) - from;
+            if(span <= 0.f)
                 continue;
             auto const in = system_inputs(s);
             for(u32 e = 0; e < s.def->emitters.size(); e++)
             {
-                s.owed[e] += s.def->emitters[e].emission_rate.value(in) * dt;
+                s.owed[e] += s.def->emitters[e].emission_rate.value(in) * s.def->rate_scale * span;
                 for(; s.owed[e] >= 1.f; s.owed[e] -= 1.f)
                     emit(i, e);
             }
