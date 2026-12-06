@@ -422,7 +422,6 @@ void configureDefaults(AppLoader& loader)
     glConfig.version.minor  = 0;
 #elif defined(FEATURE_ENABLE_GLeamCommon_ES) || \
     defined(FEATURE_ENABLE_GLeamCommon_ESDynamic)
-    glConfig.framebufferFmt = pix_fmt::RGB565;
     glConfig.profile        = GLConfig::Embedded;
     glConfig.version.major  = 3;
     glConfig.version.minor  = 2;
