@@ -783,7 +783,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             instance);
         if(!marker)
             return;
-        Matf4       at   = model->transform;
+        Matf4       at   = model->placed();
         auto const* anim = p.template get<AnimationPlayback>(vehicle);
         auto const  node = static_cast<size_t>(marker->node);
         if(anim && marker->node >= 0 && node < anim->pose.size())

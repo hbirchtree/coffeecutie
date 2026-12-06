@@ -118,7 +118,7 @@ struct AnimationController
             auto const* physics = p.template get<ObjectPhysics>(ent.id());
             auto const* model   = p.template get<Model>(ent.id());
             if(model)
-                anim.object_inverse = glm::inverse(model->transform);
+                anim.object_inverse = glm::inverse(model->placed());
             /* First-person models too, for markers such as the muzzle, and
              * riders, whose view is at their camera marker */
             bool const posed = (info && (info->biped.collision || info->riding.vehicle)) ||

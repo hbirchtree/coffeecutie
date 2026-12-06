@@ -277,11 +277,14 @@ struct BlamScript
             scale_objects(p);
             send_walks(p);
             move_mouths(p);
+            /* Where they are, off what carries them as it stands this tick */
+            place_riders(p, false);
+            place_attached(p, false);
         }
-        /* Every frame, so riders and props follow what carries them as drawn */
+        /* Every frame, so riders and props are drawn on what carries them as drawn */
         draw_recordings(p);
-        place_riders(p);
-        place_attached(p);
+        place_riders(p, true);
+        place_attached(p, true);
         look_first_person(p);
         m_proxy = nullptr;
     }
@@ -3347,8 +3350,31 @@ struct BlamScript
         }
     }
 
+    /* What carries a thing: as it stands on the tick, or as it is drawn */
+    static Matf4 carrier(Model const& model, bool drawn)
+    {
+        return drawn ? model.transform : model.placed();
+    }
+
+    /* A carried thing to `at`: its place on the tick, or only its drawing.
+     * The drawn place between ticks must not reach what the ticks read */
+    static void put(Model& model, Matf4 const& at, bool drawn)
+    {
+        Vecf3 const position = Vecf3(at[3]);
+        Quatf const rotation = glm::normalize(Quatf(Matf3(at)));
+        if(drawn)
+        {
+            model.transform = glm::translate(Matf4(1), position) * glm::mat4_cast(rotation) *
+                              glm::scale(Matf4(1), Vecf3(model.scale));
+            return;
+        }
+        model.position = position;
+        model.rotation = rotation;
+        model.update_matrix();
+    }
+
     /* Riders sit where their seats are as the vehicle moves */
-    void place_riders(Proxy& p)
+    void place_riders(Proxy& p, bool drawn)
     {
         for(auto& rider : m_riders)
         {
@@ -3358,14 +3384,11 @@ struct BlamScript
                 continue;
             rider.base = vehicle->position;
             /* Off the marker's node as the vehicle is posed */
-            Matf4       at   = vehicle->transform;
+            Matf4       at   = carrier(*vehicle, drawn);
             auto const* anim = p.template get<AnimationPlayback>(rider.vehicle);
             if(anim && rider.node >= 0 && static_cast<size_t>(rider.node) < anim->pose.size())
                 at = at * anim->pose[rider.node];
-            at = at * rider.marker;
-            unit->position = Vecf3(at[3]);
-            unit->rotation = glm::normalize(Quatf(Matf3(at)));
-            unit->update_matrix();
+            put(*unit, at * rider.marker, drawn);
         }
         /* Players the game seated ride a recording as it was drawn too, not
          * as it stood a frame ago */
@@ -3375,7 +3398,7 @@ struct BlamScript
             auto const* flight  = flown(info.riding.vehicle);
             auto const* vehicle = flight ? p.template get<Model>(info.riding.vehicle) : nullptr;
             /* Its view too, which the game set off the same stale pose */
-            if(auto* cam = vehicle ? p.template get<PlayerCamera>(ent.id()) : nullptr;
+            if(auto* cam = drawn && vehicle ? p.template get<PlayerCamera>(ent.id()) : nullptr;
                cam && !cam->cinematic)
             {
                 Vecf3 const eye = Vecf3(flight->moved * Vecf4(cam->drawn_eye, 1.f));
@@ -3392,11 +3415,7 @@ struct BlamScript
             }
             if(auto const* marker = vehicle ? seat_marker(*vehicle, info.riding.seat) : nullptr)
             {
-                auto&       body = ent.template get<Model>();
-                Matf4 const at   = vehicle->transform * *marker;
-                body.position    = Vecf3(at[3]);
-                body.rotation    = glm::normalize(Quatf(Matf3(at)));
-                body.update_matrix();
+                put(ent.template get<Model>(), carrier(*vehicle, drawn) * *marker, drawn);
             }
         }
     }
@@ -3853,7 +3872,7 @@ struct BlamScript
         });
         carry(p, child, true);
         /* Placed now: scripts attach and detach at once to snap to a marker */
-        place(p, m_attached.back());
+        place(p, m_attached.back(), false);
     }
 
     /* Every attachment of `child`, or only the one on `parent` */
@@ -3872,19 +3891,19 @@ struct BlamScript
         }
     }
 
-    void place_attached(Proxy& p)
+    void place_attached(Proxy& p, bool drawn)
     {
         for(auto const& a : m_attached)
-            place(p, a);
+            place(p, a, drawn);
     }
 
-    void place(Proxy& p, attached_t const& a)
+    void place(Proxy& p, attached_t const& a, bool drawn)
     {
         auto const* parent = p.template get<Model>(a.parent);
         auto*       child  = p.template get<Model>(a.child);
         if(!parent || !child)
             return;
-        Matf4       at   = parent->transform;
+        Matf4       at   = carrier(*parent, drawn);
         auto const* anim = p.template get<AnimationPlayback>(a.parent);
         auto const  node = static_cast<size_t>(a.marker.node);
         if(anim && a.marker.node >= 0 && node < anim->pose.size())
@@ -3892,10 +3911,8 @@ struct BlamScript
         at              = at * a.marker.transform * a.at;
         /* Scaled with its parent, turned as the marker is */
         Matf3 const turn(glm::normalize(Vecf3(at[0])), glm::normalize(Vecf3(at[1])), glm::normalize(Vecf3(at[2])));
-        child->position = Vecf3(at[3]);
-        child->rotation = glm::normalize(Quatf(turn));
-        child->scale    = parent->scale;
-        child->update_matrix();
+        child->scale = parent->scale;
+        put(*child, glm::translate(Matf4(1), Vecf3(at[3])) * glm::mat4_cast(glm::normalize(Quatf(turn))), drawn);
     }
 
     /* An effe (or snd!) tag the script names, played at a point */

@@ -128,7 +128,7 @@ struct ProjectileSystem
         {
             /* Stuck to a unit, it goes where the unit goes */
             if(auto const* host = flight.attached_to ? p.template get<Model>(flight.attached_to) : nullptr)
-                place(flight, model, Vecf3(host->transform * Vecf4(flight.attach_offset, 1.f)));
+                place(flight, model, Vecf3(host->placed() * Vecf4(flight.attach_offset, 1.f)));
             return true;
         }
         flight.velocity.z -= halo_gravity * tag.air_gravity_scale * dt;
@@ -248,7 +248,7 @@ struct ProjectileSystem
             if(auto const* host = ray.entity_id ? p.template get<Model>(ray.entity_id) : nullptr)
             {
                 flight.attached_to   = ray.entity_id;
-                flight.attach_offset = Vecf3(glm::inverse(host->transform) * Vecf4(model.position, 1.f));
+                flight.attach_offset = Vecf3(glm::inverse(host->placed()) * Vecf4(model.position, 1.f));
                 if(super_combine(p, flight, *host))
                     return false;
             }

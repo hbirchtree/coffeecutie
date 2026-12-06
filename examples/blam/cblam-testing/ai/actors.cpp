@@ -1217,7 +1217,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         auto marker = bind_marker_node(*model->tag, trigger_marker, *s_magic);
         if(!marker)
             return std::nullopt;
-        Matf4       at   = model->transform;
+        Matf4       at   = model->placed();
         auto const* anim = p.template get<AnimationPlayback>(from);
         if(anim && marker->node >= 0 && static_cast<size_t>(marker->node) < anim->pose.size())
             at = at * anim->pose[static_cast<size_t>(marker->node)];
@@ -1980,7 +1980,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 }
             for(auto const& [center, radius] : spheres->second)
                 m_obstacles.push_back({
-                    .center = Vecf3(model.transform * Vecf4(center, 1.f)),
+                    .center = Vecf3(model.placed() * Vecf4(center, 1.f)),
                     .radius = radius,
                     .entity = ent.id(),
                 });
@@ -2903,7 +2903,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         auto marker = bind_marker_node(*body.tag, trigger_marker, *s_magic);
         if(weapon == index.end() || !marker)
             return;
-        Matf4       at   = body.transform;
+        Matf4       at   = body.placed();
         auto const* anim = p.template get<AnimationPlayback>(vehicle);
         if(anim && marker->node >= 0 && static_cast<size_t>(marker->node) < anim->pose.size())
             at = at * anim->pose[static_cast<size_t>(marker->node)];

@@ -365,8 +365,14 @@ struct Model
 
     void update_matrix()
     {
-        transform = glm::translate(Matf4(1), position) * glm::mat4_cast(rotation) *
-                    glm::scale(Matf4(1), Vecf3(scale));
+        transform = placed();
+    }
+
+    /*! Where it stands on the tick; `transform` is how it is drawn, which
+     *  between ticks runs on past it */
+    Matf4 placed() const
+    {
+        return glm::translate(Matf4(1), position) * glm::mat4_cast(rotation) * glm::scale(Matf4(1), Vecf3(scale));
     }
 };
 
