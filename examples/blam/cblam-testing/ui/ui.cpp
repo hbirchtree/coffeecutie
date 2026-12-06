@@ -1503,12 +1503,19 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         auto  path  = resolve_focus(frame);
 
         /* The selection a provider sees: the nearest list's focused item */
+        /* A generated list focused itself holds the pick too */
+        if(auto const* leaf = !path.empty() && tabs_through_children(*path.back()) ? list_of(*path.back()) : nullptr)
+            m_selected = leaf->get();
+        else
         for(size_t depth = path.size() - 1; depth-- > 0;)
             if(tabs_through_children(*path[depth]))
             {
-                auto const shown = column_rows(*path[depth]);
-                m_selected =
-                    shown.empty() ? frame.focus[depth] : rows_of(*path[depth])->get();
+                /* A generated list's focused child is a slot, its pick the list's */
+                auto const  shown = column_rows(*path[depth]);
+                auto const* list  = list_of(*path[depth]);
+                m_selected        = list            ? list->get()
+                                    : shown.empty() ? frame.focus[depth]
+                                                    : rows_of(*path[depth])->get();
                 break;
             }
 

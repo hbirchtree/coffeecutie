@@ -202,11 +202,14 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return ui_result_t::ok;
     };
     data.on_function(func_t::create_edit_player_profile, edit_selected);
-    data.on_function(func_t::player_profile_begin_editing, [&profile](UIFunctionCall const& call) {
+    /* Editing, or deleting once confirmed, the one picked */
+    auto pick_selected = [&profile](UIFunctionCall const& call) {
         if(call.selected && *call.selected < profile.profiles.size())
             profile.editing = *call.selected;
         return ui_result_t::ok;
-    });
+    };
+    data.on_function(func_t::player_profile_begin_editing, pick_selected);
+    data.on_function(func_t::request_del_player_profile, pick_selected);
     auto saved = [&profile](UIFunctionCall const&) {
         profile.save();
         return ui_result_t::ok;
@@ -372,13 +375,11 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return ui_result_t::ok;
     });
     data.on_function(
-        func_t::plyr_prof_set_for_game_1wide, [&lobby, &profile](UIFunctionCall const& call) {
+        func_t::plyr_prof_set_for_game_1wide, [&lobby](UIFunctionCall const& call) {
             if(call.seat >= lobby.joined.size() || !lobby.joined[call.seat])
                 return ui_result_t::failed;
             lobby.profile_chosen[call.seat] = true;
             /* The quadrant's spinner already holds the pick */
-            if(call.selected && *call.selected < profile.profiles.size())
-                lobby.profile[call.seat] = *call.selected;
             Coffee::Logging::cDebug("UI: controller {} chose profile {}", call.seat, lobby.profile[call.seat]);
             return ui_result_t::ok;
         });
