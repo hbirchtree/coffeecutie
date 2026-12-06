@@ -1161,7 +1161,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         using team_t = AllegianceState::team_t;
         if(!unit)
             return 0;
-        if(auto const* status = p.template get<BipedStatus>(unit); status && status->dead)
+        if(auto const* status = p.template get<BipedStatus>(unit); status && status->lies_dead())
             return 0;
         if(auto const* other = p.template get<PlayerInfo>(unit))
         {
@@ -1786,7 +1786,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         {
             u64 const id = unit.id();
             if(id == player || id == info.riding.vehicle ||
-               unit.template get<BipedStatus>().dead || side_of(p, info, id) < 0)
+               unit.template get<BipedStatus>().lies_dead() || side_of(p, info, id) < 0)
                 continue;
             /* Off its body's axis, widened by its autoaim width */
             f32         width = 0.f;

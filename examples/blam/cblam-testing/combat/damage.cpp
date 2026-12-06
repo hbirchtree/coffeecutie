@@ -451,7 +451,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         if(hard_ping)
             status.recent_body = 0.f;
         status.blow       = blow;
-        status.blow_flags = (hard_ping ? BipedStatus::blow_hard : 0) | (head ? BipedStatus::blow_head : 0);
+        /* Still playing dead through it */
+        u8 const feigning = status.felled > 0.f ? status.blow_flags & BipedStatus::blow_feign : 0;
+        status.blow_flags = (hard_ping ? BipedStatus::blow_hard : 0) | (head ? BipedStatus::blow_head : 0) | feigning;
         if(at && at->z > model->position.z + height * .5f)
             status.blow_flags |= BipedStatus::blow_high;
         status.pings++;
