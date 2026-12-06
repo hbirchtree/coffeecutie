@@ -18,7 +18,7 @@
         {
             "kind": "git",
             "repository": "https://github.com/Microsoft/vcpkg",
-            "baseline": "8f363bdc11359ede4bc51e5eb32a2617538049c8",
+            "baseline": "d7174ea7ca8398c3aa270ce7d8e48470913fd71b",
             "packages": [
                 "curl",
                 "openssl"
