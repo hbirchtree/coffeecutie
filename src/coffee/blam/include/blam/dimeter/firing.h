@@ -108,6 +108,12 @@ inline f32 reload_time(magazine_t const& magazine)
     return from_le(magazine.reload_time);
 }
 
+/*! Rounds one reload puts in; 0 tops the magazine up */
+inline i16 rounds_reloaded(magazine_t const& magazine)
+{
+    return from_le(magazine.rounds_reloaded_raw);
+}
+
 inline f32 heat_loss_rate(weapon_t const& w)
 {
     return from_le(w.heat_loss_per_second);

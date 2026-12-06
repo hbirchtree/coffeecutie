@@ -44,17 +44,19 @@ struct view_actions_t
 
     u16  shots{0};
     bool reloading{false};
+    u16  reloads{0};
 
     /*! The action begun since the last look, if any */
     kind_t observe(BipedEquipment const& equip)
     {
         kind_t out = none;
-        if(equip.reloading && !reloading)
+        if(equip.reloading && (!reloading || equip.reloads != reloads))
             out = equip.weapons[0].rounds_loaded == 0 ? reload_empty : reload_full;
         else if(equip.shots != shots)
             out = fire;
         shots     = equip.shots;
         reloading = equip.reloading;
+        reloads   = equip.reloads;
         return out;
     }
 };

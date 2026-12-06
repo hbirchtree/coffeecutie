@@ -297,9 +297,11 @@ struct AnimationController
             drawn = weapon;
             /* Reloads, in both views */
             bool const reloading = equip && equip->reloading;
-            if(reloading && !m_walkers[player.id()].reloading)
+            auto&      walker    = m_walkers[player.id()];
+            if(reloading && (!walker.reloading || equip->reloads != walker.reloads))
                 reload(p, player.id(), biped.anim_graph, weapon, held, files);
-            m_walkers[player.id()].reloading = reloading;
+            walker.reloading = reloading;
+            walker.reloads   = equip ? equip->reloads : 0;
             /* And grenade throws */
             bool const throwing = equip && equip->throwing;
             if(throwing && !m_walkers[player.id()].throwing)
@@ -1926,6 +1928,7 @@ struct AnimationController
         bool  running{false};
         std::string weapon; /* the label its stance was last drawn for */
         bool        reloading{false};
+        u16         reloads{0};
         bool        throwing{false};
     };
     struct custom_t

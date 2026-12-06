@@ -1654,6 +1654,7 @@ struct BipedEquipment
     u32  load_generation{0};
     bool reloading{false}; /*!< The held weapon, as everyone sees it */
     f32  reload_progress{0.f}; /*!< How far through its reload, 0 to 1 */
+    u16  reloads{0};       /*!< Reloads begun; a shell at a time begins one per shell */
     u16  shots{0};         /*!< Shots fired, counting up; a view model fires on a change */
     bool throwing{false};  /*!< A grenade, from wind-up to recovery */
     u8   zoom{0};          /*!< The held weapon's zoom level, 0 = none */

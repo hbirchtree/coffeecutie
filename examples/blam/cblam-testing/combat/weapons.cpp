@@ -89,6 +89,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         bool fired{false};      /* shot this frame */
         f32  reloading{0.f};    /* seconds left */
         f32  reload_time{0.f};  /* seconds the reload takes */
+        bool reload_more{false}; /* another round's reload follows this one */
         f32  striking{0.f};     /* melee, seconds left */
         f32  strike_queued{0.f}; /* a melee press waiting for the last to end */
         f32  charge{-1.f};      /* held while charging, s; <0 when not */
@@ -325,11 +326,23 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             f32 const hurry = dt * info.speed_scale();
             state.fired     = false;
             state.cooldown  = std::max(state.cooldown - hurry, 0.f);
+            /* A round at a time stops for the trigger once one is in */
+            if(state.reloading > 0.f && magazine && by_rounds(*magazine) && pulled &&
+               ammo->rounds_loaded >= per_shot)
+            {
+                state.reloading   = 0.f;
+                state.reload_more = false;
+            }
             if(state.reloading > 0.f && (state.reloading -= hurry) <= 0.f && magazine)
+            {
                 refill(*ammo, *magazine);
+                state.reload_more =
+                    ammo->rounds_loaded < rounds_loaded_maximum(*magazine) && ammo->rounds_total > 0;
+            }
             bool const loaded = !magazine || ammo->rounds_loaded >= per_shot;
             if(magazine && state.reloading <= 0.f && ammo->rounds_total > 0 &&
-               ammo->rounds_loaded < rounds_loaded_maximum(*magazine) && (intent.reload || !loaded))
+               ammo->rounds_loaded < rounds_loaded_maximum(*magazine) &&
+               (intent.reload || !loaded || state.reload_more))
             {
                 /* Held through the first-person reload, as Halo does
                  * for a magazine with no reload time of its own */
@@ -338,7 +351,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     clip = fp_reload_seconds(p, *weapon, ammo->rounds_loaded == 0);
                 state.reloading   = std::max({reload_time(*magazine), clip, dt});
                 state.reload_time = state.reloading;
+                state.reload_more = false;
                 intent.reload   = false;
+                if(!vehicle)
+                    ++equip->reloads;
             }
             if(ammo)
                 cool(*ammo, *weapon, dt);
@@ -1513,13 +1529,20 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             hand_effect(p, player, effects.value()[0].empty_effect);
     }
 
-    /* Tops the magazine up from what is carried */
+    /* Loaded a few rounds a reload (a shotgun's shells), not a magazine */
+    template<typename Magazine>
+    static bool by_rounds(Magazine const& magazine)
+    {
+        return rounds_reloaded(magazine) > 0 && rounds_reloaded(magazine) < rounds_loaded_maximum(magazine);
+    }
+
+    /* One reload's worth from what is carried */
     template<typename Magazine>
     static void refill(BipedEquipment::weapon_t& ammo, Magazine const& magazine)
     {
-        u16 const room = static_cast<u16>(
-            std::max<i32>(rounds_loaded_maximum(magazine) - ammo.rounds_loaded, 0));
-        u16 const taken = std::min(room, ammo.rounds_total);
+        i32 const room = std::max<i32>(rounds_loaded_maximum(magazine) - ammo.rounds_loaded, 0);
+        i32 const per  = by_rounds(magazine) ? rounds_reloaded(magazine) : room;
+        u16 const taken = static_cast<u16>(std::min({room, per, static_cast<i32>(ammo.rounds_total)}));
         ammo.rounds_loaded += taken;
         ammo.rounds_total -= taken;
     }

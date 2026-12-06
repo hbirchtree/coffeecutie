@@ -99,6 +99,12 @@ inline f32 reload_time(weapon::magazine_t const& magazine)
     return magazine.reload_time;
 }
 
+/*! Rounds one reload puts in; 0 tops the magazine up */
+inline i16 rounds_reloaded(weapon::magazine_t const& magazine)
+{
+    return magazine.rounds_reloaded;
+}
+
 /*! Heat lost a second */
 inline f32 heat_loss_rate(weapon const& w)
 {
