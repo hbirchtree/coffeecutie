@@ -54,6 +54,10 @@ struct UIDataSource : compo::SubsystemBase
     using seat_text_t = std::function<std::u16string(std::u16string_view, libc_types::u32 seat)>;
     /* Which of a text box's own strings shows, for one whose game data input picks it */
     using index_t = std::function<std::optional<libc_types::i32>()>;
+    /* Told the seat whose split screen panel a widget left by going back */
+    using back_t = std::function<void(libc_types::u32 seat)>;
+
+    static constexpr libc_types::u32 any_seat = ~0u;
 
     struct value_t
     {
@@ -188,6 +192,42 @@ struct UIDataSource : compo::SubsystemBase
         m_indices[input] = std::move(pick);
     }
 
+    /* The image a widget, by tag name, shows of its background */
+    void bind_image(std::string_view widget, index_t&& pick)
+    {
+        m_images[std::string(widget)] = std::move(pick);
+    }
+
+    index_t const* image(std::string_view widget) const
+    {
+        auto it = m_images.find(std::string(widget));
+        return it != m_images.end() ? &it->second : nullptr;
+    }
+
+    /* Called when back takes a split screen panel off a widget, by tag name */
+    void bind_back(std::string_view widget, back_t&& left)
+    {
+        m_backs[std::string(widget)] = std::move(left);
+    }
+
+    void went_back(std::string_view widget, libc_types::u32 seat) const
+    {
+        if(auto it = m_backs.find(std::string(widget)); it != m_backs.end())
+            it->second(seat);
+    }
+
+    /* The seat whose split screen panel is drawn or given input now, for
+     * providers keeping a value per seat; any_seat elsewhere */
+    libc_types::u32 seat() const
+    {
+        return m_panel_seat;
+    }
+
+    void set_seat(libc_types::u32 seat)
+    {
+        m_panel_seat = seat;
+    }
+
     /* Whether a widget, by tag name, is drawn and takes focus; the engine
      * hides some sub-screens until its functions open them */
     void bind_shown(std::string_view widget, std::function<bool()>&& shown)
@@ -282,6 +322,9 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<std::string, text_t>         m_texts;
     std::unordered_map<std::string, seat_text_t>    m_seat_texts;
     std::unordered_map<data_function_t, index_t>    m_indices;
+    std::unordered_map<std::string, index_t>        m_images;
+    std::unordered_map<std::string, back_t>         m_backs;
+    libc_types::u32                                 m_panel_seat{any_seat};
     std::unordered_map<data_function_t, list_t>     m_lists;
     std::unordered_map<std::string, std::function<bool()>> m_shown;
     std::unordered_map<std::string, getter_t>        m_focus_starts;

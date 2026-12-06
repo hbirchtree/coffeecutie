@@ -64,29 +64,44 @@ struct UIScreen
         std::string canvas{};
         /* replace_self_with_widget on a child swaps only that slot; slots
          * are child indices from the root. Quadrants share one tag, so this
-         * can't live in the cache. */
-        std::vector<std::pair<std::vector<u16>, generation_idx_t>> replaced{};
+         * can't live in the cache. Each slot keeps its earlier widgets for
+         * back, last on top. */
+        std::vector<std::pair<std::vector<u16>, std::vector<generation_idx_t>>> replaced{};
         /* For widgets that close themselves after a while */
         std::chrono::steady_clock::time_point opened{std::chrono::steady_clock::now()};
 
         generation_idx_t at(
             std::vector<u16> const& slot, generation_idx_t original) const
         {
-            for(auto const& [where, widget] : replaced)
+            for(auto const& [where, widgets] : replaced)
                 if(where == slot)
-                    return widget;
+                    return widgets.back();
             return original;
         }
 
         void replace(std::vector<u16> const& slot, generation_idx_t widget)
         {
-            for(auto& [where, current] : replaced)
+            for(auto& [where, widgets] : replaced)
                 if(where == slot)
                 {
-                    current = widget;
+                    widgets.push_back(widget);
                     return;
                 }
-            replaced.emplace_back(slot, widget);
+            replaced.emplace_back(slot, std::vector<generation_idx_t>{widget});
+        }
+
+        /* Puts the slot's previous widget back; false when it has none */
+        bool restore(std::vector<u16> const& slot)
+        {
+            for(auto it = replaced.begin(); it != replaced.end(); ++it)
+                if(it->first == slot)
+                {
+                    it->second.pop_back();
+                    if(it->second.empty())
+                        replaced.erase(it);
+                    return true;
+                }
+            return false;
         }
     };
 
@@ -387,6 +402,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         /* The root of a list's description of its focused item, or of a
          * panel placed for one controller (a split screen seat's) */
         bool describes{false};
+        /* The seat of the split screen panel this lies in */
+        u32 seat{UIScreen::any_seat};
     };
 
     Vecf2 window_to_ui(Vecf2 const& point)
@@ -467,6 +484,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     .item   = described ? std::optional<u16>(described->get()) : std::nullopt,
                     .row    = described != nullptr,
                     .describes = true,
+                    .seat      = layout.seat,
                 },
                 visit);
         }
@@ -531,8 +549,11 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 row  = true;
                 from = rows;
             }
-            auto const& meta = children[i];
-            auto        slot = layout.slot;
+            auto const& meta  = children[i];
+            bool const  panel = (static_cast<u32>(meta.flags) &
+                                static_cast<u32>(
+                                    blam::ui_element::child_widget_t::flags_t::use_custom_controller_index)) != 0;
+            auto        slot  = layout.slot;
             slot.push_back(static_cast<u16>(i));
             auto const widget =
                 layout.stack_frame ? layout.stack_frame->at(slot, child) : child;
@@ -556,8 +577,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     .column_row  = std::find(shown.begin(), shown.end(), i) == shown.end() ? libc_types::i8(-1)
                                    : item == rows->get()                              ? libc_types::i8(1)
                                                                                       : libc_types::i8(0),
-                    .describes = (static_cast<u32>(meta.flags) &
-                                  static_cast<u32>(blam::ui_element::child_widget_t::flags_t::use_custom_controller_index)) != 0,
+                    .describes = panel,
+                    .seat      = panel ? static_cast<u32>(meta.custom_controller_index) : layout.seat,
                 },
                 visit);
         }
@@ -1016,12 +1037,68 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 continue;
             /* The child's own focus path is not tracked; its handlers are
              * on the quadrant widgets themselves */
-            handled |= run_handlers(
-                screen, *child, handler_type(nav.action), child_slot);
+            if(m_data)
+                m_data->set_seat(nav.seat_idx);
+            bool const took = run_handlers(screen, *child, handler_type(nav.action), child_slot) ||
+                              (!screen.stack.empty() && panel_input(screen, *child, el.children[i], child_slot, nav));
+            if(m_data)
+                m_data->set_seat(UIScreen::any_seat);
+            handled |= took;
             if(screen.stack.empty())
                 break;
         }
         return handled;
+    }
+
+    /* What a panel's own widget leaves: back to the panel's previous
+     * widget, and left and right to the spinner inside it */
+    bool panel_input(
+        UIScreen&               screen,
+        UIElementItem const&    panel,
+        generation_idx_t        original,
+        std::vector<u16> const& slot,
+        UINavigation const&     nav)
+    {
+        using widget_type = blam::ui_element::widget_type_t;
+
+        auto& frame = screen.stack.back();
+        if(nav.action == UINavigation::back)
+        {
+            if(!frame.restore(slot))
+                return false;
+            if(m_data)
+                m_data->went_back(panel.tag_name, nav.seat_idx);
+            fire_created(screen, frame.at(slot, original), slot);
+            return true;
+        }
+        if(nav.action != UINavigation::left && nav.action != UINavigation::right)
+            return false;
+        auto const* spinner = find_descendant(panel, [](UIElementItem const& el) {
+            return el.ui_element->widget_type == widget_type::spinner_list;
+        });
+        if(!spinner)
+            return false;
+        auto const* list  = list_of(*spinner);
+        u16 const   count = list ? list->count() : static_cast<u16>(spinner->text_strings.size());
+        if(count == 0)
+            return false;
+        i32 const at = static_cast<i32>(spinner_get(&screen, *spinner)) + (nav.action == UINavigation::left ? -1 : 1);
+        spinner_set(screen, *spinner, static_cast<u16>(std::clamp<i32>(at, 0, count - 1)));
+        return true;
+    }
+
+    template<typename Pred>
+    UIElementItem const* find_descendant(UIElementItem const& el, Pred&& pred)
+    {
+        for(auto const& child : el.children)
+            if(auto const* item = find_item(child))
+            {
+                if(pred(*item))
+                    return item;
+                if(auto const* below = find_descendant(*item, pred))
+                    return below;
+            }
+        return nullptr;
     }
 
     static bool opens_keyboard(blam::ui_element::function_t function)
@@ -2299,6 +2376,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 layout_data_t const& layout) -> bool {
                 if(!m_row_override && hidden.contains(&el))
                     return false;
+                if(m_data)
+                    m_data->set_seat(layout.seat != UIScreen::any_seat ? layout.seat
+                                     : screen                          ? screen->seat
+                                                                       : UIScreen::any_seat);
                 tops.push_back(min.y);
                 if(top && !top->page.empty() && !m_row_override)
                 {
@@ -2345,6 +2426,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                             : std::nullopt;
                     if(picture)
                         item_image = static_cast<u16>(*picture);
+                    if(auto const* pick = !item_image && m_data ? m_data->image(el.tag_name) : nullptr)
+                        if(auto const picked = (*pick)(); picked && *picked >= 0)
+                            item_image = static_cast<u16>(*picked);
                     /* A game data input may pick the picture, as it does text */
                     if(!item_image && m_data)
                         if(auto inputs = el.ui_element->data_inputs.data(bitm_cache.magic); inputs.has_value())
@@ -2394,8 +2478,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     };
                     arrow(el.spinner_header, sl.header_bounds);
                     arrow(el.spinner_footer, sl.footer_bounds);
-                    /* Its items are the children, not a string */
-                    if(list_of(el))
+                    /* Its items are the children, not a string, when it has any */
+                    if(list_of(el) && !el.children.empty())
                         return true;
                 }
 
@@ -2450,9 +2534,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 if(m_data)
                     if(auto const* bound = m_data->seat_text(el.tag_name))
                     {
-                        provided = (*bound)(text, screen ? screen->seat : UIScreen::any_seat);
+                        provided = (*bound)(text, m_data->seat());
                         text     = provided;
                     }
+                if(auto const* own = is_spinner ? list_of(el) : nullptr; own && own->text)
+                {
+                    provided = own->text(el.tag_name, own->get());
+                    text     = provided;
+                }
                 if(layout.list && layout.item && layout.list->text &&
                    !(layout.list->keeps && layout.list->keeps(el.tag_name, *layout.item)))
                 {
@@ -2528,6 +2617,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                                    : nullptr,
             },
             visit);
+        if(m_data)
+            m_data->set_seat(UIScreen::any_seat);
 
         /* Each provider row, in the look of the list's last own row and
          * spaced as its rows are */

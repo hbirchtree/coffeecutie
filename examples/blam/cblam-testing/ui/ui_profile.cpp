@@ -272,7 +272,6 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return item < profile.profiles.size() && widget.ends_with("_label");
     };
     data.bind_list(input_t::player_profile_list_update_3wide, std::move(wide));
-    data.bind_list(input_t::player_profile_small_menu_update, profile_list());
 
     /* The edited profile's colour */
     data.bind_list(
@@ -299,6 +298,38 @@ void alloc_profile_provider(compo::EntityContainer& e)
 
     /* Split screen lobby; the seat of a quadrant's event is its controller */
     auto& lobby = e.register_subsystem_inplace<LocalLobby>();
+    /* A quadrant's spinner picks its own controller's profile */
+    auto small = profile_list();
+    small.get  = [&data, &lobby, &profile] {
+        auto const seat = data.seat();
+        return seat < lobby.profile.size() ? static_cast<u16>(lobby.profile[seat]) : profile.selected;
+    };
+    small.set = [&data, &lobby, &profile](u16 value) {
+        auto const seat = data.seat();
+        value           = std::min<u16>(value, static_cast<u16>(profile.profiles.size() - 1));
+        if(seat < lobby.profile.size())
+            lobby.profile[seat] = value;
+        else
+            profile.selected = value;
+    };
+    data.bind_list(input_t::player_profile_small_menu_update, std::move(small));
+    auto const seat_color = [&data, &lobby, &profile]() -> std::optional<libc_types::i32> {
+        auto const at = static_cast<size_t>(lobby.profile_of(data.seat()));
+        if(at >= profile.profiles.size())
+            return std::nullopt;
+        return profile.profiles[at].color;
+    };
+    data.bind_image("qtr_screen_profile_color_pic", seat_color);
+    data.bind_index(input_t::get_active_plyr_profile_color, seat_color);
+    /* Back in a quadrant undoes its step: the pick, then the join */
+    data.bind_back("qtr_screen_profile_select", [&lobby](libc_types::u32 seat) {
+        if(seat < lobby.joined.size())
+            lobby.joined[seat] = false;
+    });
+    data.bind_back("qtr_screen_profile_selected", [&lobby](libc_types::u32 seat) {
+        if(seat < lobby.profile_chosen.size())
+            lobby.profile_chosen[seat] = false;
+    });
     data.on_function(func_t::clear_multiplayer_player_joins, [&lobby](UIFunctionCall const&) {
         lobby = {};
         return ui_result_t::ok;
@@ -345,8 +376,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
             if(call.seat >= lobby.joined.size() || !lobby.joined[call.seat])
                 return ui_result_t::failed;
             lobby.profile_chosen[call.seat] = true;
-            lobby.profile[call.seat] =
-                call.selected && *call.selected < profile.profiles.size() ? *call.selected : profile.selected;
+            /* The quadrant's spinner already holds the pick */
+            if(call.selected && *call.selected < profile.profiles.size())
+                lobby.profile[call.seat] = *call.selected;
             Coffee::Logging::cDebug("UI: controller {} chose profile {}", call.seat, lobby.profile[call.seat]);
             return ui_result_t::ok;
         });
