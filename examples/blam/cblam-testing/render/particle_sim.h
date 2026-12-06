@@ -153,6 +153,7 @@ struct sprite_t
 {
     Vecf3 position{0.f};
     Vecf3 velocity{0.f};
+    Vecf3 axis{0.f, 0.f, 1.f}; /*!< Its travel, else the emitter's */
     f32   size{0.f};
     f32   rotation{0.f}; /*!< Radians */
     Vecf4 color{1.f};
@@ -350,9 +351,11 @@ struct simulation_t
             Vecf4 const color(Vecf3(def.tint.color(p.in)), def.alpha.value(p.in));
             if(color.a <= 0.f)
                 continue;
+            f32 const speed = glm::length(p.velocity);
             out.push_back({
                 .position = p.position,
                 .velocity = p.velocity,
+                .axis     = speed > 1e-4f ? p.velocity / speed : s.axis,
                 .size     = def.size.value(p.in) * def.scale.value(p.in),
                 .rotation = (def.rotation.value(p.in) + def.rotation_rate.value(p.in) * p.age) * glm::two_pi<f32>(),
                 .color    = color,

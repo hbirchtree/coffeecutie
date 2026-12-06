@@ -317,6 +317,8 @@ struct H3Scene : compo::SubsystemBase
         Texture texture;
         f32     curve{2.f};
         bool    additive{true};
+        u16     billboard{0}; /*!< 2 along its travel, 3 across it, 4 upright, 5 flat */
+        f32     stretch{0.f}; /*!< Lengthens along its travel by speed, as motion blur */
     };
 
     /* Impact particles: each loaded effe's systems, ready to spawn */

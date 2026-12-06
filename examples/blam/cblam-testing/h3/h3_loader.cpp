@@ -512,7 +512,10 @@ struct H3MapLoader : compo::SubsystemBase
                     look.texture = *tex;
                     look.curve   = curve_of(*bitmap.tag);
                 }
-        look.additive = !view || view.option("blend_mode") == "additive";
+        auto const blend = view ? view.option("blend_mode") : std::string_view("additive");
+        look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
+        look.billboard   = particle->billboard.value();
+        look.stretch     = particle->fades_and_blur[2].value();
         u32 const index = static_cast<u32>(m_scene.particle_looks.size());
         m_scene.particle_looks.push_back(std::move(look));
         m_particle_looks.emplace(ref.tag_id.value(), index);

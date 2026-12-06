@@ -965,7 +965,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             auto const& sprite          = m_particle_sprites[i];
             m_particle_texels[i * 3]     = Vecf4(sprite.position, sprite.size);
             m_particle_texels[i * 3 + 1] = sprite.color;
-            m_particle_texels[i * 3 + 2] = Vecf4(sprite.rotation, 0.f, 0.f, 0.f);
+            m_particle_texels[i * 3 + 2] = Vecf4(sprite.axis * std::max(glm::length(sprite.velocity), 1e-4f), sprite.rotation);
         }
         auto const* bytes = reinterpret_cast<u8 const*>(m_particle_texels.data());
         m_particle_texture->upload(
@@ -976,14 +976,18 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
 
         auto const& basis = camera.camera_.cached;
         Vecf3 const right = basis.right, up = basis.up;
-        i32         first = 0;
-        f32         curve = 2.f;
+        Vecf3 const eye   = camera.camera.position;
+        i32         first = 0, billboard = 0;
+        f32         curve = 2.f, stretch = 0.f;
         auto vert_u = gfx::make_uniform_list(
             stage_t::Vertex,
             gfx::uniform_pair<Matf4 const>{{"camera"}, semantic::SpanOne<const Matf4>(camera.matrix)},
             gfx::uniform_pair<Vecf3 const>{{"right"}, semantic::SpanOne<const Vecf3>(right)},
             gfx::uniform_pair<Vecf3 const>{{"up"}, semantic::SpanOne<const Vecf3>(up)},
-            gfx::uniform_pair<const i32>{{"first_instance"}, semantic::SpanOne<const i32>(first)});
+            gfx::uniform_pair<const i32>{{"first_instance"}, semantic::SpanOne<const i32>(first)},
+            gfx::uniform_pair<Vecf3 const>{{"eye"}, semantic::SpanOne<const Vecf3>(eye)},
+            gfx::uniform_pair<const i32>{{"billboard"}, semantic::SpanOne<const i32>(billboard)},
+            gfx::uniform_pair<const f32>{{"stretch"}, semantic::SpanOne<const f32>(stretch)});
         auto frag_u = gfx::make_uniform_list(
             stage_t::Fragment,
             gfx::uniform_pair<const f32>{{"exposure"}, semantic::SpanOne<const f32>(exposure)},
@@ -999,8 +1003,11 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             while(to < count && m_particle_sprites[to].look == look)
                 to++;
             H3Scene::ParticleLook const* style = look < scene.particle_looks.size() ? &scene.particle_looks[look] : nullptr;
-            first = static_cast<i32>(from);
-            curve = style ? style->curve : 2.f;
+            first     = static_cast<i32>(from);
+            curve     = style ? style->curve : 2.f;
+            billboard = style ? style->billboard : 0;
+            /* Motion blur as Halo 3 frames it: the distance of a 30 Hz frame */
+            stretch = style ? style->stretch / 30.f : 0.f;
             auto samplers = gfx::make_sampler_list(
                 gfx::sampler_definition_t{stage_t::Vertex, {"instances", 0}, m_particle_sampler},
                 gfx::sampler_definition_t{
