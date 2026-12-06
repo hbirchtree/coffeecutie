@@ -303,9 +303,13 @@ i32 blam_main()
         window.flags = comp_app::window_flags_t::resizable;
     auto& controller   = loader.config<comp_app::ControllerConfig>();
 
+    auto const hdr = hdr_setting();
 #if defined(SELECT_API_OPENGL)
     auto& glConfig        = loader.config<comp_app::GLConfig>();
     glConfig.swapInterval = 0;
+    /* The surface is made before the settings load: HDR is asked for here */
+    glConfig.hdr          = hdr.enabled;
+    glConfig.hdr_headroom = hdr.headroom;
     if constexpr(compile_info::debug_mode || true)
     {
         glConfig.profile |= comp_app::GLConfig::Debug;
@@ -320,7 +324,7 @@ i32 blam_main()
     comp_app::addDefaults(e, *e.service<comp_app::AppLoader>(), app_ec);
     comp_app::AppContainer<BlamData<halo_version>>::addTo(
         e,
-        [arguments](
+        [arguments, hdr](
             EntityContainer& e,
             BlamData<halo_version>& /*data*/,
             time_point const&) {
@@ -851,6 +855,15 @@ i32 blam_main()
 
             {
                 auto& postproc = e.subsystem_cast<PostProcessParameters>();
+#if defined(SELECT_API_OPENGL)
+                postproc.hdr_test = hdr.test_pattern ? 1 : 0;
+                if(auto const& gl = e.subsystem_cast<comp_app::AppLoader>().config<comp_app::GLConfig>(); gl.hdr_active)
+                {
+                    postproc.hdr_headroom   = hdr.headroom;
+                    postproc.hdr_highlights = hdr.highlights;
+                    cDebug("HDR: highlights up to {}x SDR white", hdr.headroom);
+                }
+#endif
 #if defined(FEATURE_ENABLE_ComponentBundleSetup_DummyPlug)
                 auto& dummy = e.subsystem_cast<comp_app::AppLoader>()
                     .config<comp_app::dummy_plug::Config>();

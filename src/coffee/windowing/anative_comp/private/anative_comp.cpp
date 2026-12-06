@@ -2,6 +2,7 @@
 
 #include <coffee/android/android_main.h>
 #include <coffee/comp_app/app_events.h>
+#include <coffee/comp_app/gl_config.h>
 #include <coffee/comp_app/subsystems.h>
 #include <peripherals/stl/magic_enum.hpp>
 
@@ -120,6 +121,21 @@ void Windowing::load(entity_container& e, comp_app::app_error& ec)
     using ws_t = comp_app::interfaces::PtrNativeWindowInfo::window_system_t;
     windowInfo->window        = window_info->window;
     windowInfo->window_system = ws_t::android;
+
+    /* HDR draws to a layer of its own over the window */
+    if(auto& gl = comp_app::AppLoader::config<comp_app::GLConfig>(e); gl.hdr)
+    {
+        auto layer = android::hdr_layer::create(
+            ANativeWindow_getWidth(window_info->window),
+            ANativeWindow_getHeight(window_info->window),
+            gl.hdr_headroom);
+        cDebug("HDR: {}", layer ? "drawing to an extended-range layer" : "no extended-range layer");
+        if(layer)
+        {
+            windowInfo->window = layer;
+            gl.hdr_granted     = &android::hdr_layer::granted;
+        }
+    }
 }
 
 comp_app::size_2d_t Windowing::size() const
@@ -1016,6 +1032,7 @@ bool AndroidEventBus::handleWindowEvent(android_app* app, libc_types::i32 event)
         Coffee::Display::ResizeEvent resize = {
             ANativeWindow_getWidth(app->window),
             ANativeWindow_getHeight(app->window)};
+        android::hdr_layer::resize(resize.w, resize.h);
         auto event = DEvent::Create(0, DEvent::Resize);
         display_bus->inject(event, &resize);
         return true;

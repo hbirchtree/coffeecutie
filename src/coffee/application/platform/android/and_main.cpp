@@ -24,9 +24,12 @@
 #include <android/asset_manager.h>
 #include <android/looper.h>
 #include <android/native_activity.h>
+#include <android/native_window_jni.h>
 #include <android/window.h>
 #include <android_native_app_glue.h>
 #include <sys/sysinfo.h>
+
+#include <chrono>
 
 namespace libc::signal {
 extern std::vector<exit_handler> global_exit_handlers;
@@ -485,6 +488,95 @@ std::string to_utf8(std::u16string const& units)
 }
 
 } // namespace
+
+namespace {
+ANativeWindow* hdr_window{nullptr};
+}
+
+void* hdr_layer::create(i32 width, i32 height, f32 headroom)
+{
+    if(coffee_app->activity->sdkVersion < 34)
+        return nullptr;
+    auto hdrSurface = "hdrSurface"_jmethod.arg<jint>()
+                          .arg<jint>()
+                          .arg<jfloat>()
+                          .ret("android.view.Surface");
+    try
+    {
+        auto surface = own_activity()[hdrSurface](width, height, headroom);
+        if(!surface.object.instance)
+            return nullptr;
+        if(hdr_window)
+            ANativeWindow_release(hdr_window);
+        hdr_window = ANativeWindow_fromSurface(GetJNI(), surface.object.instance);
+
+        /* The window's input frame follows its buffer, and nothing else draws
+         * to it now: post it one, which the layer covers */
+        if(auto window = coffee_app->window)
+        {
+            ANativeWindow_setBuffersGeometry(window, 0, 0, WINDOW_FORMAT_RGBA_8888);
+            ANativeWindow_Buffer buffer{};
+            if(ANativeWindow_lock(window, &buffer, nullptr) == 0)
+            {
+                auto* rows = static_cast<u8*>(buffer.bits);
+                for(i32 y = 0; y < buffer.height; ++y)
+                    std::fill_n(rows + static_cast<size_t>(y) * buffer.stride * 4, buffer.width * 4, u8(0));
+                ANativeWindow_unlockAndPost(window);
+            }
+        }
+        return hdr_window;
+    } catch(jnipp::java_exception const& ex)
+    {
+        cWarning("HDR layer: {}", ex.what());
+        return nullptr;
+    }
+}
+
+void hdr_layer::resize(i32 width, i32 height)
+{
+    if(!hdr_window)
+        return;
+    auto resizeHdrSurface = "resizeHdrSurface"_jmethod.arg<jint>().arg<jint>();
+    try
+    {
+        own_activity()[resizeHdrSurface](width, height);
+    } catch(jnipp::java_exception const&)
+    {
+    }
+}
+
+f32 hdr_layer::granted()
+{
+    static f32  ratio{1.f};
+    static auto next = std::chrono::steady_clock::time_point{};
+    auto const  now  = std::chrono::steady_clock::now();
+    if(!hdr_window || now < next)
+        return ratio;
+    next = now + std::chrono::milliseconds(500);
+    auto hdrSdrRatio = "hdrSdrRatio"_jmethod.ret<re::float_>();
+    try
+    {
+        ratio = std::max(own_activity()[hdrSdrRatio](), 1.f);
+    } catch(jnipp::java_exception const&)
+    {
+    }
+    return ratio;
+}
+
+void hdr_layer::release()
+{
+    if(!hdr_window)
+        return;
+    ANativeWindow_release(hdr_window);
+    hdr_window = nullptr;
+    auto releaseHdrSurface = "releaseHdrSurface"_jmethod;
+    try
+    {
+        own_activity()[releaseHdrSurface]();
+    } catch(jnipp::java_exception const&)
+    {
+    }
+}
 
 bool text_input::start()
 {

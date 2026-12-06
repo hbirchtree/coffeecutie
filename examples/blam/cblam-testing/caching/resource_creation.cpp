@@ -74,6 +74,24 @@ void update_camera_aspect(compo::EntityContainer& e)
     }
 }
 
+hdr_setting_t hdr_setting()
+{
+    using nlohmann::json;
+    hdr_setting_t out;
+    auto          file = "config.json"_config;
+    if(!FilePull(file))
+        return out;
+    auto config = json::parse(file.data(), nullptr, false);
+    if(!config.is_object() || !config.contains("graphics") || !config["graphics"].is_object())
+        return out;
+    auto const& graphics = config["graphics"];
+    out.enabled  = graphics.value("hdr", out.enabled);
+    out.headroom = std::max(graphics.value("hdrHeadroom", out.headroom), 1.f);
+    out.test_pattern = graphics.value("hdrTestPattern", out.test_pattern);
+    out.highlights   = std::clamp(graphics.value("hdrHighlights", out.highlights), 0.f, 1.f);
+    return out;
+}
+
 void save_settings(compo::EntityContainer& e)
 {
     using nlohmann::json;
@@ -94,6 +112,8 @@ void save_settings(compo::EntityContainer& e)
     graphics["firstPersonLegs"] = rp.first_person_legs;
     graphics["modelDetail"]   = rp.lod_scale;
     graphics["textureDetail"] = rp.tex_res;
+    graphics["hdr"]           = rp.hdr;
+    graphics["hdrHeadroom"]   = rp.hdr_headroom;
     auto& sound = config["sound"];
     if(!sound.is_object())
         sound = json::object();
@@ -168,6 +188,8 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"firstPersonLegs", render_params.first_person_legs},
             {"modelDetail", render_params.lod_scale},
             {"textureDetail", render_params.tex_res},
+            {"hdr", render_params.hdr},
+            {"hdrHeadroom", render_params.hdr_headroom},
         };
         config["sound"] = {
             {"cutLines", e.subsystem_cast<SoundPreferences>().cut_lines},
@@ -207,6 +229,8 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.first_person_legs = graphics.value("firstPersonLegs", render_params.first_person_legs);
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
             render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
+            render_params.hdr       = graphics.value("hdr", render_params.hdr);
+            render_params.hdr_headroom = graphics.value("hdrHeadroom", render_params.hdr_headroom);
         }
         if(config.contains("network") && config["network"].is_object())
         {

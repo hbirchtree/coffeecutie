@@ -32,6 +32,7 @@ using app_cmd_t = decltype(APP_CMD_START);
 namespace android {
 
 using libc_types::f32;
+using libc_types::i32;
 using libc_types::u32;
 
 struct jni_error_category : std::error_category
@@ -281,6 +282,18 @@ struct display_info
 };
 
 C_FLAGS(display_info::hdr_mode_t, u32);
+
+/* An extended-range layer over the window from dev.speen.CoffeeNativeActivity,
+ * for scRGB output NativeActivity's own surface clips to SDR white */
+struct hdr_layer
+{
+    /* An ANativeWindow*, null where the activity or platform has none */
+    static void* create(i32 width, i32 height, f32 headroom);
+    static void  resize(i32 width, i32 height);
+    /* The headroom the display gives now, polled at most twice a second */
+    static f32   granted();
+    static void  release();
+};
 
 } // namespace android
 

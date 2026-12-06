@@ -5697,6 +5697,12 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
     Vecf4 tint{1, 1, 1, 1};
     i32   tonemap = postprocess.tonemap ? 1 : 0;
     i32   overlay_tonemap = 1;
+    f32   sdr_only        = 0.f;
+    /* No further than the display goes, so highlights roll off instead of clipping */
+    f32 headroom = postprocess.hdr_headroom;
+    if(auto* fb = e.service<comp_app::GraphicsFramebuffer>(); headroom > 0.f && fb)
+        headroom = std::clamp(fb->hdr_headroom(), 1.f, headroom);
+    i32   no_test         = 0;
 
     /* Scopes' blurs, all with the first's mask */
     std::array<Vecf4, 4> zoom_views{};
@@ -5732,6 +5738,9 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"tint"}, semantic::SpanOne(tint)},
         gfx::uniform_pair{{"tone_curve"}, semantic::SpanOne(postprocess.tone_curve)},
         gfx::uniform_pair{{"tonemap"}, semantic::SpanOne(tonemap)},
+        gfx::uniform_pair{{"hdr_headroom"}, semantic::SpanOne(headroom)},
+        gfx::uniform_pair{{"hdr_highlights"}, semantic::SpanOne(postprocess.hdr_highlights)},
+        gfx::uniform_pair{{"hdr_test"}, semantic::SpanOne(postprocess.hdr_test)},
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
         gfx::uniform_pair{{"zoom_masks"}, semantic::Span<const Vecf4>(zoom_masks.data(), zoom_masks.size())},
@@ -5788,6 +5797,9 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"tint"}, semantic::SpanOne(tint)},
         gfx::uniform_pair{{"tone_curve"}, semantic::SpanOne(no_curve)},
         gfx::uniform_pair{{"tonemap"}, semantic::SpanOne(overlay_tonemap)},
+        gfx::uniform_pair{{"hdr_headroom"}, semantic::SpanOne(sdr_only)},
+        gfx::uniform_pair{{"hdr_highlights"}, semantic::SpanOne(sdr_only)},
+        gfx::uniform_pair{{"hdr_test"}, semantic::SpanOne(no_test)},
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
         gfx::uniform_pair{{"zoom_masks"}, semantic::Span<const Vecf4>(zoom_masks.data(), zoom_masks.size())},

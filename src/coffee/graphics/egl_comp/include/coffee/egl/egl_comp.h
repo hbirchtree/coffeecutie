@@ -46,6 +46,7 @@ struct DisplayHandle
             bool display_p3{false};
             bool display_p3_linear{false};
             bool display_p3_passthrough{false};
+            bool scrgb{false};
             bool linear{true};
             bool srgb{true};
         } colorspaces;
@@ -95,6 +96,7 @@ struct GraphicsFramebuffer
 
     virtual comp_app::size_2d_t size() const final;
     virtual void                swapBuffers(comp_app::app_error& ec) final;
+    virtual libc_types::f32     hdr_headroom() const final;
 
     void end_frame(ContainerProxy& e, const time_point&);
 

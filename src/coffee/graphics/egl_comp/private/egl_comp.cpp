@@ -351,10 +351,6 @@ static stl_types::result<EGLConfig, std::string> eglTryConfig(
     };
     // clang-format on
 
-#if defined(EGL_ANDROID_recordable)
-    if(extensions.contains("EGL_ANDROID_recordable"))
-        surfaceConfig.push_back({EGL_RECORDABLE_ANDROID, EGL_TRUE});
-#endif
 
 #if defined(EGL_VERSION_1_5) && defined(EGL_EXT_pixel_format_float)
     if(gl::tex::format_of(config.framebufferFmt).raw_format->floating_point &&
@@ -520,6 +516,8 @@ void GraphicsContext::load(entity_container& e, comp_app::app_error& ec)
         extensions.contains("EGL_EXT_gl_colorspace_display_p3_linear");
     handle.ext.colorspaces.display_p3_passthrough =
         extensions.contains("EGL_EXT_gl_colorspace_display_p3_passthrough");
+    handle.ext.colorspaces.scrgb = extensions.contains("EGL_EXT_gl_colorspace_scrgb");
+
 
 #if defined(EGL_VERSION_1_5) && defined(EGL_EXT_pixel_format_float)
     if(gl::tex::format_of(config.framebufferFmt).raw_format->floating_point)
@@ -538,6 +536,54 @@ void GraphicsContext::load(entity_container& e, comp_app::app_error& ec)
     using ws_t = comp_app::interfaces::PtrNativeWindowInfo::window_system_t;
     auto window_info = e.service<comp_app::PtrNativeWindowInfo>();
     bool surfaceless = window_info->window_system == ws_t::surfaceless;
+
+    /* HDR as scRGB: half floats, encoded as sRGB is, past 1.0 for highlights */
+    if(config.hdr && !surfaceless)
+    {
+        bool const has_float = extensions.contains("EGL_EXT_pixel_format_float");
+        auto const sdr_fmt   = config.framebufferFmt;
+        config.framebufferFmt = pix_fmt::RGBA16F;
+        /* eglTryConfig's retries drop the colour attributes: check what it chose */
+        auto const is_fp16 = [&](EGLConfig chosen) {
+            EGLint red{}, type{};
+            eglGetConfigAttrib(display, chosen, EGL_RED_SIZE, &red);
+#if defined(EGL_COLOR_COMPONENT_TYPE_EXT)
+            eglGetConfigAttrib(display, chosen, EGL_COLOR_COMPONENT_TYPE_EXT, &type);
+            return red == 16 && type == EGL_COLOR_COMPONENT_TYPE_FLOAT_EXT;
+#else
+            return false;
+#endif
+        };
+        auto fp16 = handle.ext.colorspaces.scrgb && has_float
+                        ? eglTryConfig(display, config, layout_of(pix_fmt::RGBA16F), depth, extensions, false)
+                        : stl_types::failure(std::string("unsupported"));
+        if(fp16.has_error() || !is_fp16(fp16.value()))
+        {
+            cDebug("HDR: no RGBA16F scRGB config (scRGB: {}, float formats: {})", handle.ext.colorspaces.scrgb, has_float);
+#if defined(EGL_COLOR_COMPONENT_TYPE_EXT)
+            std::array<EGLint, 3> float_only{{EGL_COLOR_COMPONENT_TYPE_EXT, EGL_COLOR_COMPONENT_TYPE_FLOAT_EXT, EGL_NONE}};
+            std::array<EGLConfig, 32> found{};
+            EGLint count{};
+            eglChooseConfig(display, float_only.data(), found.data(), found.size(), &count);
+            for(auto const& candidate : std::span(found.data(), static_cast<size_t>(count)))
+            {
+                EGLint red{}, alpha{}, depth_bits{}, stencil{}, surfaces{}, renderable{};
+                eglGetConfigAttrib(display, candidate, EGL_RED_SIZE, &red);
+                eglGetConfigAttrib(display, candidate, EGL_ALPHA_SIZE, &alpha);
+                eglGetConfigAttrib(display, candidate, EGL_DEPTH_SIZE, &depth_bits);
+                eglGetConfigAttrib(display, candidate, EGL_STENCIL_SIZE, &stencil);
+                eglGetConfigAttrib(display, candidate, EGL_SURFACE_TYPE, &surfaces);
+                eglGetConfigAttrib(display, candidate, EGL_RENDERABLE_TYPE, &renderable);
+                cDebug(
+                    "HDR: float config R{} A{} D{} S{} surfaces={:#x} renderable={:#x}",
+                    red, alpha, depth_bits, stencil, surfaces, renderable);
+            }
+#endif
+            config.framebufferFmt = sdr_fmt;
+            config.hdr            = false;
+        } else
+            color = layout_of(config.framebufferFmt);
+    }
 
     if(auto res =
            eglTryConfig(display, config, color, depth, extensions, surfaceless);
@@ -704,8 +750,16 @@ void GraphicsFramebuffer::load(entity_container& e, comp_app::app_error& ec)
                                 config.framebufferFmt == pix_fmt::SRGB8;
     const bool egl_15_supported =
         handle.m_major > 1 || (handle.m_major == 1 && handle.m_minor >= 5);
+#if !defined(EGL_GL_COLORSPACE_SCRGB_EXT)
+#define EGL_GL_COLORSPACE_SCRGB_EXT 0x3351
+#endif
+    const bool scrgb = config.hdr && egl_15_supported && handle.ext.colorspaces.scrgb &&
+                       config.framebufferFmt == pix_fmt::RGBA16F;
+    config.hdr_active = false;
 
-    if(srgb_requested && egl_15_supported)
+    if(scrgb)
+        attribs.push_back({EGL_GL_COLORSPACE, EGL_GL_COLORSPACE_SCRGB_EXT});
+    else if(srgb_requested && egl_15_supported)
     {
         EGLAttrib colorspace{EGL_GL_COLORSPACE_LINEAR};
         if(false)
@@ -761,6 +815,22 @@ void GraphicsFramebuffer::load(entity_container& e, comp_app::app_error& ec)
                 context->m_config,
                 ptr_info->window,
                 C_RCAST<EGLAttrib*>(attribs.data()));
+            config.hdr_active = scrgb && m_surface != EGL_NO_SURFACE;
+            if(scrgb && config.hdr_active)
+            {
+                EGLint red{}, type{}, space{};
+                eglGetConfigAttrib(display, context->m_config, EGL_RED_SIZE, &red);
+#if defined(EGL_COLOR_COMPONENT_TYPE_EXT)
+                eglGetConfigAttrib(display, context->m_config, EGL_COLOR_COMPONENT_TYPE_EXT, &type);
+#endif
+                eglQuerySurface(display, m_surface, EGL_GL_COLORSPACE, &space);
+                cDebug(
+                    "HDR: scRGB surface made: {}-bit {} channels, colour space {:#x}",
+                    red,
+                    type == 0x333B /* EGL_COLOR_COMPONENT_TYPE_FLOAT_EXT */ ? "float" : "fixed",
+                    space);
+            } else if(scrgb)
+                cDebug("HDR: scRGB surface refused, falling back");
         } else
 #endif // defined(EGL_VERSION_1_5)
             m_surface = eglCreateWindowSurface(
@@ -850,6 +920,14 @@ void GraphicsFramebuffer::unload(entity_container& e, comp_app::app_error& ec)
         ec = "eglDestroySurface:" + egl_to_error();
         ec = comp_app::AppError::FramebufferTeardownFail;
     }
+}
+
+libc_types::f32 GraphicsFramebuffer::hdr_headroom() const
+{
+    auto const& config = comp_app::AppLoader::config<comp_app::GLConfig>(*m_container);
+    if(!config.hdr_active)
+        return 1.f;
+    return config.hdr_granted ? config.hdr_granted() : config.hdr_headroom;
 }
 
 comp_app::size_2d_t GraphicsFramebuffer::size() const

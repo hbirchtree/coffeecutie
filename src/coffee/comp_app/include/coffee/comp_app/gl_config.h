@@ -4,6 +4,8 @@
 
 #include "services.h"
 
+#include <functional>
+
 namespace comp_app {
 
 struct GLConfig : Config<GLConfig>
@@ -49,6 +51,14 @@ struct GLConfig : Config<GLConfig>
 
     pix_fmt framebufferFmt = pix_fmt::RGBA8;
     pix_fmt depthFmt       = pix_fmt::Depth24Stencil8;
+
+    /*! Ask for an extended-range (scRGB) surface where the platform has one:
+     *  1.0 stays SDR white, brighter values reach into the display's headroom */
+    bool hdr        = false;
+    bool hdr_active = false; /*!< Whether the surface made is one */
+    libc_types::f32 hdr_headroom = 4.f; /*!< Brightest highlight over SDR white */
+    /*! The platform's live headroom where it can tell, else hdr_headroom holds */
+    std::function<libc_types::f32()> hdr_granted;
 
     struct
     {

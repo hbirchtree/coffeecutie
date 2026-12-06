@@ -14,6 +14,9 @@ uniform float exposure;
 uniform vec4  tint;
 /* 0 shows the scene as rendered, without the Reinhard curve */
 uniform int   tonemap;
+uniform float hdr_headroom; /* past 1.0 on an scRGB surface; 0 for SDR */
+uniform float hdr_highlights; /* how far near-white brightens toward the headroom */
+uniform int   hdr_test;     /* steps from 0.5 to the headroom along the bottom */
 
 uniform int mode;
 // 1: Halo 3's final_composite_base.hlsl curve, linear in, the 360's
@@ -140,6 +143,20 @@ void main()
         if(tonemap != 0)
             color.rgb = color.rgb / (color.rgb + vec3(1.0));
         color.rgb = pow(exposure * color.rgb, vec3(1.0 / gamma));
+        if(hdr_headroom > 0.0)
+        {
+            /* scRGB keeps sRGB's encoding past 1.0: near-white brightens by
+             * luminance toward the headroom, so hues hold; below the knee the
+             * SDR picture stays */
+            const float knee = 0.75;
+            vec3  c      = max(color.rgb, vec3(0.0));
+            float l      = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            float t      = clamp((l - knee) / (1.0 - knee), 0.0, 1.0);
+            float target = max(l * (1.0 + (hdr_headroom - 1.0) * hdr_highlights * t * t), l);
+            color.rgb    = min(c * (target / max(l, 1e-4)), vec3(hdr_headroom));
+        }
     }
+    if(hdr_test != 0 && in_tex.y < 0.06)
+        color.rgb = vec3(mix(0.5, max(hdr_headroom, 1.0), floor(in_tex.x * 8.0) / 7.0));
     gl_FragColor = color;
 }

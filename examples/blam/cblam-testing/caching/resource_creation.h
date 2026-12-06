@@ -91,3 +91,14 @@ void create_program(gfx::api& api, shader_pair_t&& shader_info);
 void setup_config(compo::EntityContainer& e, bool map_selected);
 /* Writes the menu's settings into config.json, keeping the rest */
 void save_settings(compo::EntityContainer& e);
+
+/*! config.json's HDR setting, read before the window is made: whether to ask
+ *  for an HDR surface, and how far past SDR white highlights may go */
+struct hdr_setting_t
+{
+    bool            enabled{false};
+    libc_types::f32 headroom{4.f};
+    bool            test_pattern{false};
+    libc_types::f32 highlights{0.f};
+};
+hdr_setting_t hdr_setting();

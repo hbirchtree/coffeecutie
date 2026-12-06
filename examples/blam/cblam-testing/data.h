@@ -175,6 +175,13 @@ struct PostProcessParameters : compo::SubsystemBase
 
     f32   exposure{2.f};
     f32   gamma{.7f};
+    /*! On an HDR (scRGB) surface, how far past SDR white the picture may go;
+     *  0 draws SDR */
+    f32   hdr_headroom{0.f};
+    /*! How far near-white brightens toward the headroom, 0 to 1; it cannot
+     *  tell bright texels from lights, so it is off unless asked for */
+    f32   hdr_highlights{0.f};
+    i32   hdr_test{0}; /*!< Draws a brightness ramp to judge the headroom by */
     /* 0: Reinhard, exposure and gamma above; 1: Halo 3's tone curve on
      * linear HDR the renderer already exposed */
     i32   tone_curve{0};
@@ -208,6 +215,11 @@ struct RenderingParameters : compo::SubsystemBase
     using type = RenderingParameters;
 
     libc_types::u32 mipmap_bias{compile_info::platform::is_32bit ? 2 : 3};
+
+    /*! HDR output where the display takes it, from the next start; highlights
+     *  reach that many times SDR white */
+    bool            hdr{false};
+    libc_types::f32 hdr_headroom{4.f};
 
     // Common render flags
     bool only_diffuse{false};

@@ -440,6 +440,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return toggle(u"FIRST-PERSON LEGS",
                       [params](compo::EntityContainer& e) -> bool& { return params(e).first_person_legs; });
     };
+    /* Asked for as the window is made, so it takes a restart */
+    auto hdr = [&] {
+        return toggle(u"HDR (RESTART)", [params](compo::EntityContainer& e) -> bool& { return params(e).hdr; });
+    };
     auto relay_only = [&] {
         return toggle(u"RELAY ONLY", [](compo::EntityContainer& e) -> bool& {
             return e.subsystem_cast<NetworkConfig>().relay_only;
@@ -482,8 +486,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
             };
         };
         std::vector<row_t> pages;
-        pages.push_back(page("graphics", u"GRAPHICS",
-                             {shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()}));
+        std::vector<row_t> graphics{shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
+        if constexpr(compile_info::platform::is_android)
+            graphics.push_back(hdr());
+        pages.push_back(page("graphics", u"GRAPHICS", std::move(graphics)));
         pages.push_back(page("audio", u"AUDIO", {cut_dialogue()}));
         pages.push_back(page("network", u"NETWORK", {gateway(), relay_only()}));
         data.bind_extra_rows("profile_edit_select_list", std::move(pages));
@@ -502,6 +508,8 @@ void alloc_profile_provider(compo::EntityContainer& e)
     video.push_back(bump_maps());
     video.push_back(model_detail());
     video.push_back(legs());
+    if constexpr(compile_info::platform::is_android)
+        video.push_back(hdr());
     data.bind_extra_rows("video_options_menu", std::move(video));
     /* The edited profile's, like the map's own control rows */
     auto crouch = [&profile] {

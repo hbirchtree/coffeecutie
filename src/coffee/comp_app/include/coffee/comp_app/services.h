@@ -537,6 +537,12 @@ struct GraphicsFramebuffer
         return 1;
     }
 
+    /*! How far past SDR white the display shows output now; 1 without HDR */
+    virtual libc_types::f32 hdr_headroom() const
+    {
+        return 1.f;
+    }
+
     virtual size_2d_t size() const = 0;
 
     virtual pix_fmt format() const
