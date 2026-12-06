@@ -100,5 +100,8 @@ struct hdr_setting_t
     libc_types::f32 headroom{4.f};
     bool            test_pattern{false};
     libc_types::f32 highlights{0.f};
+    libc_types::f32 sky{2.f};
+    libc_types::f32 flares{3.f};
+    libc_types::f32 effects{2.f};
 };
 hdr_setting_t hdr_setting();

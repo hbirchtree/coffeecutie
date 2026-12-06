@@ -89,6 +89,9 @@ hdr_setting_t hdr_setting()
     out.headroom = std::max(graphics.value("hdrHeadroom", out.headroom), 1.f);
     out.test_pattern = graphics.value("hdrTestPattern", out.test_pattern);
     out.highlights   = std::clamp(graphics.value("hdrHighlights", out.highlights), 0.f, 1.f);
+    out.sky          = std::max(graphics.value("hdrSky", out.sky), 1.f);
+    out.flares       = std::max(graphics.value("hdrFlares", out.flares), 1.f);
+    out.effects      = std::max(graphics.value("hdrEffects", out.effects), 1.f);
     return out;
 }
 

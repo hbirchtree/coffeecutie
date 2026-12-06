@@ -861,6 +861,9 @@ i32 blam_main()
                 {
                     postproc.hdr_headroom   = hdr.headroom;
                     postproc.hdr_highlights = hdr.highlights;
+                    postproc.hdr_sky        = hdr.sky;
+                    postproc.hdr_flares     = hdr.flares;
+                    postproc.hdr_effects    = hdr.effects;
                     cDebug("HDR: highlights up to {}x SDR white", hdr.headroom);
                 }
 #endif

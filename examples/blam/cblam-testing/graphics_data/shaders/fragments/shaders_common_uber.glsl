@@ -1599,6 +1599,13 @@ vec2 octahedral(vec3 n)
 #define USE_SOSO (USE_BASE_MATERIALS && USE_MODEL_SHADERS)
 #endif
 
+/* HDR: the sky alone is brightened past SDR white */
+vec4 sky_hdr(vec4 c)
+{
+    return (render_flags & RENDER_FLAG_SKY) != 0 && world.point_count.z > 1.0
+        ? vec4(c.rgb * world.point_count.z, c.a) : c;
+}
+
 void main()
 {
     /* Behind a mirror being drawn into: none of the reflection */
@@ -1636,18 +1643,19 @@ void main()
 #if USE_CHICAGO == 1
     else if(material_id == MATERIAL_SCHI || material_id == MATERIAL_SCEX)
     {
-        final_color = shader_chicago(material);
+        final_color = sky_hdr(shader_chicago(material));
         return;
     }
 #endif
 #if USE_TRANSPARENT == 1
     else if(material_id == MATERIAL_SOTR)
     {
-        final_color = shader_transparent(material);
+        final_color = sky_hdr(shader_transparent(material));
         return;
     }
 #endif
 
+    color = sky_hdr(color);
     if((render_flags & RENDER_FLAG_FOG) == 0)
     {
         final_color = color;

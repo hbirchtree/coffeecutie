@@ -70,6 +70,8 @@ struct EffectDrawer
     std::vector<vertex_t> vertices;
     std::vector<batch_t>  batches;
     std::vector<batch_t>  flare_batches; /* one per viewer, additive */
+    libc_types::f32       flare_gain{1.f}; /* HDR brightening of the flares */
+    libc_types::f32       effect_gain{1.f}; /* and of additive particles, which emit light */
 
     struct viewer_t
     {
@@ -401,6 +403,9 @@ struct EffectDrawer
                 if(group_of(m->blend) == group && in(m->audience, audience))
                     add_mesh(cache, *m);
             batch.count = static_cast<u32>(vertices.size()) - batch.offset;
+            if(batch.blend.additive && effect_gain != 1.f)
+                for(u32 i = batch.offset; i < batch.offset + batch.count; ++i)
+                    vertices[i].color = Vecf4(Vecf3(vertices[i].color) * effect_gain, vertices[i].color.a);
             if(batch.count > 0)
                 batches.push_back(batch);
         }
@@ -574,7 +579,7 @@ struct EffectDrawer
                     Vecf3 const tint(r.tint_color.y, r.tint_color.z, r.tint_color.w);
                     Vecf3 const rgb =
                         glm::mix(flare.color, tint, r.tint_color.x) *
-                        std::max(r.brightness.x, r.brightness.y) * vis;
+                        std::max(r.brightness.x, r.brightness.y) * vis * flare_gain;
                     Vecf2 const centre = at * (1.f - 2.f * r.position);
                     static std::array<Vecf2, 6> const corners = {{
                         {-1.f, -1.f},

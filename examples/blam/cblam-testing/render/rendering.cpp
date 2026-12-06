@@ -3226,6 +3226,9 @@ struct MeshRenderer
                 .gel = Vecf4(gelled ? 1.f : 0.f, spot ? l.reach : 0.f, 0.f, 0.f),
             };
         }
+        f32 const  sky_gain = hdr_gain(p, p.template subsystem<PostProcessParameters>().hdr_sky);
+        bool const sky_changed = sky_gain != world.point_count.z;
+        world.point_count.z    = sky_gain;
         bool const had = world.point_count.x > 0.f;
         world.point_count.x = static_cast<f32>(count);
         bool const fogged = refresh_fog_volumes(p, world);
@@ -3233,7 +3236,7 @@ struct MeshRenderer
         f32 const  in_fog = static_cast<f32>(m_eye_fog);
         bool const moved  = in_fog != world.point_count.y;
         world.point_count.y = in_fog;
-        if(count == 0 && !had && !fogged && !moved)
+        if(count == 0 && !had && !fogged && !moved && !sky_changed)
             return;
         auto mapped = m_resources.world_store->template map<materials::world_data>(0);
         if(!mapped.empty())
@@ -3242,6 +3245,17 @@ struct MeshRenderer
     }
 
     static constexpr f32 point_light_range = 60.f; /* wu past a light's radius */
+
+    /* An HDR brightening, no further than the display goes now; 1 in SDR */
+    f32 hdr_gain(Proxy& p, f32 gain)
+    {
+        auto const& post = p.template subsystem<PostProcessParameters>();
+        if(post.hdr_headroom <= 0.f)
+            return 1.f;
+        auto* fb = p.template service<comp_app::GraphicsFramebuffer>();
+        f32 const room = fb ? std::clamp(fb->hdr_headroom(), 1.f, post.hdr_headroom) : 1.f;
+        return std::clamp(gain, 1.f, room);
+    }
     i16                  m_eye_fog{-1}; /* The primary eye's cluster's fog plane */
 
     /* The eye's cluster names the one fog plane the frame is drawn with, as
@@ -3332,6 +3346,7 @@ struct MeshRenderer
             scene.flares.empty() && scene.decals.empty()) ||
            !m_effects.load(*m_api))
             return;
+        m_effects.effect_gain = hdr_gain(p, p.template subsystem<PostProcessParameters>().hdr_effects);
         m_effects.build(
             scene,
             bitm_cache,
@@ -3345,6 +3360,7 @@ struct MeshRenderer
                 .focal  = player.focal,
                 .aspect = player.aspect,
             });
+        m_effects.flare_gain = hdr_gain(p, p.template subsystem<PostProcessParameters>().hdr_flares);
         m_effects.build_flares(scene, bitm_cache, viewers);
         if(m_effects.vertices.empty())
             return;

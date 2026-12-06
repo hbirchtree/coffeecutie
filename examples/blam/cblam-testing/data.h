@@ -181,6 +181,10 @@ struct PostProcessParameters : compo::SubsystemBase
     /*! How far near-white brightens toward the headroom, 0 to 1; it cannot
      *  tell bright texels from lights, so it is off unless asked for */
     f32   hdr_highlights{0.f};
+    /*! HDR brightening of what emits light, each capped by the headroom */
+    f32   hdr_sky{2.f};
+    f32   hdr_flares{3.f};
+    f32   hdr_effects{2.f}; /*!< Additive particles: flashes, plasma, fire */
     i32   hdr_test{0}; /*!< Draws a brightness ramp to judge the headroom by */
     /* 0: Reinhard, exposure and gamma above; 1: Halo 3's tone curve on
      * linear HDR the renderer already exposed */

@@ -279,7 +279,7 @@ struct alignas(16) world_data
     light_properties lighting[max_world_lights];
     fog_properties   fog;
     point_light      points[max_point_lights];
-    Vecf4            point_count; /* x; y = the eye's cluster's fog volume, -1 for none */
+    Vecf4            point_count; /* x; y = the eye's cluster's fog volume, -1 for none; z = HDR sky gain */
     fog_volume       fogs[max_fog_volumes];
     Vecf4            key_lights[2]; /* The way to the main light outdoors, and indoors */
 
