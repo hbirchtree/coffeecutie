@@ -22,6 +22,7 @@ struct look_t
     bool    additive{true};
     libc_types::u16 billboard{0}; /*!< 2 along its travel, 3 across it, 4 upright, 5 flat */
     f32     stretch{0.f};         /*!< Lengthens along its travel by speed, as motion blur */
+    bool    ribbon{false};        /*!< Contrail segments: as long as the gap they span */
 };
 
 /*! A map's particles: systems, their looks, and the effects that spawn them */
@@ -54,8 +55,23 @@ struct drawer_t
     libc_types::u32                        generation{~0u};
     time_point                             last{};
 
-    std::shared_ptr<GameEventBus::queue_type<ImpactEffectEvent>> queue;
-    std::vector<ImpactEffectEvent>                               impacts;
+    std::shared_ptr<GameEventBus::queue_type<ImpactEffectEvent>>     queue;
+    std::shared_ptr<GameEventBus::queue_type<ProjectileFlightEvent>> flight_queue;
+    std::vector<ImpactEffectEvent>                                   impacts;
+    std::vector<ProjectileFlightEvent>                               launches;
+
+    /*! A projectile in the air: where it is, and the systems riding on it */
+    struct flight_t
+    {
+        Vecf3            position{0.f};
+        Vecf3            direction{0.f, 0.f, 1.f};
+        f32              remaining{0.f}; /*!< World units to where it lands */
+        f32              speed{0.f};
+        bool             started{false};
+        std::vector<u32> riders;
+    };
+
+    std::vector<flight_t> flights;
 
     /*! Takes `game`'s impact effects off the bus, for draw() to spawn */
     void listen(compo::EntityContainer& e, MapGameEvent::game_t game)
@@ -65,6 +81,53 @@ struct drawer_t
                 if(impact->effect.game == game)
                     impacts.push_back(*impact);
             });
+        flight_queue = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<ProjectileFlightEvent>(
+            0, [this, game](GameEvent&, ProjectileFlightEvent* launch) {
+                if(launch->effect.game == game)
+                    launches.push_back(*launch);
+            });
+    }
+
+    /*! Starts and moves projectiles in flight, their riders with them */
+    void fly(library_t const& library, f32 dt)
+    {
+        for(auto const& launch : std::exchange(launches, {}))
+        {
+            auto it = library.effects.find(launch.effect.tag);
+            if(it == library.effects.end() || launch.speed <= 0.f)
+                continue;
+            Vecf3 const path = launch.to - launch.from;
+            f32 const   span = glm::length(path);
+            if(span <= 0.f)
+                continue;
+            flight_t flight{
+                .position  = launch.from,
+                .direction = path / span,
+                .remaining = span,
+                .speed     = launch.speed,
+            };
+            for(u32 system : it->second)
+                if(u32 id = sim.spawn(&library.systems[system], launch.from, flight.direction, true))
+                    flight.riders.push_back(id);
+            flights.push_back(std::move(flight));
+        }
+        for(auto& flight : flights)
+        {
+            bool const  first = !flight.started;
+            Vecf3 const from  = flight.position;
+            f32 const   step  = std::min(flight.speed * dt, flight.remaining);
+            flight.position += flight.direction * step;
+            flight.remaining -= step;
+            flight.started = true;
+            bool const last = flight.remaining <= 0.f;
+            for(u32 id : flight.riders)
+            {
+                sim.ride(id, from, flight.position, flight.speed > 0.f ? step / flight.speed : 0.f, first, last);
+                if(last)
+                    sim.stop(id);
+            }
+        }
+        std::erase_if(flights, [](flight_t const& flight) { return flight.remaining <= 0.f; });
     }
 
     struct target_t
@@ -86,16 +149,21 @@ struct drawer_t
         {
             sim.clear();
             impacts.clear();
+            launches.clear();
+            flights.clear();
             generation = loaded;
         }
         if(queue)
             queue->poll();
+        if(flight_queue)
+            flight_queue->poll();
         for(auto const& impact : std::exchange(impacts, {}))
             if(auto it = library.effects.find(impact.effect.tag); it != library.effects.end())
                 for(u32 system : it->second)
                     sim.spawn(&library.systems[system], impact.position, impact.normal);
         f32 const dt = last == time_point{} ? 0.f : std::clamp(std::chrono::duration<f32>(now - last).count(), 0.f, .1f);
         last = now;
+        fly(library, dt);
         sim.step(dt);
         sprites.clear();
         sim.sprites(sprites);
@@ -163,9 +231,9 @@ struct drawer_t
             look_t const* style = look < library.looks.size() ? &library.looks[look] : nullptr;
             first               = static_cast<i32>(from);
             curve               = style ? style->curve : 2.f;
-            billboard           = style ? style->billboard : 0;
+            billboard           = style ? (style->ribbon ? 2 : style->billboard) : 0;
             /* Motion blur as the games frame it: the distance of a 30 Hz frame */
-            stretch       = style ? style->stretch / 30.f : 0.f;
+            stretch       = style ? (style->ribbon ? 1.f : style->stretch / 30.f) : 0.f;
             auto samplers = gfx::make_sampler_list(
                 gfx::sampler_definition_t{stage_t::Vertex, {"instances", 0}, instances_sampler},
                 gfx::sampler_definition_t{

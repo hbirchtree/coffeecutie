@@ -223,6 +223,27 @@ inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map
     return out;
 }
 
+/*! How fast the barrel's projectile flies, world units a second; 0 when it
+ * has none */
+template<typename V>
+inline f32 projectile_speed(firing_t const& f, map_container<V> const& map)
+{
+    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
+    return projectile ? std::max(projectile->initial_velocity, 0.f) : 0.f;
+}
+
+/*! The effects and contrails riding on the barrel's projectile as it flies */
+template<typename V>
+inline std::vector<tag_reference<> const*> projectile_effects(firing_t const& f, map_container<V> const& map)
+{
+    std::vector<tag_reference<> const*> out;
+    if(auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id))
+        for(auto const& attachment : map.span(projectile->attachments))
+            if(attachment.type.matches(tag_class_t::effe) || attachment.type.matches(tag_class_t::cont))
+                out.push_back(reinterpret_cast<tag_reference<> const*>(&attachment.type));
+    return out;
+}
+
 inline f32 heat_per_round(firing_t const& f)
 {
     return from_le(f.barrel->heat_generated_per_round);

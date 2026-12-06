@@ -69,6 +69,48 @@ struct alignas(4) particle_system_t
 static_assert(offsetof(particle_system_t, emitters) == 0x30);
 static_assert(sizeof(particle_system_t) == 0x38);
 
+/*! What a contrail's points look like as they age; each lasts `duration` */
+struct alignas(4) contrail_state_t
+{
+    Vecf2           duration;
+    Vecf2           transition_duration;
+    tag_reference<> physics;
+    f32             width;
+    Vecf4           color_lower; /*!< argb */
+    Vecf4           color_upper;
+    u32             scale_flags;
+};
+
+static_assert(sizeof(contrail_state_t) == 0x40);
+
+/*! contrail ("cont"), as Halo 1's: points left along the path */
+struct alignas(4) contrail_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::cont;
+
+    u16                         flags;
+    u16                         scale_flags;
+    f32                         point_rate; /*!< Per second */
+    Vecf2                       point_velocity;
+    f32                         point_velocity_cone; /*!< Radians */
+    f32                         inherited_velocity;
+    u16                         render_type;
+    u16                         unknown_0;
+    std::array<f32, 5>          texture_animation;
+    tag_reference<>             bitmap;
+    i16                         first_sequence;
+    i16                         sequence_count;
+    std::array<u8, 0x28>        unknown_1;
+    u16                         shader_flags;
+    u16                         blend; /*!< 3 add, 7 alpha-multiply add */
+    std::array<u8, 0x80>        unknown_2; /*!< Fade, secondary map */
+    tag_block<contrail_state_t> states;
+};
+
+static_assert(offsetof(contrail_t, bitmap) == 0x30);
+static_assert(offsetof(contrail_t, blend) == 0x66);
+static_assert(offsetof(contrail_t, states) == 0xE8);
+
 /*! A particle shader's parameter: a bitmap or a constant, by name */
 struct alignas(4) particle_parameter_t
 {

@@ -8,6 +8,7 @@
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <array>
 #include <random>
 #include <vector>
@@ -147,6 +148,7 @@ struct system_t
     u32                    look{0};
     f32                    duration{0.f}; /*!< Seconds its emitters run, as its effect event */
     f32                    rate_scale{1.f}; /*!< Emission rate to per second (Halo 2's is per tick) */
+    bool                   ribbon{false};   /*!< A contrail: its particles joined in order */
     std::vector<emitter_t> emitters;
 };
 
@@ -179,6 +181,8 @@ struct simulation_t
     struct running_t
     {
         system_t const* def{nullptr};
+        u32             id{0};
+        bool            riding{false}; /*!< Emits along what carries it, until stop() */
         Vecf3           position{0.f};
         Vecf3           axis{0.f, 0.f, 1.f};
         f32             age{0.f};
@@ -191,6 +195,7 @@ struct simulation_t
 
     std::vector<running_t>  systems;
     std::vector<particle_t> live;
+    u32                     next_id{1};
     std::minstd_rand        rng{1};
     size_t                  budget{4096}; /*!< Particles alive at once */
 
@@ -212,20 +217,23 @@ struct simulation_t
         return in;
     }
 
-    /*! Starts `def` at `position`, emitting along `axis` */
-    void spawn(system_t const* def, Vecf3 const& position, Vecf3 const& axis, f32 effect_a = 1.f, f32 effect_b = 1.f)
+    /*! Starts `def` at `position`, emitting along `axis`; one that rides
+     * on something emits until stop(). Its id, 0 when nothing started */
+    u32 spawn(system_t const* def, Vecf3 const& position, Vecf3 const& axis, bool rides = false, f32 effect_a = 1.f, f32 effect_b = 1.f)
     {
         if(!def || def->emitters.empty())
-            return;
+            return 0;
         running_t s{
             .def           = def,
+            .id            = next_id++,
             .position      = position,
             .axis          = glm::length(axis) > 0.f ? glm::normalize(axis) : Vecf3(0.f, 0.f, 1.f),
-            .duration      = def->duration,
+            .duration      = rides ? 0.f : def->duration,
             .effect_a      = effect_a,
             .effect_b      = effect_b,
             .system_random = unit(),
         };
+        s.riding = rides;
         s.owed.assign(def->emitters.size(), 0.f);
         s.alive.assign(def->emitters.size(), 0);
         systems.push_back(std::move(s));
@@ -237,6 +245,55 @@ struct simulation_t
             for(i32 i = 0; i < count; i++)
                 emit(static_cast<u32>(systems.size() - 1), e);
         }
+        return running.id;
+    }
+
+    running_t* find(u32 id)
+    {
+        for(auto& s : systems)
+            if(s.id == id)
+                return &s;
+        return nullptr;
+    }
+
+    /*! Carries a riding system from `from` to `to` over `seconds`, leaving
+     * what it emits along the way; `ends` adds one at each end, so even a
+     * flight over in a frame leaves a trail */
+    void ride(u32 id, Vecf3 const& from, Vecf3 const& to, f32 seconds, bool first, bool last)
+    {
+        auto* found = find(id);
+        if(!found)
+            return;
+        u32 const   index = static_cast<u32>(found - systems.data());
+        Vecf3 const path  = to - from;
+        if(glm::length(path) > 0.f)
+            found->axis = glm::normalize(path);
+        auto const in = system_inputs(*found);
+        for(u32 e = 0; e < found->def->emitters.size(); e++)
+        {
+            auto at = [&](f32 t) {
+                systems[index].position = from + path * t;
+                emit(index, e);
+            };
+            if(first)
+                at(0.f);
+            f32& owed = systems[index].owed[e];
+            owed += systems[index].def->emitters[e].emission_rate.value(in) * systems[index].def->rate_scale * seconds;
+            u32 const count = static_cast<u32>(owed);
+            for(u32 k = 0; k < count; k++)
+                at((k + 1.f) / (count + 1.f));
+            owed -= static_cast<f32>(count);
+            if(last)
+                at(1.f);
+        }
+        systems[index].position = to;
+    }
+
+    /*! Ends a riding system; its particles live out their lives */
+    void stop(u32 id)
+    {
+        if(auto* s = find(id))
+            s->riding = false;
     }
 
     /*! A direction within `degrees` of `axis` */
@@ -335,7 +392,7 @@ struct simulation_t
         for(u32 i = 0; i < systems.size(); i++)
         {
             bool const any = std::any_of(systems[i].alive.begin(), systems[i].alive.end(), [](u32 n) { return n > 0; });
-            if(systems[i].age <= systems[i].duration || any)
+            if(systems[i].riding || systems[i].age <= systems[i].duration || any)
             {
                 remap[i] = static_cast<u32>(kept.size());
                 kept.push_back(std::move(systems[i]));
@@ -346,11 +403,34 @@ struct simulation_t
         systems = std::move(kept);
     }
 
-    /*! The live particles as sprites */
+    /*! The live particles as sprites; a ribbon's as segments between them */
     void sprites(std::vector<sprite_t>& out) const
     {
+        std::vector<particle_t const*> previous(systems.size(), nullptr);
         for(auto const& p : live)
         {
+            if(systems[p.system].def->ribbon)
+            {
+                auto const& def  = systems[p.system].def->emitters[p.emitter];
+                auto*&      from = previous[p.system];
+                if(from)
+                {
+                    Vecf3 const span = p.position - from->position;
+                    f32 const   gap  = glm::length(span);
+                    Vecf4 const color(Vecf3(def.tint.color(p.in)), def.alpha.value(p.in));
+                    if(gap > 1e-4f && color.a > 0.f)
+                        out.push_back({
+                            .position = (p.position + from->position) * .5f,
+                            .velocity = span,
+                            .axis     = span / gap,
+                            .size     = def.size.value(p.in) * def.scale.value(p.in),
+                            .color    = color,
+                            .look     = systems[p.system].def->look,
+                        });
+                }
+                from = &p;
+                continue;
+            }
             auto const& s   = systems[p.system];
             auto const& def = s.def->emitters[p.emitter];
             Vecf4 const color(Vecf3(def.tint.color(p.in)), def.alpha.value(p.in));

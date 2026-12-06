@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 
 namespace blam {
 
@@ -154,6 +155,39 @@ struct mapping_function
             out.blend_range = true;
             break;
         }
+        return out;
+    }
+
+    /*! Picked between `lo` and `hi` by the range input */
+    static mapping_function between(f32 lo, f32 hi)
+    {
+        mapping_function out;
+        out.valid       = true;
+        out.blend_range = true;
+        out.lower       = lo;
+        out.upper       = hi;
+        return out;
+    }
+
+    /*! Straight through up to four points over the input */
+    static mapping_function through(std::initializer_list<Vecf2> points)
+    {
+        mapping_function out;
+        out.valid = true;
+        out.type  = type_t::keyed;
+        for(auto const& point : points)
+            if(out.key_count[0] < 4)
+                out.keys[0][out.key_count[0]++] = point;
+        return out;
+    }
+
+    /*! Picked between two colours by the range input */
+    static mapping_function colors_between(Vecf4 const& a, Vecf4 const& b)
+    {
+        mapping_function out = between(0.f, 1.f);
+        out.colors           = 2;
+        out.palette[0]       = a;
+        out.palette[1]       = b;
         return out;
     }
 
