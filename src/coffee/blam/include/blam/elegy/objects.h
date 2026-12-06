@@ -288,6 +288,22 @@ static_assert(offsetof(object_t, model) == 0x34);
 static_assert(offsetof(object_t, material_effects) == 0x80);
 static_assert(offsetof(object_t, attachments) == 0xBC);
 static_assert(offsetof(object_t, change_colors) == 0xD4);
+
+/*! projectile ("proj"), as far as flying goes */
+struct projectile_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::proj;
+
+    object_t               object;
+    std::array<u8, 0x12C> unknown_0;
+    be<f32>                air_gravity_scale;
+    std::array<u8, 0x14>  unknown_1;
+    be<f32>                initial_velocity; /*!< World units per second */
+    be<f32>                final_velocity;
+};
+
+static_assert(offsetof(projectile_t, air_gravity_scale) == 0x224);
+static_assert(offsetof(projectile_t, initial_velocity) == 0x23C);
 static_assert(offsetof(object_t, multiplayer) == 0xEC);
 
 /*! A weapon's first-person model and animations, per player representation */

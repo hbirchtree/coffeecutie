@@ -228,6 +228,68 @@ struct particle_system_t
 static_assert(offsetof(particle_system_t, emitters) == 0x4C);
 static_assert(sizeof(particle_system_t) == 0x5C);
 
+enum class contrail_appearance_flags_t : u16
+{
+    none                         = 0x0,
+    tint_from_lightmap           = 0x1,
+    double_sided                 = 0x2,
+    profile_opacity_from_scale_a = 0x4,
+    random_u_offset              = 0x8,
+    random_v_offset              = 0x10,
+};
+C_FLAGS(contrail_appearance_flags_t, u16);
+
+enum class contrail_shape_t : u8
+{
+    aligned_ribbon,
+    cross,
+    n_gon,
+};
+
+/*! One contrail of a contrail system: profiles left along the path, each
+ * living and looking by its properties */
+struct contrail_t
+{
+    string_id               name;
+    std::array<be<f32>, 8>  fades; /*!< Origin and edge fade, LOD */
+    contrail_property_t     emission_rate; /*!< Profiles per second */
+    contrail_property_t     lifespan;
+    contrail_vector_t       self_acceleration;
+    contrail_property_t     size;
+    contrail_property_t     offset;
+    be<Vecf2>               offset_from;
+    be<Vecf2>               offset_to;
+    contrail_property_t     rotation;
+    contrail_property_t     rotation_rate;
+    be<contrail_appearance_flags_t> appearance_flags;
+    contrail_shape_t        shape;
+    u8                      sides;
+    render_method_t         method;
+    std::array<u8, 0x10>    unknown_0;
+    contrail_property_t     color;
+    contrail_property_t     alpha;
+    contrail_property_t     secondary_alpha;
+    contrail_property_t     black_point;
+    contrail_property_t     palette;
+    contrail_property_t     intensity;
+    std::array<u8, 0x2C>    runtime;
+};
+
+static_assert(offsetof(contrail_t, emission_rate) == 0x24);
+static_assert(offsetof(contrail_t, size) == 0x9C);
+static_assert(offsetof(contrail_t, rotation) == 0xEC);
+static_assert(offsetof(contrail_t, method) == 0x130);
+static_assert(offsetof(contrail_t, color) == 0x180);
+static_assert(sizeof(contrail_t) == 0x26C);
+
+/*! contrail system ("cntl") */
+struct contrail_system_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::cntl;
+
+    tag_block<contrail_t> contrails;
+};
+
 enum class particle_flags_t : u32
 {
     none                        = 0x0,

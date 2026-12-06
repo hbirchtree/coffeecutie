@@ -136,6 +136,126 @@ struct alignas(4) particle_system_t
 static_assert(offsetof(particle_system_t, emitters) == 0x30);
 static_assert(sizeof(particle_system_t) == 0x38);
 
+/*! What of a contrail state an effect's scale applies to */
+enum class contrail_state_flags_t : u32
+{
+    none                      = 0x0,
+    duration                  = 0x1,
+    duration_delta            = 0x2,
+    transition_duration       = 0x4,
+    transition_duration_delta = 0x8,
+    width                     = 0x10,
+    color                     = 0x20,
+};
+C_FLAGS(contrail_state_flags_t, u32);
+
+/*! What a contrail's points look like as they age; each lasts `duration` */
+struct alignas(4) contrail_state_t
+{
+    Vecf2           duration;
+    Vecf2           transition_duration;
+    tag_reference<> physics;
+    f32             width;
+    Vecf4           color_lower; /*!< argb */
+    Vecf4           color_upper;
+    contrail_state_flags_t scale_flags;
+};
+
+static_assert(sizeof(contrail_state_t) == 0x40);
+
+enum class contrail_flags_t : u16
+{
+    none                             = 0x0,
+    first_point_unfaded              = 0x1,
+    last_point_unfaded               = 0x2,
+    points_start_pinned_to_media     = 0x4,
+    points_start_pinned_to_ground    = 0x8,
+    points_always_pinned_to_media    = 0x10,
+    points_always_pinned_to_ground   = 0x20,
+    edge_effect_fades_slowly         = 0x40,
+    dont_inherit_object_change_color = 0x80,
+};
+C_FLAGS(contrail_flags_t, u16);
+
+/*! What of a contrail an effect's scale applies to */
+enum class contrail_scale_flags_t : u16
+{
+    none                        = 0x0,
+    point_generation_rate       = 0x1,
+    point_velocity              = 0x2,
+    point_velocity_delta        = 0x4,
+    point_velocity_cone_angle   = 0x8,
+    inherited_velocity_fraction = 0x10,
+    sequence_animation_rate     = 0x20,
+    texture_scale_u             = 0x40,
+    texture_scale_v             = 0x80,
+    texture_animation_u         = 0x100,
+    texture_animation_v         = 0x200,
+};
+C_FLAGS(contrail_scale_flags_t, u16);
+
+enum class contrail_render_t : u16
+{
+    vertical_orientation,
+    horizontal_orientation,
+    media_mapped,
+    ground_mapped,
+    viewer_facing,
+    double_marker_linked,
+};
+
+enum class contrail_shader_flags_t : u16
+{
+    none                    = 0x0,
+    sort_bias               = 0x1,
+    nonlinear_tint          = 0x2,
+    dont_overdraw_fp_weapon = 0x4,
+};
+C_FLAGS(contrail_shader_flags_t, u16);
+
+enum class framebuffer_blend_t : u16
+{
+    alpha_blend,
+    multiply,
+    double_multiply,
+    add,
+    subtract,
+    component_min,
+    component_max,
+    alpha_multiply_add,
+    constant_color_blend,
+    inverse_constant_color_blend,
+    none,
+};
+
+/*! contrail ("cont"), as Halo 1's: points left along the path */
+struct alignas(4) contrail_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::cont;
+
+    contrail_flags_t            flags;
+    contrail_scale_flags_t      scale_flags;
+    f32                         point_rate; /*!< Per second */
+    Vecf2                       point_velocity;
+    f32                         point_velocity_cone; /*!< Radians */
+    f32                         inherited_velocity;
+    contrail_render_t           render_type;
+    u16                         unknown_0;
+    std::array<f32, 5>          texture_animation;
+    tag_reference<>             bitmap;
+    i16                         first_sequence;
+    i16                         sequence_count;
+    std::array<u8, 0x28>        unknown_1;
+    contrail_shader_flags_t     shader_flags;
+    framebuffer_blend_t         blend;
+    std::array<u8, 0x80>        unknown_2; /*!< Fade, secondary map */
+    tag_block<contrail_state_t> states;
+};
+
+static_assert(offsetof(contrail_t, bitmap) == 0x30);
+static_assert(offsetof(contrail_t, blend) == 0x66);
+static_assert(offsetof(contrail_t, states) == 0xE8);
+
 enum class particle_parameter_type_t : u16
 {
     bitmap,
