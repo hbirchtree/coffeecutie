@@ -506,9 +506,12 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             lobby.profile[call.seat]        = e.subsystem_cast<PlayerProfile>().selected;
             lobby.profile_chosen[call.seat] = true;
         }
-        if(setup.level >= levels->entries.size())
+        /* A profile with nothing played skips the level list: a new campaign */
+        if(levels->entries.empty())
+            setup.level = 0;
+        else if(setup.level >= levels->entries.size())
             return ui_result_t::failed;
-        auto const map = campaign_maps[levels->entries[setup.level]];
+        auto const map = campaign_maps[levels->entries.empty() ? 0 : levels->entries[setup.level]];
         Coffee::Logging::cDebug(
             "UI: campaign {} on difficulty {}", map, setup.difficulty);
         setup.start(std::string(map));
