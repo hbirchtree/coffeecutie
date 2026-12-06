@@ -581,6 +581,12 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
         Physics::Reset reset{};
         e.subsystem_cast<PhysicsBus>().process(reset_ev, &reset);
     }
+    /* A pause menu that quit to this load never closed; its pause goes too */
+    {
+        GameEvent            ev{.type = GameEvent::SimulationPause};
+        SimulationPauseEvent pause{.paused = false};
+        e.subsystem_cast<GameEventBus>().inject(ev, &pause);
+    }
 
     /* bitmaps.map and sounds.map stay held until replaced: the next map
      * beside them gets the same files without reading them again */
