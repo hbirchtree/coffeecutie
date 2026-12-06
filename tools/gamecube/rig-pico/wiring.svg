@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="700" viewBox="0 0 1100 700" font-family="DejaVu Sans, Arial, sans-serif" font-size="14">
+  <rect width="1100" height="700" fill="#ffffff"/>
+  <text x="30" y="36" font-size="20" font-weight="bold">GameCube rig: controller port 1 and reset, driven by the Pico</text>
+
+  <!-- Pico board -->
+  <rect x="30" y="80" width="260" height="560" rx="8" fill="#eef3fb" stroke="#2b4c7e" stroke-width="2"/>
+  <text x="45" y="108" font-weight="bold">Waveshare RP2350-POE-ETH</text>
+  <text x="45" y="128" font-size="12" fill="#555">powered by PoE only</text>
+  <text x="45" y="146" font-size="12" fill="#555">(GP16-21 W6300, GP23-25 board)</text>
+  <g font-family="DejaVu Sans Mono, monospace">
+    <text x="230" y="215" text-anchor="end">GP2</text>
+    <text x="230" y="295" text-anchor="end">GP4</text>
+    <text x="230" y="375" text-anchor="end">GND</text>
+    <text x="230" y="505" text-anchor="end">GP3</text>
+    <text x="230" y="585" text-anchor="end">GND</text>
+  </g>
+  <g fill="#2b4c7e">
+    <circle cx="290" cy="210" r="5"/><circle cx="290" cy="290" r="5"/><circle cx="290" cy="370" r="5"/>
+    <circle cx="290" cy="500" r="5"/><circle cx="290" cy="580" r="5"/>
+  </g>
+  <text x="45" y="240" font-size="12" fill="#555">pad data (open drain)</text>
+  <text x="45" y="320" font-size="12" fill="#555">console on (pulled down)</text>
+  <text x="45" y="530" font-size="12" fill="#555">reset (high = pressed)</text>
+
+  <!-- Controller port breakout -->
+  <rect x="640" y="160" width="230" height="250" rx="8" fill="#fbf3e8" stroke="#8a5a1c" stroke-width="2"/>
+  <text x="655" y="186" font-weight="bold">Controller port 1</text>
+  <text x="655" y="204" font-size="12" fill="#555">breakout, pin numbers as labelled</text>
+  <g font-family="DejaVu Sans Mono, monospace">
+    <text x="660" y="235">1  5 V rumble</text>
+    <text x="660" y="263">2  data</text>
+    <text x="660" y="291">6  3.43 V</text>
+    <text x="660" y="319">3  GND</text>
+    <text x="660" y="347">4  GND</text>
+    <text x="660" y="375">5  -</text>
+  </g>
+  <text x="790" y="235" font-size="12" fill="#a33">not connected</text>
+  <text x="790" y="375" font-size="12" fill="#a33">not connected</text>
+  <g fill="#8a5a1c">
+    <circle cx="640" cy="259" r="5"/><circle cx="640" cy="287" r="5"/><circle cx="640" cy="315" r="5"/><circle cx="640" cy="343" r="5"/>
+  </g>
+
+  <!-- GP2 -> 330R -> data -->
+  <g stroke="#000" stroke-width="2" fill="none">
+    <polyline points="290,210 590,210 590,259 640,259"/>
+    <!-- GP4 -> 10k -> 3.43V -->
+    <polyline points="290,290 400,290"/>
+    <polyline points="400,290 408,280 424,300 440,280 456,300 472,280 480,290"/>
+    <polyline points="480,290 560,290 560,287 640,287"/>
+    <!-- GND -> pins 3 and 4 -->
+    <polyline points="290,370 610,370 610,315 640,315"/>
+    <polyline points="610,343 640,343"/>
+  </g>
+  <circle cx="610" cy="343" r="3"/>
+  <text x="440" y="200" text-anchor="middle" font-size="12" fill="#555">direct (any series resistor ≤ 100 Ω)</text>
+  <text x="440" y="270" text-anchor="middle">10 kΩ</text>
+
+  <!-- Optocoupler -->
+  <rect x="400" y="460" width="200" height="160" rx="6" fill="#f2f2f2" stroke="#444" stroke-width="2"/>
+  <text x="500" y="484" text-anchor="middle" font-weight="bold">Optocoupler</text>
+  <text x="500" y="502" text-anchor="middle" font-size="12" fill="#555">EL817, a switch channel</text>
+  <!-- LED -->
+  <g stroke="#000" stroke-width="2" fill="none">
+    <polyline points="430,520 430,600"/>
+    <polygon points="418,550 442,550 430,570" fill="#fff"/>
+    <line x1="418" y1="572" x2="442" y2="572"/>
+    <polyline points="450,555 465,545"/><polyline points="450,568 465,558"/>
+    <!-- transistor -->
+    <line x1="530" y1="535" x2="530" y2="585"/>
+    <polyline points="530,550 565,525 565,520"/>
+    <polyline points="530,570 565,595 565,600"/>
+    <polygon points="553,583 565,595 549,593" fill="#000"/>
+  </g>
+  <g font-family="DejaVu Sans Mono, monospace" font-size="12">
+    <text x="410" y="528">1 A</text><text x="410" y="612">2 K</text>
+    <text x="572" y="530">4 C</text><text x="572" y="612">3 E</text>
+  </g>
+  <!-- GP3 -> 330R -> anode; GND -> cathode -->
+  <g stroke="#000" stroke-width="2" fill="none">
+    <polyline points="290,500 320,500"/>
+    <polyline points="320,500 326,490 338,510 350,490 362,510 374,490 380,500"/>
+    <polyline points="380,500 395,500 395,520 430,520"/>
+    <polyline points="290,580 395,580 395,600 430,600"/>
+    <!-- C and E to the reset switch -->
+  </g>
+  <text x="345" y="482" text-anchor="middle">270 Ω</text><text x="345" y="545" text-anchor="middle" font-size="11" fill="#555">on the board</text>
+
+  <!-- Reset switch -->
+  <rect x="760" y="460" width="300" height="200" rx="8" fill="#fbf3e8" stroke="#8a5a1c" stroke-width="2"/>
+  <text x="775" y="486" font-weight="bold">GameCube reset button</text>
+  <text x="775" y="504" font-size="12" fill="#555">tact switch on the front board,</text>
+  <text x="775" y="520" font-size="12" fill="#555">behind the RESET button</text>
+  <g stroke="#000" stroke-width="2" fill="none">
+    <line x1="800" y1="540" x2="830" y2="575"/>
+  </g>
+  <circle cx="800" cy="540" r="3"/><circle cx="800" cy="585" r="3"/>
+  <text x="845" y="552" font-size="12">leg with a few volts</text>
+  <text x="845" y="568" font-size="12">to GND when on: to C</text>
+  <text x="845" y="604" font-size="12">leg that beeps to port</text>
+  <text x="845" y="620" font-size="12">pin 3/4 (GND): to E</text>
+
+  <g stroke="#000" stroke-width="2" fill="none">
+    <polyline points="565,520 720,520 720,540 800,540"/>
+    <polyline points="565,600 720,600 720,585 800,585"/>
+  </g>
+  <text x="30" y="685" font-size="12" fill="#555">Only ground is shared with the console; leave its 5 V and 3.43 V off the Pico. The Pico pulls data low or lets it float, never drives it high.</text>
+</svg>

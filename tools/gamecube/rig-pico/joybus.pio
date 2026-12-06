@@ -1,0 +1,32 @@
+; The controller end of the GameCube's joybus, on one open-drain pin: the
+; line is only ever pulled low (pindir 1, output latch 0) or let go to the
+; console's pull-up. 4 cycles per microsecond.
+
+.program joybus
+
+; Bits in, MSB first, 8 to a push. A bit starts with the line falling; it is
+; still low 2.25 us later for a 0 and back high for a 1, at either of the
+; console's bit lengths.
+public receive:
+    set pindirs, 0
+bit:
+    wait 0 pin 0
+    nop [7]
+    in pins, 1
+    wait 1 pin 0
+    jmp bit
+
+; First word: bits to send, minus one. Then a word per byte, inverted and in
+; the top 8 bits, as each out takes the pin's direction: 1 pulls the line
+; low. 1 us low, 2 us of the bit, 1 us high; then the 2 us low stop bit.
+public transmit:
+    pull block
+    out y, 32
+send_bit:
+    set pindirs, 1 [3]
+    out pindirs, 1 [7]
+    set pindirs, 0 [2]
+    jmp y-- send_bit
+    set pindirs, 1 [7]
+    set pindirs, 0
+    jmp receive
