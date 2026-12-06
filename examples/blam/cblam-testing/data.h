@@ -175,6 +175,9 @@ struct PostProcessParameters : compo::SubsystemBase
 
     f32   exposure{2.f};
     f32   gamma{.7f};
+    /*! The player's brightness and gamma, over each game's own above */
+    f32   user_exposure{1.f};
+    f32   user_gamma{1.f};
     /*! On an HDR (scRGB) surface, how far past SDR white the picture may go;
      *  0 draws SDR */
     f32   hdr_headroom{0.f};

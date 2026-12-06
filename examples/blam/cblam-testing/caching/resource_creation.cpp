@@ -116,6 +116,8 @@ void save_settings(compo::EntityContainer& e)
     graphics["modelDetail"]   = rp.lod_scale;
     graphics["textureDetail"] = rp.tex_res;
     graphics["hdr"]           = rp.hdr;
+    graphics["brightness"]    = e.subsystem_cast<PostProcessParameters>().user_exposure;
+    graphics["gamma"]         = e.subsystem_cast<PostProcessParameters>().user_gamma;
     graphics["hdrHeadroom"]   = rp.hdr_headroom;
     auto& sound = config["sound"];
     if(!sound.is_object())
@@ -192,6 +194,8 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"modelDetail", render_params.lod_scale},
             {"textureDetail", render_params.tex_res},
             {"hdr", render_params.hdr},
+            {"brightness", e.subsystem_cast<PostProcessParameters>().user_exposure},
+            {"gamma", e.subsystem_cast<PostProcessParameters>().user_gamma},
             {"hdrHeadroom", render_params.hdr_headroom},
         };
         config["sound"] = {
@@ -233,6 +237,9 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
             render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
             render_params.hdr       = graphics.value("hdr", render_params.hdr);
+            auto& post              = e.subsystem_cast<PostProcessParameters>();
+            post.user_exposure      = std::clamp(graphics.value("brightness", post.user_exposure), .25f, 4.f);
+            post.user_gamma         = std::clamp(graphics.value("gamma", post.user_gamma), .5f, 2.f);
             render_params.hdr_headroom = graphics.value("hdrHeadroom", render_params.hdr_headroom);
         }
         if(config.contains("network") && config["network"].is_object())

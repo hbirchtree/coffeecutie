@@ -5711,6 +5711,8 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
                                                         : 0;
 
     Vecf4 tint{1, 1, 1, 1};
+    f32 const exposure = postprocess.exposure * postprocess.user_exposure;
+    f32 const gamma    = postprocess.gamma * postprocess.user_gamma;
     i32   tonemap = postprocess.tonemap ? 1 : 0;
     i32   overlay_tonemap = 1;
     f32   sdr_only        = 0.f;
@@ -5742,11 +5744,11 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"transform"sv}, semantic::SpanOne(transform)});
     auto params_f = gfx::make_uniform_list(
         typing::graphics::ShaderStage::Fragment,
-        gfx::uniform_pair{{"gamma"sv}, semantic::SpanOne(postprocess.gamma)},
+        gfx::uniform_pair{{"gamma"sv}, semantic::SpanOne(gamma)},
         gfx::uniform_pair{{"scale"sv}, semantic::SpanOne(uvscale)},
         gfx::uniform_pair{{"offset"sv}, semantic::SpanOne(offset)},
         gfx::uniform_pair{
-            {"exposure"sv}, semantic::SpanOne(postprocess.exposure)},
+            {"exposure"sv}, semantic::SpanOne(exposure)},
         gfx::uniform_pair{{"blur_distance"}, semantic::SpanOne(blur_spacing)},
         gfx::uniform_pair{
             {"rgb_comp_defocus"}, semantic::SpanOne(postprocess.rgb_comp)},

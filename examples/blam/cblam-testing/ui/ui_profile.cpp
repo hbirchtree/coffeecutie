@@ -379,9 +379,12 @@ void alloc_profile_provider(compo::EntityContainer& e)
     /* A setting with a few levels, low to high, each a value of it; the
      * nearest shows */
     auto levels = [&e](std::u16string label, std::vector<float> steps, auto field) {
+        std::vector<std::u16string> shown;
+        for(size_t i = 0; i < steps.size(); i++)
+            shown.push_back(std::u16string(1, static_cast<char16_t>(u'1' + i)));
         return row_t{
             .label  = std::move(label),
-            .values = {u"1", u"2", u"3"},
+            .values = std::move(shown),
             .get    = [&e, steps, field] {
                 u16 best = 0;
                 for(u16 i = 1; i < steps.size(); i++)
@@ -435,6 +438,18 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return levels(u"TEXTURE DETAIL", {2.f, 1.f, 0.f},
                       [params](compo::EntityContainer& e) -> float& { return params(e).tex_res; });
     };
+    /* Over each game's own exposure and gamma */
+    auto post = [](compo::EntityContainer& e) -> PostProcessParameters& {
+        return e.subsystem_cast<PostProcessParameters>();
+    };
+    auto brightness = [&] {
+        return levels(u"BRIGHTNESS", {.6f, .8f, 1.f, 1.25f, 1.5f, 1.8f},
+                      [post](compo::EntityContainer& e) -> float& { return post(e).user_exposure; });
+    };
+    auto gamma = [&] {
+        return levels(u"GAMMA", {.8f, .9f, 1.f, 1.1f, 1.25f, 1.4f},
+                      [post](compo::EntityContainer& e) -> float& { return post(e).user_gamma; });
+    };
     /* Off where clip distances misbehave (Adreno) */
     auto legs = [&] {
         return toggle(u"FIRST-PERSON LEGS",
@@ -486,7 +501,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
             };
         };
         std::vector<row_t> pages;
-        std::vector<row_t> graphics{shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
+        std::vector<row_t> graphics{brightness(), gamma(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
         if constexpr(compile_info::platform::is_android)
             graphics.push_back(hdr());
         pages.push_back(page("graphics", u"GRAPHICS", std::move(graphics)));
@@ -503,6 +518,8 @@ void alloc_profile_provider(compo::EntityContainer& e)
     bind_row("shadows_spinner", shadows());
     bind_row("texture_quality_spinner", texture_detail());
     std::vector<row_t> video;
+    video.push_back(brightness());
+    video.push_back(gamma());
     video.push_back(occlusion());
     video.push_back(reflections());
     video.push_back(bump_maps());
