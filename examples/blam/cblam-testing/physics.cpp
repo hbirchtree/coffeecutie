@@ -985,9 +985,16 @@ struct PhysicsSystem
         auto ticks      = m_ticks->take();
         m_frame_seconds = static_cast<f32>(ticks.size()) * TickClock::tick_seconds;
         m_blast_queue->poll();
-        auto const blasts = std::exchange(m_blasts, {});
         if(loading->loading)
+        {
+            m_blasts.clear();
             return;
+        }
+        /* The world changes only with the ticks, so frames between them,
+         * however many, leave the next step what it would have had */
+        if(ticks.empty())
+            return;
+        auto const blasts = std::exchange(m_blasts, {});
 
         if(std::exchange(m_reset_holders, false))
             for(auto holder : p.template select<PhysicsData>())
@@ -1022,11 +1029,8 @@ struct PhysicsSystem
             return;
 
         separate_released();
-        if(ticks.empty())
-        {
-            glide(1.f);
-            return;
-        }
+        if(std::exchange(m_reorder, false))
+            reorder_world();
         f32 const seconds =
             static_cast<f32>(ticks.size()) * TickClock::tick_seconds;
         /* The camera moved once this frame: what it holds is carried there
@@ -1224,6 +1228,62 @@ struct PhysicsSystem
         }
 
         m_frame++;
+    }
+
+    /* Bullet's broadphase and solver keep an order made by everything done
+     * to them before: a restored world starts over in one made by what it
+     * holds, so its steps go the same way after any history */
+    void reorder_world()
+    {
+        struct entry_t
+        {
+            btCollisionObject* object;
+            int                group;
+            int                mask;
+            u64                id;
+            btVector3          low;
+            btVector3          gravity;
+        };
+        std::vector<entry_t> objects;
+        auto&                array = m_world->getCollisionObjectArray();
+        for(int i = 0; i < array.size(); i++)
+        {
+            btCollisionObject* object = array[i];
+            btVector3          low, high;
+            object->getCollisionShape()->getAabb(object->getWorldTransform(), low, high);
+            auto const* handle = object->getBroadphaseHandle();
+            objects.push_back({
+                .object = object,
+                .group  = handle ? handle->m_collisionFilterGroup : 1,
+                .mask   = handle ? handle->m_collisionFilterMask : -1,
+                .id     = u64(reinterpret_cast<uintptr_t>(object->getUserPointer())),
+                .low    = low,
+                .gravity = btRigidBody::upcast(object) ? btRigidBody::upcast(object)->getGravity() : btVector3(0, 0, 0),
+            });
+        }
+        /* Entity ids keep their order across runs; what has none, by where it is */
+        std::sort(objects.begin(), objects.end(), [](entry_t const& a, entry_t const& b) {
+            if(a.id != b.id)
+                return a.id < b.id;
+            return std::tie(a.low.x(), a.low.y(), a.low.z()) < std::tie(b.low.x(), b.low.y(), b.low.z());
+        });
+        for(auto const& entry : objects)
+            if(auto* rigid = btRigidBody::upcast(entry.object))
+                m_world->removeRigidBody(rigid);
+            else
+                m_world->removeCollisionObject(entry.object);
+        auto broadphase = std::make_unique<btDbvtBroadphase>();
+        m_world->setBroadphase(broadphase.get());
+        m_broadphase = std::move(broadphase);
+        m_solver->reset();
+        for(auto const& entry : objects)
+            if(auto* rigid = btRigidBody::upcast(entry.object))
+            {
+                /* Adding sets the world's gravity on it: fliers keep their own */
+                m_world->addRigidBody(rigid, entry.group, entry.mask);
+                rigid->setGravity(entry.gravity);
+            } else
+                m_world->addCollisionObject(entry.object, entry.group, entry.mask);
     }
 
     /* Which way a biped under this camera faces, about +Z */
@@ -4373,6 +4433,7 @@ struct PhysicsSystem
 
     std::map<u64, player_body_t> m_player_bodies;
     std::shared_ptr<PhysicsBus::queue_type<Physics::Blast>> m_blast_queue;
+    bool m_reorder{false}; /*!< A world was put back: start Bullet's order over */
     std::vector<Physics::Blast>                             m_blasts;
     /* Biped bodies by tick, oldest first */
     using biped_sample_t = std::pair<u64, btTransform>;
@@ -4648,6 +4709,8 @@ void alloc_physics(compo::EntityContainer& container)
     physics.m_bus   = &phys_bus;
     physics.m_ticks = std::make_unique<TickQueue>(
         container.subsystem_cast<GameEventBus>());
+    container.subsystem_cast<GameEventBus>().addEventFunction<WorldRestoreEvent>(
+        0, [&physics](GameEvent&, WorldRestoreEvent*) { physics.m_reorder = true; });
     phys_bus.addEventFunction<Physics::BodyCreationU16>(
         0, [&physics](Physics::Event&, Physics::BodyCreationU16* body_create) {
             physics.create_body(*body_create);
