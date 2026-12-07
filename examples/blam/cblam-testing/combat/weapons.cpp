@@ -561,8 +561,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                         }
                     }
             });
-            taken.reload_length = equip.weapons[0].reload_length;
             cDebug("Player {} takes weapon {:#x}", info.player_idx, best->weapon.tag);
+            /* An empty slot keeps what was in hand; with both full it goes */
+            if(!equip.weapons[1].id.valid())
+                equip.weapons[1] = equip.weapons[0];
             equip.weapons[0] = taken;
             spent_press      = true;
             u64 const gone   = best->entity;
