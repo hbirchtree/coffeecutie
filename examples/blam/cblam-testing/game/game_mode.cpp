@@ -140,7 +140,7 @@ struct GameModeSystem : compo::RestrictedSubsystem<GameModeSystem, GameModeManif
                     m_in_play[player.id()] = true;
                 continue;
             }
-            if(!cam.is_active())
+            if(!cam.is_active() && !info.bot)
             {
                 it->second = false;
                 continue;

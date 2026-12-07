@@ -2771,12 +2771,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             for(auto player : p.select<PlayerInfo, PlayerCamera>())
             {
                 auto [info, cam] = player.components();
-                if(info.is_remote() || !cam.is_active() ||
+                if(info.is_remote() || !(cam.is_active() || info.bot) ||
                    is_networked(player.id(), info))
                     continue;
 
-                info.name =
-                    (info.seat_idx == 0) ? m_host_name : get_random_name();
+                if(!info.bot)
+                    info.name = (info.seat_idx == 0) ? m_host_name : get_random_name();
                 m_local_player_info.push_back(player.ref<PlayerInfo>());
                 if(auto* net = p.get<NetworkInfo>(player.id()))
                     net->changes.viewport = true;

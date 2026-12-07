@@ -174,6 +174,8 @@ struct PlayerController
                         state.buttons.d,
                         axes);
                 }
+                if(input.driven)
+                    input.intent = *input.driven;
                 if(info.is_remote() && info.mode.simulated)
                     take_remote_input(player.id(), input, cam);
                 else if(info.is_remote())
@@ -273,7 +275,7 @@ struct PlayerController
         for(auto player : p.select<PlayerCamera, PlayerInput, PlayerInfo>())
         {
             auto [cam, input, info] = player.components();
-            if(info.is_remote() || !cam.is_active())
+            if(info.is_remote() || !(cam.is_active() || info.bot))
                 continue;
             auto const& intent  = input.intent;
             InputIntent intents = std::exchange(m_presses[player.id()], InputIntent::none);

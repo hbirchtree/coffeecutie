@@ -2128,8 +2128,9 @@ void create_camera(
         cam.camera_opts.world_basis = bsp_basis_inv;
         if(info.is_remote())
             continue;
-        auto& location =
-            info.seat_idx < spawns.size() ? spawns[info.seat_idx] : spawns[0];
+        /* Bots take the starts after the seats' */
+        size_t const slot = info.bot ? (info.player_idx - PlayerInfo::bot_idx_base + 4) % spawns.size() : info.seat_idx;
+        auto&        location = slot < spawns.size() ? spawns[slot] : spawns[0];
         /* The camera is the eye, not the spawn point under it */
         cam.camera.position =
             location.pos + Vecf3{0, 0, info.biped.eye_height};

@@ -1,0 +1,404 @@
+#include "game/bots.h"
+
+#include "ai/nav_mesh.h"
+#include "caching/caching.h"
+#include "components.h"
+#include "game/game_mode.h"
+#include "network/networking.h"
+#include "physics.h"
+#include "selected_version.h"
+#include "ui/ui_game_setup.h"
+
+#include <coffee/components/proxy.h>
+#include <coffee/components/restricted_subsystem.h>
+#include <coffee/core/debug/formatting.h>
+
+#include <algorithm>
+#include <map>
+#include <random>
+
+using BotManifest = compo::SubsystemManifest<
+    type_list_t<
+        PlayerInput,
+        const PlayerInfo,
+        const PlayerCamera,
+        const Model,
+        const BipedStatus>,
+    type_list_t<
+        PhysicsBus,
+        const BSPCache<halo_version>,
+        const GameState,
+        const GameSetup,
+        const NetworkState>,
+    type_safety::empty_list_t>;
+
+struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
+{
+    using type  = Bots;
+    using Proxy = compo::proxy_of<BotManifest>;
+
+    using intent_t = PlayerInput::intent_t;
+
+    Bots()
+    {
+        priority = 790; /* before PlayerController takes the inputs */
+    }
+
+    bool main_thread_only() const override
+    {
+        return true;
+    }
+
+    /* How well a bot plays, by GameSetup::bot_skill */
+    struct skill_t
+    {
+        f32 reaction;  /*!< s an enemy is in sight before it is taken on */
+        f32 turn_rate; /*!< rad/s the view comes round */
+        f32 spread;    /*!< rad of aim error, rerolled now and then */
+        f32 burst_on;  /*!< s the trigger is held */
+        f32 burst_off; /*!< s between bursts */
+        f32 sight;     /*!< wu it notices enemies within */
+    };
+    static constexpr std::array<skill_t, 4> skills{{
+        {.reaction = .9f, .turn_rate = 2.f, .spread = .12f, .burst_on = .4f, .burst_off = .9f, .sight = 30.f},
+        {.reaction = .6f, .turn_rate = 3.f, .spread = .07f, .burst_on = .6f, .burst_off = .6f, .sight = 45.f},
+        {.reaction = .4f, .turn_rate = 4.5f, .spread = .04f, .burst_on = .8f, .burst_off = .4f, .sight = 60.f},
+        {.reaction = .25f, .turn_rate = 6.f, .spread = .02f, .burst_on = 1.f, .burst_off = .25f, .sight = 80.f},
+    }};
+
+    struct brain_t
+    {
+        u64                  target{0};
+        f32                  seen_for{0.f};  /*!< s the target has been in sight */
+        f32                  look_again{0.f}; /*!< s to the next look round */
+        std::optional<Vecf3> last_seen;
+        f32                  memory{0.f};    /*!< s the last sighting is chased */
+        Vecf3                goal{};
+        bool                 has_goal{false};
+        std::vector<Vecf3>   path;
+        Vecf3                stuck_at{};
+        f32                  stuck_in{0.f};
+        f32                  strafe{1.f};
+        f32                  strafe_in{0.f};
+        f32                  burst{0.f};      /*!< >0 held for that long, <0 waiting */
+        Vecf2                aim_error{};
+        f32                  reroll_in{0.f};
+        f32                  grenade_in{4.f};
+        std::mt19937         rng;
+    };
+
+    void start_restricted(Proxy& p, time_point const& t)
+    {
+        f32 const dt = m_last ? std::clamp(std::chrono::duration<f32>(t - *m_last).count(), 0.f, .1f) : 0.f;
+        m_last       = t;
+        if(p.template subsystem<NetworkState>().replica)
+            return;
+        bool any = false;
+        for(auto ent : p.template select<PlayerInfo>())
+            any = any || ent.template get<PlayerInfo>().bot;
+        if(!any)
+        {
+            m_brains.clear();
+            return;
+        }
+        refresh_nav(p);
+        auto const& skill = skills[std::min<size_t>(p.template subsystem<GameSetup>().bot_skill, skills.size() - 1)];
+        for(auto ent : p.template select<PlayerInfo, PlayerInput, PlayerCamera, Model>())
+        {
+            auto [info, input, cam, model] = ent.components();
+            if(!info.bot)
+                continue;
+            auto [it, fresh] = m_brains.try_emplace(ent.id());
+            if(fresh)
+                it->second.rng.seed(static_cast<u32>(info.player_idx));
+            auto const* status = p.template get<BipedStatus>(ent.id());
+            input.driven       = intent_t{};
+            if(!info.mode.physics || !status || status->dead || p.template subsystem<GameState>().shows_results())
+            {
+                it->second.target = 0;
+                it->second.path.clear();
+                it->second.has_goal = false;
+                continue;
+            }
+            think(p, ent.id(), info, input, cam, model, it->second, skill, dt);
+        }
+        std::erase_if(m_brains, [&p](auto const& b) { return !p.template get<PlayerInfo>(b.first); });
+    }
+
+    void think(
+        Proxy&             p,
+        u64                id,
+        PlayerInfo const&  info,
+        PlayerInput&       input,
+        PlayerCamera const& cam,
+        Model const&       model,
+        brain_t&           brain,
+        skill_t const&     skill,
+        f32                dt)
+    {
+        auto&       intent  = *input.driven;
+        Vecf3 const eye     = cam.camera.position;
+        Vecf3 const forward = cam.camera_.cached.forward;
+        auto        uniform = [&brain](f32 lo, f32 hi) { return std::uniform_real_distribution<f32>(lo, hi)(brain.rng); };
+
+        /* Who it can see, now and then: the nearest enemy in view */
+        if((brain.look_again -= dt) <= 0.f)
+        {
+            brain.look_again = .15f;
+            u64 const before = brain.target;
+            brain.target     = sighted(p, id, info, eye, forward, skill);
+            if(brain.target != before)
+                brain.seen_for = 0.f;
+        }
+        Vecf3 aim_at{};
+        bool  engaged = false;
+        if(brain.target)
+            if(auto const* cam_t = p.template get<PlayerCamera>(brain.target))
+            {
+                brain.seen_for += dt;
+                aim_at          = cam_t->camera.position - Vecf3{0.f, 0.f, chest_drop};
+                brain.last_seen = aim_at;
+                brain.memory    = memory_time;
+                engaged         = brain.seen_for >= skill.reaction;
+            }
+        if(!brain.target)
+            brain.memory -= dt;
+
+        /* Where it heads: after the last sighting, else somewhere on the map */
+        Vecf3 goal = brain.goal;
+        if(brain.last_seen && brain.memory > 0.f && !engaged)
+            goal = *brain.last_seen;
+        else if(!brain.has_goal || glm::distance(Vecf2(model.position), Vecf2(brain.goal)) < arrive)
+        {
+            pick_roam(brain, model.position);
+            goal = brain.goal;
+        }
+        if(brain.last_seen && brain.memory <= 0.f)
+            brain.last_seen.reset();
+
+        Vecf3 const way = waypoint(brain, model.position, goal, dt);
+
+        /* Where it looks: the target, with its aim error, else along the way */
+        Vecf3 look_dir = way - eye;
+        look_dir.z     = 0.f;
+        if(engaged || brain.target)
+        {
+            if((brain.reroll_in -= dt) <= 0.f)
+            {
+                brain.reroll_in = uniform(.3f, .7f);
+                brain.aim_error = {uniform(-1.f, 1.f) * skill.spread, uniform(-1.f, 1.f) * skill.spread * .5f};
+            }
+            look_dir = aim_at - eye;
+        }
+        f32 aim_off = turn_toward(input, forward, look_dir, engaged ? brain.aim_error : Vecf2{}, skill.turn_rate, dt);
+
+        /* Move: toward the waypoint, strafing while it fights */
+        Vecf3 const flat_fwd   = glm::length(Vecf2(forward)) > 1e-3f ? glm::normalize(Vecf3(forward.x, forward.y, 0.f)) : Vecf3{1, 0, 0};
+        Vecf3 const flat_right = {flat_fwd.y, -flat_fwd.x, 0.f};
+        Vecf3       to_way     = way - model.position;
+        to_way.z               = 0.f;
+        Vecf3 const along      = glm::length(to_way) > .05f ? glm::normalize(to_way) : Vecf3{};
+        Vecf2       move{glm::dot(along, flat_fwd), glm::dot(along, flat_right)};
+        if(engaged)
+        {
+            if((brain.strafe_in -= dt) <= 0.f)
+            {
+                brain.strafe_in = uniform(.5f, 1.4f);
+                brain.strafe    = brain.strafe > 0.f ? -1.f : 1.f;
+            }
+            f32 const range = glm::distance(eye, aim_at);
+            f32 const close = range > keep_far ? 1.f : range < keep_near ? -.6f : 0.f;
+            move            = Vecf2{close, brain.strafe};
+            /* A blow at arm's length */
+            if(range < melee_range)
+                intent.melee = true;
+            /* A grenade at middle range, not often */
+            if((brain.grenade_in -= dt) <= 0.f && range > 6.f && range < 20.f)
+            {
+                brain.grenade_in = uniform(6.f, 14.f);
+                intent.grenade   = true;
+            }
+        }
+        if(f32 len = glm::length(move); len > 1.f)
+            move /= len;
+        intent.move = move;
+
+        /* The trigger in bursts, once the aim is close */
+        if(engaged)
+        {
+            if(brain.burst <= 0.f && (brain.burst += dt) >= 0.f)
+                brain.burst = skill.burst_on;
+            else if(brain.burst > 0.f && (brain.burst -= dt) <= 0.f)
+                brain.burst = -skill.burst_off;
+            intent.fire = brain.burst > 0.f && aim_off < fire_cone;
+        } else
+            brain.burst = 0.f;
+    }
+
+    /* The nearest living enemy it can see from its eye, in front of it or
+     * close enough to hear */
+    u64 sighted(Proxy& p, u64 self, PlayerInfo const& info, Vecf3 const& eye, Vecf3 const& forward, skill_t const& skill)
+    {
+        auto const& state = p.template subsystem<GameState>();
+        auto const* mine  = state.player(info.player_idx);
+        u64         best  = 0;
+        f32         best_d = skill.sight;
+        for(auto ent : p.template select<PlayerInfo, PlayerCamera>())
+        {
+            auto [other, cam] = ent.components();
+            if(ent.id() == self || other.permissions.spectator || !other.mode.physics)
+                continue;
+            auto const* status = p.template get<BipedStatus>(ent.id());
+            if(!status || status->dead)
+                continue;
+            if(auto const* theirs = state.player(other.player_idx);
+               state.teams && mine && theirs && mine->team == theirs->team)
+                continue;
+            Vecf3 const at   = cam.camera.position - Vecf3{0.f, 0.f, chest_drop};
+            f32 const   dist = glm::distance(eye, at);
+            if(dist >= best_d || (other.camouflaged && dist > camo_sight))
+                continue;
+            if(dist > hear_range && glm::dot(glm::normalize(at - eye), forward) < view_cos)
+                continue;
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{.from = eye, .to = at, .ignore = self};
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            if(ray.hit && ray.entity_id != ent.id())
+                continue;
+            best   = ent.id();
+            best_d = dist;
+        }
+        return best;
+    }
+
+    /* Yaw and pitch toward `dir`, no faster than the turn rate; returns the
+     * angle still off */
+    static f32 turn_toward(PlayerInput& input, Vecf3 const& forward, Vecf3 const& dir, Vecf2 error, f32 rate, f32 dt)
+    {
+        if(glm::length(dir) < 1e-3f)
+            return glm::pi<f32>();
+        Vecf3 const want      = glm::normalize(dir);
+        f32 const   yaw_now   = std::atan2(forward.y, forward.x);
+        f32 const   yaw_want  = std::atan2(want.y, want.x) + error.x;
+        f32 const   pitch_now = std::asin(std::clamp(forward.z, -1.f, 1.f));
+        f32 const   pitch_want = std::asin(std::clamp(want.z, -1.f, 1.f)) + error.y;
+        f32         dyaw      = std::remainder(yaw_want - yaw_now, glm::two_pi<f32>());
+        f32         dpitch    = pitch_want - pitch_now;
+        f32 const   step      = rate * dt;
+        input.look_delta.x += std::clamp(dyaw, -step, step);
+        input.look_delta.y += std::clamp(dpitch, -step, step);
+        return std::sqrt(dyaw * dyaw + dpitch * dpitch);
+    }
+
+    /* Somewhere on the map's floors, not too near */
+    void pick_roam(brain_t& brain, Vecf3 const& from)
+    {
+        brain.has_goal = true;
+        brain.path.clear();
+        if(m_nav.nodes.empty())
+        {
+            brain.goal = from;
+            return;
+        }
+        std::uniform_int_distribution<size_t> pick(0, m_nav.nodes.size() - 1);
+        for(int tries = 0; tries < 8; tries++)
+        {
+            brain.goal = m_nav.nodes[pick(brain.rng)].center;
+            if(glm::distance(brain.goal, from) > 8.f)
+                break;
+        }
+    }
+
+    /* The next point on the route to the goal, planned again when stuck */
+    Vecf3 waypoint(brain_t& brain, Vecf3 const& at, Vecf3 const& goal, f32 dt)
+    {
+        bool const new_goal = brain.path.empty() || glm::distance(brain.path.back(), goal) > replan_distance;
+        if(new_goal)
+        {
+            brain.path = m_nav.route(at, goal);
+            if(brain.path.empty())
+                brain.path.push_back(goal);
+        }
+        if((brain.stuck_in -= dt) <= 0.f)
+        {
+            if(glm::distance(Vecf2(at), Vecf2(brain.stuck_at)) < stuck_distance)
+            {
+                /* Somewhere else, then */
+                pick_roam(brain, at);
+                brain.path = m_nav.route(at, brain.goal);
+                if(brain.path.empty())
+                    brain.path.push_back(brain.goal);
+            }
+            brain.stuck_at = at;
+            brain.stuck_in = stuck_time;
+        }
+        while(brain.path.size() > 1 && glm::distance(Vecf2(at), Vecf2(brain.path.front())) < arrive)
+            brain.path.erase(brain.path.begin());
+        return brain.path.front();
+    }
+
+    void refresh_nav(Proxy& p)
+    {
+        auto const&    cache = p.template subsystem<BSPCache<halo_version>>();
+        BSPItem const* item  = nullptr;
+        for(auto const& [_, candidate] : cache.m_cache)
+            if(candidate.valid() && candidate.section_idx == cache.active_section && !candidate.coll_surfaces.empty())
+                item = &candidate;
+        if(item == m_nav_item)
+            return;
+        m_nav_item = item;
+        m_nav.clear();
+        if(item)
+            m_nav.build(*item);
+        for(auto& [_, brain] : m_brains)
+        {
+            brain.path.clear();
+            brain.has_goal = false;
+        }
+    }
+
+    static constexpr f32   chest_drop      = .25f; /* wu below the eye */
+    static constexpr f32   memory_time     = 4.f;  /* s a lost target is chased */
+    static constexpr f32   arrive          = 1.f;
+    static constexpr f32   replan_distance = 2.f;
+    static constexpr f32   stuck_distance  = .5f;
+    static constexpr f32   stuck_time      = 2.f;
+    static constexpr f32   keep_near   = 4.f;  /* wu: backs off inside, closes in past keep_far */
+    static constexpr f32   keep_far    = 14.f;
+    static constexpr f32   melee_range = 1.2f;
+    static constexpr f32   fire_cone   = .12f; /* rad */
+    static constexpr f32   view_cos    = .3f;  /* about 70 degrees each side */
+    static constexpr f32   hear_range  = 6.f;
+    static constexpr f32   camo_sight  = 4.f;
+
+    std::map<u64, brain_t>   m_brains;
+    NavMesh                  m_nav;
+    BSPItem const*           m_nav_item{nullptr};
+    std::optional<time_point> m_last;
+};
+
+void alloc_bots(compo::EntityContainer& e)
+{
+    e.register_subsystem_inplace<Bots>();
+}
+
+void ensure_bots(compo::EntityContainer& e)
+{
+    u16 const wanted = e.subsystem_cast<GameSetup>().bots;
+    u16       have   = 0;
+    e.remove_entity_if([&](compo::Entity const& ent) {
+        auto const* info = e.get<PlayerInfo>(ent.id);
+        return info && info->bot && ++have > wanted;
+    });
+    for(u16 i = std::min(have, wanted); i < wanted; i++)
+    {
+        auto ref = e.create_entity(shared_recipes::player_recipe);
+        for(size_t frame = 0; frame < Visibility::type::frame_count_v; frame++)
+            e.get_at<Visibility>(ref.id(), frame)->skip_render_for.reset();
+        auto& info      = ref.get<PlayerInfo>();
+        info.bot        = true;
+        info.player_idx = PlayerInfo::bot_idx_base + i;
+        info.seat_idx   = 0xFFFE;
+        info.name       = fmt::format("Bot {}", i + 1);
+    }
+}

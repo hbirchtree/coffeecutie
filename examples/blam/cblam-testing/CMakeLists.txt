@@ -53,6 +53,7 @@ coffee_application(
         combat/projectiles.cpp
         combat/weapons.cpp
         debug_ui/widgets.cpp
+        game/bots.cpp
         game/campaign_controller.cpp
         game/checkpoint.cpp
         game/ctf_flags.cpp

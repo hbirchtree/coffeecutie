@@ -14,6 +14,7 @@
 #include "task.h"
 #include "ui/ui.h"
 #include "ui/ui_caching.h"
+#include "game/bots.h"
 #include "ui/ui_profile.h"
 
 #include <algorithm>
@@ -327,6 +328,9 @@ static void load_resources(
             }
         }
     }
+    if(changed.container.map->map_type == blam::maptype_t::multiplayer &&
+       !e.subsystem_cast<NetworkState>().remote_player_idx)
+        ensure_bots(e);
     /* Local seats: menu input on ui.map, game input elsewhere */
     bool const in_menu =
         changed.container.map->map_type == blam::maptype_t::ui;

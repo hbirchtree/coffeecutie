@@ -1000,6 +1000,7 @@ struct PlayerInfo
 
     /*! For local seats the server does not know about */
     static constexpr u32 local_only_idx_base = 0x10000;
+    static constexpr u32 bot_idx_base        = 0x1000; /*!< Server-side bots' player indices */
 
     /*! The biped's coll tag in biped space (feet at the origin, facing
      * +X) */
@@ -1162,6 +1163,8 @@ struct PlayerInfo
     {
         return !remote.empty();
     }
+
+    bool bot{false}; /*!< Played here by the AI, with no seat or view */
 };
 
 /*! A unit the scenario's encounters fight with: its squad, and what it is
@@ -1407,6 +1410,8 @@ struct PlayerInput
         bool  crouch{false};         /*!< Held */
     } intent;
 
+    std::optional<intent_t> driven; /*!< A bot's, taken in place of the devices' */
+
     std::optional<Vecf3> position; /*!< teleport target */
     std::optional<Quatf> rotation; /*!< absolute orientation */
 
@@ -1539,7 +1544,7 @@ inline bool biped_shown(
         return false;
     if(info.is_remote())
         return net.connected && info.loading_progress >= 100;
-    return cam.is_active();
+    return cam.is_active() || info.bot;
 }
 
 /*! Whether a player's biped also has a collision body */

@@ -48,6 +48,7 @@
 #include "physics.h"
 #include "player/player_controller.h"
 #include "player/view_kick.h"
+#include "game/bots.h"
 #include "game/easter_eggs.h"
 #include "render/occluder.h"
 #include "render/rendering.h"
@@ -170,6 +171,10 @@ i32 blam_main()
             ("spectate", "With --server, join as a spectator: watch only, unseen")
             //
             ("streamer-mode", "No chat, and other players shown as \"Player N\" (saved to the config)")
+            //
+            ("bots", "Server-side bots to add to a multiplayer game", cxxopts::value<int>())
+            //
+            ("bot-skill", "The bots' skill, 0 (easy) to 3 (legendary)", cxxopts::value<int>())
             //
             ("password",
              "With --listen, the password clients must give to join; with "
@@ -459,6 +464,7 @@ i32 blam_main()
             alloc_chat_input(e);
             alloc_scripting(e);
             alloc_actors(e);
+            alloc_bots(e);
             alloc_takeover(e);
 #if defined(BLAM_DIMETER) || defined(BLAM_ELEGY)
             world::dispatch_map_loads(e);
@@ -1051,6 +1057,10 @@ i32 blam_main()
             setup_config(e, map_was_selected);
             if(arguments.count("streamer-mode"))
                 e.subsystem_cast<ChatState>().streamer_mode = true;
+            if(arguments.count("bots"))
+                e.subsystem_cast<GameSetup>().bots = static_cast<u16>(std::clamp(arguments["bots"].as<int>(), 0, 15));
+            if(arguments.count("bot-skill"))
+                e.subsystem_cast<GameSetup>().bot_skill = static_cast<u16>(std::clamp(arguments["bot-skill"].as<int>(), 0, 3));
             if(arguments["relay-only"].as<bool>())
                 e.subsystem_cast<NetworkConfig>().relay_only = true;
 

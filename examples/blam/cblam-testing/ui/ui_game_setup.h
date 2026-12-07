@@ -26,6 +26,8 @@ struct GameSetup : compo::SubsystemBase
 
     libc_types::u16 level{0};
     libc_types::u16 difficulty{1}; /* normal */
+    libc_types::u16 bots{0};       /*!< Server-side bots in a multiplayer game */
+    libc_types::u16 bot_skill{1};  /*!< As difficulty: easy to legendary */
     libc_types::u16 mp_map{0};
     std::string     lobby_map{};     /*!< What the players gathering in this host's lobby will play */
     bool            in_lobby{false}; /*!< The lobby screen is open, a host's or a joined one's */
