@@ -1,6 +1,7 @@
 #include "h3_scene.h"
 #include "h3_map.h"
 #include "../world/column_grid.h"
+#include "../world/game_items.h"
 #include "../world/placement.h"
 #include "../world/texels.h"
 #include "../world/map_lifecycle.h"
@@ -262,6 +263,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.decorators.clear();
         m_scene.particles.clear();
         m_particle_looks.clear();
+        m_container.subsystem_cast<world::GameItems>().items.clear();
         m_indices.clear();
         m_material_index.clear();
         m_textures.clear();
@@ -434,35 +436,41 @@ struct H3MapLoader : compo::SubsystemBase
         return ok ? key : 0;
     }
 
-    /* What the starting profiles' weapons play as they fire, decoded while
-     * the resources are open */
+    /* Every weapon a player can hold here: the starting profiles' and the
+     * palette's, which can be picked up */
+    std::vector<el::tag_reference<> const*> holdable_weapons(el::scenario_t const& scnr) const
+    {
+        std::vector<el::tag_reference<> const*> out;
+        for(auto const& profile : m_map->span(scnr.starting_profiles))
+            for(auto const* ref : {&profile.primary_weapon, &profile.secondary_weapon})
+                out.push_back(ref);
+        for(auto const& entry : m_map->span(scnr.weapon_palette))
+            out.push_back(&entry.object);
+        return out;
+    }
+
+    /* What those weapons play as they fire and land, decoded while the
+     * resources are open */
     void load_weapon_sounds()
     {
         auto const scnr = m_map->find<el::scenario_t>();
         if(!scnr)
             return;
         u32 count = 0, impacts = 0;
-        for(auto const& profile : m_map->span(scnr->starting_profiles))
-            for(auto const* ref : {&profile.primary_weapon, &profile.secondary_weapon})
-                if(auto const weapon = m_map->get<el::weapon_t>(*ref))
-                    for(auto const& mode : firing_modes(*weapon, *m_map))
-                    {
-                        for(auto const* sound : firing_sounds(mode, *m_map))
-                            count += ensure_sound(*sound) != 0;
-                        for(auto const* sound : impact_sounds(mode, *m_map))
-                            impacts += ensure_sound(*sound) != 0;
-                    }
+        for(auto const* ref : holdable_weapons(*scnr))
+            if(auto const weapon = m_map->get<el::weapon_t>(*ref))
+                for(auto const& mode : firing_modes(*weapon, *m_map))
+                {
+                    for(auto const* sound : firing_sounds(mode, *m_map))
+                        count += ensure_sound(*sound) != 0;
+                    for(auto const* sound : impact_sounds(mode, *m_map))
+                        impacts += ensure_sound(*sound) != 0;
+                    for(auto const* effect : impact_effects(mode, *m_map))
+                        load_effect_particles(*effect);
+                    for(auto const* effect : projectile_effects(mode, *m_map))
+                        load_effect_particles(*effect);
+                }
         cDebug("H3: {} weapon firing sounds, {} impact sounds", count, impacts);
-        for(auto const& profile : m_map->span(scnr->starting_profiles))
-            for(auto const* ref : {&profile.primary_weapon, &profile.secondary_weapon})
-                if(auto const weapon = m_map->get<el::weapon_t>(*ref))
-                    for(auto const& mode : firing_modes(*weapon, *m_map))
-                    {
-                        for(auto const* effect : impact_effects(mode, *m_map))
-                            load_effect_particles(*effect);
-                        for(auto const* effect : projectile_effects(mode, *m_map))
-                            load_effect_particles(*effect);
-                    }
         cDebug("H3: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
     }
 
@@ -1234,6 +1242,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.decorators.clear();
         m_scene.particles.clear();
         m_particle_looks.clear();
+        m_container.subsystem_cast<world::GameItems>().items.clear();
         m_indices.clear();
         build_zone(*scnr, m_zone_masks[static_cast<size_t>(zone_set)], eye);
         m_loader->trim();
@@ -1692,6 +1701,23 @@ struct H3MapLoader : compo::SubsystemBase
                 auto const  light    = m_scene.light_below(position);
                 auto const* lit      = light ? &*light : nullptr;
                 auto        physics  = physics_of(view, scale);
+                /* A weapon is an entity even without a body, to be taken */
+                bool const  weapon   = item && object_ref && object_ref->matches(blam::tag_class_t::weap);
+                if(!physics && weapon)
+                {
+                    auto  ref    = m_container.create_entity(object_recipe);
+                    auto& placed = *m_container.get<Model>(ref.id());
+                    placed.position      = position;
+                    placed.rotation      = q;
+                    placed.tick_position = position;
+                    placed.tick_rotation = q;
+                    placed.update_matrix();
+                    append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q);
+                    m_container.subsystem_cast<world::GameItems>().items.push_back(
+                        {ref.id(), GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, object_ref->tag_id)});
+                    moving++;
+                    continue;
+                }
                 if(!physics)
                 {
                     auto const skin = stored_pose(*model, object);
@@ -1717,6 +1743,9 @@ struct H3MapLoader : compo::SubsystemBase
                     m_scene.change_colors[ref.id()] = change_colors_of(*view.object, object.variant);
                 append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q);
                 attach_lights(view, *model, glm::scale(Matf4(1.f), Vecf3(scale)), ref.id());
+                if(weapon)
+                    m_container.subsystem_cast<world::GameItems>().items.push_back(
+                        {ref.id(), GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, object_ref->tag_id)});
                 moving++;
             }
         };
@@ -1728,6 +1757,7 @@ struct H3MapLoader : compo::SubsystemBase
         place(scnr.crates, scnr.crate_palette, false);
         place(scnr.weapons, scnr.weapon_palette, true);
         place(scnr.equipment, scnr.equipment_palette, true);
+        cDebug("H3: {} weapons to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         cDebug(
             "H3: objects: {} moving, {} fixed in place, {} editor-only or modelless; {} lights",
             moving,
