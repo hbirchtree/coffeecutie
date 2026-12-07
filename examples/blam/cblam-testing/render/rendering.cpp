@@ -5757,6 +5757,17 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
             zoom_count++;
         }
     i32 const no_zoom = 0;
+
+    std::array<Vecf4, 4> vision_views{};
+    Vecf4                vision_strengths{0.f};
+    i32                  vision_count = 0;
+    for(auto const& vision : postprocess.visions)
+        if(vision_count < 4)
+        {
+            vision_views[vision_count]     = vision.view;
+            vision_strengths[vision_count] = vision.strength;
+            vision_count++;
+        }
     auto      zoom_sampler = zoom_mask_sampler ? zoom_mask_sampler : offscreen_sampler;
 
     auto params_v = gfx::make_uniform_list(
@@ -5782,7 +5793,10 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
         gfx::uniform_pair{{"zoom_masks"}, semantic::Span<const Vecf4>(zoom_masks.data(), zoom_masks.size())},
-        gfx::uniform_pair{{"zoom_count"}, semantic::SpanOne(zoom_count)});
+        gfx::uniform_pair{{"zoom_count"}, semantic::SpanOne(zoom_count)},
+        gfx::uniform_pair{{"vision_views"}, semantic::Span<const Vecf4>(vision_views.data(), vision_views.size())},
+        gfx::uniform_pair{{"vision_strengths"}, semantic::SpanOne(vision_strengths)},
+        gfx::uniform_pair{{"vision_count"}, semantic::SpanOne(vision_count)});
 
     // clang-format off
     auto composite_result = api.submit(gfx::draw_command{
@@ -5841,7 +5855,10 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
         gfx::uniform_pair{{"zoom_masks"}, semantic::Span<const Vecf4>(zoom_masks.data(), zoom_masks.size())},
-        gfx::uniform_pair{{"zoom_count"}, semantic::SpanOne(no_zoom)});
+        gfx::uniform_pair{{"zoom_count"}, semantic::SpanOne(no_zoom)},
+        gfx::uniform_pair{{"vision_views"}, semantic::Span<const Vecf4>(vision_views.data(), vision_views.size())},
+        gfx::uniform_pair{{"vision_strengths"}, semantic::SpanOne(vision_strengths)},
+        gfx::uniform_pair{{"vision_count"}, semantic::SpanOne(no_zoom)});
 
     for(screen_quad_t const& draw : extra_quads)
     {

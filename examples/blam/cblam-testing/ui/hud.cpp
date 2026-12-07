@@ -1921,6 +1921,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         scene.backdrops.clear();
         m_post = &p.template subsystem<PostProcessParameters>();
         m_post->zoom_blurs.clear();
+        m_post->visions.clear();
 
         /* Cutscenes cover it all */
         auto& cinematic = p.template subsystem<CinematicState>();
@@ -2028,8 +2029,13 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             /* Full spectrum vision, fading out over its last second */
             if(info && (info->powerups.vision > 0.f || info->night_vision))
             {
-                out.tint          = vision_tint * (info->night_vision ? 1.f : std::min(info->powerups.vision, 1.f));
+                f32 const strength = info->night_vision ? 1.f : std::min(info->powerups.vision, 1.f);
+                out.tint          = vision_tint * strength;
                 out.tint_in_masks = info->night_vision;
+                m_post->visions.push_back({
+                    .view     = view_rect(scene.views.size() - 1, seats.size()),
+                    .strength = strength,
+                });
             }
             /* A damage effect's flash, fading: lighten adds its colour,
              * darken dims, the rest lay their colour over */

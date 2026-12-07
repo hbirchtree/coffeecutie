@@ -34,6 +34,10 @@ uniform vec4      zoom_views[4];
 uniform vec4      zoom_spans;
 uniform vec4      zoom_masks[4]; /* per view, where the mask lies from its top left, and its size */
 uniform int       zoom_count;
+// Night vision: each view's min and size, and how strong it is there
+uniform vec4 vision_views[4];
+uniform vec4 vision_strengths;
+uniform int  vision_count;
 
 // Creates chromatic aberration
 vec4 rgb_defocus()
@@ -119,6 +123,27 @@ vec4 zoom_blur(vec4 color)
     return color;
 }
 
+// On the displayed picture: darks lifted, then an S-curve for contrast
+vec4 night_vision(vec4 color)
+{
+    vec2 uv = offset + in_tex * scale;
+    for(int i = 0; i < 4; i++)
+    {
+        if(i >= vision_count)
+            break;
+        vec4 view  = vision_views[i];
+        vec2 local = (uv - view.xy) / view.zw;
+        if(local.x < 0.0 || local.y < 0.0 || local.x > 1.0 || local.y > 1.0)
+            continue;
+        float s   = vision_strengths[i];
+        vec3  x   = clamp(color.rgb, 0.0, 1.0);
+        vec3  lit = 1.0 - pow(1.0 - x, vec3(1.0 + 1.5 * s));
+        color.rgb = mix(color.rgb, smoothstep(0.0, 1.0, lit), s);
+        return color;
+    }
+    return color;
+}
+
 vec4 plain_sample()
 {
     return texture2D(source, offset + in_tex * scale).rgba * tint;
@@ -143,6 +168,8 @@ void main()
         if(tonemap != 0)
             color.rgb = color.rgb / (color.rgb + vec3(1.0));
         color.rgb = pow(exposure * color.rgb, vec3(1.0 / gamma));
+        if(vision_count > 0)
+            color = night_vision(color);
         if(hdr_headroom > 0.0)
         {
             /* scRGB keeps sRGB's encoding past 1.0: near-white brightens by

@@ -212,6 +212,14 @@ struct PostProcessParameters : compo::SubsystemBase
     };
     std::vector<zoom_blur_t> zoom_blurs; /*!< Rebuilt by the HUD every frame */
 
+    /*! Night vision over one local view: brighter, with more contrast */
+    struct vision_t
+    {
+        Vecf4           view{0.f, 0.f, 1.f, 1.f}; /*!< as zoom_blur_t::view */
+        libc_types::f32 strength{0.f};            /*!< 0 to 1, as it fades */
+    };
+    std::vector<vision_t> visions; /*!< Rebuilt by the HUD every frame */
+
     bool forge_overlay{false};
 
     bool doom_mode{false};
