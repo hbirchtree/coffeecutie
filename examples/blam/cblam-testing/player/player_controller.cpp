@@ -1252,7 +1252,10 @@ void alloc_player_controller(compo::EntityContainer& e)
             auto* input = keyboard_input(input_mode_t::all);
             return input ? &input->keys : nullptr;
         }));
+    /* Fingers steer by the touch overlay, not as a mouse */
     input_bus->addEventFunction<CIMouseMoveEvent>(1024, [keyboard_input](CIEvent&, CIMouseMoveEvent* move) {
+        if(move->touch)
+            return;
         if(auto* input = keyboard_input(input_mode_t::physics_only))
             input->look_delta -= move->delta * input->mouse_speed;
     });
@@ -1273,6 +1276,8 @@ void alloc_player_controller(compo::EntityContainer& e)
         });
     input_bus->addEventFunction<CIMouseButtonEvent>(
         1024, [&e](CIEvent&, CIMouseButtonEvent* button) {
+            if(button->mod & CIMouseButtonEvent::Touch)
+                return;
             for(auto entity : e.select<PlayerCamera, PlayerInput>())
             {
                 auto [cam, input] = entity.components();

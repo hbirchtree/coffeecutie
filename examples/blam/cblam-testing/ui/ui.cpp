@@ -2980,7 +2980,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 bus->addEventFunction<CIMouseButtonEvent>(
                     1024, [this](CIEvent&, CIMouseButtonEvent* mb) {
                         m_mouse_active = true;
-                        if(mb->mod == CIMouseButtonEvent::Pressed)
+                        if(mb->mod & CIMouseButtonEvent::Pressed)
                         {
                             mouse_buttons |= mb->btn;
                             if(mb->btn == CIMouseButtonEvent::LeftButton)

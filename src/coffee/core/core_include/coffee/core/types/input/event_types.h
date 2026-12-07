@@ -171,8 +171,8 @@ struct CIMouseMoveEvent : BaseEvent<CIEvent::MouseMove>
         bool hover;
     };
 
-    u8  pad1;
-    u16 pad2;
+    bool touch = false; /*!< Made of a finger by the platform, not a mouse */
+    u16  pad2;
 };
 
 /*!
@@ -186,6 +186,7 @@ struct CIMouseButtonEvent : BaseEvent<CIEvent::MouseButton>
 
         DoubleClick = 0x1,
         Pressed     = 0x2,
+        Touch       = 0x4, /*!< Made of a finger by the platform, not a mouse */
     };
 
     enum MouseButton : u8

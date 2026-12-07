@@ -1188,14 +1188,23 @@ void MouseInput::start_restricted(proxy_type&, time_point const&)
     {
         switch(event.type)
         {
-        case SDL_EVENT_MOUSE_MOTION:
-            EMIT_IEVENT(translate::event<CIMouseMoveEvent>(event))
+        case SDL_EVENT_MOUSE_MOTION: {
+            auto ev  = translate::event<CIMouseMoveEvent>(event);
+            ev.touch = event.motion.which == SDL_TOUCH_MOUSEID;
+            EMIT_IEVENT(ev)
             break;
+        }
         case SDL_EVENT_MOUSE_BUTTON_UP:
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             auto ev = translate::event<CIMouseButtonEvent>(event);
+            /* Fingers press it too: menus take the click, games the touch */
+            bool const touch = event.button.which == SDL_TOUCH_MOUSEID;
+            if(touch)
+                ev.mod = static_cast<CIMouseButtonEvent::ButtonModifier>(ev.mod | CIMouseButtonEvent::Touch);
             EMIT_IEVENT(ev)
 
+            if(touch)
+                break;
             if(event.button.down)
                 m_buttons |= ev.btn;
             else
