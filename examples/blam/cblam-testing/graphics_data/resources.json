@@ -153,6 +153,7 @@
         "shaders/ui_legacy.frag",
         "sounds/thefunny.ogg",
         "sounds/thefunny2.ogg",
+        "eggs.json",
         "names.txt"
     ],
     "out_dirs": [
@@ -186,6 +187,12 @@
                 "name": "forge_ui",
                 "format": "r8",
                 "channel": "r"
+            },
+            {
+                "source": "textures/meow.svg",
+                "name": "meow",
+                "format": "rgb565",
+                "width": 256
             }
         ],
         "meshes": [
@@ -228,7 +235,9 @@
             {"source":"shaders/gravity_wind.frag", "name": "gravity_wind_frag"},
             {"source":"shaders/gravity_lightning.frag", "name": "gravity_lightning_frag"},
             {"source":"shaders/gravity_ring.vert", "name": "gravity_ring_vert"},
-            {"source":"shaders/gravity_ring.frag", "name": "gravity_ring_frag"}
+            {"source":"shaders/gravity_ring.frag", "name": "gravity_ring_frag"},
+            {"source":"shaders/egg.vert", "name": "egg_vert"},
+            {"source":"shaders/egg.frag", "name": "egg_frag"}
         ]
     }
 }

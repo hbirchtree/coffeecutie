@@ -56,6 +56,7 @@ coffee_application(
         game/campaign_controller.cpp
         game/checkpoint.cpp
         game/ctf_flags.cpp
+        game/easter_eggs.cpp
         game/film.cpp
         game/forge_controller.cpp
         game/game_mode.cpp

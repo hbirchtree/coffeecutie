@@ -48,6 +48,7 @@
 #include "physics.h"
 #include "player/player_controller.h"
 #include "player/view_kick.h"
+#include "game/easter_eggs.h"
 #include "render/occluder.h"
 #include "render/rendering.h"
 #include "caching/resource_creation.h"
@@ -746,6 +747,9 @@ i32 blam_main()
             create_shaders(e);
             set_resource_labels(e);
             alloc_renderer(e);
+#ifndef DISABLE_GAMEPLAY_RENDERERS
+            alloc_easter_eggs(e, !arguments.count("no-sound"));
+#endif
             {
                 auto& network       = e.register_subsystem_inplace<NetworkConfig>();
                 network.gateway_url = arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string();
