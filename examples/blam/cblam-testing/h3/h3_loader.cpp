@@ -2011,7 +2011,8 @@ struct H3MapLoader : compo::SubsystemBase
         {
             if(!world::is_local_seat(e.get<PlayerInfo>()))
                 continue;
-            auto const* held = e.get<BipedEquipment>().drawn(e.get<BipedEquipment>().load_generation);
+            auto&       equip = e.get<BipedEquipment>();
+            auto const* held  = equip.drawn(equip.load_generation);
             if(!held || held->id.game != MapGameEvent::halo3)
                 return;
             auto const it = std::ranges::find(m_view_weapons, held->id.tag);
@@ -2020,6 +2021,10 @@ struct H3MapLoader : compo::SubsystemBase
             auto const wanted = static_cast<size_t>(it - m_view_weapons.begin());
             if(wanted == m_view_active)
                 return;
+            /* Its reload lasts as long as its own view model's clip */
+            auto const& view = wanted == m_view_active ? m_first_person : m_views[wanted];
+            if(view.reload_full && equip.weapons[0].id.tag == held->id.tag)
+                equip.weapons[0].reload_length = static_cast<f32>(view.reload_full->frames) / 30.f;
             std::swap(m_first_person, m_views[m_view_active]);
             std::swap(m_first_person, m_views[wanted]);
             m_view_active              = wanted;
