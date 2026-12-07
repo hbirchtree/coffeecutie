@@ -232,14 +232,15 @@ inline f32 projectile_speed(firing_t const& f, map_container<V> const& map)
     return projectile ? std::max(projectile->initial_velocity, 0.f) : 0.f;
 }
 
-/*! The effects and contrails riding on the barrel's projectile as it flies */
+/*! The effects, contrails and light volumes riding on the barrel's projectile */
 template<typename V>
 inline std::vector<tag_reference<> const*> projectile_effects(firing_t const& f, map_container<V> const& map)
 {
     std::vector<tag_reference<> const*> out;
     if(auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id))
         for(auto const& attachment : map.span(projectile->attachments))
-            if(attachment.type.matches(tag_class_t::effe) || attachment.type.matches(tag_class_t::cont))
+            if(attachment.type.matches(tag_class_t::effe) || attachment.type.matches(tag_class_t::cont) ||
+               attachment.type.matches(tag_class_t::MGS2))
                 out.push_back(reinterpret_cast<tag_reference<> const*>(&attachment.type));
     return out;
 }

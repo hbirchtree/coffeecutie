@@ -111,6 +111,36 @@ static_assert(offsetof(contrail_t, bitmap) == 0x30);
 static_assert(offsetof(contrail_t, blend) == 0x66);
 static_assert(offsetof(contrail_t, states) == 0xE8);
 
+/*! One light volume: sprites strung along an axis, each placed, sized and
+ * lit by its curves over the string (0 at the head, 1 at the tail) */
+struct alignas(4) light_volume_volume_t
+{
+    u32                  flags;
+    tag_reference<>      bitmap;
+    i32                  sprite_count;
+    data_reference<>     offset;     /*!< World units back along the axis */
+    data_reference<>     radius;
+    data_reference<>     brightness;
+    data_reference<>     color;
+    data_reference<>     facing;
+    tag_block<u8>        aspect; /*!< 0x1C each */
+    std::array<u8, 0x58> unknown_0;
+};
+
+static_assert(offsetof(light_volume_volume_t, offset) == 0x10);
+static_assert(offsetof(light_volume_volume_t, aspect) == 0x38);
+static_assert(sizeof(light_volume_volume_t) == 0x98);
+
+/*! light volume ("MGS2"): glowing sprites along a projectile or beam */
+struct alignas(4) light_volume_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::MGS2;
+
+    f32                              falloff_distance;
+    f32                              cutoff_distance;
+    tag_block<light_volume_volume_t> volumes;
+};
+
 /*! A particle shader's parameter: a bitmap or a constant, by name */
 struct alignas(4) particle_parameter_t
 {

@@ -3764,12 +3764,51 @@ struct H2MapLoader : compo::SubsystemBase
         m_scene.particles.systems.push_back(std::move(out));
     }
 
+    /* A light volume's sprites, each volume's curves sampled along its string */
+    template<typename V>
+    void load_light_volume(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref)
+    {
+        auto const light = map.template get<dim::obj::light_volume_t>(ref.tag_id);
+        if(!light || m_scene.particles.volumes_of.contains(ref.tag_id.value()))
+            return;
+        auto& out = m_scene.particles.volumes_of[ref.tag_id.value()];
+        for(auto const& volume : map.span(light->volumes))
+        {
+            particles::look_t look{.curve = 1.f, .additive = true};
+            if(auto tex = texture_for(map, pool, map.tag_at(volume.bitmap.tag_id)))
+                look.texture = *tex;
+            auto curve = [&](dim::data_reference<> const& data) {
+                return blam::mapping_function::decode_halo2(data.span(map.magic()));
+            };
+            auto const      offset = curve(volume.offset), radius = curve(volume.radius);
+            auto const      brightness = curve(volume.brightness), color = curve(volume.color);
+            particles::volume_t sprites{.look = static_cast<u32>(m_scene.particles.looks.size())};
+            m_scene.particles.looks.push_back(std::move(look));
+            i32 const count = std::clamp(volume.sprite_count, 1, 64);
+            for(i32 i = 0; i < count; i++)
+            {
+                f32 const t     = count > 1 ? static_cast<f32>(i) / static_cast<f32>(count - 1) : 0.f;
+                f32 const light_level = brightness.valid ? brightness.scalar(t) : 1.f;
+                Vecf4 const tint      = color.valid ? color.color(t) : Vecf4(1.f);
+                sprites.sprites.push_back({
+                    .back  = offset.valid ? std::abs(offset.scalar(t)) : 0.f,
+                    .size  = radius.valid ? radius.scalar(t) * 2.f : .1f,
+                    .color = Vecf4(Vecf3(tint) * light_level, 1.f),
+                });
+            }
+            out.push_back(static_cast<u32>(m_scene.particles.volumes.size()));
+            m_scene.particles.volumes.push_back(std::move(sprites));
+        }
+    }
+
     /* An effe's particle systems, every event's, for spawning where it plays */
     template<typename V>
     void load_effect_particles(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref)
     {
         if(ref.matches(blam::tag_class_t::cont))
             return load_contrail(map, pool, ref);
+        if(ref.matches(blam::tag_class_t::MGS2))
+            return load_light_volume(map, pool, ref);
         auto const effect = map.template get<dim::obj::effect_t>(ref.tag_id);
         if(!effect || m_scene.particles.effects.contains(ref.tag_id.value()))
             return;
