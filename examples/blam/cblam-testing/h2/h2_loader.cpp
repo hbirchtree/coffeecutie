@@ -1793,6 +1793,8 @@ struct H2MapLoader : compo::SubsystemBase
                 out.weapon = view_animation(map, pool, *jmad_tag, *view_tag, name, hands_tag).value_or(-1);
             return out;
         };
+        if(view_tag)
+            std::tie(fp.muzzle_node, fp.muzzle) = view_marker(map, *view_tag, "primary_trigger");
         fp.fire         = clip("first_person:fire_1:var1");
         fp.reload_full  = clip("first_person:reload_full");
         fp.reload_empty = clip("first_person:reload_empty");
@@ -1864,6 +1866,7 @@ struct H2MapLoader : compo::SubsystemBase
                     .weapon = static_cast<i32>(view_animation(map, pool, *jmad, *model, name, hands_tag).value_or(~0u)),
                 };
             };
+            std::tie(view.muzzle_node, view.muzzle) = view_marker(map, *model, "primary_trigger");
             view.fire         = view_clip("first_person:fire_1:var1");
             view.reload_full  = view_clip("first_person:reload_full");
             view.reload_empty = view_clip("first_person:reload_empty");
@@ -2053,6 +2056,34 @@ struct H2MapLoader : compo::SubsystemBase
                             1.f));
         }
         return fallback;
+    }
+
+    /* A marker's node on a model, and the marker there in the bind pose */
+    template<typename V>
+    static std::pair<i32, Vecf4> view_marker(dim::map_container<V> const& map, dim::tag_t const& mode_tag, std::string_view name)
+    {
+        auto const* model = mode_tag.template data<geo::model_header_t>(map.magic());
+        if(!model)
+            return {-1, Vecf4(0.f, 0.f, 0.f, 1.f)};
+        auto groups = model->marker_groups.data(map.magic());
+        if(groups.has_error())
+            return {-1, Vecf4(0.f, 0.f, 0.f, 1.f)};
+        for(auto const& group : groups.value())
+        {
+            if(map.string(group.name) != name)
+                continue;
+            auto markers = group.markers.data(map.magic());
+            if(markers.has_error() || markers.value().empty())
+                break;
+            auto const& marker = markers.value()[0];
+            auto const  bind   = dim::rest_frames(map, *model);
+            auto const  node   = static_cast<size_t>(marker.node);
+            if(marker.node < 0 || node >= bind.size())
+                break;
+            return {marker.node,
+                    bind[node] * Vecf4(from_le(marker.translation[0]), from_le(marker.translation[1]), from_le(marker.translation[2]), 1.f)};
+        }
+        return {-1, Vecf4(0.f, 0.f, 0.f, 1.f)};
     }
 
     /* A skinned model standing in its bind pose */
