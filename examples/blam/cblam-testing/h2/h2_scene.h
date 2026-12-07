@@ -366,6 +366,10 @@ struct H2Scene : compo::SubsystemBase
         };
         clip_t fire, reload_full, reload_empty;
     } first_person;
+    /*! A view model per weapon that can be held, the starting one first; the
+     * body is shared */
+    std::vector<first_person_t> views;
+    std::vector<u32>            view_weapons; /*!< Their weapons' tags */
 };
 
 /* What the occluder decided for this frame */

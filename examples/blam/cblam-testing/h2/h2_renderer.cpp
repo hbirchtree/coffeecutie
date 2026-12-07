@@ -82,7 +82,18 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             camera = &cam;
             player = &info;
             if(auto const* equip = p.template get<BipedEquipment>(e.id()))
+            {
+                /* The held weapon's view model; a change drops what played */
+                auto const* held = equip->drawn(equip->load_generation);
+                auto const  it   = held ? std::ranges::find(scene.view_weapons, held->id.tag) : scene.view_weapons.end();
+                size_t const view = it == scene.view_weapons.end() ? 0 : static_cast<size_t>(it - scene.view_weapons.begin());
+                if(view != m_view)
+                {
+                    m_view   = view;
+                    m_action = nullptr;
+                }
                 act(scene, m_actions.observe(*equip));
+            }
             break;
         }
         if(!camera)
@@ -166,7 +177,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                     }
                     else if(d.tag.animated >= 0)
                     {
-                        if(!d.tag.first_person || m_first_person)
+                        if((!d.tag.first_person || m_first_person) && !other_view(scene, d.tag.animated))
                             m_animated.push_back(d);
                     }
                     else
@@ -499,7 +510,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
      * with the view */
     void place_first_person(H2Scene const& scene, PlayerCamera const& camera)
     {
-        auto const& fp = scene.first_person;
+        auto const& fp = view_of(scene);
         /* Where the view matrix was built, between physics ticks */
         Vecf3 const eye = camera.drawn_eye;
         Model       hands{};
@@ -519,6 +530,24 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             glm::translate(Matf4(1.f), -fp.eye);
     }
 
+    /* The view model of the weapon in the local player's hand */
+    H2Scene::first_person_t const& view_of(H2Scene const& scene) const
+    {
+        return m_view < scene.views.size() ? scene.views[m_view] : scene.first_person;
+    }
+
+    /* Whether an animated object is a view model not in hand */
+    bool other_view(H2Scene const& scene, i32 animated) const
+    {
+        auto const& fp = view_of(scene);
+        if(animated == fp.hands || animated == fp.weapon || animated == fp.body)
+            return false;
+        for(auto const& view : scene.views)
+            if(animated == view.hands || animated == view.weapon)
+                return true;
+        return false;
+    }
+
     u32 animated_slot(H2Scene const& scene, size_t j) const
     {
         return static_cast<u32>(1 + scene.moving_objects.size() + j);
@@ -529,7 +558,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     void act(H2Scene const& scene, world::view_actions_t::kind_t kind)
     {
         using kind_t = world::view_actions_t::kind_t;
-        auto const& fp = scene.first_person;
+        auto const& fp = view_of(scene);
         auto const* clip = kind == kind_t::fire           ? &fp.fire
                            : kind == kind_t::reload_full  ? &fp.reload_full
                            : kind == kind_t::reload_empty ? &fp.reload_empty
@@ -559,7 +588,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         if(!m_posed[j])
         {
             auto const& object = scene.animated_objects[j];
-            auto const& fp     = scene.first_person;
+            auto const& fp     = view_of(scene);
             i32 const   played = !m_action                                ? -1
                                  : static_cast<i32>(j) == fp.hands  ? m_action->hands
                                  : static_cast<i32>(j) == fp.weapon ? m_action->weapon
@@ -1080,6 +1109,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     f32                                    m_seconds{0.f};
     world::view_actions_t                  m_actions;
     H2Scene::first_person_t::clip_t const* m_action{nullptr}; /* Playing over the idle */
+    size_t                                 m_view{0}; /*!< Into H2Scene::views: the held weapon's */
     f32                                    m_action_start{0.f};
 };
 
