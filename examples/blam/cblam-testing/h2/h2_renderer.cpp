@@ -26,7 +26,7 @@
 namespace h2 {
 
 using H2RendererManifest = compo::SubsystemManifest<
-    compo::type_list_t<const PlayerCamera, const PlayerInfo, const Model, const BipedEquipment>,
+    compo::type_list_t<const PlayerCamera, const PlayerInfo, const Model, const BipedEquipment, const BipedStatus>,
     compo::type_list_t<
         const H2Scene,
         const H2Visibility,
@@ -96,11 +96,20 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             }
             break;
         }
-        /* A killed unit's look goes with its body */
+        /* A killed unit falls, and its look goes with its body */
         m_gone.assign(scene.animated_objects.size(), false);
+        m_died.resize(scene.animated_objects.size(), -1.f);
         for(size_t j = 0; j < scene.animated_objects.size(); j++)
             if(auto const id = scene.animated_objects[j].entity)
-                m_gone[j] = !p.template get<Model>(id);
+            {
+                m_gone[j]         = !p.template get<Model>(id);
+                auto const* state = p.template get<BipedStatus>(id);
+                bool const  dead  = state && state->dead;
+                if(!dead)
+                    m_died[j] = -1.f;
+                else if(m_died[j] < 0.f)
+                    m_died[j] = m_seconds;
+            }
         if(!camera)
             return;
         /* View models only with a body: not flying (forge) or in a cutscene */
@@ -607,6 +616,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                                                                     : -1;
             if(played >= 0)
                 pose(scene.animations[static_cast<size_t>(played)], m_seconds - m_action_start, false);
+            else if(object.death >= 0 && j < m_died.size() && m_died[j] >= 0.f)
+                pose(scene.animations[static_cast<size_t>(object.death)], m_seconds - m_died[j], false);
             else
                 pose(scene.animations[object.animation], m_seconds);
             m_poses[j] = m_bones;
@@ -1126,6 +1137,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     H2Scene::first_person_t::clip_t const* m_action{nullptr}; /* Playing over the idle */
     size_t                                 m_view{0}; /*!< Into H2Scene::views: the held weapon's */
     std::vector<bool>                      m_gone;    /*!< Per animated object: its unit is dead and gone */
+    std::vector<f32>                       m_died;    /*!< Per animated object: when its unit died, else -1 */
     f32                                    m_action_start{0.f};
 };
 

@@ -33,7 +33,7 @@ using DamageManifest = compo::SubsystemManifest<
         const PlayerCamera,
         const PlayerInput,
         Model,
-        const ObjectPhysics,
+        ObjectPhysics,
         const PhysicsData,
         const Actor,
         const NetworkInfo>,
@@ -1072,10 +1072,12 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     {
         using flags_t = blam::scn::unit::unit_flags_t;
         auto const* u = unit_of(p, unit);
-        /* Another game's unit has no death of its own yet: it goes after a while */
+        /* Another game's unit lies as a corpse a while, out of the way of shots */
         if(!u && !p.template get<PlayerInfo>(unit) && !p.template get<NetworkInfo>(unit) && !m_destroyed.contains(unit))
         {
-            m_dying.emplace(unit, other_game_body_time);
+            m_dying.emplace(unit, corpse_time);
+            if(auto* body = p.template get<ObjectPhysics>(unit))
+                body->collideable = false;
             return;
         }
         if(u && (u->unit_flags & flags_t::destroyed_after_dying) != flags_t::none &&
@@ -1788,7 +1790,6 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     std::map<u64, f32>               m_fall_grace; /*!< s until out of the world kills again */
     std::map<u64, f32>               m_corpse_age; /*!< s each dead NPC has lain */
     static constexpr f32             corpse_time           = 45.f;
-    static constexpr f32             other_game_body_time  = 2.f; /*!< s a Halo 2/3 body lies before it goes */
     static constexpr size_t          max_corpses           = 48;
     static constexpr f32             corpse_clear_distance = 3.f;
     std::map<u64, f32>               m_fall_top;   /*!< Highest point since last on the ground */

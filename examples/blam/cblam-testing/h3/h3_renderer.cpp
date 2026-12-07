@@ -23,7 +23,7 @@
 namespace h3 {
 
 using H3RendererManifest = compo::SubsystemManifest<
-    compo::type_list_t<const PlayerCamera, const PlayerInfo, const Model>,
+    compo::type_list_t<const PlayerCamera, const PlayerInfo, const Model, const BipedStatus>,
     compo::type_list_t<
         const H3Scene,
         const BlamResources,
@@ -240,7 +240,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                             view.depth->range = typing::vector_types::Vecd2{0.0, 1.0};
                             continue;
                         }
-                        auto const* placed = p.template get<Model>(object.entity);
+                        auto const* placed = shown(p, object.entity);
                         if(!placed || placed->camouflaged ||
                            !in_view(frustum, object.sphere(placed->transform)))
                             continue;
@@ -500,6 +500,14 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     }
 
   private:
+    /* An object's placement, none once it is gone or a dead unit (units
+     * stand in their bind pose, with no fall to play) */
+    static Model const* shown(Proxy& p, u64 entity)
+    {
+        auto const* status = p.template get<BipedStatus>(entity);
+        return status && status->dead ? nullptr : p.template get<Model>(entity);
+    }
+
     /* Bloom targets: what blooms at a quarter size, halved three times,
      * then the two sums on the way back up */
     struct BloomTarget
@@ -739,7 +747,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     continue;
                 for(auto const& object : mat.object_draws)
                 {
-                    auto const* placed = p.template get<Model>(object.entity);
+                    auto const* placed = shown(p, object.entity);
                     if(!placed)
                         continue;
                     Vecf4 const sphere = object.sphere(placed->transform);
@@ -968,7 +976,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                         m_camo_draws.push_back({&object.draws, first_person.transform, true});
                     continue;
                 }
-                auto const* placed = p.template get<Model>(object.entity);
+                auto const* placed = shown(p, object.entity);
                 if(placed && placed->camouflaged && in_view(frustum, object.sphere(placed->transform)))
                     m_camo_draws.push_back({&object.draws, placed->transform, false});
             }
