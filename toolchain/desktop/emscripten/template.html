@@ -143,10 +143,10 @@
       </span>
       <span>
         <input type="checkbox" id="pointerLock" checked>Lock/hide mouse pointer
-    &bsp;&nbsp;&nbsp;
+    &nbsp;&nbsp;&nbsp;
       </span>
       <span style="margin-left: 1em;">
-        <input type="button" value="Fullscreen" onclik="Module.requestFullscreen(document.getElementById('pointerLock').checked, do  cumen.getElementById('resize').checked)">
+        <input type="button" value="Fullscreen" onclick="goFullscreen()">
       </span>
     </span>
   </span>
@@ -158,6 +158,24 @@
     "event.preventDefault()" style="cursor: default;"></canvas>
   </div>
   <script type='text/javascript'>
+      /* The canvas alone fills the screen; the engine follows its new size */
+      function goFullscreen() {
+        var canvas = document.getElementById('canvas');
+        var enter  = canvas.requestFullscreen || canvas.webkitRequestFullscreen;
+        if (!enter)
+          return;
+        if (document.getElementById('resize').checked)
+          canvas.style.width = canvas.style.height = '100%';
+        var lock = function() {
+          if (document.getElementById('pointerLock').checked && canvas.requestPointerLock)
+            canvas.requestPointerLock();
+        };
+        var done = enter.call(canvas);
+        if (done && done.then)
+          done.then(lock).catch(function(err) { console.warn('Fullscreen refused:', err); });
+        else
+          lock();
+      }
       // Stay out of the back/forward cache, where the wasm heap would stay pinned
       window.addEventListener('unload', function() {});
       // Chrome is retiring unload; a page restored anyway starts over
