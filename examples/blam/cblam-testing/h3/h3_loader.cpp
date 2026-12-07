@@ -262,6 +262,8 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.cubemap_probes.clear();
         m_scene.lights.clear();
         m_scene.change_colors.clear();
+        m_scene.animations.clear();
+        m_scene.units.clear();
         m_cube_textures.clear();
         m_scene.baked.clear();
         m_vertices.clear();
@@ -275,6 +277,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_material_index.clear();
         m_textures.clear();
         m_model_views.clear();
+        m_unit_clips.clear();
         m_side_maps.clear();
         m_side_files.clear();
         m_zone_masks.clear();
@@ -1243,6 +1246,8 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.cubemap_probes.clear();
         m_scene.lights.clear();
         m_scene.change_colors.clear();
+        m_scene.animations.clear();
+        m_scene.units.clear();
         m_vertices.clear();
         m_object_lights.clear();
         m_decorator_texels.clear();
@@ -1370,6 +1375,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_indices  = {};
         /* Model geometry is decoded; its pages need not stay */
         m_model_views.clear();
+        m_unit_clips.clear();
         return true;
     }
 
@@ -1754,9 +1760,13 @@ struct H3MapLoader : compo::SubsystemBase
                 *m_container.get<ObjectPhysics>(ref.id()) = std::move(*physics);
                 if(view.object && !m_map->span(view.object->change_colors).empty())
                     m_scene.change_colors[ref.id()] = change_colors_of(*view.object, object.variant);
-                append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q, unit ? unit_pose(view, *model, false) : std::vector<Matf4>{});
-                if(auto const lying = unit ? unit_pose(view, *model, true) : std::vector<Matf4>{}; !lying.empty())
-                    append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, corpse_of(ref.id()), q, lying);
+                auto const idle = unit ? unit_clip(view, *model, false) : std::nullopt;
+                if(idle)
+                    m_scene.units[ref.id()] = {
+                        .idle  = *idle,
+                        .death = static_cast<i32>(unit_clip(view, *model, true).value_or(~0u)),
+                    };
+                append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q, {}, idle.has_value());
                 attach_lights(view, *model, glm::scale(Matf4(1.f), Vecf3(scale)), ref.id());
                 if(weapon)
                     m_container.subsystem_cast<world::GameItems>().items.push_back(
@@ -2175,14 +2185,21 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* Skinning matrices for a placement posed by stored node orientations
      * (corpses), none when it stands in the default pose */
-    /* A unit standing in its first stance's idle, or lying where its death
-     * ends; none without a graph that has one */
-    std::vector<Matf4> unit_pose(el::object_view const& view, el::render_model_t const& model, bool dead) const
+    /* A unit's first stance's idle, or its death, baked to skinning matrices
+     * per frame; shared by units of the same graph and model. None without
+     * a graph that has one, or with more nodes than a skinned draw takes */
+    std::optional<u32> unit_clip(el::object_view const& view, el::render_model_t const& model, bool dead)
     {
         auto const& map   = *m_map;
         auto const  graph = view.model ? map.get<el::animation_graph_t>(view.model->animation) : el::tagged<el::animation_graph_t>{};
-        if(!graph)
-            return {};
+        auto const  nodes = map.span(model.nodes);
+        if(!graph || nodes.empty() || nodes.size() > world::max_skin_nodes)
+            return std::nullopt;
+        u64 const key = (static_cast<u64>(map.id_of(*graph.tag).raw) << 32 | map.id_of(*view.render_model.tag).raw) ^
+                        (dead ? 1ull << 63 : 0);
+        if(auto it = m_unit_clips.find(key); it != m_unit_clips.end())
+            return it->second;
+        m_unit_clips.emplace(key, std::nullopt);
         el::animation_t const* chosen = nullptr;
         for(auto const& a : map.span(graph->animations))
         {
@@ -2195,18 +2212,29 @@ struct H3MapLoader : compo::SubsystemBase
             }
         }
         if(!chosen)
-            return {};
+            return std::nullopt;
         el::render_model_t const* models[] = {&model};
         auto const                at       = el::default_pose(map, *graph, models);
         auto const                clip     = el::decode_animation(map, *m_loader, *graph, *chosen, at);
         if(!clip || clip->frames == 0)
-            return {};
-        auto const frame = clip->frame(dead ? clip->frames - 1 : 0);
-        std::vector<el::node_pose_t> pose(frame.begin(), frame.end());
-        std::vector<el::string_id>   names;
+            return std::nullopt;
+        std::vector<el::string_id> names;
         for(auto const& node : map.span(graph->nodes))
             names.push_back(node.name);
-        return el::skinning_matrices(map, model, names, graph->node_matrices(map, pose));
+        world::skin_clip_t out{.frames = clip->frames, .nodes = static_cast<u32>(nodes.size())};
+        out.palette.reserve(static_cast<size_t>(out.frames) * out.nodes);
+        for(u32 f = 0; f < clip->frames; f++)
+        {
+            auto const                   frame = clip->frame(f);
+            std::vector<el::node_pose_t> pose(frame.begin(), frame.end());
+            auto const skin = el::skinning_matrices(map, model, names, graph->node_matrices(map, pose));
+            for(u32 n = 0; n < out.nodes; n++)
+                out.palette.push_back(n < skin.size() ? skin[n] : Matf4(1.f));
+        }
+        auto const index = static_cast<u32>(m_scene.animations.size());
+        m_scene.animations.push_back(std::move(out));
+        m_unit_clips[key] = index;
+        return index;
     }
 
     std::vector<Matf4> stored_pose(el::render_model_t const& model, el::object_placement_t const& object) const
@@ -2273,7 +2301,8 @@ struct H3MapLoader : compo::SubsystemBase
         el::vertex_light_t const*             light,
         u64                                   entity         = 0,
         Quatf const&                          light_rotation = Quatf(1.f, 0.f, 0.f, 0.f),
-        Span<Matf4 const>                     skin           = {})
+        Span<Matf4 const>                     skin           = {},
+        bool                                  gpu_skinned    = false)
     {
         auto const& map = *m_map;
         if(!model)
@@ -2304,7 +2333,8 @@ struct H3MapLoader : compo::SubsystemBase
                 light,
                 entity,
                 light_rotation,
-                skin);
+                skin,
+                gpu_skinned);
         return emitted;
     }
 
@@ -2348,7 +2378,8 @@ struct H3MapLoader : compo::SubsystemBase
         el::vertex_light_t const*              object_light  = nullptr,
         u64                                    entity        = 0,
         Quatf const&                           light_rotation = Quatf(1.f, 0.f, 0.f, 0.f),
-        Span<Matf4 const>                      skin           = {})
+        Span<Matf4 const>                      skin           = {},
+        bool                                   gpu_skinned    = false)
     {
         auto magic   = m_map->magic();
         auto buffers = el::mesh_buffers::from(view, mesh);
@@ -2390,6 +2421,18 @@ struct H3MapLoader : compo::SubsystemBase
                      .normal   = glm::normalize(normal * v.normal),
                      .lightmap = lit ? Vecf3(lightmap_uvs[i] * m_slot_uv, static_cast<f32>(m_slot)) : unlit,
             };
+            /* Skinned on the GPU: a rigid mesh by its node, the rest by their weights */
+            if(gpu_skinned)
+            {
+                bool const rigid = mesh.vertex_type == el::vertex_type_t::rigid ||
+                                   mesh.vertex_type == el::vertex_type_t::flat_rigid;
+                for(int k = 0; k < 4; k++)
+                {
+                    out.nodes[k]   = rigid ? (k == 0 ? static_cast<u8>(std::max<i32>(mesh.rigid_node, 0)) : 0) : v.nodes[k];
+                    out.weights[k] = rigid ? (k == 0 && mesh.rigid_node >= 0 ? 255 : 0)
+                                           : static_cast<u8>(std::clamp(v.weights[k], 0.f, 1.f) * 255.f + .5f);
+                }
+            }
             if(vertex_lit)
             {
                 /* Square root of a quarter: 8 bits reach 4x the white point
@@ -3672,6 +3715,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::unordered_map<el::datum_index, std::optional<Texture>> m_textures;
     std::unordered_map<el::datum_index, std::optional<el::resource_view>>
         m_model_views;
+    std::unordered_map<u64, std::optional<u32>> m_unit_clips; /*!< Graph, model, death: into H3Scene::animations */
     std::unordered_map<el::datum_index, std::optional<CubeTexture>>
         m_cube_textures;
     el::tag_t const*                                     m_pending_environment_map{nullptr};
