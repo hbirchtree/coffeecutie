@@ -539,7 +539,15 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     void exit_vehicle(Proxy& p, UnitExitVehicleEvent const& exit)
     {
         auto* info = p.template get<PlayerInfo>(exit.unit);
-        if(!info || info->riding.vehicle == 0 || info->riding.exiting)
+        if(!info || info->riding.vehicle == 0)
+            return;
+        /* A peer played its exit on its side already: out now */
+        if(info->riding.exiting && info->is_remote() && !m_leaving.contains(exit.unit))
+        {
+            leave_vehicle(p, exit.unit);
+            return;
+        }
+        if(info->riding.exiting)
             return;
         f32 const seconds = exit_length(p, *info);
         if(seconds <= 0.f)
@@ -608,6 +616,16 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
             }
             cam->camera.position =
                 feet + Vecf3{0.f, 0.f, info->biped.eye_height + .3f};
+            /* A peer's player: the server's spot, which its owner is told of */
+            if(info->is_remote() && !p.template subsystem<NetworkState>().replica)
+            {
+                GameEvent           ev{.type = GameEvent::PlayerTeleport};
+                PlayerTeleportEvent move{
+                    .entity_id = unit,
+                    .position  = feet + Vecf3{0.f, 0.f, info->biped.height / 2 + .3f},
+                };
+                p.template subsystem<GameEventBus>().inject(ev, &move);
+            }
 
             /* Out at the speed the vehicle was moving at that spot */
             auto const* physics =

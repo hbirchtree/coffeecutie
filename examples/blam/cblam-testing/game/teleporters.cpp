@@ -60,7 +60,8 @@ using TeleporterManifest = compo::SubsystemManifest<
     type_list_t<GameEventBus, const LoadingStatus, const NetworkState, const BlamFiles<halo_version>>,
     empty_list_t>;
 
-/* Each peer moves its own players through: the server only checks the hop.
+/* Each peer moves its own players through at once; the server goes over
+ * every client's hop and puts it at the exit the server picks instead.
  * An exit with something on it lets no one through; players standing on it
  * are telefragged by the authority once someone has waited a moment */
 struct Teleporters : compo::RestrictedSubsystem<Teleporters, TeleporterManifest>
@@ -128,7 +129,10 @@ struct Teleporters : compo::RestrictedSubsystem<Teleporters, TeleporterManifest>
                     telefrag(p, player.id(), blockers, dt, waiting);
                 continue;
             }
-            if(info.is_remote())
+            /* A peer steps its own body through; one whose body is
+             * simulated here (input only) is sent through by the server */
+            bool const ours = !info.is_remote() || (authority && info.mode.simulated);
+            if(!ours)
                 continue;
             inside = true;
             m_next[from->team_index]++;
@@ -141,14 +145,51 @@ struct Teleporters : compo::RestrictedSubsystem<Teleporters, TeleporterManifest>
                 };
                 p.template subsystem<GameEventBus>().inject(ev, &move);
                 /* Heard and seen by whoever went through */
-                GameEvent     say_ev{.type = GameEvent::Announce};
-                AnnounceEvent say{.sound = teleporter_sound};
-                p.template subsystem<GameEventBus>().inject(say_ev, &say);
+                if(!info.is_remote())
+                {
+                    GameEvent     say_ev{.type = GameEvent::Announce};
+                    AnnounceEvent say{.sound = teleporter_sound};
+                    p.template subsystem<GameEventBus>().inject(say_ev, &say);
+                }
                 info.teleport_flash = 1.f;
             }
         }
         /* Stepping off the pad starts the wait over */
         std::erase_if(m_waited, [&waiting](auto const& w) { return !waiting.contains(w.first); });
+        if(authority)
+            for(auto const& hop : std::exchange(m_hops, {}))
+                confirm(p, hop);
+        m_hops.clear();
+    }
+
+    /* A client went through on its own: the server takes it to the exit it
+     * picks, or back onto the pad when every exit is blocked */
+    void confirm(Proxy& p, PlayerHopEvent const& hop)
+    {
+        auto const* info = p.template get<PlayerInfo>(hop.entity_id);
+        if(!info)
+            return;
+        Vecf3 const   feet = hop.from - Vecf3{0.f, 0.f, info->eye_height()};
+        flag_t const* from = nullptr;
+        for(auto const* flag : m_flags)
+            if(flag->type == flag_t::teleport_from && on(*flag, feet, hop_reach, hop_reach, hop_reach))
+                from = flag;
+        if(!from)
+            return;
+        auto const [to, blockers] = destination(p, from->team_index, hop.entity_id);
+        Vecf3 at = hop.from;
+        if(to)
+        {
+            m_next[from->team_index]++;
+            at = to->pos + Vecf3{0.f, 0.f, info->biped.height / 2 + exit_lift};
+            if(glm::distance(Vecf2(at), Vecf2(hop.to)) < hop_agree)
+                return;
+        }
+        GameEvent           ev{.type = GameEvent::PlayerTeleport};
+        PlayerTeleportEvent move{.entity_id = hop.entity_id, .position = at};
+        if(to)
+            move.rotation = glm::angleAxis(glm::pi<f32>() - to->yaw, Vecf3{0.f, 1.f, 0.f});
+        p.template subsystem<GameEventBus>().inject(ev, &move);
     }
 
     /* The channel's next clear exit; else who stands on the first exit
@@ -248,9 +289,15 @@ struct Teleporters : compo::RestrictedSubsystem<Teleporters, TeleporterManifest>
     std::map<u64, bool>        m_inside;
     std::map<u16, u32>         m_next;
     std::map<u64, f32>         m_waited; /*!< s each waiting player has stood blocked */
+    std::vector<PlayerHopEvent> m_hops;  /*!< Clients' own hops, to check */
+
+    static constexpr f32 hop_reach = 3.f;  /* wu: reports come a few frames apart */
+    static constexpr f32 hop_agree = 1.5f; /* wu off the server's exit that still counts as it */
 };
 
 void alloc_teleporters(compo::EntityContainer& e)
 {
-    e.register_subsystem_inplace<Teleporters>();
+    auto& teleporters = e.register_subsystem_inplace<Teleporters>();
+    e.subsystem_cast<GameEventBus>().addEventFunction<PlayerHopEvent>(
+        0, [&teleporters](GameEvent&, PlayerHopEvent* hop) { teleporters.m_hops.push_back(*hop); });
 }

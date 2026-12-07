@@ -3107,7 +3107,28 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         for(u64 id : std::exchange(m_warped, {}))
         {
             auto const* info = id ? p.get<PlayerInfo>(id) : nullptr;
-            if(!info || info->is_remote())
+            /* A body walked here from a peer's inputs is the server's to warp */
+            bool const simulated = info && info->is_remote() && info->mode.simulated && is_server();
+            /* Any other peer's player is told to go there itself */
+            if(info && info->is_remote() && !simulated && is_server())
+            {
+                if(auto const* cam = p.get<PlayerCamera>(id))
+                {
+                    order(info->player_idx, cam->camera.position);
+                    for(auto& [conn, state] : m_connections)
+                        if(state.own(info->player_idx))
+                            send_single(
+                                conn,
+                                Message<PlayerPlace>({
+                                    .position   = Vecf4(cam->camera.position, 0.f),
+                                    .rotation   = cam->camera.rotation,
+                                    .player_idx = info->player_idx,
+                                    .flags      = 1,
+                                }));
+                }
+                continue;
+            }
+            if(!info || (info->is_remote() && !simulated))
                 continue;
             if(is_server())
                 send_all(Message<PlayerWarp>({.player_idx = info->player_idx, .tick = tick_now(p)}));
@@ -3322,10 +3343,34 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     std::move(targets));
         for(auto& [message, to] : m_combat.take_vitality())
             if(auto targets = route(to); !targets.empty())
+            {
+                /* A client's player brought back: there, and nowhere else */
+                if(is_server() && message.respawned && message.target_player != ObjectHitEvent::no_player)
+                    order(message.target_player, Vecf3(message.respawn));
                 send_all(
                     Message<UnitVitality>(std::move(message)),
                     k_nSteamNetworkingSend_Reliable,
                     std::move(targets));
+            }
+    }
+
+    /* A jump of a client's player the server decided: where it may report
+     * itself at once, as no walk would take it */
+    void order(u32 player_idx, Vecf3 const& at)
+    {
+        m_orders[player_idx] = {at, std::chrono::steady_clock::now() + order_life};
+    }
+
+    bool ordered(u32 player_idx, Vecf3 const& to)
+    {
+        auto it = m_orders.find(player_idx);
+        if(it == m_orders.end())
+            return false;
+        bool const near = glm::distance(Vecf2(to), Vecf2(it->second.at)) < order_reach &&
+                          std::abs(to.z - it->second.at.z) < order_rise;
+        if(near || std::chrono::steady_clock::now() > it->second.until)
+            m_orders.erase(it);
+        return near;
     }
 
     /* The game's state and scores as they change, and all of it to a fresh
@@ -4547,7 +4592,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         auto const now = std::chrono::steady_clock::now();
         if(auto const* status = p.get<BipedStatus>(player); status && status->dead)
         {
-            m_moves[player_idx] = {to, max_move_burst, now, now + respawn_grace};
+            m_moves[player_idx] = {to, max_move_burst, now, now};
             return to;
         }
         auto [it, fresh] = m_moves.try_emplace(player_idx, move_t{to, max_move_burst, now, now});
@@ -4562,8 +4607,17 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             max_move_burst, move.allowance + std::chrono::duration<f32>(now - move.t).count() * max_move_speed);
         move.t         = now;
         f32 const step = glm::distance(move.at, to);
+        if(step > move.allowance && ordered(player_idx, to))
+        {
+            move.at = to;
+            return to;
+        }
+        /* Predicted on its side; the server checks the exit was its own */
         if(step > move.allowance && teleporter_hop(p.subsystem<BlamFiles<halo_version>>(), move.at, to))
         {
+            GameEvent      ev{.type = GameEvent::PlayerHop};
+            PlayerHopEvent hop{.entity_id = player, .from = move.at, .to = to};
+            m_game_bus.inject(ev, &hop);
             move.at = to;
             return to;
         }
@@ -4870,6 +4924,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             VALIDATE(PlayerChat, PlayerChatMessage)
             VALIDATE(ClientAuth, ClientAuth)
             VALIDATE(PlayerWarp, PlayerWarp)
+            VALIDATE(PlayerPlace, PlayerPlace)
         case MessageBase::GameEvent:
             return validate_game_event(payload, packet_length);
         default:
@@ -5070,7 +5125,19 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             for(auto const& seat : payload.values<SeatSync>())
                 if(auto* player = player_info.own(seat.player_idx))
                     if(auto const allowed = may_seat(p, player->biped.id(), seat))
-                        apply_seat(p, player->biped.get<PlayerInfo>(), *allowed);
+                    {
+                        auto& info = player->biped.get<PlayerInfo>();
+                        /* Out as ours get out: the exit plays, then the server
+                         * stands it at the seat and tells its owner */
+                        if(allowed->vehicle == 0 && info.riding.vehicle != 0)
+                        {
+                            GameEvent            ev{.type = GameEvent::UnitExitVehicle};
+                            UnitExitVehicleEvent exit{.unit = player->biped.id()};
+                            m_game_bus.inject(ev, &exit);
+                            continue;
+                        }
+                        apply_seat(p, info, *allowed);
+                    }
             break;
         }
         case MessageBase::EquipmentSync: {
@@ -5562,6 +5629,25 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             auto const& warp = payload.value<PlayerWarp>();
             if(!own_idx(warp.player_idx))
                 cut_history(warp.player_idx, warp.tick);
+            break;
+        }
+        case MessageBase::PlayerPlace: {
+            /* The server put one of ours somewhere: there, unless close already */
+            auto const& place = payload.value<PlayerPlace>();
+            for(auto player : p.select<PlayerInfo, PlayerCamera>())
+            {
+                auto const& [info, cam] = player.components();
+                if(info.is_remote() || info.player_idx != place.player_idx)
+                    continue;
+                if(glm::distance(cam.camera.position, Vecf3(place.position)) < place_close)
+                    break;
+                GameEvent           ev{.type = GameEvent::PlayerTeleport};
+                PlayerTeleportEvent move{.entity_id = player.id(), .position = Vecf3(place.position)};
+                if(place.flags & 1)
+                    move.rotation = place.rotation;
+                m_game_bus.inject(ev, &move);
+                break;
+            }
             break;
         }
         case MessageBase::KillFeed: {
@@ -6231,9 +6317,18 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         std::chrono::steady_clock::time_point grace; /*!< Taken as it comes until then */
     };
     std::map<u32, move_t> m_moves; /*!< Each client player's body on foot */
+    struct order_t
+    {
+        Vecf3                                 at;
+        std::chrono::steady_clock::time_point until;
+    };
+    std::map<u32, order_t> m_orders; /*!< Jumps the server decided for client players */
+    static constexpr auto  order_life  = std::chrono::seconds(10);
+    static constexpr f32   order_reach = 2.f; /* wu across, from where it was sent */
+    static constexpr f32   order_rise  = 3.f; /* wu up or down: feet, body or eye */
+    static constexpr f32   place_close = 1.f; /* wu: a place this near is where we are */
     static constexpr f32  max_move_speed = 30.f; /* wu/s: a fall, a blast */
     static constexpr f32  max_move_burst = 10.f; /* wu, of jitter */
-    static constexpr auto respawn_grace  = std::chrono::seconds(3);
     /* What a client's players carried lately, by player and tag: what they may drop */
     struct carried_t
     {
@@ -6301,7 +6396,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     /* Remote players' cameras by player index, newest last */
     std::map<u32, std::deque<CameraSync>>    m_player_history;
     std::map<u32, u64>                       m_warp_ticks; /*!< Server tick of each player's last warp */
-    std::vector<u64>                         m_warped;     /*!< Our players teleported since last frame */
+    std::vector<u64>                         m_warped;     /*!< Players we teleported since last frame */
     /* Ticks a server state is old on arrival: raised at once, lowered
      * slowly, so interpolation stays behind what has come. Only the
      * newest state yet says, a sleeping object's is sent as it was */

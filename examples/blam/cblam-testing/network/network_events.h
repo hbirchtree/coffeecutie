@@ -129,6 +129,9 @@ struct MessageBase
 
         /* Client -> server first: the join password */
         ClientAuth,
+
+        /* Server -> owner: one of its players is put somewhere */
+        PlayerPlace,
     } type{None};
 
     u32 request{};
@@ -624,6 +627,19 @@ struct alignas(8) KillFeed
     u32 killer{0};
     u32 cause{0};
     u32 padding{0};
+};
+
+/*! The server puts one of a client's players somewhere: the teleporter exit
+ *  it chose, where a vehicle let it out. Its owner moves there unless it is
+ *  close already, then warps as for any teleport */
+struct alignas(8) PlayerPlace
+{
+    static constexpr auto message_type = MessageBase::PlayerPlace;
+
+    Vecf4 position{}; /*!< The eye; w unused */
+    Quatf rotation{};
+    u32   player_idx{0};
+    u32   flags{0}; /*!< 1: turn to rotation as well */
 };
 
 /*! A player moved by a teleport (respawns are teleports): its owner tells

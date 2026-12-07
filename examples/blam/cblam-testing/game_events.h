@@ -113,6 +113,7 @@ struct GameEvent
         PostgameChoice,
         PlayerSuspend,
         WorldReady,
+        PlayerHop,
     };
 
     EventType type{None};
@@ -900,6 +901,17 @@ struct PlayerTeleportEvent
     libc_types::u32      seat_idx{0};
     Vecf3                position{};
     std::optional<Quatf> rotation{};
+};
+
+/*! A client's player went through a teleporter on its own (predicted):
+ *  the server checks it took the exit the server would have */
+struct PlayerHopEvent
+{
+    static constexpr auto event_type = GameEvent::PlayerHop;
+
+    libc_types::u64 entity_id{0};
+    Vecf3           from{}; /*!< Eye before */
+    Vecf3           to{};   /*!< Eye after */
 };
 
 /*! unit_suspended on a player: gravity stops acting on its body */
