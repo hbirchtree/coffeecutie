@@ -606,6 +606,9 @@ struct ProjectileFlightEvent
 
 struct ObjectHitEvent
 {
+    /*! Another game's shot: its damage, -1 for Halo 1's (which goes by `damage`) */
+    libc_types::f32 amount{-1.f};
+    bool            headshots{false}; /*!< Another game's: its damage can headshot */
     static constexpr auto event_type = GameEvent::ObjectHit;
     static constexpr libc_types::u32 no_player = 0xFFFFFFFF;
 

@@ -151,6 +151,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                         continue;
                     hurt(p, hit.target, *jpt, hit.power, hit.part, hit.head, player_of(p, hit.shooter), hit.direction, hit.point);
                 }
+                else if(hit.amount >= 0.f)
+                    hurt_by(p, hit);
             for(auto const& area : areas)
                 splash(p, area);
             for(auto const& s : struck)
@@ -412,26 +414,60 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             body_mult = 1.f;
         bool const headshot =
             head && (jpt.damage_flags & flag_t::can_cause_headshots) != flag_t::none;
-        bool const violent = amount >= status->maximum_body();
-        f32 const  before  = status->shield;
-        f32 const  body    = status->body;
-        apply(*status, amount, shield_mult, body_mult, jpt.damage_flags, headshot, leak);
-        status->recent_body += std::max(body - status->body, 0.f);
-        maim(p, unit, *status, part, body - status->body);
-        if(before > 0.f && status->shield <= 0.f)
+        wound(p, unit, *status, amount, shield_mult, body_mult, jpt.damage_flags, headshot, leak, part, head, killer, blow, at);
+    }
+
+    /* Another game's shot landing on a unit: its damage as the shot says,
+     * through the same wound as Halo 1's */
+    void hurt_by(Proxy& p, ObjectHitEvent const& hit)
+    {
+        auto* status = p.template get<BipedStatus>(hit.target);
+        if(!status || status->maximum_body() <= 0.f || status->dead || status->invulnerable || forging(p, hit.target))
+            return;
+        bool const headshot = hit.head && hit.headshots;
+        wound(p, hit.target, *status, hit.amount * hit.power, 1.f, 1.f,
+              headshot ? flag_t::can_cause_headshots : flag_t::none, headshot, 0.f, hit.part, hit.head,
+              player_of(p, hit.shooter), hit.direction, hit.point);
+    }
+
+    /* What a blow does once its amount and multipliers are known: the shield,
+     * the body, the flinch or the fall, and the death */
+    void wound(
+        Proxy&               p,
+        u64                  unit,
+        BipedStatus&         status,
+        f32                  amount,
+        f32                  shield_mult,
+        f32                  body_mult,
+        flag_t               flags,
+        bool                 headshot,
+        f32                  leak,
+        i16                  part,
+        bool                 head,
+        u32                  killer,
+        Vecf3 const&         blow,
+        std::optional<Vecf3> at)
+    {
+        bool const violent = amount >= status.maximum_body();
+        f32 const  before  = status.shield;
+        f32 const  body    = status.body;
+        apply(status, amount, shield_mult, body_mult, flags, headshot, leak);
+        status.recent_body += std::max(body - status.body, 0.f);
+        maim(p, unit, status, part, body - status.body);
+        if(before > 0.f && status.shield <= 0.f)
             shield_down(p, unit, true);
         bool pinged = false;
-        if(status->dead)
-            mark_blow(p, unit, *status, amount, head || headshot, blow, at);
+        if(status.dead)
+            mark_blow(p, unit, status, amount, head || headshot, blow, at);
         else
         {
-            pinged = mark_ping(p, unit, *status, amount, head || headshot, blow, at);
-            pinged = feign(p, unit, *status, amount, blow, pinged) || pinged;
+            pinged = mark_ping(p, unit, status, amount, head || headshot, blow, at);
+            pinged = feign(p, unit, status, amount, blow, pinged) || pinged;
         }
-        if(status->dead)
+        if(status.dead)
             last_words(p, unit, violent);
-        tell(p, unit, *status, {}, 0.f, false, false, violent, false, pinged);
-        if(status->dead)
+        tell(p, unit, status, {}, 0.f, false, false, violent, false, pinged);
+        if(status.dead)
             killed(p, unit, killer);
     }
 
@@ -552,7 +588,6 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         bool         headshot,
         f32          leak = 0.f)
     {
-        auto const& coll       = *status.coll;
         f32 const   max_shield = status.maximum_shield();
         f32 const   max_body   = std::max(status.maximum_body(), 1.f);
         /* A part the shield does not cover is struck straight in the body;
@@ -562,7 +597,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             status.shield > 0.f && max_shield > 0.f && shield_mult > 0.f;
         if(amount <= 0.f)
             return;
-        status.stunned = coll.stun_time > 0.f ? coll.stun_time : default_stun;
+        status.stunned = status.coll && status.coll->stun_time > 0.f ? status.coll->stun_time : default_stun;
         if(shielded && (flags & flag_t::skips_shields) == flag_t::none)
         {
             status.recent_shield = 1.f;
@@ -1037,6 +1072,12 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     {
         using flags_t = blam::scn::unit::unit_flags_t;
         auto const* u = unit_of(p, unit);
+        /* Another game's unit has no death of its own yet: it goes after a while */
+        if(!u && !p.template get<PlayerInfo>(unit) && !p.template get<NetworkInfo>(unit) && !m_destroyed.contains(unit))
+        {
+            m_dying.emplace(unit, other_game_body_time);
+            return;
+        }
         if(u && (u->unit_flags & flags_t::destroyed_after_dying) != flags_t::none &&
            !m_destroyed.contains(unit))
             m_dying.emplace(unit, kill_time(*u));
@@ -1175,6 +1216,11 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 tell(p, it->first, *status, {}, 0.f, false, false, false, true);
                 if(auto const* net = p.template get<NetworkInfo>(it->first); net && net->instance_id)
                     m_gone.push_back(net->instance_id);
+                else if(!net)
+                {
+                    u64 const gone = it->first;
+                    p.remove_entity_if([gone](compo::Entity const& en) { return en.id == gone; });
+                }
                 m_destroyed.insert(it->first);
             }
             it = m_dying.erase(it);
@@ -1742,6 +1788,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     std::map<u64, f32>               m_fall_grace; /*!< s until out of the world kills again */
     std::map<u64, f32>               m_corpse_age; /*!< s each dead NPC has lain */
     static constexpr f32             corpse_time           = 45.f;
+    static constexpr f32             other_game_body_time  = 2.f; /*!< s a Halo 2/3 body lies before it goes */
     static constexpr size_t          max_corpses           = 48;
     static constexpr f32             corpse_clear_distance = 3.f;
     std::map<u64, f32>               m_fall_top;   /*!< Highest point since last on the ground */

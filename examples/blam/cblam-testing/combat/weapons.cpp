@@ -1481,7 +1481,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 }
                 if(!ray.hit)
                     continue;
-                cDebug("Shot {} lands at {} on {}, material {}, spread {}", shot.id.tag, ray.point, ray.entity_id,
+                cDebug("Shot {} from {} lands at {} on {}, material {}, spread {}", shot.id.tag, shot.position, ray.point, ray.entity_id,
                        static_cast<i16>(ray.material_type), spread);
                 /* The level, whichever game's body holds it, sounds by its
                  * material, once a shot however many pellets land */
@@ -1537,7 +1537,12 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         if(!p.template get<Model>(ray.entity_id))
             return;
         auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
+        auto const     damage = shot_damage(mode, map);
+        /* Within the damage's range, the same for every peer that lands it */
+        f32 const      roll   = static_cast<f32>(std::minstd_rand(shot.seed ^ static_cast<u32>(ray.entity_id))() % 1024) / 1023.f;
         ObjectHitEvent hit{
+            .amount         = glm::mix(damage.damage.x, damage.damage.y, roll),
+            .headshots      = damage.headshots,
             .target         = ray.entity_id,
             .shooter        = shot.shooter,
             .target_player  = target ? target->player_idx : ObjectHitEvent::no_player,
