@@ -204,6 +204,20 @@ struct UIDataSource : compo::SubsystemBase
         return it != m_images.end() ? &it->second : nullptr;
     }
 
+    /* A button the map's handlers leave alone on a screen, by the screen's
+     * tag name and UINavigation::action_t; true when it was taken */
+    using button_t = std::function<bool(libc_types::u32 seat)>;
+    void bind_button(std::string_view screen, libc_types::u32 action, button_t&& pressed)
+    {
+        m_buttons[std::string(screen) + '#' + std::to_string(action)] = std::move(pressed);
+    }
+
+    bool pressed(std::string_view screen, libc_types::u32 action, libc_types::u32 seat) const
+    {
+        auto it = m_buttons.find(std::string(screen) + '#' + std::to_string(action));
+        return it != m_buttons.end() && it->second(seat);
+    }
+
     /* Called when back takes a split screen panel off a widget, by tag name */
     void bind_back(std::string_view widget, back_t&& left)
     {
@@ -324,6 +338,7 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<data_function_t, index_t>    m_indices;
     std::unordered_map<std::string, index_t>        m_images;
     std::unordered_map<std::string, back_t>         m_backs;
+    std::unordered_map<std::string, button_t>       m_buttons;
     libc_types::u32                                 m_panel_seat{any_seat};
     std::unordered_map<data_function_t, list_t>     m_lists;
     std::unordered_map<std::string, std::function<bool()>> m_shown;

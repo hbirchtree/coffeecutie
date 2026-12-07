@@ -1629,6 +1629,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 break;
         }
 
+        if(m_data)
+            for(auto const* el : path)
+                if(m_data->pressed(el->tag_name, nav.action, nav.seat_idx))
+                    return;
         /* B/back with no handler goes to the previous widget; a handler
          * replaces this, so tags that also want it set the flag */
         if(nav.action == UINavigation::back)
