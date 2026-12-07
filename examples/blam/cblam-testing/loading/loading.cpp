@@ -2604,6 +2604,7 @@ struct ResourceLoader
         for(auto const& node : nodes.value())
         {
             CollisionGeometry::node_t hull;
+            hull.node = static_cast<i16>(&node - nodes.value().data());
             Matf4                     bind(1);
             for(u32 i = 0; i < bone_span.size(); i++)
                 if(bone_span[i].name.str() == node.name.str())

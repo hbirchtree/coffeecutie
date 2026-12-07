@@ -269,8 +269,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         return data.has_value() ? data.value() : nullptr;
     }
 
-    /* The coll material a collision node is made of, -1 if unknown */
-    i16 material_of(Proxy& p, u64 unit, i16 part) const
+    /* A struck hull piece, nullptr if unknown */
+    CollisionGeometry::node_t const* hull_of(Proxy& p, u64 unit, i16 part) const
     {
         std::shared_ptr<CollisionGeometry const> geometry;
         if(auto const* info = p.template get<PlayerInfo>(unit))
@@ -279,8 +279,15 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             geometry = physics->collision;
         if(!geometry || part < 0 ||
            static_cast<size_t>(part) >= geometry->nodes.size())
-            return -1;
-        return geometry->nodes[part].material;
+            return nullptr;
+        return &geometry->nodes[part];
+    }
+
+    /* The coll material a collision node is made of, -1 if unknown */
+    i16 material_of(Proxy& p, u64 unit, i16 part) const
+    {
+        auto const* hull = hull_of(p, unit, part);
+        return hull ? hull->material : i16(-1);
     }
 
     u32 player_of(Proxy& p, u64 entity) const
@@ -1217,13 +1224,14 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
      * arm): its model shows the region's ~damaged permutation */
     void maim(Proxy& p, u64 unit, BipedStatus& status, i16 part, f32 taken)
     {
-        if(part < 0 || taken <= 0.f || !status.coll)
+        auto const* hull = hull_of(p, unit, part);
+        if(!hull || hull->node < 0 || taken <= 0.f || !status.coll)
             return;
         auto nodes   = status.coll->nodes.data(*m_magic);
         auto regions = status.coll->regions.data(*m_magic);
-        if(!nodes.has_value() || !regions.has_value() || static_cast<size_t>(part) >= nodes.value().size())
+        if(!nodes.has_value() || !regions.has_value() || static_cast<size_t>(hull->node) >= nodes.value().size())
             return;
-        u16 const r = nodes.value()[part].region;
+        u16 const r = nodes.value()[hull->node].region;
         if(r >= regions.value().size() || r >= status.region_damage.size() || (status.maimed >> r) & 1)
             return;
         auto const& region = regions.value()[r];

@@ -2455,6 +2455,7 @@ struct H2MapLoader : compo::SubsystemBase
                 if(vertices.has_error())
                     continue;
                 CollisionGeometry::node_t hull;
+                hull.node = node;
                 for(auto const& v : vertices.value())
                 {
                     Vecf3 point{

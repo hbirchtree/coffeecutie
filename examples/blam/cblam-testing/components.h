@@ -717,6 +717,7 @@ struct CollisionGeometry
          * (an elevator car), as a hull would fill it in */
         std::vector<Vecf3> concave;
         i32                bone{-1};
+        i16                node{-1}; /*!< Its coll tag node; nodes without a shape have no hull */
         bool               head{false};
         i16                material{-1}; /*!< Into the coll tag's materials */
         /*! Its material's kind, what projectiles respond to; none if unset */
