@@ -181,6 +181,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         json prefs{
             {"directory", current_dir},
             {"streamerMode", e.subsystem_cast<ChatState>().streamer_mode},
+            {"streamerModeAuto", e.subsystem_cast<ChatState>().streamer_auto},
         };
         json config;
         config["userPreferences"] = prefs;
@@ -256,8 +257,11 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         {
             auto prefs = config["userPreferences"];
             if(prefs.is_object())
-                e.subsystem_cast<ChatState>().streamer_mode =
-                    prefs.value("streamerMode", e.subsystem_cast<ChatState>().streamer_mode);
+            {
+                auto& chat         = e.subsystem_cast<ChatState>();
+                chat.streamer_mode = prefs.value("streamerMode", chat.streamer_mode);
+                chat.streamer_auto = prefs.value("streamerModeAuto", chat.streamer_auto);
+            }
             while(prefs.contains("directory") && !map_selected)
             {
                 using namespace platform::url::constructors;

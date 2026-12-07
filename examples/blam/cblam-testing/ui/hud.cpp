@@ -1562,7 +1562,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         auto const  name_of = [&p, &chat](u32 player_idx) {
             for(auto player : p.template select<PlayerInfo>())
                 if(auto const& info = player.template get<PlayerInfo>();
-                   info.player_idx == player_idx && !info.name.empty() && !chat.streamer_mode)
+                   info.player_idx == player_idx && !info.name.empty() && !chat.streaming())
                     return wide(info.name);
             return wide(fmt::format("Player {}", player_idx + 1));
         };
@@ -1575,7 +1575,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         std::vector<std::vector<run_t>> lines;
         for(auto const& entry : m_feed)
         {
-            if(entry.chat && chat.streamer_mode)
+            if(entry.chat && chat.streaming())
                 continue;
             if(entry.chat)
             {
@@ -1711,7 +1711,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
 
     static std::string name_of(Proxy& p, u32 player_idx)
     {
-        bool const generic = p.template subsystem<ChatState>().streamer_mode;
+        bool const generic = p.template subsystem<ChatState>().streaming();
         for(auto player : p.template select<PlayerInfo>())
             if(auto const& info = player.template get<PlayerInfo>();
                info.player_idx == player_idx && !info.name.empty() && !generic)

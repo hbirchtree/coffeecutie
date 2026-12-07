@@ -26,6 +26,14 @@ struct ChatState : compo::SubsystemBase
 
     /*! Streamer mode: no chat either way, players shown as "Player N" */
     bool streamer_mode{false};
+    /*! On by itself while a streaming program runs, unless turned off */
+    bool streamer_auto{true};
+    bool capture_seen{false};
+
+    bool streaming() const
+    {
+        return streamer_mode || (streamer_auto && capture_seen);
+    }
 };
 
 /* T opens chat for the keyboard's seat in multiplayer, Enter sends it,

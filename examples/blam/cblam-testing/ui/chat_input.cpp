@@ -17,7 +17,7 @@
 using ChatInputManifest = compo::SubsystemManifest<
     type_list_t<PlayerInput, const PlayerInfo, const PlayerCamera>,
     type_list_t<ChatState, GameEventBus, const GameState>,
-    type_list_t<comp_app::KeyboardInput>>;
+    type_list_t<comp_app::KeyboardInput, comp_app::CaptureDetection>>;
 
 struct ChatInput : compo::RestrictedSubsystem<ChatInput, ChatInputManifest>
 {
@@ -43,6 +43,12 @@ struct ChatInput : compo::RestrictedSubsystem<ChatInput, ChatInputManifest>
 
         auto& state    = p.template subsystem<ChatState>();
         auto* keyboard = p.template service<comp_app::KeyboardInput>();
+        if(auto* capture = p.template service<comp_app::CaptureDetection>(); capture && state.streamer_auto)
+            if(bool const seen = capture->capturing(); seen != state.capture_seen)
+            {
+                state.capture_seen = seen;
+                Coffee::Logging::cDebug("Streamer mode {}: streaming program {}", seen ? "on" : "off", seen ? "found" : "gone");
+            }
         bool const multiplayer =
             p.template subsystem<GameState>().kind == GameState::kind_t::multiplayer;
 
@@ -79,7 +85,7 @@ struct ChatInput : compo::RestrictedSubsystem<ChatInput, ChatInputManifest>
                     continue;
                 if(!state.typing)
                 {
-                    if(key->key == CK_t && !repeat && input && multiplayer && !state.streamer_mode &&
+                    if(key->key == CK_t && !repeat && input && multiplayer && !state.streaming() &&
                        input->input_mode == mode_t::game)
                     {
                         state.typing      = ChatState::typing_t{.seat = info->seat_idx};
