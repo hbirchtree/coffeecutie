@@ -289,19 +289,87 @@ static_assert(offsetof(object_t, material_effects) == 0x80);
 static_assert(offsetof(object_t, attachments) == 0xBC);
 static_assert(offsetof(object_t, change_colors) == 0xD4);
 
+enum class damage_flags_t : u32
+{
+    none                                = 0x0,
+    does_not_hurt_owner                 = 0x1,
+    can_cause_headshots                 = 0x2,
+    pings_resistant_units               = 0x4,
+    does_not_hurt_friends               = 0x8,
+    does_not_ping_units                 = 0x10,
+    detonates_explosives                = 0x20,
+    only_hurts_shields                  = 0x40,
+    causes_flaming_death                = 0x80,
+    damage_indicators_always_point_down = 0x100,
+    skips_shields                       = 0x200,
+    only_hurts_one_infection_form       = 0x400,
+    transfer_damage_always_uses_minimum = 0x800,
+    infection_form_pop                  = 0x1000,
+    ignore_seat_scale_for_direct_damage = 0x2000,
+    forces_hard_ping_if_body_damage     = 0x4000,
+    does_not_hurt_players               = 0x8000,
+    does_not_overcombine                = 0x10000,
+    enables_special_death               = 0x20000,
+    cannot_cause_betrayals              = 0x40000,
+    uses_old_emp_behavior               = 0x80000,
+    ignores_damage_resistance           = 0x100000,
+    force_special_kill_on_death         = 0x200000,
+    cause_magic_deceleration            = 0x400000,
+};
+C_FLAGS(damage_flags_t, u32);
+
+/*! damage effect ("jpt!"), as far as how much it hurts */
+struct damage_effect_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::jpt;
+
+    std::array<u8, 0x14> unknown_0;
+    be<damage_flags_t>   flags;
+    std::array<u8, 4>    unknown_1;
+    be<f32>              damage_lower_bound;
+    be<Vecf2>            damage_upper_bound;
+};
+
+static_assert(offsetof(damage_effect_t, damage_lower_bound) == 0x1C);
+
+/*! A model's damage info, as far as how much it takes */
+struct model_damage_info_t
+{
+    std::array<u8, 0x28> unknown_0;
+    be<f32>              maximum_vitality;
+    std::array<u8, 0x50> unknown_1;
+    be<f32>              maximum_shield_vitality;
+    std::array<u8, 0x80> unknown_2;
+};
+
+static_assert(offsetof(model_damage_info_t, maximum_shield_vitality) == 0x7C);
+static_assert(sizeof(model_damage_info_t) == 0x100);
+
+/*! model ("hlmt"), as far as its damage info */
+struct object_model_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::hlmt;
+
+    std::array<u8, 0x88>           unknown_0;
+    tag_block<model_damage_info_t> damage_info;
+};
+
 /*! projectile ("proj"), as far as flying goes */
 struct projectile_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::proj;
 
     object_t               object;
-    std::array<u8, 0x12C> unknown_0;
+    std::array<u8, 0xF8>   unknown_0;
+    tag_reference<>        impact_damage; /*!< jpt! */
+    std::array<u8, 0x24>   unknown_3;
     be<f32>                air_gravity_scale;
     std::array<u8, 0x14>  unknown_1;
     be<f32>                initial_velocity; /*!< World units per second */
     be<f32>                final_velocity;
 };
 
+static_assert(offsetof(projectile_t, impact_damage) == 0x1F0);
 static_assert(offsetof(projectile_t, air_gravity_scale) == 0x224);
 static_assert(offsetof(projectile_t, initial_velocity) == 0x23C);
 static_assert(offsetof(object_t, multiplayer) == 0xEC);

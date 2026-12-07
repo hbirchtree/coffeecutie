@@ -733,6 +733,60 @@ static_assert(offsetof(projectile_t, air_gravity_scale) == 0x164);
 static_assert(offsetof(projectile_t, initial_velocity) == 0x17C);
 static_assert(sizeof(projectile_t) == 0x1A4);
 
+enum class damage_effect_flags_t : u32
+{
+    none                          = 0x0,
+    dont_scale_damage_by_distance = 0x1,
+    area_damage_players_only      = 0x2,
+};
+C_FLAGS(damage_effect_flags_t, u32);
+
+enum class damage_side_effect_t : u16
+{
+    none,
+    harmless,
+    lethal_to_the_unsuspecting,
+    emp,
+};
+
+enum class damage_category_t : u16
+{
+    none,
+    falling,
+    bullet,
+    grenade,
+    high_explosive,
+    sniper,
+    melee,
+    flame,
+    mounted_weapon,
+    vehicle,
+    plasma,
+    needle,
+    shotgun,
+};
+
+enum class damage_flags_t : u32
+{
+    none                                = 0x0,
+    does_not_hurt_owner                 = 0x1,
+    can_cause_headshots                 = 0x2,
+    pings_resistant_units               = 0x4,
+    does_not_hurt_friends               = 0x8,
+    does_not_ping_units                 = 0x10,
+    detonates_explosives                = 0x20,
+    only_hurts_shields                  = 0x40,
+    causes_flaming_death                = 0x80,
+    damage_indicators_always_point_down = 0x100,
+    skips_shields                       = 0x200,
+    only_hurts_one_infection_form       = 0x400,
+    infection_form_pop                  = 0x1000,
+    ignore_seat_scale_for_direct_damage = 0x2000,
+    forces_hard_ping                    = 0x4000,
+    does_not_hurt_players               = 0x8000,
+};
+C_FLAGS(damage_flags_t, u32);
+
 /*! jpt!, as far as dealing damage and shaking the camera go */
 struct alignas(4) damage_effect_t
 {
@@ -740,10 +794,10 @@ struct alignas(4) damage_effect_t
 
     Vecf2                           radius;
     f32                             cutoff_scale;
-    u32                             flags;
-    u16                             side_effect;
-    u16                             category;
-    u32                             damage_flags;
+    damage_effect_flags_t           flags;
+    damage_side_effect_t            side_effect;
+    damage_category_t               category;
+    damage_flags_t                  damage_flags;
     f32                             area_of_effect_core_radius;
     f32                             damage_lower_bound;
     Vecf2                           damage_upper_bound;
