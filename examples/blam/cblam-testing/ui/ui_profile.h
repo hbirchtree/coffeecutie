@@ -67,7 +67,7 @@ struct PlayerProfile : compo::SubsystemBase
 };
 
 /* Controllers that joined a split screen lobby, indexed by controller; the
- * next game map seats them in controller order */
+ * next game map seats them in the order they joined */
 struct LocalLobby : compo::SubsystemBase
 {
     using type = LocalLobby;
@@ -78,6 +78,25 @@ struct LocalLobby : compo::SubsystemBase
     std::array<libc_types::i32, 4> profile{};
     /*! Each controller's team in a team game: red 0, blue 1 */
     std::array<libc_types::i16, 4> team{0, 1, 0, 1};
+    /*! Controllers as they joined, or picked a profile for a campaign */
+    std::vector<libc_types::u32> order;
+
+    void join(libc_types::u32 controller)
+    {
+        if(controller >= joined.size())
+            return;
+        joined[controller] = true;
+        if(std::find(order.begin(), order.end(), controller) == order.end())
+            order.push_back(controller);
+    }
+
+    void leave(libc_types::u32 controller)
+    {
+        if(controller >= joined.size())
+            return;
+        joined[controller] = false;
+        std::erase(order, controller);
+    }
 
     /*! Whether the joined controllers make up both teams */
     bool both_teams() const
@@ -98,9 +117,9 @@ struct LocalLobby : compo::SubsystemBase
     std::vector<libc_types::u32> seated_controllers() const
     {
         std::vector<libc_types::u32> out;
-        for(libc_types::u32 i = 0; i < joined.size(); ++i)
-            if(joined[i])
-                out.push_back(i);
+        for(auto controller : order)
+            if(controller < joined.size() && joined[controller])
+                out.push_back(controller);
         return out;
     }
 };

@@ -495,17 +495,22 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     });
 
     auto start_campaign = [&e, &setup, levels](UIFunctionCall const& call) {
-        /* Seats come from the split screen lobby, which this isn't; the
-         * profiles picked on the way here stay, the starter's at least */
+        /* The controllers that picked a profile play, seated in the order
+         * they picked; the one starting at least, first if it picked none */
         auto&      lobby  = e.subsystem_cast<LocalLobby>();
-        auto const chosen = std::pair{lobby.profile, lobby.profile_chosen};
+        auto const chosen = std::tuple{lobby.profile, lobby.profile_chosen, lobby.order};
         lobby             = {};
-        std::tie(lobby.profile, lobby.profile_chosen) = chosen;
+        std::vector<libc_types::u32> seats;
+        std::tie(lobby.profile, lobby.profile_chosen, seats) = chosen;
         if(call.seat < lobby.profile.size() && !lobby.profile_chosen[call.seat])
         {
             lobby.profile[call.seat]        = e.subsystem_cast<PlayerProfile>().selected;
             lobby.profile_chosen[call.seat] = true;
+            seats.insert(seats.begin(), call.seat);
         }
+        for(auto controller : seats)
+            if(controller < lobby.profile_chosen.size() && lobby.profile_chosen[controller])
+                lobby.join(controller);
         /* A profile with nothing played skips the level list: a new campaign */
         if(levels->entries.empty())
             setup.level = 0;

@@ -668,8 +668,18 @@ struct PlayerController
             input.input_mode == PlayerInput::input_mode_t::menu;
         bool const was_in_menu = in_menu;
         bool const was_physics = info.mode.physics;
+        /* The main menu tells controllers apart, not seats: a split screen
+         * quadrant is its controller's, as for the unowned pads */
         if(in_menu)
-            route_menu(input, info, ui);
+        {
+            bool const main_menu = p.template subsystem<GameState>().kind == GameState::kind_t::none;
+            route_menu(
+                input,
+                main_menu && cam.controller.index && *cam.controller.index >= 0
+                    ? static_cast<u32>(*cam.controller.index)
+                    : info.seat_idx,
+                ui);
+        }
         /* Route even with the menu open (intents cleared) so things stop */
         switch(seat_of(info))
         {
@@ -752,7 +762,7 @@ struct PlayerController
 
     /* This seat's menu gets its button presses */
     static void route_menu(
-        PlayerInput const& input, PlayerInfo const& info, UIEventBus& ui)
+        PlayerInput const& input, u32 seat, UIEventBus& ui)
     {
         std::pair<debounced_button_t const*, UINavigation::action_t> const
             actions[] = {
@@ -767,7 +777,7 @@ struct PlayerController
             };
         for(auto const& [button, action] : actions)
             if(*button)
-                navigate(ui, info.seat_idx, action);
+                navigate(ui, seat, action);
     }
 
     /* A spectator's camera around a player: swap goes on to the next one,

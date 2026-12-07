@@ -325,10 +325,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     data.bind_image("qtr_screen_profile_color_pic", seat_color);
     data.bind_index(input_t::get_active_plyr_profile_color, seat_color);
     /* Back in a quadrant undoes its step: the pick, then the join */
-    data.bind_back("qtr_screen_profile_select", [&lobby](libc_types::u32 seat) {
-        if(seat < lobby.joined.size())
-            lobby.joined[seat] = false;
-    });
+    data.bind_back("qtr_screen_profile_select", [&lobby](libc_types::u32 seat) { lobby.leave(seat); });
     data.bind_back("qtr_screen_profile_selected", [&lobby](libc_types::u32 seat) {
         if(seat < lobby.profile_chosen.size())
             lobby.profile_chosen[seat] = false;
@@ -347,7 +344,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
                 sizes[static_cast<size_t>(lobby.team[i] & 1)]++;
         if(!lobby.joined[call.seat])
             lobby.team[call.seat] = sizes[1] < sizes[0] ? 1 : 0;
-        lobby.joined[call.seat] = true;
+        lobby.join(call.seat);
         Coffee::Logging::cDebug("UI: controller {} joined", call.seat);
         return ui_result_t::ok;
     });
@@ -362,6 +359,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     data.on_function(func_t::sp_reset_controller_choices, [&lobby](UIFunctionCall const&) {
         lobby.profile        = {};
         lobby.profile_chosen = {};
+        lobby.order.clear();
         return ui_result_t::ok;
     });
     data.on_function(func_t::sp_set_p1_controller_choice, [](UIFunctionCall const&) { return ui_result_t::ok; });
@@ -371,6 +369,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
         lobby.profile_chosen[call.seat] = true;
         lobby.profile[call.seat] =
             call.selected && *call.selected < profile.profiles.size() ? *call.selected : profile.selected;
+        /* Seats go to controllers in the order they picked */
+        if(std::find(lobby.order.begin(), lobby.order.end(), call.seat) == lobby.order.end())
+            lobby.order.push_back(call.seat);
         Coffee::Logging::cDebug("UI: controller {} plays profile {}", call.seat, lobby.profile[call.seat]);
         return ui_result_t::ok;
     });
