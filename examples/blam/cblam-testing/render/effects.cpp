@@ -12,7 +12,9 @@
 #include "game/hills.h"
 #include "game/save_state.h"
 #include "ticks.h"
+#include "caching/bitmap_cache.h"
 
+#include <blam/common/swizzle.h>
 #include <blam/volta/blam_globals.h>
 #include <blam/volta/blam_particles.h>
 #include <blam/volta/blam_unit.h>
@@ -45,6 +47,7 @@ using EffectManifest = compo::SubsystemManifest<
         const LoadingStatus,
         const BlamFiles<halo_version>,
         const BSPCache<halo_version>,
+        const BitmapCache<halo_version>,
         const TickClock,
         const NetworkState>,
     type_list_t<comp_app::EventBus<SoundEvent>>>;
@@ -200,6 +203,9 @@ struct EffectSystem
         /* Lies across the way it moves, or its emitter's while still */
         std::optional<Vecf3>  across;
         bool                  dies_on_contact{false};
+        /* Takes the baked light where it is when alpha blended; a part can
+         * be self-illuminated, pctl particles never are */
+        bool                  lit{true};
         bool                  resting{false}; /*!< Settled on a floor: no more steps or rays */
         struct animation_t const* anim{nullptr};
 
@@ -1753,6 +1759,7 @@ struct EffectSystem
             if(part->orientation == blam::scn::particle_orientation_t::perpendicular_to_direction)
                 s.across = dir;
             s.dies_on_contact = has(pflags::dies_on_contact_with_structure);
+            s.lit = !has(pflags::self_illuminated);
             /* A muzzle flash rides the barrel it came out of */
             if((burst.flags & effect::particle_t::flags_t::stay_attached_to_marker) !=
                    effect::particle_t::flags_t::none &&
@@ -2149,6 +2156,73 @@ struct EffectSystem
 
     /* ---- Sprites ---- */
 
+    static constexpr f32 light_cell = .5f; /* wu */
+
+    /* The lightmap texel below a point, as objects take their light;
+     * clamped as theirs is, and white where nothing lies below */
+    Vecf3 light_at(Proxy& p, Vecf3 const& at)
+    {
+        auto const& bsp_cache  = p.template subsystem<BSPCache<halo_version>>();
+        auto const& bitm_cache = p.template subsystem<BitmapCache<halo_version>>();
+        BSPItem const* bsp     = nullptr;
+        for(auto const& [id, item] : bsp_cache.m_cache)
+            if(item.valid() && item.section_idx == bsp_cache.active_section)
+                bsp = &item;
+        if(std::pair{bsp, bitm_cache.generation} != m_light_source)
+        {
+            m_light_cells.clear();
+            m_light_source = {bsp, bitm_cache.generation};
+        }
+        if(!bsp)
+            return Vecf3(1.f);
+        auto const cell = [](f32 v) { return static_cast<u64>(static_cast<libc_types::i64>(std::floor(v / light_cell)) & 0x1FFFFF); };
+        u64 const  key  = cell(at.x) | cell(at.y) << 21 | cell(at.z) << 42;
+        if(auto it = m_light_cells.find(key); it != m_light_cells.end())
+            return it->second;
+        Vecf3 light(1.f);
+        if(auto sample = bsp->light_below(at); sample && sample->light_bitm.gen == bitm_cache.generation)
+            if(auto item = bitm_cache.find(sample->light_bitm); item != bitm_cache.m_cache.end())
+                if(auto texel = lightmap_texel(bitm_cache, item->second, sample->uv))
+                    light = glm::clamp(*texel, Vecf3(.1f), Vecf3(1.f));
+        m_light_cells.emplace(key, light);
+        return light;
+    }
+
+    static std::optional<Vecf3> lightmap_texel(BitmapCache<halo_version> const& cache, BitmapItem const& item, Vecf2 uv)
+    {
+        using format_t = blam::bitm::format_t;
+        auto const* mip = item.image.mip;
+        if(!mip || mip->isize.x <= 0 || mip->isize.y <= 0)
+            return std::nullopt;
+        u32 const bpp = mip->format == format_t::R5G6B5                                      ? 2
+                        : mip->format == format_t::XRGB8 || mip->format == format_t::ARGB8 ? 4
+                                                                                          : 0;
+        if(bpp == 0)
+            return std::nullopt;
+        u32 const w = static_cast<u32>(mip->isize.x);
+        u32 const h = static_cast<u32>(mip->isize.y);
+        u32 const x = std::min(static_cast<u32>(std::max(uv.x, 0.f) * w), w - 1);
+        u32 const y = std::min(static_cast<u32>(std::max(uv.y, 0.f) * h), h - 1);
+        u32       index = y * w + x;
+        if((static_cast<u16>(mip->flags) & static_cast<u16>(blam::bitm::flags_t::swizzled)) != 0)
+        {
+            u32 mx, my, mz;
+            blam::swizzle::detail::generate_masks(w, h, 1, mx, my, mz);
+            index = blam::swizzle::swizzled_offset(x, y, 0, mx, my, mz);
+        }
+        auto const data = mip->data(mip->shared() ? cache.bitm_magic : cache.magic.ptr_only(), 0);
+        if((static_cast<size_t>(index) + 1) * bpp > data.size_bytes())
+            return std::nullopt;
+        u8 const* px = reinterpret_cast<u8 const*>(data.data()) + static_cast<size_t>(index) * bpp;
+        if(bpp == 2)
+        {
+            u32 const word = px[0] | (px[1] << 8);
+            return Vecf3((word >> 11) / 31.f, ((word >> 5) & 63) / 63.f, (word & 31) / 31.f);
+        }
+        /* A8R8G8B8 bytes are B, G, R, A */
+        return Vecf3(px[2], px[1], px[0]) / 255.f;
+    }
+
     void step_particles(Proxy& p, EffectScene& scene, f32 dt)
     {
         auto& physics = p.template subsystem<PhysicsBus>();
@@ -2225,6 +2299,8 @@ struct EffectSystem
                 look.position += s.velocity * m_lookahead;
             look.rotation += s.spin * m_lookahead;
             look.color = s.tint * Vecf4(1.f, 1.f, 1.f, alpha);
+            if(s.lit && look.blend == blend_t::alpha_blend)
+                look.color = Vecf4(Vecf3(look.color) * light_at(p, look.position), look.color.a);
             look.frame = static_cast<i16>(s.frame + s.frame_rate * m_lookahead);
             if(s.anim && s.anim->total() > 0)
                 std::tie(look.sequence, look.frame) = s.anim->at(
@@ -3208,6 +3284,9 @@ struct EffectSystem
     std::shared_ptr<GameEventBus::queue_type<SpawnEffectEvent>> m_spawn_queue;
     std::unique_ptr<TickQueue>                                  m_ticks;
     f32 m_lookahead{0.f}; /*!< Seconds past the last tick, for drawing */
+    /* Baked light by grid cell, for the BSP and bitmaps it was read from */
+    std::unordered_map<u64, Vecf3> m_light_cells;
+    std::pair<BSPItem const*, u32> m_light_source{nullptr, 0};
 };
 
 void alloc_effects(compo::EntityContainer& e)
