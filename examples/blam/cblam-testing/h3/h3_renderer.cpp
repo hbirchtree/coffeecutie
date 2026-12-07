@@ -245,8 +245,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                            !in_view(frustum, object.sphere(placed->transform)))
                             continue;
                         model_matrix  = placed->transform;
-                        light_count   = pack_lights(object.entity, placed->position);
-                        change_colors = colors_of(object.entity);
+                        light_count   = pack_lights(owner_of(object.entity), placed->position);
+                        change_colors = colors_of(owner_of(object.entity));
                         if(auto res = submit_draws(frag_u, samplers, object.draws); !out)
                             out = res;
                     }
@@ -500,12 +500,14 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     }
 
   private:
-    /* An object's placement, none once it is gone or a dead unit (units
-     * stand in their bind pose, with no fall to play) */
+    /* An object's placement, none once it is gone; a unit's standing draws
+     * while it lives, its corpse's once it is dead */
     static Model const* shown(Proxy& p, u64 entity)
     {
-        auto const* status = p.template get<BipedStatus>(entity);
-        return status && status->dead ? nullptr : p.template get<Model>(entity);
+        u64 const   owner  = owner_of(entity);
+        auto const* status = p.template get<BipedStatus>(owner);
+        bool const  dead   = status && status->dead;
+        return dead != (owner != entity) ? nullptr : p.template get<Model>(owner);
     }
 
     /* Bloom targets: what blooms at a quarter size, halved three times,
