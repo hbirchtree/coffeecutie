@@ -223,6 +223,23 @@ inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map
     return out;
 }
 
+/*! What a shot does to what it hits: its damage range, and whether it can headshot */
+struct shot_damage_t
+{
+    Vecf2 damage{0.f};
+    bool  headshots{false};
+};
+
+template<typename V>
+inline shot_damage_t shot_damage(firing_t const& f, map_container<V> const& map)
+{
+    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
+    auto const jpt = projectile ? map.template get<damage_effect_t>(projectile->impact_damage.tag_id) : decltype(map.template get<damage_effect_t>(datum_index{})){};
+    if(!jpt)
+        return {};
+    return {jpt->damage_upper_bound, (jpt->damage_flags & 0x2u) != 0};
+}
+
 /*! How fast the barrel's projectile flies, world units a second; 0 when it
  * has none */
 template<typename V>

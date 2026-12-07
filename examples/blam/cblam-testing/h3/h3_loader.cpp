@@ -67,6 +67,12 @@ static const auto object_recipe = compo::EntityRecipe{
     .tags       = ObjectGC,
 };
 
+/* A placed unit: hurt and killed like Halo 1's */
+static const auto unit_recipe = compo::EntityRecipe{
+    .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>(), compo::type_hash_v<BipedStatus>()},
+    .tags       = ObjectGC,
+};
+
 /* Collision polygons fanned into triangles, decoded out of the big-endian map */
 using world::CollisionMesh;
 
@@ -1701,6 +1707,10 @@ struct H3MapLoader : compo::SubsystemBase
                 auto const  light    = m_scene.light_below(position);
                 auto const* lit      = light ? &*light : nullptr;
                 auto        physics  = physics_of(view, scale);
+                /* A biped stands still in a body shots can find, head apart */
+                bool const  unit     = !item && object_ref && object_ref->matches(blam::tag_class_t::bipd);
+                if(unit)
+                    physics = standing_body(scale);
                 /* A weapon is an entity even without a body, to be taken */
                 bool const  weapon   = item && object_ref && object_ref->matches(blam::tag_class_t::weap);
                 if(!physics && weapon)
@@ -1729,8 +1739,15 @@ struct H3MapLoader : compo::SubsystemBase
                 physics->item     = item;
                 physics->sleeping = enum_helpers::feval(
                     object.placement_flags.value(), el::placement_flags_t::create_at_rest);
-                auto  ref     = m_container.create_entity(object_recipe);
+                auto  ref     = m_container.create_entity(unit ? unit_recipe : object_recipe);
                 auto& placed  = *m_container.get<Model>(ref.id());
+                if(auto* status = unit ? m_container.get<BipedStatus>(ref.id()) : nullptr)
+                {
+                    auto const vitality = view.object ? el::vitality(*view.object, *m_map) : std::nullopt;
+                    status->max_body    = vitality ? vitality->x : default_unit_vitality;
+                    status->max_shield  = vitality ? vitality->y : 0.f;
+                    status->shield      = status->max_shield > 0.f ? 1.f : 0.f;
+                }
                 placed.position      = position;
                 placed.rotation      = q;
                 placed.tick_position = position;
@@ -2173,6 +2190,24 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* An object's physics model as one body (el::phys::body_of), scaled; flat
      * hulls get their shell's thickness so they have something to rest on */
+    /* A standing unit's body: a box to the shoulders and the head on top,
+     * standing on its feet, so shots find it */
+    static ObjectPhysics standing_body(f32 scale)
+    {
+        auto       geometry = std::make_shared<CollisionGeometry>();
+        auto const box      = [&](f32 r, f32 z0, f32 z1, bool head) {
+            auto& node = geometry->nodes.emplace_back();
+            for(f32 x : {-r, r})
+                for(f32 y : {-r, r})
+                    for(f32 z : {z0, z1})
+                        node.points.push_back(Vecf3(x, y, z) * scale);
+            node.head = head;
+        };
+        box(.15f, 0.f, .55f, false);
+        box(.1f, .55f, .72f, true);
+        return ObjectPhysics{.collision = std::move(geometry), .mass = 100.f, .upright = true};
+    }
+
     std::optional<ObjectPhysics> physics_of(el::object_view const& view, f32 scale) const
     {
         auto const& physics = view.physics_model;
@@ -3563,6 +3598,7 @@ struct H3MapLoader : compo::SubsystemBase
 
     el::material_effects_t const* m_footsteps{nullptr}; /*!< The player unit's */
     std::unordered_map<u32, u32>  m_particle_looks;     /*!< prt3 tag to look */
+    static constexpr f32 default_unit_vitality = 45.f;  /*!< Body points of a unit whose model says none */
     WaterSurfaces                 m_water;
     std::optional<Vecf3>          m_step_from;
     time_point                    m_step_time{};

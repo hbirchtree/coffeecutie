@@ -205,6 +205,32 @@ inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map
     return out;
 }
 
+/*! What a shot does to what it hits: its damage range, and whether it can headshot */
+struct shot_damage_t
+{
+    Vecf2 damage{0.f};
+    bool  headshots{false};
+};
+
+inline shot_damage_t shot_damage(firing_t const& f, map_container const& map)
+{
+    auto const projectile = map.get<projectile_t>(f.barrel->projectile);
+    auto const jpt        = projectile ? map.get<damage_effect_t>(projectile->impact_damage) : tagged<damage_effect_t>{};
+    if(!jpt)
+        return {};
+    return {jpt->damage_upper_bound.value(), (jpt->flags.value() & damage_effect_t::can_cause_headshots) != 0};
+}
+
+/*! How much a model takes: body and shield vitality, none when it says nothing */
+inline std::optional<Vecf2> vitality(object_t const& object, map_container const& map)
+{
+    auto const model = map.get<object_model_t>(object.model);
+    auto const info  = model ? map.span(model->damage_info) : Span<model_damage_info_t const>();
+    if(info.empty() || info[0].maximum_vitality.value() <= 0.f)
+        return std::nullopt;
+    return Vecf2(info[0].maximum_vitality.value(), std::max(info[0].maximum_shield_vitality.value(), 0.f));
+}
+
 /*! How fast the barrel's projectile flies, world units a second; 0 when it
  * has none */
 inline f32 projectile_speed(firing_t const& f, map_container const& map)
