@@ -1413,8 +1413,9 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     ProjectileFlightEvent fly{
                         .effect = {world::game_of<Map>::game, effect->tag_id.value()},
                         .from   = shot.position,
-                        .to     = end,
-                        .speed  = speed,
+                        .to        = end,
+                        .speed     = speed,
+                        .from_view = at_ear(p, shot.shooter),
                     };
                     p.template subsystem<GameEventBus>().inject(fly_ev, &fly);
                 }

@@ -477,7 +477,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         {
             auto const _     = m_api->debug().scope("H3Renderer particles");
             auto const timer = m_system->gpu_timer("H3Renderer particles");
-            draw_particles(scene, resources, *camera, exposure, now);
+            draw_particles(scene, resources, *camera, exposure, now, first_person);
         }
         {
             auto const _     = m_api->debug().scope("H3Renderer camouflage");
@@ -916,8 +916,16 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
 
     /* Impact particles, drawn by the shared drawer */
     void draw_particles(
-        H3Scene const& scene, BlamResources const& resources, PlayerCamera const& camera, f32 exposure, time_point const& now)
+        H3Scene const&       scene,
+        BlamResources const& resources,
+        PlayerCamera const&  camera,
+        f32                  exposure,
+        time_point const&    now,
+        Model const&         first_person)
     {
+        m_particles.muzzle = scene.first_person_muzzle
+                                 ? std::optional<Vecf3>(Vecf3(first_person.transform * Vecf4(*scene.first_person_muzzle, 1.f)))
+                                 : std::nullopt;
         m_particles.draw(
             scene.particles,
             scene.generation,

@@ -601,6 +601,7 @@ struct ProjectileFlightEvent
     Vecf3                                                     from{};
     Vecf3                            to{};
     libc_types::f32                  speed{0.f}; /*!< World units per second */
+    bool from_view{false}; /*!< A local seat's own: drawn from its view model's barrel */
 };
 
 struct ObjectHitEvent
