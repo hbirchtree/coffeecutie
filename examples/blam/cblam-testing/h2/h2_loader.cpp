@@ -2157,6 +2157,33 @@ struct H2MapLoader : compo::SubsystemBase
     /* A render model under `transform`: permutation 0 of every region at
      * its most detailed LOD. Rigid sections are stored in their node's
      * space; everything else is already in model space. */
+    /* Vertices weighted to nodes the model does not have (fp_body's legs
+     * name two past its last) ride its node nearest them in the bind pose */
+    template<typename V>
+    void rebind_missing_nodes(
+        dim::map_container<V> const& map, geo::model_header_t const& model, size_t first, Matf4 const& transform)
+    {
+        std::vector<Matf4> const rest = dim::rest_frames(map, model);
+        if(rest.empty())
+            return;
+        for(size_t v = first; v < m_vertices.size(); v++)
+        {
+            auto& vertex = m_vertices[v];
+            for(size_t k = 0; k < 4; k++)
+            {
+                if(!vertex.weights[k] || vertex.nodes[k] < rest.size())
+                    continue;
+                f32 best = std::numeric_limits<f32>::max();
+                for(size_t n = 0; n < rest.size(); n++)
+                    if(f32 const d = glm::distance(Vecf3(transform * rest[n][3]), vertex.position); d < best)
+                    {
+                        best            = d;
+                        vertex.nodes[k] = static_cast<u8>(n);
+                    }
+            }
+        }
+    }
+
     template<typename V>
     u32 append_model(
         dim::map_container<V> const& map,
@@ -2177,6 +2204,19 @@ struct H2MapLoader : compo::SubsystemBase
                 cDebug("H2: {}: model body unresolved", map.name_of(mode_tag));
             return 0;
         }
+        /* However it returns, what it appended keeps to the model's nodes */
+        struct rebind_t
+        {
+            H2MapLoader&               loader;
+            dim::map_container<V> const& map;
+            geo::model_header_t const& model;
+            size_t                     first;
+            Matf4 const&               transform;
+            ~rebind_t()
+            {
+                loader.rebind_missing_nodes(map, model, first, transform);
+            }
+        } const rebind{*this, map, *model, m_vertices.size(), transform};
         auto bounds   = model->bounds.data(map.magic());
         auto sections = model->sections.data(map.magic());
         auto regions  = model->regions.data(map.magic());
