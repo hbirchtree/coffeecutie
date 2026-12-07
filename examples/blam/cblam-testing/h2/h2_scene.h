@@ -2,6 +2,7 @@
 
 #include "components.h"
 #include "render/particle_drawer.h"
+#include "world/skin.h"
 #include "world/types.h"
 
 #include <blam/dimeter/collision.h>
@@ -335,13 +336,7 @@ struct H2Scene : compo::SubsystemBase
 
     /*! One looping animation as skin matrices (bind pose model space to
      * animated model space), frame-major */
-    struct animation_t
-    {
-        u32                frames{0};
-        u32                nodes{0};
-        f32                rate{30.f}; /*!< Frames a second */
-        std::vector<Matf4> palette;
-    };
+    using animation_t = world::skin_clip_t;
     /*! A placed object playing its idle loop; geometry in object space */
     struct animated_t
     {

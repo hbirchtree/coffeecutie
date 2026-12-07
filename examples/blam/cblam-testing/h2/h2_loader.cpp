@@ -2512,7 +2512,7 @@ struct H2MapLoader : compo::SubsystemBase
                      : name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
                 chosen = &a;
         }
-        constexpr size_t max_nodes = 64;
+        constexpr size_t max_nodes = world::max_skin_nodes;
         size_t const     node_count = nodes.value().size();
         if(!chosen || node_count == 0 || node_count > max_nodes ||
            chosen->node_count != node_count)

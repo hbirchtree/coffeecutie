@@ -1,4 +1,5 @@
 #version 460 core
+#extension GL_GOOGLE_include_directive : enable
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 texcoord;
 layout(location=2) in vec3 normal;
@@ -46,21 +47,14 @@ layout(location=85) uniform int billboard;
 layout(location=86) uniform vec3 eye;
 layout(location=96) uniform mat4 bones[64]; /* 96-351 */
 
+#include "fragments/skin.glsl"
+
 void main()
 {
     mat4 instance_model = instances.data[gl_InstanceID];
     vec4 local = vec4(position, 1.0);
     vec3 ln    = normal;
-    float wsum = dot(bone_weights, vec4(1.0));
-    if(skinned != 0 && wsum > 0.0)
-    {
-        mat4 skin = (bones[int(bone_nodes.x)] * bone_weights.x +
-                     bones[int(bone_nodes.y)] * bone_weights.y +
-                     bones[int(bone_nodes.z)] * bone_weights.z +
-                     bones[int(bone_nodes.w)] * bone_weights.w) / wsum;
-        local = skin * local;
-        ln    = mat3(skin) * ln;
-    }
+    skin_vertex(bone_nodes, bone_weights, local, ln);
     vec3 world = (instance_model * local).xyz * model_scale + model_offset;
     vec2 uv    = texcoord;
     vec3 n     = mat3(instance_model) * ln;
