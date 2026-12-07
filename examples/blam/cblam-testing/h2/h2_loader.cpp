@@ -5,6 +5,7 @@
 #include "../world/texels.h"
 #include "../world/map_lifecycle.h"
 #include "../world/player_spawn.h"
+#include "../world/game_items.h"
 #include "../world/static_collision.h"
 
 #include <blam/common/vertex_pack.h>
@@ -468,6 +469,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_scene.materials.clear();
         m_scene.particles.clear();
         m_particle_looks.clear();
+        m_container.subsystem_cast<world::GameItems>().items.clear();
         m_scene.moving_objects.clear();
         m_scene.animations.clear();
         m_scene.animated_objects.clear();
@@ -1647,33 +1649,46 @@ struct H2MapLoader : compo::SubsystemBase
             H2Sound decoded;
             return sound_blocks(map, pool, sound.tag_id, gestalt, decoded) && register_sound(m_container, decoded, key);
         };
-        for(auto const& carried : m_loadout)
-        {
-            if(!carried.id.valid())
-                continue;
-            auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(carried.id.tag));
-            if(!weapon)
-                continue;
-            for(auto const& mode : firing_modes(*weapon, map))
-            {
-                for(auto const* sound : firing_sounds(mode, map))
-                    count += load(*sound);
-                for(auto const* sound : impact_sounds(mode, map))
-                    impacts += load(*sound);
-            }
-        }
+        for(u32 const tag : holdable_weapons(map))
+            if(auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(tag)))
+                for(auto const& mode : firing_modes(*weapon, map))
+                {
+                    for(auto const* sound : firing_sounds(mode, map))
+                        count += load(*sound);
+                    for(auto const* sound : impact_sounds(mode, map))
+                        impacts += load(*sound);
+                    for(auto const* effect : impact_effects(mode, map))
+                        load_effect_particles(map, pool, *effect);
+                    for(auto const* effect : projectile_effects(mode, map))
+                        load_effect_particles(map, pool, *effect);
+                }
         cDebug("H2: {} weapon firing sounds, {} impact sounds", count, impacts);
+        cDebug("H2: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
+    }
+
+    /* Every weapon a player can hold here: the loadout, the palette and what
+     * the netgame spawners give */
+    template<typename V>
+    std::vector<u32> holdable_weapons(dim::map_container<V> const& map) const
+    {
+        std::vector<u32> out;
+        auto add = [&](u32 tag) {
+            if(map.template get<dim::obj::weapon_t>(dim::datum_index::of(tag)) && std::ranges::find(out, tag) == out.end())
+                out.push_back(tag);
+        };
         for(auto const& carried : m_loadout)
             if(carried.id.valid())
-                if(auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(carried.id.tag)))
-                    for(auto const& mode : firing_modes(*weapon, map))
-                    {
-                        for(auto const* effect : impact_effects(mode, map))
-                            load_effect_particles(map, pool, *effect);
-                        for(auto const* effect : projectile_effects(mode, map))
-                            load_effect_particles(map, pool, *effect);
-                    }
-        cDebug("H2: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
+                add(carried.id.tag);
+        if(auto const scnr = map.template find<dim::scn::scenario_t>())
+        {
+            for(auto const& entry : map.span(scnr->weapon_palette))
+                add(entry.tag.tag_id.value());
+            for(auto const& spawn : map.span(scnr->netgame_equipment))
+                if(auto const coll = map.template get<dim::scn::item_collection_t>(spawn.collection))
+                    for(auto const& perm : map.span(coll->permutations))
+                        add(perm.item.tag_id.value());
+        }
+        return out;
     }
 
     /* The globals' player representation (hands, body) and the starting
@@ -2759,6 +2774,10 @@ struct H2MapLoader : compo::SubsystemBase
                 model.update_matrix();
                 ref.template get<ObjectPhysics>() = std::move(*physics);
                 m_scene.moving_objects.push_back(ref.id());
+                /* A weapon can be taken */
+                if(auto const* t = object ? map.tag_at(object->tag_id) : nullptr; t && t->matches(blam::tag_class_t::weap))
+                    m_container.subsystem_cast<world::GameItems>().items.push_back(
+                        {ref.id(), GameTag<blam::tag_class_t::weap>{MapGameEvent::halo2, object->tag_id.value()}});
             }
             return placed;
         };
@@ -2869,6 +2888,7 @@ struct H2MapLoader : compo::SubsystemBase
                     skipped++;
             }
             cDebug("H2: netgame equipment: {} placed, {} skipped", placed, skipped);
+            cDebug("H2: {} weapons to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         }
         cDebug(
             "H2: {} of {} objects resolved to a cluster; {} contribute {} "

@@ -535,12 +535,12 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 spent_press = false;
             if(held_ticks < PlayerInput::swap_hold_ticks || spent_press || !info.mode.physics)
                 continue;
-            Vecf3 const feet = cam.camera.position - Vecf3(0.f, 0.f, info.biped.eye_height);
+            Vecf3 const body = cam.camera.position - Vecf3(0.f, 0.f, info.biped.eye_height - info.biped.height * .5f);
             auto        best = items.end();
             f32         near = item_reach;
             for(auto it = items.begin(); it != items.end(); ++it)
                 if(auto const* model = p.template get<Model>(it->entity))
-                    if(f32 const d = glm::distance(model->position, feet); d < near && it->weapon.key() != equip.weapons[0].id.key())
+                    if(f32 const d = glm::distance(model->position, body); d < near && it->weapon.key() != equip.weapons[0].id.key())
                     {
                         near = d;
                         best = it;
@@ -2464,7 +2464,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     static constexpr f32 melee_time      = .8f;  /* s, a strike to the next */
     static constexpr f32 press_buffer    = .3f;  /* s a press waits for a busy hand */
     static constexpr f32 melee_reach     = 1.2f; /* wu, from the eye */
-    static constexpr f32 item_reach      = .6f;  /* wu, from the feet: a weapon to take */
+    static constexpr f32 item_reach      = .8f;  /* wu, from the body's middle: a weapon to take */
     static constexpr f32 unit_melee_reach = 3.f; /* wu, an NPC's longest blow */
     static constexpr f32 melee_spread    = .15f; /* rad, the side rays */
     static constexpr f32 melee_dip       = .35f; /* rad, the low rays */
