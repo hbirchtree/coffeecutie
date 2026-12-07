@@ -4,6 +4,7 @@
 
 #include "caching/bitmap_cache.h"
 #include "render/effects.h"
+#include "render/materials.h"
 #include "graphics_api.h"
 #include "caching/shader_compiler.h"
 
@@ -72,6 +73,10 @@ struct EffectDrawer
     std::vector<batch_t>  flare_batches; /* one per viewer, additive */
     libc_types::f32       flare_gain{1.f}; /* HDR brightening of the flares */
     libc_types::f32       effect_gain{1.f}; /* and of additive particles, which emit light */
+    /* The frame's fog, and whether the eye's cluster is indoors, as the
+     * world shaders pick between the indoor and outdoor atmosphere */
+    materials::world_data const* world{nullptr};
+    bool                         interior{false};
 
     struct viewer_t
     {
@@ -273,6 +278,33 @@ struct EffectDrawer
     }
 
     /* `seat` builds for that seat alone; otherwise batches carry who sees them */
+    /* Fogged by the atmosphere as the world behind it: toward the fog's
+     * colour, or for blends that only add or darken, toward no change */
+    Vecf4 fogged(Vecf4 color, blend_t blend, Vecf3 const& at) const
+    {
+        if(!world)
+            return color;
+        auto const& fog   = world->fog;
+        Vecf4 const props = interior ? fog.indoor_color : fog.outdoor_color;
+        Vecf2 const range = interior ? Vecf2(fog.distances) : Vecf2(fog.distances.z, fog.distances.w);
+        f32 const   reach = (glm::distance(at, eye_position) - range.x) / std::max(range.y, 1.f);
+        f32 const   air   = 1.f - std::clamp(std::exp(-reach * props.w), 0.f, 1.f);
+        if(air <= 0.f)
+            return color;
+        switch(blend)
+        {
+        case blend_t::alpha_blend:
+            return Vecf4(glm::mix(Vecf3(color), Vecf3(props), air), color.a);
+        case blend_t::multiply:
+        case blend_t::double_multiply:
+            return Vecf4(Vecf3(color), color.a * (1.f - air));
+        default:
+            return Vecf4(Vecf3(color) * (1.f - air), color.a);
+        }
+    }
+
+    Vecf3 eye_position{};
+
     void build(
         EffectScene const&     scene,
         BitmapCache<V>&        cache,
@@ -287,6 +319,7 @@ struct EffectDrawer
         }
         vertices.clear();
         batches.clear();
+        eye_position = eye;
 
         /* Decals first, flat on the world, a batch per blend */
         for(blend_t blend :
@@ -434,7 +467,7 @@ struct EffectDrawer
                 .tex      = Vecf2(
                     glm::mix(img.rect.x, img.rect.z, t.x),
                     glm::mix(img.rect.w, img.rect.y, t.y)),
-                .color    = s.color,
+                .color    = fogged(s.color, s.blend, s.position),
                 .atlas    = img.atlas,
                 .source   = Vecf4(img.format, img.layer, 0.f, img.opaque),
                 .shape    = Vecf4(img.pivot, img.aspect, s.flat ? 1.f : 0.f),

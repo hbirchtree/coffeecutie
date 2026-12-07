@@ -3347,6 +3347,8 @@ struct MeshRenderer
            !m_effects.load(*m_api))
             return;
         m_effects.effect_gain = hdr_gain(p, p.template subsystem<PostProcessParameters>().hdr_effects);
+        m_effects.world       = m_render_params.render_fog ? &m_resources.world : nullptr;
+        m_effects.interior    = m_render_params.interior;
         m_effects.build(
             scene,
             bitm_cache,
@@ -4355,6 +4357,10 @@ struct LegacyMeshRenderer
         ProfContext       _;
         BitmapCache<Ver>& bitm_cache = p.template subsystem<BitmapCache<Ver>>();
         Vecf3 const       eye        = cam->drawn_eye;
+        m_effects.world    = p.template subsystem<RenderingParameters>().render_fog
+                                 ? &p.template subsystem<BlamResources>().world
+                                 : nullptr;
+        m_effects.interior = p.template subsystem<RenderingParameters>().interior;
         m_effects.build(
             scene,
             bitm_cache,
