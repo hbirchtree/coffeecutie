@@ -118,6 +118,15 @@ static bool watches_from_behind(PlayerInfo const& rider)
     return rider.riding.vehicle != 0 && rider.riding.chase;
 }
 
+/* A dead player's camera has backed out of its body: inside it, the head
+ * would fill the view */
+template<class Proxy>
+static bool clear_of_body(Proxy& p, u64 entity)
+{
+    auto const* cam = p.template get<PlayerCamera>(entity);
+    return !cam || glm::length(cam->view_offset) >= .5f;
+}
+
 /* Instances a bucket may hold: what one uniform block window holds, less
  * the instances a window can start ahead of the bucket when it is moved to
  * an aligned offset */
@@ -1137,7 +1146,7 @@ struct DrawListBuilder
                 /* ... as do the dead, watching their body from behind */
                 u64 const  holder = held ? held->holder : model.parent;
                 bool const third_person =
-                    rider && (watches_from_behind(*rider) || dead(p, holder));
+                    rider && (watches_from_behind(*rider) || watched_dead(p, holder));
                 /* A seat's own legs, where they can be cut out of its body */
                 bool const self   = !held && own_body(p, model.parent);
                 /* A cutscene seen through a unit's eyes leaves out its head */
@@ -1313,7 +1322,7 @@ struct DrawListBuilder
                 auto const* rider = p.template get<PlayerInfo>(owner);
                 /* The dead watch their own body from behind */
                 bool const third_person =
-                    rider && (watches_from_behind(*rider) || dead(p, owner));
+                    rider && (watches_from_behind(*rider) || watched_dead(p, owner));
                 if(!self &&
                    !parent.template get<Visibility>().visible_for(m_seat, m_mirror, third_person))
                     pid.light_layer = kLightShadowOnly;
@@ -1429,6 +1438,11 @@ struct DrawListBuilder
     {
         auto const* status = p.template get<BipedStatus>(entity);
         return status && status->dead;
+    }
+
+    static bool watched_dead(Proxy& p, u64 entity)
+    {
+        return dead(p, entity) && clear_of_body(p, entity);
     }
 
     /* A player's own body in its own view, shown from the legs down where
@@ -4803,7 +4817,7 @@ struct LegacyMeshRenderer
             u64 const   owner = held ? held->holder : sm.parent;
             auto const* rider = p.template get<PlayerInfo>(owner);
             bool const  third_person =
-                rider && (watches_from_behind(*rider) || dead(owner));
+                rider && (watches_from_behind(*rider) || (dead(owner) && clear_of_body(p, owner)));
             auto const* attached = p.template get<Attachment>(sm.parent);
             if((attached && dead(attached->parent)) ||
                (held && !held->shown) ||
