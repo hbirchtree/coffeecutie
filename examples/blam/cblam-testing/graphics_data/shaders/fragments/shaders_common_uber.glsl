@@ -1574,13 +1574,7 @@ layout(location = 0) out vec4 final_color;
  * (octahedral, rg) and how much of the surface the fog leaves (b) */
 layout(location = 1) out vec4 out_normal;
 
-vec2 octahedral(vec3 n)
-{
-    n /= abs(n.x) + abs(n.y) + abs(n.z);
-    vec2 sides = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    vec2 e     = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * sides;
-    return e * 0.5 + 0.5;
-}
+#include "octahedral.glsl"
 
 /* Which material paths this variant compiles. sotr and chicago are far heavier
  * than the rest — sotr especially, whose combiner register file sets the
