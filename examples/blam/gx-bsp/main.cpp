@@ -376,6 +376,7 @@ struct catalog_entry
     std::optional<u32> volume;       // proj: the glow it flies in, mgs2
     std::optional<u32> detonation;   // proj: effe where it ends
     std::vector<u32>   fire_sounds;  // weap: trigger 0's first firing effect
+    std::optional<u32> fire_effect;  // weap: the same, its muzzle flash
     Vecf2              fuse{0.f};    // proj: detonation timer range, s
     blam::scn::projectile::timer_starts_t fuse_starts{}; // proj: when it runs
     bool bounces{false};                                 // proj: off the ground
@@ -2086,8 +2087,12 @@ static void build_catalog(blam::map_container<map_version> const& c)
                     e.projectile = tr.value()[0].projectile.tag_id;
                     if(auto fe = tr.value()[0].firing_effects.data(c.magic);
                        !fe.has_error() && !fe.value().empty())
+                    {
                         e.fire_sounds =
                             g_fx_lib.sounds_of(c, fe.value()[0].firing_effect);
+                        e.fire_effect =
+                            g_fx_lib.effect(c, fe.value()[0].firing_effect);
+                    }
                 }
                 e.label    = std::string(w.value()->label.str());
                 e.reticles = reticles_of(c, w.value()->hud_interface.tag_id);
@@ -4906,6 +4911,8 @@ static void place_instance(object_inst& inst, Matf4 const& xform)
 static void draw_tracers(Matf4 const& mv)
 {
     constexpr f32 near = 0.2f, half_width = 0.02f;
+    // Never thinner than about 2 px across, however far
+    constexpr f32 min_width_per_depth = 0.003f;
 
     struct streak_t
     {
@@ -4962,10 +4969,14 @@ static void draw_tracers(Matf4 const& mv)
     {
         // Widen across the streak, as seen from the eye
         Vecf3 side = glm::cross(s.head - s.tail, s.head);
-        side = glm::length(side) > 1e-6f ? glm::normalize(side) * half_width
-                                         : Vecf3{half_width, 0, 0};
+        side = glm::length(side) > 1e-6f ? glm::normalize(side)
+                                         : Vecf3{1, 0, 0};
+        Vecf3 const head_side =
+            side * std::max(half_width, -s.head.z * min_width_per_depth);
+        Vecf3 const tail_side =
+            side * std::max(half_width, -s.tail.z * min_width_per_depth);
         Vecf3 const v[4] = {
-            s.head - side, s.head + side, s.tail + side, s.tail - side};
+            s.head - head_side, s.head + head_side, s.tail + tail_side, s.tail - tail_side};
         for(u32 i = 0; i < 4; i++)
         {
             GX_Position3f32(v[i].x, v[i].y, v[i].z);
@@ -5614,6 +5625,47 @@ static std::optional<std::pair<hud_icon_t, f32>> offered_weapon()
     return best;
 }
 
+/* A shot or throw as the server tells it: its sound and muzzle flash, and the
+ * projectile flown here until the server says where it ends */
+static void show_shot(gx_net::shot_t const& s)
+{
+    auto weapon = g_catalog.find(s.weapon);
+    if(weapon == g_catalog.end())
+        return;
+    // A throw names its projectile, a shot its weapon
+    blam::tag_index<> const proj =
+        s.thrown ? s.weapon : weapon->second.projectile;
+    if(s.player_idx == g_net.player_idx() && !s.thrown)
+        g_fp_pose.fired = true;
+    if(!s.thrown)
+    {
+        for(u32 sound : weapon->second.fire_sounds)
+            g_audio.play(sound, s.position);
+        if(weapon->second.fire_effect)
+            g_fx.spawn(*weapon->second.fire_effect, s.position, s.direction);
+    }
+    auto p = g_catalog.find(proj);
+    if(p == g_catalog.end() || g_projectiles.size() >= kMaxProjectiles)
+        return;
+    // Thrown at the thrower's grenade velocity, as the server does
+    f32 const speed =
+        s.thrown ? g_throw_speed : std::max(p->second.speed, 1.f);
+    bool const now =
+        p->second.fuse_starts ==
+            blam::scn::projectile::timer_starts_t::immediately &&
+        p->second.fuse.y > 0.f;
+    g_projectiles.push_back({
+        .pos     = s.position,
+        .vel     = glm::normalize(s.direction) * speed,
+        .prev    = s.position,
+        .gravity = p->second.gravity,
+        .tag     = proj,
+        .model   = p->second.model,
+        .shooter = s.player_idx,
+        .timer   = now ? p->second.fuse.y : -1.f,
+    });
+}
+
 static void poll_network(u32 frame)
 {
     gx_net::fingerprint_t const fp{
@@ -5769,38 +5821,8 @@ static void poll_network(u32 frame)
         g_held[e.player_idx] = e.held;
     };
     on.shot = [known](gx_net::shot_t const& s) {
-        auto weapon = g_catalog.find(s.weapon);
-        if(!known(s.weapon, s.thrown ? "thrown projectile" : "fired weapon") ||
-           weapon == g_catalog.end())
-            return;
-        // A throw names its projectile, a shot its weapon
-        blam::tag_index<> const proj =
-            s.thrown ? s.weapon : weapon->second.projectile;
-        if(s.player_idx == g_net.player_idx() && !s.thrown)
-            g_fp_pose.fired = true;
-        if(!s.thrown)
-            for(u32 sound : weapon->second.fire_sounds)
-                g_audio.play(sound, s.position);
-        auto p = g_catalog.find(proj);
-        if(p == g_catalog.end() || g_projectiles.size() >= kMaxProjectiles)
-            return;
-        // Thrown at the thrower's grenade velocity, as the server does
-        f32 const speed =
-            s.thrown ? g_throw_speed : std::max(p->second.speed, 1.f);
-        bool const now =
-            p->second.fuse_starts ==
-                blam::scn::projectile::timer_starts_t::immediately &&
-            p->second.fuse.y > 0.f;
-        g_projectiles.push_back({
-            .pos     = s.position,
-            .vel     = glm::normalize(s.direction) * speed,
-            .prev    = s.position,
-            .gravity = p->second.gravity,
-            .tag     = proj,
-            .model   = p->second.model,
-            .shooter = s.player_idx,
-            .timer   = now ? p->second.fuse.y : -1.f,
-        });
+        if(known(s.weapon, s.thrown ? "thrown projectile" : "fired weapon"))
+            show_shot(s);
     };
     on.hit = [](gx_net::hit_t const& h) {
         auto it = std::find_if(
