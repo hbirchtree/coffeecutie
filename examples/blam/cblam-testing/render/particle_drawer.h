@@ -72,6 +72,7 @@ struct drawer_t
     };
 
     std::vector<flight_t> flights;
+    std::optional<Vecf3>  muzzle; /*!< The local view model's barrel, world space, this frame */
 
     /*! Takes `game`'s impact effects off the bus, for draw() to spawn */
     void listen(compo::EntityContainer& e, MapGameEvent::game_t game)
@@ -96,18 +97,19 @@ struct drawer_t
             auto it = library.effects.find(launch.effect.tag);
             if(it == library.effects.end() || launch.speed <= 0.f)
                 continue;
-            Vecf3 const path = launch.to - launch.from;
+            Vecf3 const from = launch.from_view && muzzle ? *muzzle : launch.from;
+            Vecf3 const path = launch.to - from;
             f32 const   span = glm::length(path);
             if(span <= 0.f)
                 continue;
             flight_t flight{
-                .position  = launch.from,
+                .position  = from,
                 .direction = path / span,
                 .remaining = span,
                 .speed     = launch.speed,
             };
             for(u32 system : it->second)
-                if(u32 id = sim.spawn(&library.systems[system], launch.from, flight.direction, true))
+                if(u32 id = sim.spawn(&library.systems[system], from, flight.direction, true))
                     flight.riders.push_back(id);
             flights.push_back(std::move(flight));
         }

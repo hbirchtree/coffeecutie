@@ -313,6 +313,8 @@ struct H3Scene : compo::SubsystemBase
 
     /* Impact particles: each loaded effe's systems, ready to spawn */
     particles::library_t particles;
+    /* The view model's barrel, in its own space, as posed this frame */
+    std::optional<Vecf3> first_person_muzzle;
 };
 
 void alloc_h3(compo::EntityContainer& e);

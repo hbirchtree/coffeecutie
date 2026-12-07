@@ -1933,6 +1933,36 @@ struct H3MapLoader : compo::SubsystemBase
                         draw.elements.vertex_offset -= fp.first;
     }
 
+    /* A marker on the posed view models, in their space: its node's frame
+     * is its skinning matrix with the bind pose put back */
+    std::optional<Vecf3> first_person_marker(std::vector<std::vector<Matf4>> const& skins, std::string_view name) const
+    {
+        auto const& map = *m_map;
+        auto const& fp  = m_first_person;
+        for(size_t i = 0; i < fp.models.size() && i < skins.size(); i++)
+        {
+            auto const nodes = map.span(fp.models[i]->nodes);
+            for(auto const& group : map.span(fp.models[i]->marker_groups))
+            {
+                if(map.string(group.name) != name)
+                    continue;
+                for(auto const& marker : map.span(group.markers))
+                {
+                    auto const n = static_cast<size_t>(marker.node);
+                    if(marker.node < 0 || n >= nodes.size() || n >= skins[i].size())
+                        continue;
+                    Matf4 bind(1.f);
+                    bind[0] = Vecf4(nodes[n].inverse_forward.value(), 0.f);
+                    bind[1] = Vecf4(nodes[n].inverse_left.value(), 0.f);
+                    bind[2] = Vecf4(nodes[n].inverse_up.value(), 0.f);
+                    bind[3] = Vecf4(nodes[n].inverse_position.value(), 1.f);
+                    return Vecf3(skins[i][n] * glm::inverse(bind) * Vecf4(marker.translation.value(), 1.f));
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
     /* The idle at 30 frames a second: the meshes posed and uploaded again */
     void animate_first_person(time_point const& now)
     {
@@ -1964,6 +1994,7 @@ struct H3MapLoader : compo::SubsystemBase
             fp.action = nullptr;
         auto const skins = fp.action ? first_person_skin(*fp.action, into, false)
                                      : first_person_skin(std::chrono::duration<f32>(now - fp.start).count() * 30.f);
+        m_scene.first_person_muzzle = first_person_marker(skins, "primary_trigger");
         for(auto& mesh : fp.meshes)
         {
             m_decoded = mesh.bind;
