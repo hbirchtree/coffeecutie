@@ -1,4 +1,5 @@
 #include "../render/ssao.h"
+#include "../render/ssr.h"
 #include "h3_scene.h"
 
 #include "data.h"
@@ -133,7 +134,10 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         for(int pass = 0; pass < 3; pass++)
         {
             if(pass == 1)
+            {
                 m_ssao.draw(*m_api, resources, m_vao, params, {.camera = camera->matrix, .eye = camera->camera.position});
+                m_ssr.capture(*m_api, resources, params.ssr, camera->matrix);
+            }
             if(pass == 1 && params.render_scenery)
             {
                 auto const _     = m_api->debug().scope("H3Renderer decorators");
@@ -191,8 +195,10 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     .depth = gfx::depth_state{.range = typing::vector_types::Vecd2{0.0, 1.0}, .reversed = true},
                 };
                 auto vertices     = m_vao;
-                /* View models over the world mark their normals as none */
-                i32  skip_normal  = 0;
+                /* View models over the world mark their normals as none, and
+                 * reflect no screen: they have their own depth slice */
+                i32   skip_normal = 0;
+                Vecf4 ssr_params  = m_ssr.params;
                 auto submit_draws = [&](auto& frag_u, auto& samplers, auto const& draws) {
                     return m_api->submit(
                         {
@@ -249,9 +255,11 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                             view.depth->range = typing::vector_types::Vecd2{first_person_depth, 1.0};
                             vertices          = m_first_person_vao;
                             skip_normal       = 1;
+                            ssr_params        = Vecf4(0.f);
                             if(auto res = submit_draws(frag_u, samplers, object.draws); !out)
                                 out = res;
                             skip_normal       = 0;
+                            ssr_params        = m_ssr.params;
                             vertices          = m_vao;
                             object_lit        = 0;
                             view.depth->range = typing::vector_types::Vecd2{0.0, 1.0};
@@ -448,9 +456,15 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                             {"illum_layer_xform"}, semantic::SpanOne<const Vecf4>(mat.illum_layer_xform)},
                         gfx::uniform_pair<const i32>{{"change_color"}, semantic::SpanOne<const i32>(change_color)},
                         gfx::uniform_pair<Vecf3 const>{
-                            {"change_colors"}, semantic::Span<const Vecf3>(change_colors.data(), 2)}),
+                            {"change_colors"}, semantic::Span<const Vecf3>(change_colors.data(), 2)},
+                        gfx::uniform_pair<Matf4 const>{{"ssr_prev_camera"}, semantic::SpanOne<const Matf4>(m_ssr.prev_camera)},
+                        gfx::uniform_pair<Vecf4 const>{{"ssr_params"}, semantic::SpanOne<const Vecf4>(ssr_params)}),
                             m_shadow_sampling.uniforms());
                     auto samplers = gfx::make_sampler_list(
+                        gfx::sampler_definition_t{
+                            stage_t::Fragment, {"ssr_color", 21}, m_ssr.color_sampler ? m_ssr.color_sampler : m_fallback.white_sampler},
+                        gfx::sampler_definition_t{
+                            stage_t::Fragment, {"ssr_depth", 22}, m_ssr.depth_sampler ? m_ssr.depth_sampler : m_fallback.white_sampler},
                         gfx::sampler_definition_t{stage_t::Fragment, {"diffuse", 0}, or_white(mat.diffuse)},
                         gfx::sampler_definition_t{stage_t::Fragment, {"detail", 1}, or_white(mat.detail)},
                         gfx::sampler_definition_t{stage_t::Fragment, {"detail2", 2}, or_white(mat.detail2)},
@@ -1444,6 +1458,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
   private:
     std::shared_ptr<gfx::program_t>             m_shadow_program;
     blam_render::ssao_pass_t                    m_ssao;
+    blam_render::ssr_capture_t                  m_ssr;
     std::array<Matf4, world::max_skin_nodes>    m_bones{};    /*!< The skinned draw's, bones in h3.vert */
     i32                                         m_skinned{0};
     std::unordered_map<u64, std::array<Matf4, world::max_skin_nodes>> m_unit_bones;

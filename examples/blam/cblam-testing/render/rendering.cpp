@@ -16,6 +16,7 @@
 #include "render/materials.h"
 #include "render/cascaded_shadows.h"
 #include "render/ssao.h"
+#include "render/ssr.h"
 #include "render/detail_objects.h"
 #include "render/legacy_materials.h"
 #include "selected_version.h"
@@ -1995,8 +1996,6 @@ struct MeshRenderer
     bool                 m_write_normals{false}; /* opaque passes fill BlamResources::normal */
 
     /* Ambient occlusion at half the screen, then blurred into it */
-    std::shared_ptr<gfx::texture_2d_t>   m_ssr_color, m_ssr_depth;
-    std::shared_ptr<gfx::sampler_t>      m_ssr_color_sampler, m_ssr_depth_sampler;
     /* The flashlight gel lit this frame, decoded once per bitmap */
     std::shared_ptr<gfx::texture_2d_t>   m_gel;
     std::shared_ptr<gfx::sampler_t>      m_gel_sampler;
@@ -2008,8 +2007,7 @@ struct MeshRenderer
 #endif
     std::shared_ptr<gfx::sampler_t>      m_heights_sampler;
     u32                                  m_heights_of{0}; /* TexturePack::revision they came from */
-    Matf4                                m_ssr_prev_camera{1.f};
-    Vecf4                                m_ssr_params{0.f};
+    blam_render::ssr_capture_t           m_ssr;
     Vecf4 const                          m_ssr_off{0.f};
     std::shared_ptr<gfx::rendertarget_t> m_depth_rt;
     blam_render::ssao_pass_t             m_ssao;
@@ -2058,60 +2056,30 @@ struct MeshRenderer
     {
         return std::make_tuple(
             gfx::uniform_pair{
-                {"ssr_prev_camera", 38}, semantic::SpanOne(m_ssr_prev_camera)},
+                {"ssr_prev_camera", 38}, semantic::SpanOne(m_ssr.prev_camera)},
             gfx::uniform_pair{
-                {"ssr_params", 42}, semantic::SpanOne(m_in_mirror || m_first_person ? m_ssr_off : m_ssr_params)});
+                {"ssr_params", 42}, semantic::SpanOne(m_in_mirror || m_first_person ? m_ssr_off : m_ssr.params)});
     }
 
     void add_ssr_samplers(std::vector<gfx::sampler_definition_t>& samplers) const
     {
         /* The first-person pass has its own projection */
-        if(m_in_mirror || m_first_person || m_ssr_params.x <= 0.f)
+        if(m_in_mirror || m_first_person || !m_ssr.active())
             return;
         samplers.push_back(gfx::sampler_definition_t{
-            typing::graphics::ShaderStage::Fragment, {"ssr_color"sv, 19}, m_ssr_color_sampler});
+            typing::graphics::ShaderStage::Fragment, {"ssr_color"sv, 19}, m_ssr.color_sampler});
         samplers.push_back(gfx::sampler_definition_t{
-            typing::graphics::ShaderStage::Fragment, {"ssr_depth"sv, 20}, m_ssr_depth_sampler});
+            typing::graphics::ShaderStage::Fragment, {"ssr_depth"sv, 20}, m_ssr.depth_sampler});
     }
 
     /* The opaque world as seen this frame, for the next frame's
      * reflections: one view, where the shaders kept the samplers */
     void capture_ssr()
     {
-        if(!m_render_params.ssr || m_players.size() != 1 || !screen_samplers(*m_api))
-        {
-            m_ssr_params.x = 0.f;
-            return;
-        }
-        auto const size = m_resources.color->size();
-        if(!m_ssr_color)
-        {
-            m_ssr_color         = m_api->alloc_texture(gfx::textures::d2, m_resources.color->m_format, 1);
-            m_ssr_depth         = m_api->alloc_texture(gfx::textures::d2, m_resources.depth->m_format, 1);
-            m_ssr_color_sampler = m_ssr_color->sampler();
-            m_ssr_color_sampler->alloc();
-            m_ssr_color_sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear);
-            m_ssr_depth_sampler = m_ssr_depth->sampler();
-            m_ssr_depth_sampler->alloc();
-            m_ssr_depth_sampler->set_filtering(typing::Filtering::Nearest, typing::Filtering::Nearest);
-        }
-        if(auto const have = m_ssr_color->size(); have.w != size.w || have.h != size.h)
-        {
-            m_ssr_color->alloc({size.w, size.h, 1});
-            m_ssr_depth->alloc({size.w, size.h, 1});
-        }
-        if(!m_api->perform_copy(m_resources.color, m_ssr_color) ||
-           !m_api->perform_copy(m_resources.depth, m_ssr_depth))
-        {
-            m_ssr_params.x = 0.f;
-            return;
-        }
-        f32 zero_to_one = 0.f;
-#if GLEAM_MAX_VERSION >= 0x450
-        zero_to_one = m_api->feature_info().program.dsa ? 1.f : 0.f;
-#endif
-        m_ssr_prev_camera = m_players[0].matrix;
-        m_ssr_params      = {1.f, zero_to_one, 0.f, 0.f};
+        bool const one_view = m_players.size() == 1;
+        m_ssr.capture(
+            *m_api, m_resources, m_render_params.ssr && one_view && screen_samplers(*m_api),
+            one_view ? m_players[0].matrix : Matf4(1.f));
     }
 
     void add_pack_samplers(std::vector<gfx::sampler_definition_t>& samplers) const
@@ -3615,8 +3583,8 @@ struct MeshRenderer
         Proxy& p, RenderHook::stage_t stage, gfx::stencil_state const& stencil = {})
     {
         RenderHook::reflections_t reflections;
-        if(m_ssr_params.x > 0.f)
-            reflections = {m_ssr_prev_camera, m_ssr_params, m_ssr_color_sampler, m_ssr_depth_sampler};
+        if(m_ssr.active())
+            reflections = {m_ssr.prev_camera, m_ssr.params, m_ssr.color_sampler, m_ssr.depth_sampler};
         for(auto const& [at, hook] : p.template subsystem<RenderHooks>().hooks)
         {
             if(at != stage)

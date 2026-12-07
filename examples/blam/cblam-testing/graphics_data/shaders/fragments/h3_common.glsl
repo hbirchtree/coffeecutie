@@ -161,6 +161,14 @@ layout(location=251) uniform int skip_normal;
 
 #include "octahedral.glsl"
 
+/* Screen-space reflections, as Halo 1's */
+const bool SCREEN_SAMPLERS = true;
+layout(location=320) uniform mat4 ssr_prev_camera; /* 320-323 */
+layout(location=324) uniform vec4 ssr_params;
+layout(location=325, binding=21) uniform sampler2D ssr_color;
+layout(location=326, binding=22) uniform sampler2D ssr_depth;
+#include "ssr.glsl"
+
 const float detail_multiplier = 4.59479; /* 2^2.2 */
 
 vec3 decode(vec3 c, float curve)
@@ -440,6 +448,7 @@ vec3 material_specular(
             vec4 c     = texture(env_map, dir);
             reflection = pow(max(c.rgb, vec3(0.0)), vec3(env_curve)) * c.a;
         }
+        reflection = with_screen_reflection(reflection, screen_reflection(f_world_pos, r, 0.0));
         env = reflection * (env_contribution * mask * coeff) * env_tint.rgb * max(area, vec3(0.0));
     }
     return mask * coeff *

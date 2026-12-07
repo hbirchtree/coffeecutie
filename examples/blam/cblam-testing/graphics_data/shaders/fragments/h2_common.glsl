@@ -138,6 +138,16 @@ layout(location=60) uniform int skip_normal;
 
 #include "octahedral.glsl"
 
+#if !H2_SKY
+/* Screen-space reflections, as Halo 1's */
+const bool SCREEN_SAMPLERS = true;
+layout(location=61) uniform mat4 ssr_prev_camera; /* 61-64 */
+layout(location=65) uniform vec4 ssr_params;
+layout(location=66, binding=9) uniform sampler2D ssr_color;
+layout(location=67, binding=10) uniform sampler2D ssr_depth;
+#include "ssr.glsl"
+#endif
+
 vec3 surface_normal()
 {
     /* Sections without a usable normal stream fall back to the face normal */
@@ -310,8 +320,8 @@ void main()
         vec3 r = reflect(-v, shading_normal);
         float glance = pow(1.0 - clamp(dot(shading_normal, v), 0.0, 1.0), 2.0);
         vec4 tint = mix(env_facing, env_glancing, glance);
-        color += texture(env, vec3(-r.y, r.z, r.x)).rgb * tint.rgb * tint.a *
-                 base.a * light;
+        vec3 cube = with_screen_reflection(texture(env, vec3(-r.y, r.z, r.x)).rgb, screen_reflection(f_world_pos, r, 0.0));
+        color += cube * tint.rgb * tint.a * base.a * light;
     }
 #if H2_ILLUM
     if(!only_env)
