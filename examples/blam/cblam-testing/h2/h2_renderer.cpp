@@ -1,4 +1,5 @@
 #include "../render/ssao.h"
+#include "../render/ssr.h"
 #include "h2_scene.h"
 
 #include "data.h"
@@ -156,7 +157,10 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         for(int pass = 0; pass < 4; pass++)
         {
             if(pass == 2)
+            {
                 m_ssao.draw(*m_api, resources, m_vao, debug, {.camera = camera->matrix, .eye = camera->camera.position});
+                m_ssr.capture(*m_api, resources, debug.ssr, camera->matrix);
+            }
             /* Opaque depth done: what the sea measures its depth against */
             if(pass == 2)
                 m_depth_target->copy(
@@ -252,10 +256,13 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                         {"camera_position"}, semantic::SpanOne<const Vecf3>(eye)});
                 i32  alpha_test = mat.alpha_test ? 1 : 0;
                 i32  bumped     = mat.bump.sampler ? 1 : 0;
-                i32  skip_normal = pass != 1 ? 1 : 0;
+                i32   skip_normal = pass != 1 ? 1 : 0;
+                Vecf4 ssr_params  = m_ssr.params;
                 auto frag_u     = std::tuple_cat(gfx::make_uniform_list(
                     typing::graphics::ShaderStage::Fragment,
                     gfx::uniform_pair<const i32>{{"skip_normal"}, semantic::SpanOne<const i32>(skip_normal)},
+                    gfx::uniform_pair<Matf4 const>{{"ssr_prev_camera"}, semantic::SpanOne<const Matf4>(m_ssr.prev_camera)},
+                    gfx::uniform_pair<Vecf4 const>{{"ssr_params"}, semantic::SpanOne<const Vecf4>(ssr_params)},
                     gfx::uniform_pair<const i32>{
                         {"alpha_test"},
                         semantic::SpanOne<const i32>(alpha_test)},
@@ -310,6 +317,14 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                                       ? scene.lightmap_sampler
                                       : m_fallback.white_array_sampler;
                 auto samplers = gfx::make_sampler_list(
+                    gfx::sampler_definition_t{
+                        typing::graphics::ShaderStage::Fragment,
+                        {"ssr_color", 9},
+                        m_ssr.color_sampler ? m_ssr.color_sampler : m_fallback.white_sampler},
+                    gfx::sampler_definition_t{
+                        typing::graphics::ShaderStage::Fragment,
+                        {"ssr_depth", 10},
+                        m_ssr.depth_sampler ? m_ssr.depth_sampler : m_fallback.white_sampler},
                     gfx::sampler_definition_t{
                         typing::graphics::ShaderStage::Fragment,
                         {"diffuse", 0},
@@ -405,6 +420,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                     gfx::draw_buffer_t color{.index = 0};
                     gfx::draw_buffer_t normals{.index = pass == 1 && resources.normal ? 1u : 0u};
                     skip_normal = pass != 1 || near ? 1 : 0;
+                    ssr_params  = near ? Vecf4(0.f) : m_ssr.params;
                     /* Only skinned draws pay for the bone palette */
                     auto send = [&](auto&&... extra) {
                         return cull ? m_api->submit(
@@ -1107,6 +1123,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     blam_render::CascadedShadowMap  m_shadows;
     std::shared_ptr<gfx::program_t> m_shadow_program;
     blam_render::ssao_pass_t        m_ssao;
+    blam_render::ssr_capture_t      m_ssr;
     struct static_draw_t
     {
         gfx::draw_command::data_t cmd;
