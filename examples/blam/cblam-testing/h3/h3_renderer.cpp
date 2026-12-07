@@ -1,3 +1,4 @@
+#include "../render/ssao.h"
 #include "h3_scene.h"
 
 #include "data.h"
@@ -127,8 +128,12 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
          * blended, then additive */
         static constexpr std::array<char const*, 3> pass_names = {
             "H3Renderer opaque", "H3Renderer blended", "H3Renderer additive"};
+        if(resources.normal)
+            resources.offscreen->clear(Vecf4(0.f), 1);
         for(int pass = 0; pass < 3; pass++)
         {
+            if(pass == 1)
+                m_ssao.draw(*m_api, resources, m_vao, params, {.camera = camera->matrix, .eye = camera->camera.position});
             if(pass == 1 && params.render_scenery)
             {
                 auto const _     = m_api->debug().scope("H3Renderer decorators");
@@ -186,6 +191,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     .depth = gfx::depth_state{.range = typing::vector_types::Vecd2{0.0, 1.0}, .reversed = true},
                 };
                 auto vertices     = m_vao;
+                /* View models over the world mark their normals as none */
+                i32  skip_normal  = 0;
                 auto submit_draws = [&](auto& frag_u, auto& samplers, auto const& draws) {
                     return m_api->submit(
                         {
@@ -201,7 +208,10 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                         view,
                         gfx::depth_extended_state{.depth_write = pass == 0},
                         gfx::blend_state{.additive = mat.additive},
-                        gfx::cull_state{.front_face = cull_front});
+                        gfx::cull_state{.front_face = cull_front},
+                        /* The opaque pass also fills the normal buffer, for SSAO */
+                        gfx::draw_buffer_t{.index = 0},
+                        gfx::draw_buffer_t{.index = pass == 0 && resources.normal ? 1u : 0u});
                 };
                 static std::vector<ObjectDraws> const no_objects;
                 std::array<Vecf4, 5>                  object_light{};
@@ -238,8 +248,10 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                             light_count      = pack_lights(first_person_entity, camera->camera.position);
                             view.depth->range = typing::vector_types::Vecd2{first_person_depth, 1.0};
                             vertices          = m_first_person_vao;
+                            skip_normal       = 1;
                             if(auto res = submit_draws(frag_u, samplers, object.draws); !out)
                                 out = res;
+                            skip_normal       = 0;
                             vertices          = m_vao;
                             object_lit        = 0;
                             view.depth->range = typing::vector_types::Vecd2{0.0, 1.0};
@@ -364,6 +376,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                             {"albedo_tint"}, semantic::SpanOne<const Vecf4>(mat.tint)},
                         gfx::uniform_pair<const i32>{
                             {"blended"}, semantic::SpanOne<const i32>(blended)},
+                        gfx::uniform_pair<const i32>{
+                            {"skip_normal"}, semantic::SpanOne<const i32>(skip_normal)},
                         gfx::uniform_pair<Vecf3 const>{
                             {"curves"}, semantic::SpanOne<const Vecf3>(mat.curves)},
                         gfx::uniform_pair<const i32>{
@@ -1429,6 +1443,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
 
   private:
     std::shared_ptr<gfx::program_t>             m_shadow_program;
+    blam_render::ssao_pass_t                    m_ssao;
     std::array<Matf4, world::max_skin_nodes>    m_bones{};    /*!< The skinned draw's, bones in h3.vert */
     i32                                         m_skinned{0};
     std::unordered_map<u64, std::array<Matf4, world::max_skin_nodes>> m_unit_bones;

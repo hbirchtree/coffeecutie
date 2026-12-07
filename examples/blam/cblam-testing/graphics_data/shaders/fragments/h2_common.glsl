@@ -131,6 +131,12 @@ vec3 fogged(vec3 color)
 #endif
 
 layout(location=0) out vec4 out_color;
+/* The opaque world's normals for SSAO; the sky, sea, blended surfaces and
+ * view models mark theirs as none */
+layout(location=1) out vec4 out_normal;
+layout(location=60) uniform int skip_normal;
+
+#include "octahedral.glsl"
 
 vec3 surface_normal()
 {
@@ -165,6 +171,11 @@ float sun_shade(vec3 n)
 
 void main()
 {
+#if !H2_SKY && !H2_WATER
+    out_normal = skip_normal != 0 ? vec4(0.0) : vec4(octahedral(surface_normal()), 1.0, 1.0);
+#else
+    out_normal = vec4(0.0);
+#endif
 #if H2_PLASMA
     float a = texture(diffuse, f_texcoord).r;
     float b = texture(detail, f_detail_uv + time * vec2(0.03, -0.21)).r;

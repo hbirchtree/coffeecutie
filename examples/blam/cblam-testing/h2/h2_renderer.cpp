@@ -1,3 +1,4 @@
+#include "../render/ssao.h"
 #include "h2_scene.h"
 
 #include "data.h"
@@ -146,12 +147,16 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         /* Below the horizon, where the sky model ends */
         resources.offscreen->clear(
             Vecf4(debug.debug_clear ? debug.clear_color : scene.sky_clear, 1.f));
+        if(resources.normal)
+            resources.offscreen->clear(Vecf4(0.f), 1);
         size_t draws_total = 0, draws_visible = 0;
         /* Sky first (never writes depth), opaque, then water blended over
          * everything */
         std::optional<Coffee::DProfContext> prof{std::in_place, "H2 passes"};
         for(int pass = 0; pass < 4; pass++)
         {
+            if(pass == 2)
+                m_ssao.draw(*m_api, resources, m_vao, debug, {.camera = camera->matrix, .eye = camera->camera.position});
             /* Opaque depth done: what the sea measures its depth against */
             if(pass == 2)
                 m_depth_target->copy(
@@ -247,8 +252,10 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                         {"camera_position"}, semantic::SpanOne<const Vecf3>(eye)});
                 i32  alpha_test = mat.alpha_test ? 1 : 0;
                 i32  bumped     = mat.bump.sampler ? 1 : 0;
+                i32  skip_normal = pass != 1 ? 1 : 0;
                 auto frag_u     = std::tuple_cat(gfx::make_uniform_list(
                     typing::graphics::ShaderStage::Fragment,
+                    gfx::uniform_pair<const i32>{{"skip_normal"}, semantic::SpanOne<const i32>(skip_normal)},
                     gfx::uniform_pair<const i32>{
                         {"alpha_test"},
                         semantic::SpanOne<const i32>(alpha_test)},
@@ -393,6 +400,11 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                         .depth_write =
                             !mat.sky && !mat.water && !mat.additive && !mat.blended};
                     gfx::blend_state blend{.additive = mat.additive};
+                    /* The opaque pass also fills the normal buffer, for SSAO; view
+                     * models over the world mark theirs as none */
+                    gfx::draw_buffer_t color{.index = 0};
+                    gfx::draw_buffer_t normals{.index = pass == 1 && resources.normal ? 1u : 0u};
+                    skip_normal = pass != 1 || near ? 1 : 0;
                     /* Only skinned draws pay for the bone palette */
                     auto send = [&](auto&&... extra) {
                         return cull ? m_api->submit(
@@ -405,6 +417,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                                           depth,
                                           blend,
                                           gfx::cull_state{.front_face = false},
+                                          color,
+                                          normals,
                                           extra...)
                                     : m_api->submit(
                                           command,
@@ -415,6 +429,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                                           view,
                                           depth,
                                           blend,
+                                          color,
+                                          normals,
                                           extra...);
                     };
                     auto res = skinned ? send(m_bones_list) : send();
@@ -1090,6 +1106,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
 
     blam_render::CascadedShadowMap  m_shadows;
     std::shared_ptr<gfx::program_t> m_shadow_program;
+    blam_render::ssao_pass_t        m_ssao;
     struct static_draw_t
     {
         gfx::draw_command::data_t cmd;
