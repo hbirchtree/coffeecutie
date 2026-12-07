@@ -246,6 +246,12 @@ inline i16 rounds_loaded_maximum(magazine_t const& magazine)
     return magazine.rounds_loaded_maximum.value();
 }
 
+/*! Rounds a weapon comes with, past the first magazine */
+inline i16 rounds_total_initial(magazine_t const& magazine)
+{
+    return magazine.rounds_total_initial.value();
+}
+
 inline f32 reload_time(magazine_t const& magazine)
 {
     return magazine.reload_time.value();
