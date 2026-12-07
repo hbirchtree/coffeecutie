@@ -474,6 +474,8 @@ struct H2MapLoader : compo::SubsystemBase
         m_scene.animations.clear();
         m_scene.animated_objects.clear();
         m_scene.first_person = {};
+        m_scene.views.clear();
+        m_scene.view_weapons.clear();
         m_animation_index.clear();
         m_scene.water = {};
         m_scene.lightmap_tex.reset();
@@ -1838,6 +1840,37 @@ struct H2MapLoader : compo::SubsystemBase
                 unit_view.render_model.tag,
                 *body_tag,
                 m_scene.animations[*stance]);
+        /* The other weapons that can be held, each with its own view model */
+        m_scene.views        = {fp};
+        m_scene.view_weapons = {m_loadout[0].id.tag};
+        for(u32 const tag : holdable_weapons(map))
+        {
+            if(std::ranges::find(m_scene.view_weapons, tag) != m_scene.view_weapons.end())
+                continue;
+            auto const weapon_view = map.template get<dim::obj::weapon_t>(dim::datum_index::of(tag));
+            auto       views       = weapon_view ? weapon_view->first_person.data(map.magic()) : decltype(weapon->first_person.data(map.magic())){};
+            if(!weapon_view || views.has_error() || views.value().empty())
+                continue;
+            auto const* jmad  = map.tag_at(views.value()[0].animations.tag_id);
+            auto const* model = map.tag_at(views.value()[0].model.tag_id);
+            if(!jmad || !model || !hands_tag)
+                continue;
+            H2Scene::first_person_t view{.body = fp.body, .eye = fp.eye};
+            view.hands  = add(hands_tag, view_animation(map, pool, *jmad, *hands_tag, "first_person:idle"));
+            view.weapon = add(model, view_animation(map, pool, *jmad, *model, "first_person:idle", hands_tag));
+            auto view_clip = [&](std::string_view name) {
+                return H2Scene::first_person_t::clip_t{
+                    .hands  = static_cast<i32>(view_animation(map, pool, *jmad, *hands_tag, name).value_or(~0u)),
+                    .weapon = static_cast<i32>(view_animation(map, pool, *jmad, *model, name, hands_tag).value_or(~0u)),
+                };
+            };
+            view.fire         = view_clip("first_person:fire_1:var1");
+            view.reload_full  = view_clip("first_person:reload_full");
+            view.reload_empty = view_clip("first_person:reload_empty");
+            m_scene.views.push_back(view);
+            m_scene.view_weapons.push_back(tag);
+        }
+        cDebug("H2: {} view models", m_scene.views.size());
         cDebug(
             "H2: first person: hands {} weapon {} ({}) body {} eye ({:.3f}, {:.3f}, {:.3f})",
             hands_tag ? map.name_of(*hands_tag) : "-",
