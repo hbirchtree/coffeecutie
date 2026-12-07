@@ -597,8 +597,8 @@ struct ProjectileFlightEvent
 {
     static constexpr auto event_type = GameEvent::ProjectileFlight;
 
-    GameTag<blam::tag_class_t::effe, blam::tag_class_t::cont> effect{}; /*!< Effect or contrail */
-    Vecf3                                                     from{};
+    GameTag<blam::tag_class_t::effe, blam::tag_class_t::cont, blam::tag_class_t::MGS2> effect{}; /*!< Effect, contrail or light volume */
+    Vecf3 from{};
     Vecf3                            to{};
     libc_types::f32                  speed{0.f}; /*!< World units per second */
     bool from_view{false}; /*!< A local seat's own: drawn from its view model's barrel */

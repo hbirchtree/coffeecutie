@@ -25,18 +25,36 @@ struct look_t
     bool    ribbon{false};        /*!< Contrail segments: as long as the gap they span */
 };
 
+/*! Sprites strung behind what carries them, as a light volume's */
+struct volume_t
+{
+    struct sprite_t
+    {
+        f32   back{0.f}; /*!< World units behind the head */
+        f32   size{0.f};
+        Vecf4 color{1.f};
+    };
+
+    u32                   look{0};
+    std::vector<sprite_t> sprites;
+};
+
 /*! A map's particles: systems, their looks, and the effects that spawn them */
 struct library_t
 {
-    std::vector<system_t>                               systems;
-    std::vector<look_t>                                 looks;
-    std::unordered_map<libc_types::u32, std::vector<u32>> effects; /*!< effe tag to systems */
+    std::vector<system_t>                                 systems;
+    std::vector<look_t>                                   looks;
+    std::vector<volume_t>                                 volumes;
+    std::unordered_map<libc_types::u32, std::vector<u32>> effects;      /*!< effe tag to systems */
+    std::unordered_map<libc_types::u32, std::vector<u32>> volumes_of;   /*!< MGS2 tag to volumes */
 
     void clear()
     {
         systems.clear();
         looks.clear();
+        volumes.clear();
         effects.clear();
+        volumes_of.clear();
     }
 };
 
@@ -69,6 +87,7 @@ struct drawer_t
         f32              speed{0.f};
         bool             started{false};
         std::vector<u32> riders;
+        std::vector<u32> volumes; /*!< Into library_t::volumes */
     };
 
     std::vector<flight_t> flights;
@@ -94,8 +113,9 @@ struct drawer_t
     {
         for(auto const& launch : std::exchange(launches, {}))
         {
-            auto it = library.effects.find(launch.effect.tag);
-            if(it == library.effects.end() || launch.speed <= 0.f)
+            auto       it      = library.effects.find(launch.effect.tag);
+            auto const volumes = library.volumes_of.find(launch.effect.tag);
+            if((it == library.effects.end() && volumes == library.volumes_of.end()) || launch.speed <= 0.f)
                 continue;
             Vecf3 const from = launch.from_view && muzzle ? *muzzle : launch.from;
             Vecf3 const path = launch.to - from;
@@ -108,9 +128,12 @@ struct drawer_t
                 .remaining = span,
                 .speed     = launch.speed,
             };
-            for(u32 system : it->second)
-                if(u32 id = sim.spawn(&library.systems[system], from, flight.direction, true))
-                    flight.riders.push_back(id);
+            if(it != library.effects.end())
+                for(u32 system : it->second)
+                    if(u32 id = sim.spawn(&library.systems[system], from, flight.direction, true))
+                        flight.riders.push_back(id);
+            if(volumes != library.volumes_of.end())
+                flight.volumes = volumes->second;
             flights.push_back(std::move(flight));
         }
         for(auto& flight : flights)
@@ -169,6 +192,19 @@ struct drawer_t
         sim.step(dt);
         sprites.clear();
         sim.sprites(sprites);
+        /* Light volumes string out behind their flights */
+        for(auto const& flight : flights)
+            for(u32 v : flight.volumes)
+                if(v < library.volumes.size())
+                    for(auto const& sprite : library.volumes[v].sprites)
+                        sprites.push_back({
+                            .position = flight.position - flight.direction * sprite.back,
+                            .velocity = flight.direction * flight.speed,
+                            .axis     = flight.direction,
+                            .size     = sprite.size,
+                            .color    = sprite.color,
+                            .look     = library.volumes[v].look,
+                        });
         if(sprites.empty() || !out.program || !out.api)
             return;
         std::stable_sort(sprites.begin(), sprites.end(), [](auto const& a, auto const& b) { return a.look < b.look; });
