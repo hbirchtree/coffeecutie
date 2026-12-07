@@ -201,6 +201,13 @@ struct SingleDisplayInfo : DisplayInfo
     }
 };
 
+/* Whether the picture may be going out to an audience: a streaming or
+ * recording program runs, or a capture hook is in this process */
+struct CaptureDetection
+{
+    virtual bool capturing() = 0;
+};
+
 struct ScreensaverInfo
 {
     virtual bool isEnabled() const        = 0;
@@ -995,6 +1002,7 @@ struct AppLoadableService
 using AppInfo             = detail::tag_t<interfaces::AppInfo>;
 using HIDPreferences      = detail::tag_t<interfaces::HIDPreferences>;
 using BatteryProvider     = detail::tag_t<interfaces::BatteryProvider>;
+using CaptureDetection    = detail::tag_t<interfaces::CaptureDetection>;
 using Clipboard           = detail::tag_t<interfaces::Clipboard>;
 using ControllerInput     = detail::tag_t<interfaces::ControllerInput>;
 using CPUClockProvider    = detail::tag_t<interfaces::CPUClockProvider>;

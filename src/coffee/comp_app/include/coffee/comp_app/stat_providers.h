@@ -4,6 +4,7 @@
 #include "services.h"
 
 #include <chrono>
+#include <optional>
 
 namespace comp_app {
 
@@ -71,6 +72,20 @@ struct SysHWMonStats
 
   private:
     std::map<std::string, std::vector<std::string>> m_stats;
+};
+#endif
+
+#if defined(COFFEE_LINUX)
+/* Looks for OBS and the like among running processes, at most every 20 s */
+struct SysCaptureDetection
+    : interfaces::CaptureDetection
+    , AppService<SysCaptureDetection, CaptureDetection>
+{
+    bool capturing() final;
+
+  private:
+    std::optional<std::chrono::steady_clock::time_point> m_checked;
+    bool                                                 m_capturing{false};
 };
 #endif
 

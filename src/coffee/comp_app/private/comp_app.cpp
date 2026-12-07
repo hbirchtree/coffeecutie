@@ -6,6 +6,8 @@
 #include <platforms/sysinfo.h>
 
 #if defined(COFFEE_LINUX)
+#include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -166,6 +168,39 @@ libc_types::u64 SysMemoryStats::resident()
 {
     return platform::info::memory::resident();
 }
+
+#if defined(COFFEE_LINUX)
+bool SysCaptureDetection::capturing()
+{
+    using namespace std::chrono_literals;
+    auto const now = std::chrono::steady_clock::now();
+    if(m_checked && now - *m_checked < 20s)
+        return m_capturing;
+    m_checked = now;
+    /* Game capture through obs-vkcapture runs us with this set */
+    if(std::getenv("OBS_VKCAPTURE"))
+        return m_capturing = true;
+    /* As Chatterino's streamer mode looks for them; comm is cut at 15 */
+    constexpr std::string_view programs[] = {"obs", "twitch studio", "streamlabs desk"};
+    std::error_code ec;
+    for(auto const& entry : std::filesystem::directory_iterator("/proc", ec))
+    {
+        auto const pid = entry.path().filename().string();
+        if(pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos)
+            continue;
+        std::ifstream comm(entry.path() / "comm");
+        std::string   name;
+        if(!std::getline(comm, name))
+            continue;
+        for(auto& c : name)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for(auto program : programs)
+            if(name == program)
+                return m_capturing = true;
+    }
+    return m_capturing = false;
+}
+#endif
 
 interfaces::BatteryProvider::PowerSource SysBattery::source() const
 {

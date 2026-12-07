@@ -769,6 +769,11 @@ void addDefaults(
     C_ERROR_CHECK(ec);
 #endif
 
+#if defined(COFFEE_LINUX) && !defined(COFFEE_ANDROID)
+    loader.registerAll<detail::subsystem_list<comp_app::SysCaptureDetection>>(container, ec);
+    C_ERROR_CHECK(ec);
+#endif
+
     if constexpr(compile_info::debug_mode)
     {
         /* TODO: Conditionally load based on availability */
