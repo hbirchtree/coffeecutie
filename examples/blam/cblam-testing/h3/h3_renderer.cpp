@@ -56,6 +56,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         if(!scene.loaded)
             return;
         ensure_gpu();
+        pose_units(p, scene, now);
         if(scene.generation != m_generation)
         {
             m_vao->set_buffer(gfx::buffers::vertex, scene.vertex_buf, 0);
@@ -173,7 +174,10 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     gfx::uniform_pair<Vecf2 const>{
                         {"bump_scale"}, semantic::SpanOne<const Vecf2>(mat.bump_scale)},
                     gfx::uniform_pair<Matf4 const>{
-                        {"model"}, semantic::SpanOne<const Matf4>(model_matrix)});
+                        {"model"}, semantic::SpanOne<const Matf4>(model_matrix)},
+                    gfx::uniform_pair<const i32>{{"skinned"}, semantic::SpanOne<const i32>(m_skinned)},
+                    gfx::uniform_pair<Matf4 const>{
+                        {"bones"}, semantic::Span<const Matf4>(m_bones.data(), m_bones.size())});
                 i32 alpha_test = !mat.alpha_test ? 0 : mat.alpha_test_map.sampler ? 2 : 1;
                 i32 blended    = pass;
                 auto view = gfx::view_state{
@@ -214,6 +218,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     model_matrix  = Matf4(1.f);
                     object_lit    = 0;
                     change_colors = white_colors;
+                    m_skinned     = 0;
                     /* The level by the lights nearest the camera, objects by theirs */
                     light_count = pack_lights(0, camera->camera.position);
                     if(!mat.draws.empty())
@@ -240,15 +245,17 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                             view.depth->range = typing::vector_types::Vecd2{0.0, 1.0};
                             continue;
                         }
-                        auto const* placed = shown(p, object.entity);
+                        auto const* placed = shown(p, scene, object.entity);
                         if(!placed || placed->camouflaged ||
                            !in_view(frustum, object.sphere(placed->transform)))
                             continue;
                         model_matrix  = placed->transform;
-                        light_count   = pack_lights(owner_of(object.entity), placed->position);
-                        change_colors = colors_of(owner_of(object.entity));
+                        light_count   = pack_lights(object.entity, placed->position);
+                        change_colors = colors_of(object.entity);
+                        m_skinned     = skin(object.entity);
                         if(auto res = submit_draws(frag_u, samplers, object.draws); !out)
                             out = res;
+                        m_skinned = 0;
                     }
                     return out;
                 };
@@ -500,14 +507,54 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     }
 
   private:
-    /* An object's placement, none once it is gone; a unit's standing draws
-     * while it lives, its corpse's once it is dead */
-    static Model const* shown(Proxy& p, u64 entity)
+    /* An object's placement, none once it is gone, or dead with no fall to
+     * lie in (a unit not skinned stands in its bind pose) */
+    static Model const* shown(Proxy& p, H3Scene const& scene, u64 entity)
     {
-        u64 const   owner  = owner_of(entity);
-        auto const* status = p.template get<BipedStatus>(owner);
-        bool const  dead   = status && status->dead;
-        return dead != (owner != entity) ? nullptr : p.template get<Model>(owner);
+        auto const* status = p.template get<BipedStatus>(entity);
+        if(status && status->dead)
+            if(auto it = scene.units.find(entity); it == scene.units.end() || it->second.death < 0)
+                return nullptr;
+        return p.template get<Model>(entity);
+    }
+
+    /* Each unit's skinning matrices this frame: its idle, its fall from when it died */
+    void pose_units(Proxy& p, H3Scene const& scene, time_point const& now)
+    {
+        /* An hour's wrap keeps f32 seconds precise; same clock as the Halo 2 renderer */
+        f32 const seconds = std::fmod(std::chrono::duration<f32>(now.time_since_epoch()).count(), 3600.f);
+        if(scene.generation != m_units_generation)
+        {
+            m_unit_bones.clear();
+            m_died.clear();
+            m_units_generation = scene.generation;
+        }
+        for(auto const& [entity, unit] : scene.units)
+        {
+            auto const* status = p.template get<BipedStatus>(entity);
+            bool const  dead   = status && status->dead && unit.death >= 0;
+            auto&       bones  = m_unit_bones[entity];
+            if(!dead)
+            {
+                m_died.erase(entity);
+                /* Out of step with each other */
+                f32 const phase = static_cast<f32>(entity % 97) * .37f;
+                world::pose_clip(scene.animations[unit.idle], seconds + phase, true, Span<Matf4>(bones.data(), bones.size()));
+                continue;
+            }
+            f32 const since = seconds - m_died.try_emplace(entity, seconds).first->second;
+            world::pose_clip(scene.animations[static_cast<size_t>(unit.death)], since, false, Span<Matf4>(bones.data(), bones.size()));
+        }
+    }
+
+    /* Loads an object's skinning matrices for its draws: 1 when it is a unit */
+    i32 skin(u64 entity)
+    {
+        auto it = m_unit_bones.find(entity);
+        if(it == m_unit_bones.end())
+            return 0;
+        m_bones = it->second;
+        return 1;
     }
 
     /* Bloom targets: what blooms at a quarter size, halved three times,
@@ -704,7 +751,10 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         auto  vert_u = gfx::make_uniform_list(
             typing::graphics::ShaderStage::Vertex,
             gfx::uniform_pair<Matf4 const>{{"light", 0}, semantic::SpanOne<const Matf4>(light)},
-            gfx::uniform_pair<Matf4 const>{{"model", 4}, semantic::SpanOne<const Matf4>(model)});
+            gfx::uniform_pair<Matf4 const>{{"model", 4}, semantic::SpanOne<const Matf4>(model)},
+            gfx::uniform_pair<const i32>{{"skinned", 250}, semantic::SpanOne<const i32>(m_skinned)},
+            gfx::uniform_pair<Matf4 const>{{"bones", 256}, semantic::Span<const Matf4>(m_bones.data(), m_bones.size())});
+        m_skinned = 0;
         auto depth = [&](std::shared_ptr<gfx::rendertarget_t> const& target,
                          typing::vector_types::Veci4 const&          view,
                          std::vector<gfx::draw_command::data_t> const& data) {
@@ -749,13 +799,14 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     continue;
                 for(auto const& object : mat.object_draws)
                 {
-                    auto const* placed = shown(p, object.entity);
+                    auto const* placed = shown(p, scene, object.entity);
                     if(!placed)
                         continue;
                     Vecf4 const sphere = object.sphere(placed->transform);
                     if(!m_shadows.covers(c, Vecf3(sphere), sphere.w))
                         continue;
-                    model = placed->transform;
+                    model     = placed->transform;
+                    m_skinned = skin(object.entity);
                     m_api->submit(
                         {
                             .program       = m_shadow_program,
@@ -769,6 +820,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 }
             }
         }
+        m_skinned = 0;
     }
 
     /* The lights nearest the camera, as simple_lights.fx reads them; lights
@@ -978,7 +1030,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                         m_camo_draws.push_back({&object.draws, first_person.transform, true});
                     continue;
                 }
-                auto const* placed = shown(p, object.entity);
+                auto const* placed = shown(p, scene, object.entity);
                 if(placed && placed->camouflaged && in_view(frustum, object.sphere(placed->transform)))
                     m_camo_draws.push_back({&object.draws, placed->transform, false});
             }
@@ -1294,7 +1346,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         auto& api = *m_api;
 
         /* The level and objects, and the first person's own vertices */
-        m_vao              = world::alloc_vertex_layout(api, false);
+        m_vao              = world::alloc_vertex_layout(api, true);
         m_first_person_vao = world::alloc_vertex_layout(api, false);
 
         /* Stand-ins for render methods without a usable texture */
@@ -1377,6 +1429,11 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
 
   private:
     std::shared_ptr<gfx::program_t>             m_shadow_program;
+    std::array<Matf4, world::max_skin_nodes>    m_bones{};    /*!< The skinned draw's, bones in h3.vert */
+    i32                                         m_skinned{0};
+    std::unordered_map<u64, std::array<Matf4, world::max_skin_nodes>> m_unit_bones;
+    std::unordered_map<u64, f32>                m_died; /*!< When a unit died, s into the hour */
+    u32                                         m_units_generation{~0u};
     blam_render::CascadedShadowMap              m_shadows;
     struct StaticDraw
     {

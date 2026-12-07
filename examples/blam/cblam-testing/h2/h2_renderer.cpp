@@ -630,14 +630,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
      * last frame, between frames blended */
     void pose(H2Scene::animation_t const& animation, f32 seconds, bool loop = true)
     {
-        if(animation.frames == 0)
-            return;
-        auto const [f0, f1, t] = loop ? world::loop_frame(seconds * animation.rate, animation.frames)
-                                      : world::once_frame(seconds * animation.rate, animation.frames);
-        u32 const n            = std::min<u32>(animation.nodes, m_bones.size());
-        for(u32 i = 0; i < n; i++)
-            m_bones[i] = animation.palette[f0 * animation.nodes + i] * (1.f - t) +
-                         animation.palette[f1 * animation.nodes + i] * t;
+        world::pose_clip(animation, seconds, loop, Span<Matf4>(m_bones.data(), m_bones.size()));
     }
 
     /* Moving and animated objects cast into each cascade; the BSP and

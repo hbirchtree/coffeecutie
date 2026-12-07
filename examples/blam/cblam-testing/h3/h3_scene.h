@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../world/placement.h"
+#include "../world/skin.h"
 #include "../world/types.h"
 #include "../render/particle_drawer.h"
 #include "h3_lighting.h"
@@ -170,20 +171,6 @@ inline constexpr u64 first_person_entity = 0x4650'0000'0000'0000ull;
 /* One view model a weapon that can be held, from first_person_entity up */
 inline constexpr u64 first_person_views = 64;
 
-/*! A unit's corpse: its draws lying down, shown once it is dead */
-inline constexpr u64 corpse_entity = 0x4300'0000'0000'0000ull;
-
-inline constexpr u64 corpse_of(u64 entity)
-{
-    return entity | corpse_entity;
-}
-
-/*! The entity drawn by an object's draws, a corpse's unit */
-inline constexpr u64 owner_of(u64 entity)
-{
-    return entity & ~corpse_entity;
-}
-
 inline constexpr bool is_first_person(u64 entity)
 {
     return entity >= first_person_entity && entity < first_person_entity + first_person_views;
@@ -304,6 +291,14 @@ struct H3Scene : compo::SubsystemBase
     std::array<Texture, 2>                      area_specular;
     /* Primary and secondary change colours per object entity */
     std::unordered_map<u64, std::array<Vecf3, 2>> change_colors;
+    /*! A placed unit, skinned on the GPU: its idle loop, then its fall once dead */
+    struct unit_t
+    {
+        u32 idle{0};
+        i32 death{-1}; /*!< Into animations; none and it goes from view when dead */
+    };
+    std::vector<world::skin_clip_t>    animations;
+    std::unordered_map<u64, unit_t>    units;
 
     /*! The baked light under `position`, from whichever loaded BSP's
      * lightmap lies highest below it */
