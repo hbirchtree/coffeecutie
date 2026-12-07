@@ -1852,11 +1852,41 @@ struct H3MapLoader : compo::SubsystemBase
             m_scene.change_colors[first_person_entity] = change_colors_of(*unit, player->third_person_variant);
             m_footsteps = map.get<el::material_effects_t>(unit->material_effects).data;
         }
-        auto const profiles = map.span(scnr.starting_profiles);
-        auto const weapon   = profiles.empty() ? el::tagged<el::weapon_t>{}
-                                               : map.get<el::weapon_t>(profiles[0].primary_weapon);
-        auto const views = weapon ? map.span(weapon->first_person) : Span<el::weapon_first_person_t const>();
         auto const hands = map.get<el::render_model_t>(player->first_person_hands);
+        auto const light = m_scene.light_below(eye);
+        /* A view model for each weapon that can be held, the starting one first */
+        m_views.clear();
+        m_view_weapons.clear();
+        for(auto const* ref : holdable_weapons(scnr))
+        {
+            auto const weapon = map.get<el::weapon_t>(*ref);
+            if(!weapon || m_views.size() >= first_person_views ||
+               std::ranges::find(m_view_weapons, ref->tag_id.value()) != m_view_weapons.end())
+                continue;
+            fp = {};
+            load_view(map, hands, weapon, first_person_entity + m_views.size(), light ? &*light : nullptr);
+            m_views.push_back(std::move(fp));
+            m_view_weapons.push_back(ref->tag_id.value());
+        }
+        m_view_active = 0;
+        fp            = {};
+        if(!m_views.empty())
+            std::swap(fp, m_views[0]);
+        m_scene.first_person_active = first_person_entity;
+        cDebug("H3: first person: '{}', {} view models, {}", map.name_of(player->first_person_hands), m_view_weapons.size(),
+               fp.idle ? "idle" : "default pose");
+    }
+
+    /* One weapon's view model with the hands, and the clips its graph plays */
+    void load_view(
+        el::map_container const&             map,
+        el::tagged<el::render_model_t> const& hands,
+        el::tagged<el::weapon_t> const&       weapon,
+        u64                                  entity,
+        el::vertex_light_t const*            lit)
+    {
+        auto& fp    = m_first_person;
+        auto const views = map.span(weapon->first_person);
         auto const held  = views.empty() ? el::tagged<el::render_model_t>{} : map.get<el::render_model_t>(views[0].model);
         fp.models.push_back(hands.data);
         if(held)
@@ -1880,20 +1910,14 @@ struct H3MapLoader : compo::SubsystemBase
             for(auto const& node : map.span(graph->nodes))
                 fp.names.push_back(node.name);
         }
-        auto const  light = m_scene.light_below(eye);
-        auto const* lit   = light ? &*light : nullptr;
-        u32         drawn = 0;
+        fp.entity = entity;
         for(size_t i = 0; i < fp.models.size(); i++)
         {
             fp.model = static_cast<i32>(i);
-            drawn += append_model(
-                i == 0 ? hands : held, Matf4(1.f), lit, first_person_entity, Quatf(1.f, 0.f, 0.f, 0.f),
-                first_person_skin(0.f)[i]);
+            append_model(
+                i == 0 ? hands : held, Matf4(1.f), lit, entity, Quatf(1.f, 0.f, 0.f, 0.f), first_person_skin(0.f)[i]);
         }
         fp.model = -1;
-        cDebug("H3: first person: '{}' holding '{}', {} draws, {}", map.name_of(player->first_person_hands),
-               weapon ? map.name_of(*weapon.tag) : std::string_view("nothing"), drawn,
-               fp.idle ? "idle" : "default pose");
     }
 
     /* Per first-person model: its skinning matrices `frame` frames into the
@@ -1948,19 +1972,62 @@ struct H3MapLoader : compo::SubsystemBase
      * match, so posing them never touches the static one */
     void commit_first_person()
     {
-        auto& fp = m_first_person;
-        if(fp.meshes.empty())
+        /* The views' vertices follow each other; the first one's is the base */
+        std::vector<FirstPerson*> all_views{&m_first_person};
+        for(auto& view : m_views)
+            all_views.push_back(&view);
+        u32 base = std::numeric_limits<u32>::max();
+        for(auto const* view : all_views)
+            for(auto const& mesh : view->meshes)
+                base = std::min(base, mesh.first);
+        if(base == std::numeric_limits<u32>::max())
             return;
-        fp.first = fp.meshes.front().first;
         std::vector<Vertex> all;
-        for(auto const& mesh : fp.meshes)
-            all.insert(all.end(), mesh.drawn.begin(), mesh.drawn.end());
+        std::vector<std::pair<u32, FirstPersonMesh const*>> ordered;
+        for(auto* view : all_views)
+        {
+            view->first = base;
+            for(auto const& mesh : view->meshes)
+                ordered.push_back({mesh.first, &mesh});
+        }
+        std::ranges::sort(ordered, {}, &std::pair<u32, FirstPersonMesh const*>::first);
+        for(auto const& [first, mesh] : ordered)
+        {
+            all.resize(first - base);
+            all.insert(all.end(), mesh->drawn.begin(), mesh->drawn.end());
+        }
         m_scene.first_person_buf->commit(Span<const Vertex>(all.data(), all.size()));
         for(auto& mat : m_scene.materials)
             for(auto& object : mat.object_draws)
-                if(object.entity == first_person_entity)
+                if(is_first_person(object.entity))
                     for(auto& draw : object.draws)
-                        draw.elements.vertex_offset -= fp.first;
+                        draw.elements.vertex_offset -= base;
+    }
+
+    /* The held weapon's view model becomes the one posed and drawn */
+    void follow_held_weapon()
+    {
+        for(auto e : m_container.select<PlayerInfo, BipedEquipment>())
+        {
+            if(!world::is_local_seat(e.get<PlayerInfo>()))
+                continue;
+            auto const* held = e.get<BipedEquipment>().drawn(e.get<BipedEquipment>().load_generation);
+            if(!held || held->id.game != MapGameEvent::halo3)
+                return;
+            auto const it = std::ranges::find(m_view_weapons, held->id.tag);
+            if(it == m_view_weapons.end())
+                return;
+            auto const wanted = static_cast<size_t>(it - m_view_weapons.begin());
+            if(wanted == m_view_active)
+                return;
+            std::swap(m_first_person, m_views[m_view_active]);
+            std::swap(m_first_person, m_views[wanted]);
+            m_view_active              = wanted;
+            m_first_person.start       = {};
+            m_first_person.action      = nullptr;
+            m_scene.first_person_active = m_first_person.entity;
+            return;
+        }
     }
 
     /* A marker on the posed view models, in their space: its node's frame
@@ -1996,6 +2063,7 @@ struct H3MapLoader : compo::SubsystemBase
     /* The idle at 30 frames a second: the meshes posed and uploaded again */
     void animate_first_person(time_point const& now)
     {
+        follow_held_weapon();
         auto& fp = m_first_person;
         if(!fp.idle || fp.meshes.empty())
             return;
@@ -2239,7 +2307,7 @@ struct H3MapLoader : compo::SubsystemBase
         bool const lit        = lightmap_uvs.size() == m_decoded.size();
         bool const vertex_lit = vertex_lights.size() == m_decoded.size() || object_light;
         /* The first person's meshes are posed again every frame */
-        bool const first_person = entity == first_person_entity && m_first_person.model >= 0;
+        bool const first_person = is_first_person(entity) && m_first_person.model >= 0;
         if(first_person)
             m_first_person.meshes.push_back({
                 .mesh  = &mesh,
@@ -3536,7 +3604,13 @@ struct H3MapLoader : compo::SubsystemBase
         i32                                    model{-1}; /*!< Being drawn, while loading */
         u32                                    first{0};  /*!< Its first vertex in the static buffer */
         time_point                             start{};
+        u64                                    entity{first_person_entity}; /*!< Its draws' */
     } m_first_person;
+    /* Every holdable weapon's view model; the held one is swapped into
+     * m_first_person, its own slot left empty meanwhile */
+    std::vector<FirstPerson> m_views;
+    std::vector<u32>         m_view_weapons; /*!< Their weapons' tags */
+    size_t                   m_view_active{0};
     std::vector<std::array<u16, 3>>                    m_triangles;
 
 
