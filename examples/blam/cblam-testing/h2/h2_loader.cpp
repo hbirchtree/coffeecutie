@@ -6,6 +6,7 @@
 #include "../world/map_lifecycle.h"
 #include "../world/player_spawn.h"
 #include "../world/game_items.h"
+#include "../world/units.h"
 #include "../world/static_collision.h"
 
 #include <blam/common/vertex_pack.h>
@@ -122,6 +123,12 @@ struct WaterSection
 };
 
 /* An object with a physics body: physics moves its Model */
+/* A placed unit's body, hurt and killed like Halo 1's; its look stays posed */
+static const auto unit_recipe = compo::EntityRecipe{
+    .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>(), compo::type_hash_v<BipedStatus>()},
+    .tags       = ObjectGC,
+};
+
 static const auto moving_recipe = compo::EntityRecipe{
     .components =
         {
@@ -2462,7 +2469,7 @@ struct H2MapLoader : compo::SubsystemBase
             typing::Filtering::Linear, typing::Filtering::Linear);
     }
 
-    /* An object's looping animation (idle, else device:position) baked to
+    /* An object's looping animation (idle, device:position, a unit's stance idle) baked to
      * skin matrices per frame; shared by objects of the same tag and model.
      * None when the graph does not fit the model. */
     template<typename V>
@@ -2492,6 +2499,15 @@ struct H2MapLoader : compo::SubsystemBase
         for(std::string_view name : {"idle", "device:position"})
             if(!chosen)
                 chosen = dim::find_animation(map, *graph, name);
+        /* Units stand in their first stance's idle, combat:<stance>:idle */
+        for(auto const& a : anims.value())
+        {
+            std::string_view const name = map.string(a.name);
+            if(chosen)
+                break;
+            if(name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
+                chosen = &a;
+        }
         constexpr size_t max_nodes = 64;
         size_t const     node_count = nodes.value().size();
         if(!chosen || node_count == 0 || node_count > max_nodes ||
@@ -2769,7 +2785,7 @@ struct H2MapLoader : compo::SubsystemBase
         dim::scn::scenario_t const&  scnr)
     {
         u32  collision_triangles = 0, collision_objects = 0;
-        u32  lit_objects = 0, varied_objects = 0;
+        u32  lit_objects = 0, varied_objects = 0, units = 0;
         auto place = [&](dim::tag_t const*         mode_tag,
                          dim::tag_reference<> const* object,
                          Vecf3 const&              position,
@@ -2811,6 +2827,11 @@ struct H2MapLoader : compo::SubsystemBase
                     varied_objects++;
                 physics = moving_physics(map, *object, scale, &permutations);
             }
+            /* A unit keeps its pose; a body of its own takes the shots */
+            auto const* object_tag = object ? map.tag_at(object->tag_id) : nullptr;
+            bool const  unit       = object_tag && object_tag->matches(blam::tag_class_t::bipd);
+            if(unit)
+                physics = std::nullopt;
             /* Moving objects keep their geometry in object space and their
              * collision on their own body */
             if(physics)
@@ -2863,11 +2884,26 @@ struct H2MapLoader : compo::SubsystemBase
                                     &permutations) > 0;
             if(placed && !lighting)
                 light_from_below(first, pos);
+            u64 hit_body = 0;
+            if(placed && unit)
+            {
+                auto  ref   = m_container.create_entity(unit_recipe);
+                auto& model = ref.template get<Model>();
+                model.position = pos;
+                model.rotation = q;
+                model.update_matrix();
+                ref.template get<ObjectPhysics>() = world::standing_body(scale);
+                auto const view = dim::object_view::of(map, *object);
+                world::arm_unit(ref.template get<BipedStatus>(), view.object ? vitality(*view.object, map) : std::nullopt);
+                hit_body = ref.id();
+                units++;
+            }
             if(placed && animation)
                 m_scene.animated_objects.push_back({
                     .transform = glm::translate(Matf4(1.f), pos) * glm::mat4_cast(q) *
                                  glm::scale(Matf4(1.f), Vecf3(scale)),
                     .animation = *animation,
+                    .entity    = hit_body,
                 });
             if(placed && physics)
             {
@@ -2997,7 +3033,7 @@ struct H2MapLoader : compo::SubsystemBase
         cDebug(
             "H2: {} of {} objects resolved to a cluster; {} contribute {} "
             "collision triangles; {} lit per vertex, {} from the lightmap "
-            "below, {} unlit; {} with a variant; {} move",
+            "below, {} unlit; {} with a variant; {} move; {} units",
             m_objects_clustered,
             m_objects_total,
             collision_objects,
@@ -3006,7 +3042,8 @@ struct H2MapLoader : compo::SubsystemBase
             m_below_lit_objects,
             m_unlit_objects,
             varied_objects,
-            m_scene.moving_objects.size());
+            m_scene.moving_objects.size(),
+            units);
     }
 
     /* A structure BSP's decorators: grass as the cache's prebuilt quads,

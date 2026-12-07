@@ -347,6 +347,7 @@ struct H2Scene : compo::SubsystemBase
     {
         Matf4 transform{1.f};
         u32   animation{0};
+        u64   entity{0}; /*!< A unit's: once it is gone, so is this */
     };
     std::vector<animation_t> animations;
     std::vector<animated_t>  animated_objects;

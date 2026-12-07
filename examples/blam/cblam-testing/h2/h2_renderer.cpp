@@ -96,6 +96,11 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             }
             break;
         }
+        /* A killed unit's look goes with its body */
+        m_gone.assign(scene.animated_objects.size(), false);
+        for(size_t j = 0; j < scene.animated_objects.size(); j++)
+            if(auto const id = scene.animated_objects[j].entity)
+                m_gone[j] = !p.template get<Model>(id);
         if(!camera)
             return;
         /* View models only with a body: not flying (forge) or in a cutscene */
@@ -541,9 +546,11 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         return m_view < scene.views.size() ? scene.views[m_view] : scene.first_person;
     }
 
-    /* Whether an animated object is a view model not in hand */
+    /* Whether an animated object is a view model not in hand, or a unit gone */
     bool other_view(H2Scene const& scene, i32 animated) const
     {
+        if(animated >= 0 && static_cast<size_t>(animated) < m_gone.size() && m_gone[animated])
+            return true;
         auto const& fp = view_of(scene);
         if(animated == fp.hands || animated == fp.weapon || animated == fp.body)
             return false;
@@ -761,6 +768,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 } else if(d.tag.animated >= 0 &&
                           static_cast<size_t>(d.tag.animated) < scene.animated_objects.size())
                 {
+                    if(other_view(scene, d.tag.animated))
+                        continue;
                     caster.animated = d.tag.animated;
                     caster.cmd.instances.offset =
                         animated_slot(scene, static_cast<size_t>(d.tag.animated));
@@ -1116,6 +1125,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     world::view_actions_t                  m_actions;
     H2Scene::first_person_t::clip_t const* m_action{nullptr}; /* Playing over the idle */
     size_t                                 m_view{0}; /*!< Into H2Scene::views: the held weapon's */
+    std::vector<bool>                      m_gone;    /*!< Per animated object: its unit is dead and gone */
     f32                                    m_action_start{0.f};
 };
 

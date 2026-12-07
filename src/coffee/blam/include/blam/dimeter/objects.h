@@ -1750,6 +1750,19 @@ enum class shadow_fade_t : u16
     never,
 };
 
+/*! A model's damage info, as far as how much it takes */
+struct alignas(4) model_damage_info_t
+{
+    std::array<u8, 0x28> unknown_0;
+    f32                  maximum_vitality;
+    std::array<u8, 0x60> unknown_1;
+    f32                  maximum_shield_vitality;
+    std::array<u8, 0x68> unknown_2;
+};
+
+static_assert(offsetof(model_damage_info_t, maximum_shield_vitality) == 0x8C);
+static_assert(sizeof(model_damage_info_t) == 0xF8);
+
 /*! hlmt */
 struct alignas(4) hlmt_t
 {
@@ -1772,10 +1785,13 @@ struct alignas(4) hlmt_t
     shadow_fade_t                    shadow_fade_distance;
     i16                              unknown_2;
     tag_block<model_variant_t>       variants;
+    tag_block<u8>                    materials; /*!< 0x14 each */
+    tag_block<model_damage_info_t>   damage_info;
 };
 
 static_assert(offsetof(hlmt_t, physics_model) == 0x20);
 static_assert(offsetof(hlmt_t, variants) == 0x50);
+static_assert(offsetof(hlmt_t, damage_info) == 0x60);
 
 /*! coll: collision model, one winged-edge BSP per region permutation */
 namespace coll {
