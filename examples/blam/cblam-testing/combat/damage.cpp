@@ -343,11 +343,21 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         std::optional<Vecf3> at = {})
     {
         auto* status = p.template get<BipedStatus>(unit);
-        if(!status || !status->coll || status->dead || status->invulnerable ||
-           forging(p, unit))
+        if(!status || !status->coll || status->invulnerable || forging(p, unit))
             return;
         auto const& coll   = *status->coll;
         f32         amount = uniform(jpt.upper_bound) * scale;
+        /* A corpse can still lose limbs (the Flood) */
+        if(status->dead)
+        {
+            f32 body_mult = 1.f;
+            if(i16 const material = material_of(p, unit, part); material >= 0)
+                if(auto materials = coll.materials.data(*m_magic);
+                   materials.has_value() && static_cast<size_t>(material) < materials.value().size())
+                    body_mult = materials.value()[material].body_damage_multiplier;
+            maim(p, unit, *status, part, amount * body_mult / std::max(status->maximum_body(), 1.f));
+            return;
+        }
         /* An enemy's blow on a player is scaled for the difficulty */
         if(killer == ObjectHitEvent::no_player && p.template get<PlayerInfo>(unit))
             amount *= difficulty_scale(

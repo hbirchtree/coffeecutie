@@ -271,6 +271,18 @@ struct Raycast
     bool head{false};
     /*! The struck triangle's material kind, on an exact-surface body */
     libc_types::u16 material_type{0xFFFF};
+
+    /*! Report the corpses passed on the way; they never stop a ray */
+    bool through_corpses{false};
+    struct corpse_t
+    {
+        u64   entity_id{0};
+        Vecf3 point{};
+        Vecf3 normal{};
+        i16   part{-1};
+        bool  head{false};
+    };
+    std::vector<corpse_t> corpses;
 };
 
 struct Grabbed

@@ -138,8 +138,16 @@ struct ProjectileSystem
         Vecf3 const to   = from + flight.velocity * dt;
         Physics::Event   ev{Physics::Event::Raycast};
         /* A vehicle's shot passes its own shooter, who may sit in its path */
-        Physics::Raycast ray{.from = from, .to = to, .ignore = flight.owner, .ignore_also = flight.shooter};
+        Physics::Raycast ray{
+            .from            = from,
+            .to              = to,
+            .ignore          = flight.owner,
+            .ignore_also     = flight.shooter,
+            .through_corpses = !Projectile::hitscan(tag),
+        };
         p.template subsystem<PhysicsBus>().process(ev, &ray);
+        for(auto const& corpse : ray.corpses)
+            hit(p, flight, model, corpse.entity_id, tag.impact_damage, corpse.point, corpse.normal, corpse.part, corpse.head);
 
         fly_by(p, flight, from, ray.hit ? ray.point : to);
         flight.end = ray.hit ? ray.point : to;

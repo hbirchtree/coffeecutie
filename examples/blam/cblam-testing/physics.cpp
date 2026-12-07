@@ -3607,6 +3607,49 @@ struct PhysicsSystem
         return next == history.begin() ? next->second : (next - 1)->second;
     }
 
+    /* Each corpse a ray passes before `to`, at the hull piece it meets first */
+    void crossed_corpses(Physics::Raycast& ray, btVector3 const& from, btVector3 const& to)
+    {
+        struct first_t : btCollisionWorld::ClosestRayResultCallback
+        {
+            using ClosestRayResultCallback::ClosestRayResultCallback;
+            int child{-1};
+
+            btScalar addSingleResult(btCollisionWorld::LocalRayResult& hit, bool normal_in_world) override
+            {
+                child = hit.m_localShapeInfo ? hit.m_localShapeInfo->m_triangleIndex : -1;
+                return ClosestRayResultCallback::addSingleResult(hit, normal_in_world);
+            }
+        };
+        btTransform from_at, to_at;
+        from_at.setIdentity();
+        to_at.setIdentity();
+        from_at.setOrigin(from);
+        to_at.setOrigin(to);
+        for(auto const& [id, corpse] : m_corpses)
+        {
+            auto it = m_bodies.find(id);
+            if(id == ray.ignore || id == ray.ignore_also || it == m_bodies.end() || it->second.world_body.get() != corpse.body)
+                continue;
+            first_t hit(from, to);
+            btCollisionWorld::rayTestSingle(
+                from_at, to_at, const_cast<btRigidBody*>(corpse.body), corpse.body->getCollisionShape(),
+                corpse.body->getWorldTransform(), hit);
+            if(!hit.hasHit())
+                continue;
+            auto const& heads = it->second.child_heads;
+            bool const  piece = hit.child >= 0 && static_cast<size_t>(hit.child) < it->second.child_shapes.size();
+            btVector3 const at = hit.m_hitPointWorld, normal = hit.m_hitNormalWorld;
+            ray.corpses.push_back({
+                .entity_id = id,
+                .point     = {at.x(), at.y(), at.z()},
+                .normal    = {normal.x(), normal.y(), normal.z()},
+                .part      = piece ? static_cast<i16>(hit.child) : i16(-1),
+                .head      = piece && static_cast<size_t>(hit.child) < heads.size() && heads[hit.child],
+            });
+        }
+    }
+
     void raycast(Physics::Raycast& ray)
     {
         if(!m_world)
@@ -3725,6 +3768,8 @@ struct PhysicsSystem
                     body->getCollisionShape(), *where, closest);
             }
         }
+        if(ray.through_corpses)
+            crossed_corpses(ray, from, closest.hasHit() ? closest.m_hitPointWorld : to);
         if(!closest.hasHit())
             return;
         bool const structure = closest.m_collisionObject == m_world_body.get();

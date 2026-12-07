@@ -1276,8 +1276,19 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 .rewind      = shot.view_tick,
                 .rewind_unit = shot.target,
                 .unit_rewind = shot.target_tick,
+                .through_corpses = true,
             };
             p.template subsystem<PhysicsBus>().process(ev, &ray);
+            for(auto const& corpse : ray.corpses)
+            {
+                Physics::Raycast at = ray;
+                at.entity_id = corpse.entity_id;
+                at.point     = corpse.point;
+                at.normal    = corpse.normal;
+                at.part      = corpse.part;
+                at.head      = corpse.head;
+                strike(p, shot, projectile, proj, direction, at);
+            }
             if(!ray.hit || ray.entity_id == 0)
                 return;
             strike(p, shot, projectile, proj, direction, ray);
