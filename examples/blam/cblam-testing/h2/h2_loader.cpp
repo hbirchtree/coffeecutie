@@ -2469,23 +2469,25 @@ struct H2MapLoader : compo::SubsystemBase
             typing::Filtering::Linear, typing::Filtering::Linear);
     }
 
-    /* An object's looping animation (idle, device:position, a unit's stance idle) baked to
-     * skin matrices per frame; shared by objects of the same tag and model.
-     * None when the graph does not fit the model. */
+    /* An object's looping animation (idle, device:position, a unit's stance
+     * idle), or a unit's fall once dead, baked to skin matrices per frame;
+     * shared by objects of the same tag and model. None when the graph does
+     * not fit the model. */
     template<typename V>
     std::optional<u32> object_animation(
         dim::map_container<V> const& map,
         dim::raw_pool const&         pool,
         dim::tag_reference<> const&  object,
-        dim::tag_t const&            mode_tag)
+        dim::tag_t const&            mode_tag,
+        bool                         death = false)
     {
         auto const  view  = dim::object_view::of(map, object);
         auto const& graph = view.animation;
         auto const* model = mode_tag.template data<geo::model_header_t>(map.magic());
         if(!graph || !model)
             return std::nullopt;
-        u64 const key = (static_cast<u64>(view.object.tag->tag_id.raw) << 32) |
-                        mode_tag.tag_id.raw;
+        u64 const key = ((static_cast<u64>(view.object.tag->tag_id.raw) << 32) |
+                         mode_tag.tag_id.raw) ^ (death ? 1ull << 63 : 0);
         if(auto it = m_animation_index.find(key); it != m_animation_index.end())
             return it->second;
         m_animation_index.emplace(key, std::nullopt);
@@ -2497,15 +2499,17 @@ struct H2MapLoader : compo::SubsystemBase
             return std::nullopt;
         dim::anim::animation_t const* chosen = nullptr;
         for(std::string_view name : {"idle", "device:position"})
-            if(!chosen)
+            if(!chosen && !death)
                 chosen = dim::find_animation(map, *graph, name);
-        /* Units stand in their first stance's idle, combat:<stance>:idle */
+        /* Units stand in their first stance's idle, combat:<stance>:idle, and
+         * fall as a body landing */
         for(auto const& a : anims.value())
         {
             std::string_view const name = map.string(a.name);
             if(chosen)
                 break;
-            if(name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
+            if(death ? name.starts_with("combat:landing_dead")
+                     : name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
                 chosen = &a;
         }
         constexpr size_t max_nodes = 64;
@@ -2904,6 +2908,7 @@ struct H2MapLoader : compo::SubsystemBase
                                  glm::scale(Matf4(1.f), Vecf3(scale)),
                     .animation = *animation,
                     .entity    = hit_body,
+                    .death     = hit_body ? static_cast<i32>(object_animation(map, pool, *object, *mode_tag, true).value_or(~0u)) : -1,
                 });
             if(placed && physics)
             {
