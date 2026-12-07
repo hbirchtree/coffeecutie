@@ -1754,7 +1754,9 @@ struct H3MapLoader : compo::SubsystemBase
                 *m_container.get<ObjectPhysics>(ref.id()) = std::move(*physics);
                 if(view.object && !m_map->span(view.object->change_colors).empty())
                     m_scene.change_colors[ref.id()] = change_colors_of(*view.object, object.variant);
-                append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q);
+                append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q, unit ? unit_pose(view, *model, false) : std::vector<Matf4>{});
+                if(auto const lying = unit ? unit_pose(view, *model, true) : std::vector<Matf4>{}; !lying.empty())
+                    append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, corpse_of(ref.id()), q, lying);
                 attach_lights(view, *model, glm::scale(Matf4(1.f), Vecf3(scale)), ref.id());
                 if(weapon)
                     m_container.subsystem_cast<world::GameItems>().items.push_back(
@@ -2173,6 +2175,40 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* Skinning matrices for a placement posed by stored node orientations
      * (corpses), none when it stands in the default pose */
+    /* A unit standing in its first stance's idle, or lying where its death
+     * ends; none without a graph that has one */
+    std::vector<Matf4> unit_pose(el::object_view const& view, el::render_model_t const& model, bool dead) const
+    {
+        auto const& map   = *m_map;
+        auto const  graph = view.model ? map.get<el::animation_graph_t>(view.model->animation) : el::tagged<el::animation_graph_t>{};
+        if(!graph)
+            return {};
+        el::animation_t const* chosen = nullptr;
+        for(auto const& a : map.span(graph->animations))
+        {
+            std::string_view const name = map.string(a.name);
+            if(dead ? name.starts_with("combat:landing_dead")
+                    : name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
+            {
+                chosen = &a;
+                break;
+            }
+        }
+        if(!chosen)
+            return {};
+        el::render_model_t const* models[] = {&model};
+        auto const                at       = el::default_pose(map, *graph, models);
+        auto const                clip     = el::decode_animation(map, *m_loader, *graph, *chosen, at);
+        if(!clip || clip->frames == 0)
+            return {};
+        auto const frame = clip->frame(dead ? clip->frames - 1 : 0);
+        std::vector<el::node_pose_t> pose(frame.begin(), frame.end());
+        std::vector<el::string_id>   names;
+        for(auto const& node : map.span(graph->nodes))
+            names.push_back(node.name);
+        return el::skinning_matrices(map, model, names, graph->node_matrices(map, pose));
+    }
+
     std::vector<Matf4> stored_pose(el::render_model_t const& model, el::object_placement_t const& object) const
     {
         auto const stored = m_map->span(object.node_orientations);
