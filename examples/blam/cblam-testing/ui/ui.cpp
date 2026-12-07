@@ -2331,7 +2331,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             field_baseline,
             white);
 
-        for(auto const& [i, slot] : stl_types::const_enumerate(layout::slots()))
+        for(auto const& [i, slot] : stl_types::const_enumerate(keyboard.slots()))
         {
             if(i >= keyboard.slot_count())
                 break;

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 /* Everything the renderer needs from the map's vcky tag */
@@ -90,6 +91,30 @@ struct VirtualKeyboardLayout
         }();
         return out;
     }
+
+    /* The same keys, letters where the 2-set Hangul layout has their jamo:
+     * QWERTY rows */
+    static std::vector<slot_t> const& hangul_slots()
+    {
+        static std::vector<slot_t> const out = [] {
+            std::vector<slot_t> s = slots();
+            constexpr std::string_view rows[] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+            for(auto& slot : s)
+            {
+                if(slot.key < 10 || slot.key > 35)
+                    continue;
+                char const letter = static_cast<char>('a' + slot.key - 10);
+                for(libc_types::u32 r = 0; r < 3; ++r)
+                    if(auto c = rows[r].find(letter); c != std::string_view::npos)
+                    {
+                        slot.x = column_0 + pitch * static_cast<libc_types::f32>(c);
+                        slot.y = row_0 + pitch * static_cast<libc_types::f32>(r + 1);
+                    }
+            }
+            return s;
+        }();
+        return out;
+    }
 };
 
 /* One text entry in progress */
@@ -117,9 +142,15 @@ struct VirtualKeyboard
         return VirtualKeyboardLayout::slots().size() - (hangul_allowed ? 0 : 1);
     }
 
+    /* In the same order either way, so the selection stays on its key */
+    std::vector<VirtualKeyboardLayout::slot_t> const& slots() const
+    {
+        return hangul ? VirtualKeyboardLayout::hangul_slots() : VirtualKeyboardLayout::slots();
+    }
+
     libc_types::u16 selected_key() const
     {
-        return VirtualKeyboardLayout::slots()[selected].key;
+        return slots()[selected].key;
     }
 
     /* The text with the syllable being typed at the cursor */
@@ -158,7 +189,7 @@ struct VirtualKeyboard
     /* Nearest key in the direction, preferring the same row or column */
     void move(libc_types::i32 dx, libc_types::i32 dy)
     {
-        auto const& slots = VirtualKeyboardLayout::slots();
+        auto const& slots = this->slots();
         auto const& from  = slots[selected];
 
         std::optional<size_t> best;
