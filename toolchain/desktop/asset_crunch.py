@@ -17,7 +17,9 @@ Driven by a "crunch" entry in a resources.json:
             {"source": "textures/noise.png", "name": "noise",
              "format": "r8", "channel": "r"},
             {"source": "textures/parts.png", "name": "parts",
-             "format": "rgb565"}
+             "format": "rgb565"},
+            {"source": "textures/sign.svg", "name": "sign",
+             "format": "rgb565", "width": 256}
         ],
         "meshes": [
             {"source": "mesh/loading.obj", "name": "loading"}
@@ -25,7 +27,8 @@ Driven by a "crunch" entry in a resources.json:
     }
 
 Text entries become a std::string_view over a raw literal -- inline shader
-sources kept in a real file. Texture formats are r8, rgb565 and rgba8. Meshes
+sources kept in a real file. SVG textures are rasterized with Inkscape first,
+to "width" pixels wide. Texture formats are r8, rgb565 and rgba8. Meshes
 emit one crunch::mesh_bounds (a bounding box) per file plus a vertex and index
 array per object in it; positions and texcoords stay f32, normals pack to
 snorm u16. Can also be run on its own:
@@ -34,9 +37,12 @@ snorm u16. Can also be run on its own:
 """
 
 import struct
+import subprocess
+import tempfile
 import zlib
 from os import environ, makedirs
-from os.path import basename, dirname, exists, splitext
+from os.path import basename, dirname, exists, join, splitext
+from shutil import which
 
 VERBOSE = environ.get('VERBOSE', '') not in ('', '0')
 
@@ -391,11 +397,28 @@ def emit_text(entry: dict, root_directory: str):
     return decls, defs, source
 
 
+def rasterize_svg(source: str, width: int):
+    inkscape = environ.get('INKSCAPE') or which('inkscape')
+    if not inkscape:
+        raise CrunchError(f'{source}: rasterizing an SVG needs Inkscape')
+    with tempfile.TemporaryDirectory() as scratch:
+        rendered = join(scratch, 'rendered.png')
+        subprocess.run(
+            [inkscape, source, f'--export-filename={rendered}',
+             f'--export-width={width}'],
+            check=True, capture_output=True)
+        return read_png(rendered)
+
+
 def emit_texture(entry: dict, root_directory: str):
     source = f'{root_directory}/{entry["source"]}'
     fmt = entry.get('format', 'rgba8')
     name = identifier(entry.get('name', splitext(basename(source))[0]))
-    width, height, channels, pixels = read_png(source)
+    if source.endswith('.svg'):
+        width, height, channels, pixels = rasterize_svg(
+            source, entry.get('width', 256))
+    else:
+        width, height, channels, pixels = read_png(source)
     ctype, values = quantize_texture(
         pixels, channels, fmt, entry.get('channel', 'r'))
     per_row, digits = (16, 2) if ctype.endswith('u8') else (12, 4)
