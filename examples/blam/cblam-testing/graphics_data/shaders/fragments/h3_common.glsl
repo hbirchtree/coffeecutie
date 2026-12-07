@@ -154,6 +154,12 @@ layout(location=112, binding=13) uniform sampler2D illum_detail_map;
 #endif
 
 layout(location=0) out vec4 out_color;
+/* The opaque world's normals for SSAO; blended surfaces leave them be, view
+ * models mark theirs as none */
+layout(location=1) out vec4 out_normal;
+layout(location=251) uniform int skip_normal;
+
+#include "octahedral.glsl"
 
 const float detail_multiplier = 4.59479; /* 2^2.2 */
 
@@ -506,6 +512,7 @@ vec3 terrain_layer(
 
 void main()
 {
+    out_normal = blended != 0 || skip_normal != 0 ? vec4(0.0) : vec4(octahedral(surface_normal()), 1.0, 1.0);
 #if H3_TERRAIN
     vec4 w = texture(blend_map, f_texcoord * blend_scale) * layer_enabled;
     float total = w.x + w.y + w.z + w.w;
