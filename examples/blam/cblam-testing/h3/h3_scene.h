@@ -170,6 +170,20 @@ inline constexpr u64 first_person_entity = 0x4650'0000'0000'0000ull;
 /* One view model a weapon that can be held, from first_person_entity up */
 inline constexpr u64 first_person_views = 64;
 
+/*! A unit's corpse: its draws lying down, shown once it is dead */
+inline constexpr u64 corpse_entity = 0x4300'0000'0000'0000ull;
+
+inline constexpr u64 corpse_of(u64 entity)
+{
+    return entity | corpse_entity;
+}
+
+/*! The entity drawn by an object's draws, a corpse's unit */
+inline constexpr u64 owner_of(u64 entity)
+{
+    return entity & ~corpse_entity;
+}
+
 inline constexpr bool is_first_person(u64 entity)
 {
     return entity >= first_person_entity && entity < first_person_entity + first_person_views;

@@ -305,28 +305,6 @@ struct damage_effect_t
 
 static_assert(offsetof(damage_effect_t, damage_lower_bound) == 0x1C);
 
-/*! A model's damage info, as far as how much it takes */
-struct model_damage_info_t
-{
-    std::array<u8, 0x28> unknown_0;
-    be<f32>              maximum_vitality;
-    std::array<u8, 0x50> unknown_1;
-    be<f32>              maximum_shield_vitality;
-    std::array<u8, 0x80> unknown_2;
-};
-
-static_assert(offsetof(model_damage_info_t, maximum_shield_vitality) == 0x7C);
-static_assert(sizeof(model_damage_info_t) == 0x100);
-
-/*! model ("hlmt"), as far as its damage info */
-struct object_model_t
-{
-    static constexpr tag_class_t tag_class = tag_class_t::hlmt;
-
-    std::array<u8, 0x88>           unknown_0;
-    tag_block<model_damage_info_t> damage_info;
-};
-
 /*! projectile ("proj"), as far as flying goes */
 struct projectile_t
 {
@@ -583,7 +561,20 @@ static_assert(offsetof(light_t, intensity) == 0x3C);
 static_assert(offsetof(light_t, gel) == 0x60);
 static_assert(offsetof(light_t, lens_flare) == 0x84);
 
-/*! model ("hlmt"): the render model and its LOD */
+/*! A model's damage info, as far as how much it takes */
+struct model_damage_info_t
+{
+    std::array<u8, 0x28> unknown_0;
+    be<f32>              maximum_vitality;
+    std::array<u8, 0x50> unknown_1;
+    be<f32>              maximum_shield_vitality;
+    std::array<u8, 0x80> unknown_2;
+};
+
+static_assert(offsetof(model_damage_info_t, maximum_shield_vitality) == 0x7C);
+static_assert(sizeof(model_damage_info_t) == 0x100);
+
+/*! model ("hlmt"): the render model and its LOD, and how much it takes */
 struct model_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::hlmt;
@@ -594,8 +585,11 @@ struct model_t
     tag_reference<>        physics_model;
     std::array<u8, 0x14> unknown_0;
     tag_reference<>        lod_render_model;
+    std::array<u8, 0x24>   unknown_1;
+    tag_block<model_damage_info_t> damage_info;
 };
 
 static_assert(offsetof(model_t, lod_render_model) == 0x54);
+static_assert(offsetof(model_t, damage_info) == 0x88);
 
 } // namespace blam::elegy

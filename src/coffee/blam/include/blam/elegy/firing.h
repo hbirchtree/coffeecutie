@@ -224,7 +224,7 @@ inline shot_damage_t shot_damage(firing_t const& f, map_container const& map)
 /*! How much a model takes: body and shield vitality, none when it says nothing */
 inline std::optional<Vecf2> vitality(object_t const& object, map_container const& map)
 {
-    auto const model = map.get<object_model_t>(object.model);
+    auto const model = map.get<model_t>(object.model);
     auto const info  = model ? map.span(model->damage_info) : Span<model_damage_info_t const>();
     if(info.empty() || info[0].maximum_vitality.value() <= 0.f)
         return std::nullopt;
