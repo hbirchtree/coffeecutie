@@ -3147,16 +3147,20 @@ struct ResourceLoader
             if(dead && !biped.dropped)
                 let_go(equip, cam, info, p.template subsystem<GameState>().infected(info.player_idx));
             biped.dropped = dead;
-            auto& weapon = equip.objective.weapon ? equip.objective : equip.weapons[0];
-            if(weapon.tag != biped.held_tag)
+            if(auto const& wanted = equip.objective.weapon ? equip.objective : equip.weapons[0];
+               wanted.tag != biped.held_tag)
             {
-                biped.held_tag = weapon.tag;
-                biped.held     = respawn_held(p, player.id(), biped.held, weapon.tag, files);
+                biped.held_tag = wanted.tag;
+                biped.held     = respawn_held(p, player.id(), biped.held, wanted.tag, files);
             }
-            weapon.held = biped.held;
+            /* Spawning what it holds may move the components: look them up again */
+            auto& now    = *p.template get<BipedEquipment>(player.id());
+            auto& weapon = now.objective.weapon ? now.objective : now.weapons[0];
+            weapon.held  = biped.held;
             /* Camouflage covers the body, what it holds and its own view of them */
-            bool const cloaked = info.camouflaged && !dead && !revealed_until.contains(player.id());
-            camouflage(p, model, cloaked);
+            bool const cloaked = p.template get<PlayerInfo>(player.id())->camouflaged && !dead &&
+                                 !revealed_until.contains(player.id());
+            camouflage(p, *p.template get<Model>(player.id()), cloaked);
             if(auto const* held = p.template get<Model>(biped.held))
                 camouflage(p, *held, cloaked);
             if(auto fp = first_person_models.find(player.id()); fp != first_person_models.end())
