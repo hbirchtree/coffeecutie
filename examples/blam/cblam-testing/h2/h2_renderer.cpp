@@ -436,6 +436,10 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             }
         }
         prof.emplace("H2 particles");
+        /* A local shot's tracer leaves the view model's barrel */
+        m_particles.muzzle = std::nullopt;
+        if(auto const& fp = view_of(scene); m_first_person && fp.weapon >= 0 && fp.muzzle_node >= 0 && fp.muzzle_node < 64)
+            m_particles.muzzle = Vecf3(m_view_transform * posed(scene, static_cast<size_t>(fp.weapon))[static_cast<size_t>(fp.muzzle_node)] * fp.muzzle);
         m_particles.draw(
             scene.particles,
             scene.generation,
@@ -518,6 +522,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         for(i32 index : {fp.hands, fp.weapon})
             if(index >= 0)
                 m_instances[animated_slot(scene, static_cast<size_t>(index))] = hands.transform;
+        m_view_transform = hands.transform;
         if(fp.body < 0)
             return;
         Vecf3 const view = glm::transpose(Matf3(camera.rotation)) * Vecf3(0.f, 0.f, -1.f);
@@ -1080,6 +1085,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     std::vector<static_draw_t>             m_static;
     static constexpr double first_person_depth = world::first_person_depth;
     bool                 m_first_person{false};
+    Matf4                m_view_transform{1.f}; /*!< The view models', this frame */
 
     struct caster_t
     {
