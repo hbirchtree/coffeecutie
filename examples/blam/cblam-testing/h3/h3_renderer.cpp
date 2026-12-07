@@ -221,9 +221,9 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     for(auto const& object : params.render_scenery ? mat.object_draws : no_objects)
                     {
                         /* In front of everything, so it never reaches into walls */
-                        if(object.entity == first_person_entity)
+                        if(is_first_person(object.entity))
                         {
-                            if(!first_person_shown || first_person_camo)
+                            if(!first_person_shown || first_person_camo || object.entity != scene.first_person_active)
                                 continue;
                             object_lit = first_person_light ? 1 : 0;
                             if(first_person_light)
@@ -962,9 +962,9 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 continue;
             for(auto const& object : mat.object_draws)
             {
-                if(object.entity == first_person_entity)
+                if(is_first_person(object.entity))
                 {
-                    if(first_person_camo)
+                    if(first_person_camo && object.entity == scene.first_person_active)
                         m_camo_draws.push_back({&object.draws, first_person.transform, true});
                     continue;
                 }

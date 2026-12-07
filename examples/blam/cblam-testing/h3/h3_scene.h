@@ -167,6 +167,13 @@ struct ObjectDraws
 
 /* Stands in for an entity: the first-person hands and weapon, placed at the camera */
 inline constexpr u64 first_person_entity = 0x4650'0000'0000'0000ull;
+/* One view model a weapon that can be held, from first_person_entity up */
+inline constexpr u64 first_person_views = 64;
+
+inline constexpr bool is_first_person(u64 entity)
+{
+    return entity >= first_person_entity && entity < first_person_entity + first_person_views;
+}
 
 
 struct Material
@@ -315,6 +322,8 @@ struct H3Scene : compo::SubsystemBase
     particles::library_t particles;
     /* The view model's barrel, in its own space, as posed this frame */
     std::optional<Vecf3> first_person_muzzle;
+    /* The view model drawn: the held weapon's */
+    u64 first_person_active{first_person_entity};
 };
 
 void alloc_h3(compo::EntityContainer& e);
