@@ -240,6 +240,17 @@ inline shot_damage_t shot_damage(firing_t const& f, map_container<V> const& map)
     return {jpt->damage_upper_bound, (jpt->damage_flags & 0x2u) != 0};
 }
 
+/*! How much a model takes: body and shield vitality, none when it says nothing */
+template<typename V>
+inline std::optional<Vecf2> vitality(object_t const& object, map_container<V> const& map)
+{
+    auto const model = map.template get<hlmt_t>(object.model.tag_id);
+    auto const info  = model ? map.span(model->damage_info) : decltype(map.span(model->damage_info)){};
+    if(!model || info.empty() || info[0].maximum_vitality <= 0.f)
+        return std::nullopt;
+    return Vecf2(info[0].maximum_vitality, std::max(info[0].maximum_shield_vitality, 0.f));
+}
+
 /*! How fast the barrel's projectile flies, world units a second; 0 when it
  * has none */
 template<typename V>
