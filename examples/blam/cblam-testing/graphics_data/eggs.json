@@ -13,6 +13,19 @@
                     {"from": [98.5, -157.6, 2.3], "towards": [0.0, -1.0, 0.0]}
                 ]
             }
+        },
+        {
+            "name": "sd",
+            "picture": "sd",
+            "size": [0.8, 0.2],
+            "sound": "sounds/thefunny2.ogg",
+            "triggers": ["shoot"],
+            "chance": 0.5,
+            "maps": {
+                "bloodgulch": [
+                    {"from":[109.386444, -110.804054, 2.5283155], "towards":[109.37457, -110.76575, 2.546981]}
+                ]
+            }
         }
     ]
 }
