@@ -442,6 +442,7 @@ struct EasterEggs
                    gfx::make_sampler_list(gfx::sampler_definition_t{
                        typing::graphics::ShaderStage::Fragment, {"picture", 0}, pic->sampler}),
                    gfx::cull_state{.front_face = false},
+                   gfx::blend_state{},
                    state,
                    stencil))
             {

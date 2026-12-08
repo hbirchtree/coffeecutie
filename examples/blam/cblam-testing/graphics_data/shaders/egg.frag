@@ -8,5 +8,5 @@ uniform sampler2D picture;
 
 void main()
 {
-    gl_FragColor = vec4(texture2D(picture, in_tex).rgb, 1.0);
+    gl_FragColor = vec4(texture2D(picture, in_tex).rgba);
 }
