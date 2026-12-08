@@ -407,15 +407,11 @@ class system_t
 
     void step(f32 dt)
     {
-        for(auto& p : m_pending)
-            if((p.delay -= dt) <= 0.f)
-                emit(p);
-        std::erase_if(
-            m_pending, [](pending_t const& p) { return p.delay <= 0.f; });
         for(auto& s : m_live)
         {
             auto const& def = m_lib.particles[s.particle];
-            s.velocity.z -= gravity * def.gravity * dt;
+            // Falling scales are negative in the tags
+            s.velocity.z += gravity * def.gravity * dt;
             s.velocity *= std::max(0.f, 1.f - def.friction * dt);
             s.position += s.velocity * dt;
             s.rotation += s.spin * dt;
@@ -423,6 +419,12 @@ class system_t
             s.age += dt;
         }
         std::erase_if(m_live, [](live_t const& s) { return s.age >= s.life; });
+        // After aging, so even a flash shorter than a frame is drawn once
+        for(auto& p : m_pending)
+            if((p.delay -= dt) <= 0.f)
+                emit(p);
+        std::erase_if(
+            m_pending, [](pending_t const& p) { return p.delay <= 0.f; });
     }
 
     void draw(gx_sprites::batcher_t& out) const
