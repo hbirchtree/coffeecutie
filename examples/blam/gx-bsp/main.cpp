@@ -3557,7 +3557,9 @@ static bool to_linear_rgb565(
 {
     using fmt_t    = blam::bitm::format_t;
     auto const fmt = from_le(img.format);
-    u32 const  bpp = fmt == fmt_t::R5G6B5 ? 2 : 4;
+    u32 const  bpp =
+        fmt == fmt_t::R5G6B5 || fmt == fmt_t::A1RGB5 || fmt == fmt_t::ARGB4 ? 2
+                                                                             : 4;
     u32 const  n   = static_cast<u32>(w) * h;
     if(px.size() < n * bpp)
         return false;
@@ -3586,6 +3588,22 @@ static bool to_linear_rgb565(
         }
         px.resize(n * 2);
     }
+    // 16-bit with alpha: the colour alone, as an additive sheet wants it
+    else if(fmt == fmt_t::A1RGB5 || fmt == fmt_t::ARGB4)
+        for(u32 i = 0; i < n; i++)
+        {
+            u16 const s = static_cast<u16>(px[i * 2] | (px[i * 2 + 1] << 8));
+            u32       r, g, b;
+            if(fmt == fmt_t::A1RGB5)
+                r = (s >> 10) & 0x1F, g = (s >> 5) & 0x1F, b = s & 0x1F;
+            else
+                r = ((s >> 8) & 0xF) * 31 / 15, g = ((s >> 4) & 0xF) * 31 / 15,
+                b = (s & 0xF) * 31 / 15;
+            u16 const c =
+                static_cast<u16>((r << 11) | (((g << 1) | (g >> 4)) << 5) | b);
+            px[i * 2]     = c & 0xFF;
+            px[i * 2 + 1] = c >> 8;
+        }
     return true;
 }
 
@@ -3674,8 +3692,9 @@ static std::shared_ptr<gexxo::texture_t> load_texture(
     using fmt_t = blam::bitm::format_t;
     bool const is_bcn =
         fmt == fmt_t::BC1 || fmt == fmt_t::BC2 || fmt == fmt_t::BC3;
-    bool const is_565 =
-        fmt == fmt_t::R5G6B5 || fmt == fmt_t::XRGB8 || fmt == fmt_t::ARGB8;
+    bool const is_565 = fmt == fmt_t::R5G6B5 || fmt == fmt_t::A1RGB5 ||
+                        fmt == fmt_t::ARGB4 || fmt == fmt_t::XRGB8 ||
+                        fmt == fmt_t::ARGB8;
     if(!is_565 && !is_bcn)
         return nullptr; // palettised/intensity need the transcoder
 
