@@ -1,5 +1,5 @@
 {
-    "comment": "Easter eggs: a crunched picture placed by casting a ray from `from` along `towards` onto the level, and a sound played when it is used or shot. One of a map's spots is picked per egg, from the map name, so every peer agrees; `chance` may leave it out.",
+    "comment": "Easter eggs: a crunched picture placed by casting a ray from the world point `from` through the world point `towards` onto the level, and a sound played when it is used or shot. One of a map's spots is picked per egg, from the map name, so every peer agrees; `chance` may leave it out.",
     "eggs": [
         {
             "name": "meow",
@@ -10,7 +10,7 @@
             "chance": 1.0,
             "maps": {
                 "bloodgulch": [
-                    {"from": [98.5, -157.6, 2.3], "towards": [0.0, -1.0, 0.0]}
+                    {"from": [98.5, -157.6, 2.3], "towards": [98.5, -158.6, 2.3]}
                 ]
             }
         },

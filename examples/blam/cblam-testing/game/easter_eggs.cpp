@@ -135,10 +135,17 @@ struct EasterEggs
             }
             for(auto const& [map, spots] : def.value("maps", nlohmann::json::object()).items())
                 for(auto const& spot : spots)
-                    egg.maps[map].push_back({
-                        .from    = vec3(spot.at("from")),
-                        .towards = glm::normalize(vec3(spot.at("towards"))),
-                    });
+                {
+                    /* Two points in the world: from, and one it faces */
+                    Vecf3 const from = vec3(spot.at("from"));
+                    Vecf3 const way  = vec3(spot.at("towards")) - from;
+                    if(glm::length(way) < 1e-4f)
+                    {
+                        cWarning("Easter eggs: {} on {}: towards is where it starts", egg.name, map);
+                        continue;
+                    }
+                    egg.maps[map].push_back({.from = from, .towards = glm::normalize(way)});
+                }
             m_eggs.push_back(std::move(egg));
         }
         cDebug("Easter eggs: {} defined", m_eggs.size());
