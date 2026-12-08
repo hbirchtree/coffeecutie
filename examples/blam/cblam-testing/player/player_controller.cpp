@@ -17,6 +17,7 @@
 #include <blam/volta/blam_unit.h>
 
 #include <algorithm>
+#include <set>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -113,7 +114,8 @@ struct PlayerController
             {
                 auto const&          profile  = profiles.at(lobby.profile_of(cam.controller.index.value_or(info.seat_idx)));
                 auto const&          controls = profile.controls;
-                info.color                    = profile.color;
+                if(!info.bot)
+                    info.color = profile.color;
                 ControllerOpts const base{};
                 f32 const            scale = static_cast<f32>(controls.sensitivity + 1) / default_sensitivity;
                 cam.controller.opts.sens.look.x = base.sens.look.x * scale;
@@ -125,6 +127,29 @@ struct PlayerController
                     input->button_layout = static_cast<PlayerInput::button_layout_t>(controls.buttons);
                     input->mouse_speed   = PlayerInput{}.mouse_speed * scale;
                 }
+            }
+        }
+        /* Each bot wears a colour no one else does, where the palette has one */
+        {
+            std::set<u16>          worn;
+            std::vector<PlayerInfo*> bots;
+            for(auto player : p.select<PlayerInfo>())
+            {
+                auto& info = player.get<PlayerInfo>();
+                if(info.bot)
+                    bots.push_back(&info);
+                else if(info.color != PlayerInfo::none_color)
+                    worn.insert(info.color);
+            }
+            std::sort(bots.begin(), bots.end(), [](auto a, auto b) { return a->player_idx < b->player_idx; });
+            u16 const count = static_cast<u16>(PlayerProfile::colors.size());
+            for(auto* bot : bots)
+            {
+                u16 pick = static_cast<u16>((bot->player_idx - PlayerInfo::bot_idx_base) % count);
+                for(u16 i = 0; i < count && worn.contains(pick); i++)
+                    pick = (pick + 1) % count;
+                bot->color = pick;
+                worn.insert(pick);
             }
         }
         std::optional<PostgameChoiceEvent> postgame;

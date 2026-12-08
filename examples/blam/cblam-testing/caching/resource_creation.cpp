@@ -782,6 +782,8 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                              {"seat_idx", info.seat_idx},
                              {"name", info.name},
                              {"remote", info.is_remote()},
+                             {"bot", info.bot},
+                             {"color", info.color},
                              {"loading_progress", info.loading_progress},
                              {"connected", net.connected},
                              {"physics", info.mode.physics},
