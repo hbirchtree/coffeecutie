@@ -311,9 +311,47 @@ struct EasterEggs
     std::shared_ptr<gfx::buffer_t>       m_ebo;
     std::shared_ptr<gfx::vertex_array_t> m_vao;
     std::shared_ptr<gfx::program_t>      m_program;
-    std::shared_ptr<gfx::texture_2d_t>   m_texture;
-    std::shared_ptr<gfx::sampler_t>      m_sampler;
     bool                                 m_failed{false};
+
+    struct picture_t
+    {
+        std::shared_ptr<gfx::texture_2d_t> texture;
+        std::shared_ptr<gfx::sampler_t>    sampler;
+    };
+    std::map<std::string, std::optional<picture_t>> m_pictures; /*!< nullopt: no such crunched texture */
+
+    /* A crunched texture by name, uploaded the first time it is drawn */
+    picture_t const* picture(std::string const& name)
+    {
+        auto [it, fresh] = m_pictures.try_emplace(name);
+        if(!fresh)
+            return it->second ? &*it->second : nullptr;
+        auto const found = std::find_if(blam::loading::textures.begin(), blam::loading::textures.end(), [&name](auto const& t) {
+            return t.name == name;
+        });
+        if(found == blam::loading::textures.end())
+        {
+            cWarning("Easter eggs: no crunched picture {}", name);
+            return nullptr;
+        }
+        auto const& desc = *found->desc;
+        using fmt_t      = typing::pixels::pix_fmt;
+        fmt_t const fmt  = desc.format == crunch::pixel_format::rgb565 ? fmt_t::RGB565
+                           : desc.format == crunch::pixel_format::r8  ? fmt_t::R8
+                                                                       : fmt_t::RGBA8;
+        picture_t out{.texture = m_api->alloc_texture(gfx::textures::d2, fmt, 1)};
+        out.texture->alloc(size_3d<u32>(desc.width, desc.height, 1));
+        auto const size = size_2d<i32>(desc.width, desc.height);
+        if(desc.format == crunch::pixel_format::rgb565)
+            out.texture->upload(
+                gsl::span(static_cast<u16 const*>(found->data), found->size / sizeof(u16)), Veci2{0, 0}, size);
+        else
+            out.texture->upload(gsl::span(static_cast<u8 const*>(found->data), found->size), Veci2{0, 0}, size);
+        out.sampler = out.texture->sampler();
+        out.sampler->alloc();
+        it->second = std::move(out);
+        return &*it->second;
+    }
 
     struct vertex_t
     {
@@ -350,13 +388,6 @@ struct EasterEggs
         m_vao->set_buffer(gfx::buffers::element, m_ebo);
         m_vao->set_buffer(gfx::buffers::vertex, m_vbo, 0);
 
-        auto const& desc = blam::loading::meow_desc;
-        m_texture        = m_api->alloc_texture(gfx::textures::d2, typing::pixels::pix_fmt::RGB565, 1);
-        m_texture->alloc(size_3d<u32>(desc.width, desc.height, 1));
-        m_texture->upload(gsl::span(blam::loading::meow_data), Veci2{0, 0}, size_2d<i32>(desc.width, desc.height));
-        m_sampler = m_texture->sampler();
-        m_sampler->alloc();
-
         auto program = m_api->alloc_program();
         program->add(
             gfx::program_t::stage_t::Vertex,
@@ -384,6 +415,9 @@ struct EasterEggs
         {
             if(!egg.model)
                 continue;
+            auto const* pic = picture(egg.egg->picture);
+            if(!pic)
+                continue;
             gfx::view_state    state   = view.state;
             gfx::stencil_state stencil = view.stencil;
             if(auto res = m_api->submit(
@@ -399,7 +433,7 @@ struct EasterEggs
                        gfx::uniform_pair{{"camera"sv}, semantic::SpanOne(view.camera)},
                        gfx::uniform_pair{{"model"sv}, semantic::SpanOne(*egg.model)}),
                    gfx::make_sampler_list(gfx::sampler_definition_t{
-                       typing::graphics::ShaderStage::Fragment, {"picture", 0}, m_sampler}),
+                       typing::graphics::ShaderStage::Fragment, {"picture", 0}, pic->sampler}),
                    gfx::cull_state{.front_face = false},
                    state,
                    stencil))
