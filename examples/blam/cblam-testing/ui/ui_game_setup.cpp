@@ -871,44 +871,76 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
                      UINavigation::option, open_bots);
     data.bind_button("splitscreen_pregame_screen", UINavigation::option, open_bots);
-    data.bind_canvas(
-        "bots",
-        {
-            .elements =
-                [&setup] {
-                    using element_t = UIDataSource::canvas_t::element_t;
-                    auto const text = [](std::string const& line) { return std::u16string(line.begin(), line.end()); };
-                    std::vector<element_t> out = {
-                        {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\gradient_big"},
-                        {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\join_game_border"},
-                        {.box = {40, 40, 560, 40}, .text = u"BOTS", .bright = true},
-                        {.box = {40, 330, 560, 60}, .text = u"Server-side players for the game, played by the AI."},
-                    };
-                    auto const row = [&out](libc_types::f32 y, std::u16string label) {
-                        out.push_back({.box = {160, y, 320, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm",
-                                       .text = std::move(label), .bright = true, .centred = true, .button = true});
-                    };
-                    row(160, text(fmt::format("BOTS: {}", setup.bots)));
-                    row(200, text(fmt::format("SKILL: {}", bot_skills[std::min<size_t>(setup.bot_skill, 3)])));
-                    out.push_back({.box = {256, 450, 128, 24}, .bitmap = "ui\\shell\\bitmaps\\text_button_background",
-                                   .text = u"DONE", .bright = true, .centred = true, .button = true});
-                    return out;
+    if constexpr(xbox_menus)
+    {
+        /* The Xbox menus' own look: a page on the advanced controls screen */
+        using row_t = UIDataSource::extra_row_t;
+        std::vector<std::u16string> counts, skills;
+        for(u16 i = 0; i <= max_bots; i++)
+            counts.push_back(utf8::utf8to16(std::to_string(i)));
+        for(auto const* skill : bot_skills)
+            skills.push_back(utf8::utf8to16(std::string(skill)));
+        data.bind_page(
+            "bots",
+            {
+                .title  = u"BOTS",
+                .screen = "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\advanced_controls\\"
+                          "advanced_controls_screen",
+                .list   = "advanced_controls_menu",
+                .rows   = {
+                    row_t{
+                        .label  = u"BOTS",
+                        .values = std::move(counts),
+                        .get    = [&setup] { return setup.bots; },
+                        .set    = [&setup](u16 value) { setup.bots = value; },
+                    },
+                    row_t{
+                        .label  = u"SKILL",
+                        .values = std::move(skills),
+                        .get    = [&setup] { return setup.bot_skill; },
+                        .set    = [&setup](u16 value) { setup.bot_skill = value; },
+                    },
                 },
-            .press =
-                [&e, &setup](u16 button) {
-                    if(button == 0)
-                        setup.bots = static_cast<u16>((setup.bots + 1) % (max_bots + 1));
-                    else if(button == 1)
-                        setup.bot_skill = static_cast<u16>((setup.bot_skill + 1) % 4);
-                    else
-                    {
-                        UIEvent      ev{.type = UIEvent::navigation};
-                        UINavigation back{.action = UINavigation::back};
-                        e.subsystem_cast<UIEventBus>().inject(ev, &back);
-                    }
-                },
-            .leave = [] {},
-        });
+            });
+    } else
+        data.bind_canvas(
+            "bots",
+            {
+                .elements =
+                    [&setup] {
+                        using element_t = UIDataSource::canvas_t::element_t;
+                        auto const text = [](std::string const& line) { return std::u16string(line.begin(), line.end()); };
+                        std::vector<element_t> out = {
+                            {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\gradient_big"},
+                            {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\join_game_border"},
+                            {.box = {40, 40, 560, 40}, .text = u"BOTS", .bright = true},
+                            {.box = {40, 330, 560, 60}, .text = u"Server-side players for the game, played by the AI."},
+                        };
+                        auto const row = [&out](libc_types::f32 y, std::u16string label) {
+                            out.push_back({.box = {160, y, 320, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm",
+                                           .text = std::move(label), .bright = true, .centred = true, .button = true});
+                        };
+                        row(160, text(fmt::format("BOTS: {}", setup.bots)));
+                        row(200, text(fmt::format("SKILL: {}", bot_skills[std::min<size_t>(setup.bot_skill, 3)])));
+                        out.push_back({.box = {256, 450, 128, 24}, .bitmap = "ui\\shell\\bitmaps\\text_button_background",
+                                       .text = u"DONE", .bright = true, .centred = true, .button = true});
+                        return out;
+                    },
+                .press =
+                    [&e, &setup](u16 button) {
+                        if(button == 0)
+                            setup.bots = static_cast<u16>((setup.bots + 1) % (max_bots + 1));
+                        else if(button == 1)
+                            setup.bot_skill = static_cast<u16>((setup.bot_skill + 1) % 4);
+                        else
+                        {
+                            UIEvent      ev{.type = UIEvent::navigation};
+                            UINavigation back{.action = UINavigation::back};
+                            e.subsystem_cast<UIEventBus>().inject(ev, &back);
+                        }
+                    },
+                .leave = [] {},
+            });
     /* game_type_grafix: CTF, KOTH, Slayer, Oddball, Race */
     data.bind_index(input_t::mp_set_bitmap_for_ruleset, [&setup]() -> std::optional<i32> {
         switch(setup.game_type)

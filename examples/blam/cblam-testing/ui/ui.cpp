@@ -3124,7 +3124,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 continue;
             }
             bool const canvas = m_data->canvas(open.widget) != nullptr;
-            auto const widget = canvas ? generation_idx_t{} : find_widget(open.widget);
+            /* A provider's page opens on its screen, its rows in place of the list's */
+            auto const* page   = canvas ? nullptr : m_data->page(open.widget);
+            auto const  widget = canvas ? generation_idx_t{} : find_widget(page ? page->screen : open.widget);
             if(!canvas && !widget.valid())
             {
                 cWarning("UI: no widget {}", open.widget);
@@ -3138,8 +3140,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 m_screen_id = entity.id();
                 m_seat      = open.seat_idx;
                 if(!canvas)
+                {
                     open_widget(screen, widget, false);
-                else if(!screen.stack.empty())
+                    if(page && !screen.stack.empty())
+                    {
+                        screen.stack.back().page  = open.widget;
+                        screen.stack.back().extra = 0;
+                    }
+                } else if(!screen.stack.empty())
                     screen.stack.push_back({.widget = screen.stack.back().widget, .canvas = open.widget});
             }
         }
