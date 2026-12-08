@@ -376,7 +376,8 @@ struct catalog_entry
     std::optional<u32> volume;       // proj: the glow it flies in, mgs2
     std::optional<u32> detonation;   // proj: effe where it ends
     std::vector<u32>   fire_sounds;  // weap: trigger 0's first firing effect
-    std::optional<u32> fire_effect;  // weap: the same, its muzzle flash
+    std::optional<u32> fire_effect;  // weap: the same, its flash without smoke
+    std::optional<std::pair<Matf4, i32>> muzzle; // weap: "primary trigger"
     Vecf2              fuse{0.f};    // proj: detonation timer range, s
     blam::scn::projectile::timer_starts_t fuse_starts{}; // proj: when it runs
     bool bounces{false};                                 // proj: off the ground
@@ -2053,6 +2054,11 @@ static std::vector<gx_hud::reticle_t> reticles_of(
 
 static void load_menu_music(blam::map_container<map_version> const& c);
 
+static std::optional<std::pair<Matf4, i32>> bind_marker(
+    blam::map_container<map_version> const& c,
+    blam::tag_index<>                       mod2_id,
+    std::string_view                        marker);
+
 static void build_catalog(blam::map_container<map_version> const& c)
 {
     for(auto const& ref : g_background_refs)
@@ -2090,11 +2096,13 @@ static void build_catalog(blam::map_container<map_version> const& c)
                     {
                         e.fire_sounds =
                             g_fx_lib.sounds_of(c, fe.value()[0].firing_effect);
-                        e.fire_effect =
-                            g_fx_lib.effect(c, fe.value()[0].firing_effect);
+                        e.fire_effect = g_fx_lib.without_blend(
+                            g_fx_lib.effect(c, fe.value()[0].firing_effect),
+                            gx_sprites::blend_t::alpha);
                     }
                 }
                 e.label    = std::string(w.value()->label.str());
+                e.muzzle   = bind_marker(c, e.model, "primary trigger");
                 e.reticles = reticles_of(c, w.value()->hud_interface.tag_id);
                 if(auto const* ht = blam::tag_at(c, w.value()->hud_interface.tag_id);
                    ht && ht->matches(blam::tag_class_t::wphi))
@@ -2159,6 +2167,9 @@ static void build_catalog(blam::map_container<map_version> const& c)
                     for(auto const& r : rs.value())
                         if(!e.detonation)
                             e.detonation = g_fx_lib.effect(c, r.default_effect);
+                // Its smoke draws as a dark disc: sparks and flash only
+                e.detonation = g_fx_lib.without_blend(
+                    e.detonation, gx_sprites::blend_t::alpha);
             }
         g_catalog[t.tag_id] = e;
     }
@@ -2781,6 +2792,8 @@ struct first_person_t
     std::vector<gx_skin::bone_t> nodes;         // the graph's, for parents
     std::vector<i16>             hands, weapon; // model bone -> graph node
     i32                          idle{-1}, fire{-1};
+    std::optional<std::pair<Matf4, i32>>
+        muzzle; // the model's "primary trigger"
 };
 
 static blam::tag_index<> g_hands = blam::tag_index<>::none();
@@ -2881,6 +2894,7 @@ static void load_first_person(blam::map_container<map_version> const& c)
             continue;
         fp.model  = w.value()->first_person_model.tag_id;
         fp.weapon = map_bones(fp.model, names);
+        fp.muzzle = bind_marker(c, fp.model, "primary trigger");
         if(!fp.weapon.empty())
             load(fp.model);
         fp.idle = copy_clip(c, anims.value()[idle]);
@@ -4260,6 +4274,7 @@ static Matf4 map_uv(Map const& m, f32 t)
 static bool  g_cam_ready = false;
 static f32   g_secs      = 0.f; // since the first frame, for animated shaders
 static Vecf3 g_cam_pos{};
+static Matf4 g_view{1.f};       // this frame's world -> eye
 static f32   g_cam_yaw   = 0.f; // around +Z
 static f32   g_cam_pitch = 0.f; // up/down
 
@@ -4826,13 +4841,14 @@ static std::map<u32, Vecf3>             g_aim;  // player idx -> look direction
 struct projectile_t
 {
     Vecf3             pos, vel;
-    Vecf3             prev; // last frame's position, the streak's tail
+    Vecf3             origin; // where it was fired from
     f32               gravity{0.f};
     blam::tag_index<> tag, model;
     u32               shooter{0};
     f32               age{0.f};
     f32               timer{-1.f};    // to detonation, once running
     bool              resting{false}; // stopped by the structure
+    bool              spent{false};   // ended: its last streak drawn once more
 };
 
 static std::vector<projectile_t> g_projectiles;
@@ -4846,6 +4862,9 @@ static constexpr f32 kSurfaceGap     = .01f; // off a surface after a bounce
 static constexpr f32 kTick           = 1.f / 30.f; // its longest step
 static gx_effects::system_t      g_fx{g_fx_lib, g_audio};
 static gx_sprites::batcher_t     g_sprites;
+// Our own shots' flashes, drawn with the first-person gun
+static gx_effects::system_t      g_fx_fp{g_fx_lib, g_audio};
+static gx_sprites::batcher_t     g_fp_sprites;
 static gx_hud::hud_t             g_hud;
 static gx_hud::hud_t             g_flare_hud;
 static constexpr u16             kFlareQuads = 48;
@@ -4929,9 +4948,11 @@ static void place_instance(object_inst& inst, Matf4 const& xform)
  * sit by the camera */
 static void draw_tracers(Matf4 const& mv)
 {
-    constexpr f32 near = 0.2f, half_width = 0.02f;
-    // Never thinner than about 2 px across, however far
-    constexpr f32 min_width_per_depth = 0.003f;
+    constexpr f32 near = 0.2f, half_width = 0.006f;
+    // A streak trails this long a flight, back to the muzzle at most
+    constexpr f32 trail = 0.1f;
+    // Never thinner than about 3 px across, however far
+    constexpr f32 min_width_per_depth = 0.0045f;
 
     struct streak_t
     {
@@ -4942,11 +4963,16 @@ static void draw_tracers(Matf4 const& mv)
     for(auto const& p : g_projectiles)
     {
         auto const entry = g_catalog.find(p.tag);
-        if(g_models.contains(p.model) || p.resting ||
+        if(g_models.contains(p.model) || (p.resting && !p.spent) ||
            (entry != g_catalog.end() && entry->second.volume))
             continue;
+        f32 const   flown = glm::distance(p.pos, p.origin);
+        Vecf3 const back =
+            glm::length(p.vel) > 1e-3f ? glm::normalize(p.vel) : Vecf3{};
+        Vecf3 const from =
+            p.pos - back * std::min(flown, glm::length(p.vel) * trail);
         Vecf3 head = Vecf3(mv * Vecf4(p.pos, 1.f));
-        Vecf3 tail = Vecf3(mv * Vecf4(p.prev, 1.f));
+        Vecf3 tail = Vecf3(mv * Vecf4(from, 1.f));
         if(head.z > -near && tail.z > -near)
             continue;
         if(head.z > -near)
@@ -5188,7 +5214,8 @@ static void step_combat(f32 dt)
         auto const           entry = g_catalog.find(p.tag);
         catalog_entry const* e =
             entry != g_catalog.end() ? &entry->second : nullptr;
-        p.prev    = p.pos;
+        if(p.spent)
+            return true;
         bool live = true;
         for(u32 i = 0; i < steps && live; i++)
             live = fly(p, e, dt / steps);
@@ -5202,9 +5229,31 @@ static void step_combat(f32 dt)
                 *e->detonation,
                 p.pos,
                 glm::length(p.vel) > 1e-3f ? -p.vel : Vecf3{0, 0, 1});
-        return true;
+        p.spent = true;
+        return false;
     });
     g_fx.step(dt);
+    g_fx_fp.step(dt);
+}
+
+/* Where a remote player's weapon sits, world space: in the posed hand, else
+ * at the hand along their aim */
+static std::optional<Matf4> held_weapon_xf(u32 player)
+{
+    auto biped = g_remote_players.find(player);
+    if(biped == g_remote_players.end())
+        return std::nullopt;
+    Matf4 const& body = g_objects[biped->second].xform;
+    if(auto pose = g_posed.find(biped->second);
+       pose != g_posed.end() && g_hand_node >= 0 &&
+       static_cast<size_t>(g_hand_node) < pose->second.skin.size())
+        return body * pose->second.skin[g_hand_node] * g_hand;
+    auto const  aim  = g_aim.find(player);
+    Vecf3 const x    = aim != g_aim.end() ? aim->second : Vecf3(body[0]);
+    Vecf3 const y    = glm::normalize(glm::cross(Vecf3{0, 0, 1}, x));
+    Vecf3 const hand = Vecf3(body * (g_hand[3] + kAimingHand));
+    return Matf4{
+        Vecf4(x, 0), Vecf4(y, 0), Vecf4(glm::cross(x, y), 0), Vecf4(hand, 1)};
 }
 
 /* Held weapons on remote bipeds, then shots in flight */
@@ -5213,42 +5262,18 @@ static void draw_combat(Matf4 const& mv, DrawModel&& draw_model)
 {
     for(auto const& [player, weapon] : g_held)
     {
-        auto biped = g_remote_players.find(player);
         auto entry = g_catalog.find(weapon);
-        if(biped == g_remote_players.end() || entry == g_catalog.end() ||
-           !g_models.contains(entry->second.model))
+        if(entry == g_catalog.end() || !g_models.contains(entry->second.model))
             continue;
-        Matf4 const& body = g_objects[biped->second].xform;
-        // In the posed hand
-        if(auto pose = g_posed.find(biped->second);
-           pose != g_posed.end() && g_hand_node >= 0 &&
-           static_cast<size_t>(g_hand_node) < pose->second.skin.size())
-        {
-            draw_model(
-                g_models[entry->second.model],
-                mv * body * pose->second.skin[g_hand_node] * g_hand,
-                true);
-            continue;
-        }
-        // Unposed: at the hand, along the aim
-        auto const   aim  = g_aim.find(player);
-        Vecf3 const  x    = aim != g_aim.end() ? aim->second : Vecf3(body[0]);
-        Vecf3 const  y    = glm::normalize(glm::cross(Vecf3{0, 0, 1}, x));
-        Vecf3 const  hand = Vecf3(body * (g_hand[3] + kAimingHand));
-        draw_model(
-            g_models[entry->second.model],
-            mv *
-                Matf4{
-                    Vecf4(x, 0),
-                    Vecf4(y, 0),
-                    Vecf4(glm::cross(x, y), 0),
-                    Vecf4(hand, 1)},
-            true);
+        if(auto const xf = held_weapon_xf(player))
+            draw_model(g_models[entry->second.model], mv * *xf, true);
     }
 
     g_fx.draw(g_sprites);
     for(auto const& p : g_projectiles)
     {
+        if(p.spent)
+            continue;
         auto const entry = g_catalog.find(p.tag);
         if(entry != g_catalog.end() && entry->second.volume && !p.resting &&
            glm::length(p.vel) > 1e-3f)
@@ -5466,6 +5491,28 @@ static first_person_t const* update_first_person(f32 dt)
     return &fp->second;
 }
 
+/* World to the first-person gun's eye space: where its own lens shows a
+ * point where the world's lens does */
+static Matf4 world_to_first_person()
+{
+    f32 const k = std::tan(glm::radians(kFirstPersonLens.fov_y * .5f)) /
+                  std::tan(glm::radians(lens_t{}.fov_y * .5f));
+    return glm::scale(Matf4{1.f}, Vecf3{k, k, 1.f}) * g_view;
+}
+
+/* Our first-person gun's muzzle in the world, as the world's lens shows it */
+static std::optional<Vecf3> fp_muzzle()
+{
+    auto const fp = g_first_person.find(g_fp_pose.weapon);
+    if(!g_walking || g_ride || fp == g_first_person.end() || !fp->second.muzzle)
+        return std::nullopt;
+    auto const& [marker, node] = *fp->second.muzzle;
+    if(node < 0 || static_cast<size_t>(node) >= g_fp_pose.held.size())
+        return std::nullopt;
+    Vecf4 const eye = kViewFromFirstPerson * g_fp_pose.held[node] * marker[3];
+    return Vecf3(glm::inverse(world_to_first_person()) * eye);
+}
+
 /* An object the server adds: a slot a despawned one left, else the room kept
  * at load; none when that's used up */
 static std::optional<size_t> add_object(object_inst const& obj)
@@ -5656,12 +5703,28 @@ static void show_shot(gx_net::shot_t const& s)
         s.thrown ? s.weapon : weapon->second.projectile;
     if(s.player_idx == g_net.player_idx() && !s.thrown)
         g_fp_pose.fired = true;
+    // A shot leaves the gun's muzzle toward what the shooter aimed at
+    Vecf3 from = s.position, dir = glm::normalize(s.direction);
     if(!s.thrown)
     {
+        std::optional<Vecf3> muzzle;
+        bool const           ours = s.player_idx == g_net.player_idx();
+        if(ours)
+            muzzle = fp_muzzle();
+        else if(weapon->second.muzzle)
+            if(auto const xf = held_weapon_xf(s.player_idx))
+                muzzle = Vecf3(*xf * weapon->second.muzzle->first[3]);
+        if(muzzle)
+        {
+            constexpr f32 aim_reach = 100.f;
+            dir  = glm::normalize(s.position + dir * aim_reach - *muzzle);
+            from = *muzzle;
+        }
         for(u32 sound : weapon->second.fire_sounds)
-            g_audio.play(sound, s.position);
+            g_audio.play(sound, from);
         if(weapon->second.fire_effect)
-            g_fx.spawn(*weapon->second.fire_effect, s.position, s.direction);
+            (ours && muzzle ? g_fx_fp : g_fx)
+                .spawn(*weapon->second.fire_effect, from, dir);
     }
     auto p = g_catalog.find(proj);
     if(p == g_catalog.end() || g_projectiles.size() >= kMaxProjectiles)
@@ -5674,9 +5737,9 @@ static void show_shot(gx_net::shot_t const& s)
             blam::scn::projectile::timer_starts_t::immediately &&
         p->second.fuse.y > 0.f;
     g_projectiles.push_back({
-        .pos     = s.position,
-        .vel     = glm::normalize(s.direction) * speed,
-        .prev    = s.position,
+        .pos     = from,
+        .vel     = dir * speed,
+        .origin  = from,
         .gravity = p->second.gravity,
         .tag     = proj,
         .model   = p->second.model,
@@ -5846,14 +5909,16 @@ static void poll_network(u32 frame)
     on.hit = [](gx_net::hit_t const& h) {
         auto it = std::find_if(
             g_projectiles.begin(), g_projectiles.end(), [&](auto const& p) {
-                return p.shooter == h.shooter_player && p.tag == h.projectile;
+                return !p.spent && p.shooter == h.shooter_player &&
+                       p.tag == h.projectile;
             });
         if(it == g_projectiles.end())
             return;
         if(auto e = g_catalog.find(it->tag);
            e != g_catalog.end() && e->second.detonation)
             g_fx.spawn(*e->second.detonation, h.point, -it->vel);
-        g_projectiles.erase(it);
+        it->pos   = h.point;
+        it->spent = true;
     };
     on.despawn = [](u32 net_id) {
         auto it = g_net_objects.find(net_id);
@@ -6158,6 +6223,7 @@ struct game_t
 
         GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
         g_sprites.begin(gfx);
+        g_fp_sprites.begin(gfx, 64);
         g_hud.begin(gfx, 64);
         g_flare_hud.begin(gfx, kFlareQuads);
     }
@@ -6336,6 +6402,7 @@ struct game_t
             1.f,
             0);
         mv     = make_modelview(0.f);
+        g_view = mv;
         mvs[0] = mv;
         fr     = make_frustum(g_proj * mv);
         drawn = culled = 0;
@@ -6744,6 +6811,9 @@ struct game_t
                     true,
                     &g_fp_pose.held,
                     &kFirstPersonLens);
+            // Its own flashes, behind what of the gun is nearer
+            g_fx_fp.draw(g_fp_sprites);
+            g_fp_sprites.flush(world_to_first_person(), &kFirstPersonLens);
             gexxo::detail::depth_range(0.f, 1.f);
         }
 #endif

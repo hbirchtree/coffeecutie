@@ -41,14 +41,16 @@ enum class blend_t : u8
 class batcher_t
 {
   public:
-    void begin(gexxo::api& gfx)
+    /* capacity: sprites per flush */
+    void begin(gexxo::api& gfx, size_t capacity = 512)
     {
         using namespace gexxo;
         using stage_t = program_t::stage_t;
 
         m_gfx = &gfx;
         m_vbo = gfx.alloc_buffer(buffers::vertex, semantic::RSCA::ReadWrite);
-        m_vbo->commit(max_sprites * 6 * sizeof(vertex));
+        m_capacity = capacity;
+        m_vbo->commit(m_capacity * 6 * sizeof(vertex));
         m_vao = gfx.alloc_vertex_array();
         m_vao->add({
             .index = 0,
@@ -97,6 +99,19 @@ class batcher_t
               .color_combiner = {GX_CC_ZERO, GX_CC_TEXC, GX_CC_RASC, GX_CC_ZERO},
               .alpha_combiner = {GX_CA_ZERO, GX_CA_TEXA, GX_CA_RASA, GX_CA_ZERO},
               .tex_swap       = GX_TEV_SWAP3}};
+
+        /* Additive ignores the texel's alpha, as Halo's does: black adds
+         * nothing. Not IA8, whose alpha is the glow's shape */
+        m_additive           = gfx.alloc_program();
+        m_additive->channels = m_program->channels;
+        m_additive->stages   = {stage_t{
+              .stage          = stage_t::stage0,
+              .op             = stage_t::custom,
+              .texcoord       = stage_t::texcoord0,
+              .texmap         = stage_t::texmap0,
+              .color_combiner = {GX_CC_ZERO, GX_CC_TEXC, GX_CC_RASC, GX_CC_ZERO},
+              .alpha_combiner = {
+                GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_RASA}}};
     }
 
     /* What a sprite without a bitmap shows: a soft round glow */
@@ -138,7 +153,7 @@ class batcher_t
         glm::vec4 const& color,
         f32              rotation = 0.f)
     {
-        if(!frame.texture || m_sprites.size() >= max_sprites || radius <= 0.f)
+        if(!frame.texture || m_sprites.size() >= m_capacity || radius <= 0.f)
             return;
         m_sprites.push_back(
             {frame.texture.get(),
@@ -150,8 +165,10 @@ class batcher_t
              blend});
     }
 
-    /* view: world to eye */
-    void flush(glm::mat4 const& view)
+    /* view: world to eye; lens: a projection other than the default */
+    void flush(
+        glm::mat4 const&                          view,
+        gexxo::draw_command::perspective_t const* lens = nullptr)
     {
         if(m_sprites.empty() || !m_gfx)
             return;
@@ -210,14 +227,15 @@ class batcher_t
                 m_sprites[first],
                 static_cast<u32>(first * 6),
                 static_cast<u32>((last - first) * 6),
-                views);
+                views,
+                lens);
             first = last;
         }
         m_sprites.clear();
     }
 
   private:
-    static constexpr size_t max_sprites = 512;
+    size_t m_capacity{0};
 
     struct vertex
     {
@@ -237,7 +255,12 @@ class batcher_t
         blend_t           blend;
     };
 
-    void draw(sprite_t const& s, u32 offset, u32 count, glm::mat4 const* views)
+    void draw(
+        sprite_t const&                           s,
+        u32                                       offset,
+        u32                                       count,
+        glm::mat4 const*                          views,
+        gexxo::draw_command::perspective_t const* lens)
     {
         gexxo::draw_command cmd{
             .call =
@@ -248,13 +271,18 @@ class batcher_t
             .data =
                 {.arrays    = {.count = count, .offset = offset},
                  .instances = {.count = 1}},
-            .program             = s.texture->m_gxfmt == GX_TF_CMPR ||
-                               s.texture->m_gxfmt == GX_TF_RGB565
-                                       ? m_coverage
-                                       : m_program,
+            .program =
+                s.blend == blend_t::add && s.texture->m_gxfmt != GX_TF_IA8
+                    ? m_additive
+                : s.texture->m_gxfmt == GX_TF_CMPR ||
+                        s.texture->m_gxfmt == GX_TF_RGB565
+                    ? m_coverage
+                    : m_program,
             .vertices            = m_vao,
             .instance_transforms = gsl::span<glm::mat4 const>(views, 1),
         };
+        if(lens)
+            cmd.perspective = *lens;
         // Shared, not owned: the sprite only borrows its frame's texture
         cmd.textures = {
             {.texture = std::shared_ptr<gexxo::texture_t>(
@@ -277,7 +305,7 @@ class batcher_t
     gexxo::api*                            m_gfx{nullptr};
     std::shared_ptr<gexxo::buffer_t>       m_vbo;
     std::shared_ptr<gexxo::vertex_array_t> m_vao;
-    std::shared_ptr<gexxo::program_t>      m_program, m_coverage;
+    std::shared_ptr<gexxo::program_t>      m_program, m_coverage, m_additive;
     std::shared_ptr<gexxo::texture_t>      m_glow;
 
     std::vector<sprite_t> m_sprites;
