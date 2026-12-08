@@ -41,16 +41,16 @@ constexpr std::string_view sniper  = "weapons\\sniper rifle\\sniper rifle";
 constexpr libc_types::u16 first_description = 10;
 
 /* Incomplete ones lack: lives, starting loadouts, weapon sets, invisibility,
- * motion tracker and health options, respawn time growth, team race's every
+ * motion tracker and health options, team race's every
  * player at each flag */
 constexpr std::array<variant_t, 27> all = {{
     {"slayer", game_type_t::slayer, {{{"score_limit", "15"}}}},
     {"slayer_pro", game_type_t::slayer, {{{"score_limit", "25"}}}, true, {}, {}, {pistol, rifle}, 2},
     {"elimination", game_type_t::slayer, {{{"lives", "1"}}}},
     {"phantoms", game_type_t::slayer, {{{"unseen", "1"}}}, false},
-    {"endurance", game_type_t::slayer, {{{"score_limit", "10"}, {"lives", "5"}, {"respawn_growth", "2"}}}, false},
+    {"endurance", game_type_t::slayer, {{{"score_limit", "10"}, {"lives", "5"}}}, false},
     {"rockets", game_type_t::slayer, {{{"score_limit", "25"}, {"no_tracker", "1"}}}, true, {}, {}, {rockets}, -1, rockets},
-    {"snipers", game_type_t::slayer, {{{"score_limit", "15"}, {"respawn_growth", "2"}}}, true, {}, {}, {sniper, pistol}, -1, sniper},
+    {"snipers", game_type_t::slayer, {{{"score_limit", "15"}}}, true, {}, {}, {sniper, pistol}, -1, sniper},
     {"oddball", game_type_t::oddball, {{{"score_limit", "120"}}}},
     {"reverse_tag", game_type_t::oddball, {{{"ball_type", "1"}, {"score_limit", "120"}}}},
     {"accumulate", game_type_t::oddball, {{{"score_limit", "300"}}}, false},

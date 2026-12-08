@@ -158,7 +158,6 @@ struct MultiplayerController
             return out;
         };
         m_lives          = static_cast<i32>(option("lives"));
-        m_growth         = option("respawn_growth");
         state.no_tracker = option("no_tracker") != 0.f;
         state.player_health = option("health") > 0.f ? option("health") : 1.f;
         m_rally             = option("rally") != 0.f;
@@ -630,10 +629,15 @@ struct MultiplayerController
     {
         if(kill.player == ObjectHitEvent::no_player)
             return;
-        /* Each death longer to come back from; out of lives, not at all */
-        i32 const deaths = ++m_deaths[kill.player];
+        /* A suicide or betrayal waits longer to come back; out of lives, not at all */
+        i32 const  deaths  = ++m_deaths[kill.player];
+        auto const* killer = state.player(kill.killer);
+        auto const* victim = state.player(kill.player);
+        bool const suicide = kill.killer == kill.player;
+        bool const betrayal = !suicide && state.teams && killer && victim && killer->team >= 0 &&
+                              killer->team == victim->team;
         if(m_lives <= 0 || deaths < m_lives)
-            m_waiting[kill.unit] = m_respawn_delay + m_growth * static_cast<f32>(deaths);
+            m_waiting[kill.unit] = m_respawn_delay + (suicide || betrayal ? penalty_delay : 0.f);
         else
             last_standing(state);
         if(m_game)
@@ -815,6 +819,7 @@ struct MultiplayerController
     }
 
     static constexpr f32 default_delay = 3.f;  /* s, until the rules say */
+    static constexpr f32 penalty_delay = 2.f;  /* s more after a suicide or betrayal */
     static constexpr f32 kill_memory   = 30.f; /* s of kill times kept for kills_within */
 
     struct seen_t
@@ -859,7 +864,6 @@ struct MultiplayerController
     std::map<u32, size_t>      m_last_spot; /*!< Each player's last start point */
     std::map<u32, i32>         m_deaths;    /*!< Each player's deaths this game */
     i32                        m_lives{0};  /*!< Each player's; 0 for no limit */
-    f32                        m_growth{0.f}; /*!< s more to respawn a death */
 };
 
 /* A line for one seat comes from its column when the screen is split in
