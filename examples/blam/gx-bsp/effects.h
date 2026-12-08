@@ -123,6 +123,20 @@ class library_t
     std::vector<effect_t>                   effects;
     gx_audio::bank_t                        bank;
 
+    /* A copy of an effect without the bursts drawn with `blend` */
+    std::optional<u32> without_blend(std::optional<u32> effect, blend_t blend)
+    {
+        if(!effect || *effect >= effects.size())
+            return effect;
+        effect_t copy = effects[*effect];
+        for(auto& ev : copy.events)
+            std::erase_if(ev.bursts, [&](burst_t const& b) {
+                return particles[b.particle].blend == blend;
+            });
+        effects.push_back(std::move(copy));
+        return static_cast<u32>(effects.size() - 1);
+    }
+
     template<typename V, typename Ref>
     std::optional<u32> effect(blam::map_container<V> const& c, Ref const& ref)
     {
