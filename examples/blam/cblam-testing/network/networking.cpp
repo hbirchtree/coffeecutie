@@ -116,7 +116,7 @@ using NetworkingManifest = compo::SubsystemManifest<
         const TickClock,
         const PlayerProfile,
         const LocalLobby,
-        const GameSetup,
+        GameSetup,
         const BlamFiles<halo_version>,
         NetOutbox>,
     type_list_t<comp_app::ScreenshotProvider>>;
@@ -3399,6 +3399,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             .capture_blocked = game.capture_blocked,
             .no_tracker      = game.no_tracker,
             .unseen          = static_cast<libc_types::u8>(game.unseen),
+            .variant         = p.subsystem<GameSetup>().variant,
         };
         std::vector<NavPointSync> navs;
         for(auto const& nav : game.nav_points)
@@ -5621,6 +5622,19 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             game.capture_blocked = sync.capture_blocked;
             game.no_tracker      = sync.no_tracker != 0;
             game.unseen          = static_cast<GameState::unseen_t>(std::min<libc_types::u8>(sync.unseen, 2));
+            /* A client spawns its own players: with the server's variant's loadout */
+            if(auto& setup = p.subsystem<GameSetup>(); setup.variant != sync.variant)
+            {
+                if(sync.variant < variants::all.size())
+                    variants::apply(setup, sync.variant);
+                else
+                {
+                    setup.variant = sync.variant;
+                    setup.start_weapons.clear();
+                    setup.start_grenades = -1;
+                    setup.weapon_set.clear();
+                }
+            }
             if(sync.nav_points == 0)
                 game.nav_points.clear();
             break;

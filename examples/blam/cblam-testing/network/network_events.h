@@ -594,7 +594,8 @@ struct alignas(8) GameStateSync
     i16             capture_blocked{-1};
     u8              no_tracker{0};
     u8              unseen{0};
-    u32             padding4{0};
+    u16             variant{0xFFFF}; /*!< GameSetup::variant: its loadout, for the players' own spawns */
+    u16             padding4{0};
 
     bool operator==(GameStateSync const&) const = default;
 };
