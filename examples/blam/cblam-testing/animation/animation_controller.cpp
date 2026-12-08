@@ -1786,8 +1786,8 @@ struct AnimationController
         auto const* held   = p.template get<Attachment>(entity);
         auto const* owner  = held ? p.template get<PlayerInfo>(held->parent) : nullptr;
         auto const* self   = p.template get<PlayerInfo>(entity);
-        bool const  at_ear = owner && !owner->is_remote();
-        if(self && !self->is_remote() && !self->riding.vehicle && !dead(p, entity))
+        bool const  at_ear = owner && owner->is_local_seat();
+        if(self && self->is_local_seat() && !self->riding.vehicle && !dead(p, entity))
             anim.cue_count = 0;
         for(u32 i = 0; i < anim.cue_count && sounds; i++)
         {

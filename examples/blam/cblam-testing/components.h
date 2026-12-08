@@ -1165,6 +1165,12 @@ struct PlayerInfo
     }
 
     bool bot{false}; /*!< Played here by the AI, with no seat or view */
+
+    /*! A seat on this machine: what it hears is at the listener's ear */
+    bool is_local_seat() const
+    {
+        return !is_remote() && !bot;
+    }
 };
 
 /*! A unit the scenario's encounters fight with: its squad, and what it is

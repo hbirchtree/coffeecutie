@@ -359,7 +359,7 @@ struct MultiplayerController
         m_game = &p.template subsystem<GameEventBus>();
         std::set<u32> mine;
         for(auto ent : p.template select<PlayerInfo>())
-            if(auto const& info = ent.template get<PlayerInfo>(); !info.is_remote())
+            if(auto const& info = ent.template get<PlayerInfo>(); info.is_local_seat())
                 mine.insert(info.player_idx);
         for(u32 idx : mine)
         {

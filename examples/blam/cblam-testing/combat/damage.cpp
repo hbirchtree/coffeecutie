@@ -854,7 +854,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         {
             auto const* shooter = p.template get<PlayerInfo>(area.shooter);
             auto const* jpt     = damage_of(area.damage);
-            if(!shooter || shooter->is_remote() || !jpt || jpt->radius.y <= 0.f || jpt->upper_bound.y <= 0.f ||
+            if(!shooter || !shooter->is_local_seat() || !jpt || jpt->radius.y <= 0.f || jpt->upper_bound.y <= 0.f ||
                heard.contains(shooter->player_idx))
                 continue;
             for(auto unit : p.template select<PlayerInfo, BipedStatus>())
@@ -876,7 +876,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             auto const* shooter = p.template get<PlayerInfo>(hit.shooter);
             auto const* target  = p.template get<PlayerInfo>(hit.target);
             auto const* status  = p.template get<BipedStatus>(hit.target);
-            if(!shooter || !target || shooter->is_remote() || hit.shooter == hit.target || !status ||
+            if(!shooter || !target || !shooter->is_local_seat() || hit.shooter == hit.target || !status ||
                status->dead || !heard.insert(shooter->player_idx).second)
                 continue;
             GameEvent     ev{.type = GameEvent::Announce};

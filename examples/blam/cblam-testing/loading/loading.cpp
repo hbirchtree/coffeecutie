@@ -3138,7 +3138,7 @@ struct ResourceLoader
                             p,
                             change.weapon,
                             cam.camera.position - Vecf3{0.f, 0.f, info.biped.eye_height * .5f},
-                            !info.is_remote());
+                            info.is_local_seat());
                 }
             /* Once, as it dies: a checkpoint may hand its things back
              * before it stands up again */
@@ -3240,7 +3240,7 @@ struct ResourceLoader
             /* Riders too, where their seat lets them shoot from their own eyes */
             bool const armed = info.riding.vehicle && info.riding.armed && !info.riding.chase &&
                                biped_shown(info, cam, net);
-            if(menu || !biped_model.hands.valid() || info.is_remote() ||
+            if(menu || !biped_model.hands.valid() || !info.is_local_seat() ||
                !info.mode.physics || !(biped_in_play(info, cam, net) || armed))
                 continue;
             live.insert(player.id());
