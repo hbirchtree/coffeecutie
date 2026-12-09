@@ -12,6 +12,7 @@
 #include "ui/ui_caching_item.h"
 #include "ui/ui_data.h"
 #include "combat/weapons.h"
+#include "network/networking.h"
 
 #include <blam/volta/blam_effects.h>
 #include <blam/volta/blam_bitm.h>
@@ -48,7 +49,8 @@ using HudManifest = compo::SubsystemManifest<
         const GameState,
         ChatState,
         const BlamFiles<halo_version>,
-        const LoadingStatus>,
+        const LoadingStatus,
+        const NetworkState>,
     type_list_t<comp_app::GraphicsFramebuffer, comp_app::EventBus<SoundEvent>>>;
 
 namespace {
@@ -1876,8 +1878,12 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             text(std::to_string(player.deaths), 505.f, y, plain);
             y += report_row;
         }
+        /* A joined player waits for the host's pick */
+        bool const joined = p.template subsystem<NetworkState>().client_state != NetworkState::ClientState::None;
         for(auto const& [x, button, what] : {std::tuple{382.f, 1, "=quit"}, std::tuple{467.f, 0, "=pick game"}})
         {
+            if(button == 0 && joined)
+                continue;
             if(auto run = button_run(button))
             {
                 /* As tall as a line here */

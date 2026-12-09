@@ -676,16 +676,25 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         return ui_result_t::ok;
     };
     data.on_function(func_t::pause_game_return_to_main_menu, leave_game);
-    /* The carnage report's buttons: B back to the menu, A on to the
-     * split screen map select; out of a network game either way */
+    /* The carnage report's buttons: B back to the menu and out of a network
+     * game, A on to the map select. A host keeps its players: they follow it
+     * to the menu's lobby while it picks */
     e.subsystem_cast<GameEventBus>().addEventFunction<PostgameChoiceEvent>(
         0, [&e, &setup](GameEvent&, PostgameChoiceEvent* choice) {
-            GameEvent             ev{GameEvent::ServerDisconnect};
-            ServerDisconnectEvent disconnect{};
-            e.subsystem_cast<GameEventBus>().inject(ev, &disconnect);
+            auto const& net     = e.subsystem_cast<NetworkState>();
+            bool const  hosting = net.server_state == NetworkState::ServerState::Listening;
+            if(choice->pick_game && net.client_state != NetworkState::ClientState::None)
+                return;
+            if(!choice->pick_game || !hosting)
+            {
+                GameEvent             ev{GameEvent::ServerDisconnect};
+                ServerDisconnectEvent disconnect{};
+                e.subsystem_cast<GameEventBus>().inject(ev, &disconnect);
+            }
             if(choice->pick_game)
                 setup.open_in_menu(
-                    "ui\\shell\\main_menu\\multiplayer_type_select\\split_screen\\splitscreen_map_select_postgame_wrapper");
+                    hosting ? "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\connected_map_select_postgame_wrapper"
+                            : "ui\\shell\\main_menu\\multiplayer_type_select\\split_screen\\splitscreen_map_select_postgame_wrapper");
             setup.start("ui");
         });
     data.on_function(func_t::mp_game_player_quit, leave_game);
