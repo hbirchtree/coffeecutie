@@ -490,6 +490,65 @@ struct camera_fx_palette_t
 static_assert(sizeof(camera_fx_palette_t) == 0x30);
 
 /*! A sky: scenery modelled around the level, and the BSPs it shows in */
+/*! Where one actor of a squad starts; indices of -1 take the fire team's */
+struct squad_starting_location_t
+{
+    be<i16>               place_on;
+    u16                   unknown_0;
+    string_id             name;
+    be<Vecf3>             position;
+    be<i16>               reference_frame;
+    be<i16>               bsp;
+    be<Vecf2>             facing; /*!< Yaw, pitch; radians */
+    be<f32>               roll;
+    be<u32>               flags;
+    be<i16>               character; /*!< Into the character palette */
+    be<i16>               weapon;    /*!< Into the weapon palette */
+    be<i16>               secondary_weapon;
+    u16                   unknown_1;
+    be<i16>               vehicle; /*!< Into the vehicle palette: it starts in one */
+    std::array<u8, 0x56>  unknown_2;
+};
+
+static_assert(offsetof(squad_starting_location_t, character) == 0x28);
+static_assert(sizeof(squad_starting_location_t) == 0x88);
+
+struct squad_fire_team_t
+{
+    be<i16>                              place_on;
+    u16                                  unknown_0;
+    be<i16>                              normal_count;
+    be<i16>                              major_upgrade;
+    be<i16>                              character; /*!< Into the character palette */
+    be<i16>                              weapon;    /*!< Into the weapon palette */
+    be<i16>                              secondary_weapon;
+    be<i16>                              grenade;
+    std::array<u8, 0x38>                 unknown_1;
+    tag_block<std::array<u8, 0x38>>      points;
+    tag_block<squad_starting_location_t> starting_locations;
+};
+
+static_assert(offsetof(squad_fire_team_t, starting_locations) == 0x54);
+static_assert(sizeof(squad_fire_team_t) == 0x60);
+
+/*! A squad of actors, placed by the level's scripts (ai_place) */
+struct squad_t
+{
+    std::array<char, 0x20>       name;
+    be<u32>                      flags;
+    be<i16>                      team;
+    be<i16>                      parent_group;
+    be<i16>                      initial_zone;
+    be<i16>                      trigger;
+    be<i16>                      initial_objective;
+    be<i16>                      initial_task;
+    tag_block<squad_fire_team_t> fire_teams;
+    u32                          unknown_0;
+};
+
+static_assert(offsetof(squad_t, fire_teams) == 0x30);
+static_assert(sizeof(squad_t) == 0x40);
+
 struct scenario_sky_t
 {
     tag_reference<> object;
@@ -583,7 +642,11 @@ struct scenario_t
     tag_block<trigger_volume_t>      trigger_volumes;
     std::array<u8, 0xC>              unknown_8;
     tag_block<zone_set_switch_trigger_t> zone_set_switch_triggers;
-    std::array<u8, 0x280>            unknown_3;
+    std::array<u8, 0x108>            unknown_3;
+    tag_block<squad_t>               squads;
+    std::array<u8, 0x18>             unknown_10;
+    tag_block<tag_reference<>>       character_palette; /*!< char */
+    std::array<u8, 0x148>            unknown_11;
     tag_block<camera_fx_palette_t>   camera_fx;
     std::array<u8, 0xD8>             unknown_4;
     tag_block<crate_placement_t>     crates;
@@ -607,6 +670,8 @@ static_assert(offsetof(scenario_t, starting_locations) == 0x254);
 static_assert(offsetof(scenario_t, trigger_volumes) == 0x260);
 static_assert(offsetof(scenario_t, zone_set_switch_triggers) == 0x278);
 static_assert(offsetof(scenario_t, crates) == 0x5E8);
+static_assert(offsetof(scenario_t, squads) == 0x38C);
+static_assert(offsetof(scenario_t, character_palette) == 0x3B0);
 static_assert(offsetof(scenario_t, camera_fx) == 0x504);
 static_assert(offsetof(scenario_t, camera_effects) == 0x6B0);
 
