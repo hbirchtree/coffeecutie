@@ -495,18 +495,25 @@ struct PlayerController
             intent.swap = intent.reload = false;
             intent.grenade = intent.grenade_switch = intent.melee = false;
             intent.zoom = intent.crouch = false;
+            intent.forge_turn = {};
+            intent.forge_grow = 0.f;
             return;
         }
 
         /* Looking takes the time passed; freecam's step and boost are what
          * they would be at the reference rate, scaled by time when moved */
+        /* Forge, LB held: the right stick and d-pad work the carried object */
+        bool const forge_edit = pad && !physics && !in_menu && b.b_l;
         if(pad)
         {
             Vecf3 no_move{};
             f32   no_accel = 0.f;
             Vecf2 no_look{};
+            CIControllerState look_state = state;
+            if(forge_edit)
+                look_state.axes.e.r_x = look_state.axes.e.r_y = 0;
             controller_sample_input(
-                input.look_delta, no_move, no_accel, cam.controller.opts, state, dt);
+                input.look_delta, no_move, no_accel, cam.controller.opts, look_state, dt);
             controller_sample_input(
                 no_look, input.movement, input.accel, cam.controller.opts, state, freecam_reference);
         }
@@ -520,10 +527,10 @@ struct PlayerController
             input.accept |= b.a;
             input.option |= b.y;
             input.option_2 |= b.x;
-            input.up |= b.p_up;
-            input.down |= b.p_down;
-            input.left |= b.p_left;
-            input.right |= b.p_right;
+            input.up |= b.p_up && !forge_edit;
+            input.down |= b.p_down && !forge_edit;
+            input.left |= b.p_left && !forge_edit;
+            input.right |= b.p_right && !forge_edit;
             input.jump |= b.a;
             input.swap |= b.y;
             if(b.x && input.use_held <= 0.f)
@@ -598,6 +605,8 @@ struct PlayerController
             intent.swap = intent.reload = false;
             intent.grenade = intent.grenade_switch = intent.melee = false;
             intent.zoom = intent.crouch = false;
+            intent.forge_turn = {};
+            intent.forge_grow = 0.f;
             return;
         }
 
@@ -617,6 +626,10 @@ struct PlayerController
         intent.move = move;
         intent.use  = (pad && b.x) || (keyboard && key(CK_e));
         intent.crouch = (input.crouch_toggle ? input.crouch_latched : input.crouch) && physics;
+        intent.forge_turn = forge_edit ? Vecf2{(b.p_right ? 1.f : 0.f) - (b.p_left ? 1.f : 0.f),
+                                               (b.p_up ? 1.f : 0.f) - (b.p_down ? 1.f : 0.f)}
+                                       : Vecf2{};
+        intent.forge_grow = forge_edit ? -axis(state.axes.e.r_y) : 0.f;
         intent.grab = (pad && state.axes.e.t_r > trigger_pressed) ||
                       (keyboard &&
                        (input.mouse_buttons & CIMouseButtonEvent::RightButton));

@@ -93,6 +93,8 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
                  .held      = playing && input.intent.grab &&
                          info.permissions.camera && !info.mode.physics &&
                          info.riding.vehicle == 0,
+                 .turn      = input.intent.forge_turn,
+                 .grow      = input.intent.forge_grow,
             };
             physics.process(grab_ev, &grab);
 

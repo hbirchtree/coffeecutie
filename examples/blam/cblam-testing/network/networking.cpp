@@ -3756,6 +3756,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 .to_world   = Quatf(glm::transpose(Matf3(cam.rotation))),
                 .held       = held,
                 .player_idx = info.player_idx,
+                .turn       = input ? input->intent.forge_turn : Vecf2{},
+                .grow       = input ? input->intent.forge_grow : 0.f,
             }),
             held ? k_nSteamNetworkingSend_UnreliableNoNagle
                  : k_nSteamNetworkingSend_Reliable,
@@ -3803,6 +3805,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
              .origin    = Vecf3(grab.origin),
              .to_world  = grab.to_world,
              .held      = held,
+             .turn      = glm::clamp(grab.turn, Vecf2(-1.f), Vecf2(1.f)),
+             .grow      = std::clamp(grab.grow, -1.f, 1.f),
         };
         p.subsystem<PhysicsBus>().process(ev, &request);
         if(held)
@@ -3835,7 +3839,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             ObjectSync sync{
                 .tick             = tick,
                 .rotation         = model.rotation,
-                .position         = Vecf4(model.position, 0),
+                .position         = Vecf4(model.position, model.scale),
                 .linear_velocity  = Vecf4(physics.linear_velocity, 0),
                 .angular_velocity = Vecf4(physics.angular_velocity, 0),
                 .net_id           = net.instance_id,
@@ -4676,6 +4680,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     {
         model.position = glm::mix(Vecf3(from.position), Vecf3(to.position), alpha);
         model.rotation = glm::slerp(from.rotation, to.rotation, alpha);
+        if(to.position.w > 0.f)
+            model.scale = to.position.w;
         model.update_matrix();
         physics.linear_velocity  = Vecf3(to.linear_velocity);
         physics.angular_velocity = Vecf3(to.angular_velocity);

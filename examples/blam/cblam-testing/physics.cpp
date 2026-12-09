@@ -1036,6 +1036,7 @@ struct PhysicsSystem
         /* The camera moved once this frame: what it holds is carried there
          * over all the time this frame's ticks cover */
         carry_grabbed(p, seconds);
+        follow_scales(p);
         m_pending = std::move(ticks);
         m_pending_velocities = std::exchange(m_tick_velocities, {});
         m_stepped = seconds;
@@ -1794,6 +1795,8 @@ struct PhysicsSystem
                 }
             } else if(grab.held)
             {
+                if(moved_over > 0.f)
+                    edit_carried(p, grab, carried->second, moved_over);
                 btRigidBody& rigid =
                     *m_bodies.at(carried->second.object).world_body;
                 btTransform target =
@@ -1824,6 +1827,38 @@ struct PhysicsSystem
                 m_grabs.erase(carried);
             }
             it = grab.held ? std::next(it) : m_grab_requests.erase(it);
+        }
+    }
+
+    /* Forge: what is carried turns about the world's up and the view's
+     * right, and grows or shrinks */
+    void edit_carried(Proxy& p, Physics::Grab const& grab, auto& held, f32 seconds)
+    {
+        if(grab.turn != Vecf2{})
+        {
+            btMatrix3x3 const  to_camera = camera_transform(grab).getBasis().transpose();
+            btQuaternion const yaw(to_camera * btVector3(0, 0, 1), -grab.turn.x * forge_turn_rate * seconds);
+            btQuaternion const pitch(btVector3(1, 0, 0), grab.turn.y * forge_turn_rate * seconds);
+            held.relative.setRotation(yaw * pitch * held.relative.getRotation());
+        }
+        if(grab.grow != 0.f)
+            if(auto* model = p.template get<Model>(held.object))
+                model->scale = std::clamp(
+                    model->scale * std::exp(grab.grow * forge_grow_rate * seconds), forge_scale_min, forge_scale_max);
+    }
+
+    /* Collision follows a Model's scale; animated hulls are left as they are */
+    void follow_scales(Proxy& p)
+    {
+        for(auto& [id, body] : m_bodies)
+        {
+            auto const* model = p.template get<Model>(id);
+            if(!model || model->scale == body.scale || !body.world_shape || !body.child_bones.empty())
+                continue;
+            body.scale = model->scale;
+            body.world_shape->setLocalScaling(btVector3(body.scale, body.scale, body.scale));
+            if(body.world_body && body.world_body->isInWorld())
+                m_world->updateSingleAabb(body.world_body.get());
         }
     }
 
@@ -4094,6 +4129,7 @@ struct PhysicsSystem
         std::unique_ptr<btCollisionShape>              foot; /* past the hull children */
         std::unique_ptr<btCollisionShape>               world_shape;
         std::unique_ptr<btRigidBody>                world_body;
+        f32                                         scale{1.f}; /*!< Its Model's, as its shape has it */
         std::shared_ptr<void>                       keep_alive;
         /* Lazily reserved on first debug draw, released in remove_body() */
         DebugMarkers::strip_slot_t debug_slot{};
@@ -4654,6 +4690,10 @@ struct PhysicsSystem
     static constexpr f32 steep_wall_up       = .1f;  /* cos 84 deg: steeper is a wall */
     static constexpr f32           halo_gravity = 9.81f / 3.048f;
     static constexpr f32           grab_range   = 40.f;
+    static constexpr f32           forge_turn_rate = 1.5707963f; /* 90 degrees a second */
+    static constexpr f32           forge_grow_rate = .7f; /* doubles in about a second */
+    static constexpr f32           forge_scale_min = .1f;
+    static constexpr f32           forge_scale_max = 10.f;
     static constexpr f32           ground_reach = 30.f; /* wu below */
     static constexpr f32           step_seconds = 1.f / 60.f;
     static constexpr u32 steps_per_tick = 60 / TickClock::rate;
