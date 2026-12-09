@@ -365,7 +365,9 @@ struct biped_t
     static constexpr tag_class_t tag_class = tag_class_t::bipd;
 
     object_t              object;
-    std::array<u8, 0x220> unit; /*!< unit_t, not decoded */
+    std::array<u8, 4>     unit_0; /*!< unit_t, mostly not decoded */
+    be<i16>               default_team; /*!< As a squad's team; 0: none */
+    std::array<u8, 0x21A> unit_1;
     be<f32>               jump_velocity; /*!< World units per second */
     std::array<u8, 0x1C>  unknown_0;
     be<f32>               standing_camera_height;
@@ -382,6 +384,7 @@ struct biped_t
     std::array<u8, 0xF0>  unknown_4;
 };
 
+static_assert(offsetof(biped_t, default_team) == 0xFC);
 static_assert(offsetof(biped_t, jump_velocity) == 0x318);
 static_assert(offsetof(biped_t, standing_camera_height) == 0x338);
 static_assert(offsetof(biped_t, height_standing) == 0x390);

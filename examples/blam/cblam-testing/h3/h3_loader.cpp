@@ -2,6 +2,7 @@
 #include "h3_map.h"
 #include "../world/column_grid.h"
 #include "../world/game_items.h"
+#include "../world/squad_brain.h"
 #include "../world/units.h"
 #include "../world/placement.h"
 #include "../world/texels.h"
@@ -1195,6 +1196,14 @@ struct H3MapLoader : compo::SubsystemBase
         if(m_scene.loaded)
             spawn_drops();
         if(m_scene.loaded)
+            arm_players();
+        if(m_scene.loaded)
+        {
+            f32 const dt = m_last_think == time_point{} ? 0.f : std::chrono::duration<f32>(now - m_last_think).count();
+            m_last_think = now;
+            m_brain.think(m_container, std::min(dt, .1f));
+        }
+        if(m_scene.loaded)
             update_background(now);
         if(m_scene.loaded)
             play_impacts(now);
@@ -1875,6 +1884,8 @@ struct H3MapLoader : compo::SubsystemBase
         if(!player)
             return;
         if(auto const unit = map.get<el::object_t>(player->third_person_unit))
+            m_player_vitality = el::vitality(*unit, map);
+        if(auto const unit = map.get<el::object_t>(player->third_person_unit))
         {
             m_scene.change_colors[first_person_entity] = change_colors_of(*unit, player->third_person_variant);
             m_footsteps = map.get<el::material_effects_t>(unit->material_effects).data;
@@ -2391,6 +2402,43 @@ struct H3MapLoader : compo::SubsystemBase
         return ref.id();
     }
 
+    /* Players' bodies take their unit's vitality, as Halo 1's take their collision model's */
+    void arm_players()
+    {
+        for(auto e : m_container.select<PlayerInfo, BipedStatus>())
+        {
+            auto& status = e.get<BipedStatus>();
+            if(status.max_body < 0.f && !status.coll)
+                world::arm_unit(status, m_player_vitality);
+        }
+    }
+
+    /* A squad's team, else its unit's own */
+    i16 team_of(el::squad_t const& squad, el::tag_reference<> const& unit) const
+    {
+        if(squad.team.value() > 0)
+            return squad.team.value();
+        auto const biped = m_map->get<el::biped_t>(unit);
+        return biped ? biped->default_team.value() : 0;
+    }
+
+    /* An actor's weapon: the palette's by index, else its character's own */
+    el::tag_reference<> const* squad_weapon(el::scenario_t const& scnr, i16 index, el::tag_reference<> const& character) const
+    {
+        auto const palette = m_map->span(scnr.weapon_palette);
+        if(index >= 0 && static_cast<size_t>(index) < palette.size() && palette[static_cast<size_t>(index)].object.valid())
+            return &palette[static_cast<size_t>(index)].object;
+        auto data = m_map->get<el::character_t>(character);
+        for(int depth = 0; data && depth < 8; depth++)
+        {
+            for(auto const& weapons : m_map->span(data->weapons))
+                if(weapons.weapon.valid())
+                    return &weapons.weapon;
+            data = m_map->get<el::character_t>(data->parent);
+        }
+        return nullptr;
+    }
+
     /* A character's unit, its own or its parents' */
     el::tag_reference<> const* character_unit(el::tag_reference<> const& ref) const
     {
@@ -2413,6 +2461,7 @@ struct H3MapLoader : compo::SubsystemBase
         auto const& map = *m_map;
         auto const  characters = map.span(scnr.character_palette);
         u32         squads = 0, actors = 0, skipped = 0;
+        m_brain.members.clear();
         for(auto const& squad : map.span(scnr.squads))
         {
             squads++;
@@ -2434,7 +2483,16 @@ struct H3MapLoader : compo::SubsystemBase
                     Vecf3 const position = start.position;
                     Quatf const q        = glm::angleAxis(start.facing.value().x, Vecf3(0.f, 0.f, 1.f));
                     auto const  light    = m_scene.light_below(position);
-                    place_moving(view, model, light ? &*light : nullptr, position, q, 1.f, world::standing_body(1.f), true, {});
+                    u64 const   id       = place_moving(
+                        view, model, light ? &*light : nullptr, position, q, 1.f, world::standing_body(1.f), true, {});
+                    i16 const weapon = start.weapon.value() >= 0 ? start.weapon.value() : team.weapon.value();
+                    auto const* gun  = squad_weapon(scnr, weapon, characters[static_cast<size_t>(character)]);
+                    m_brain.members.push_back({
+                        .entity  = id,
+                        .weapon  = gun ? GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, gun->tag_id)
+                                       : GameTag<blam::tag_class_t::weap>{},
+                        .hostile = team_of(squad, *unit_ref) >= hostile_team && gun,
+                    });
                     actors++;
                 }
         }
@@ -3890,7 +3948,12 @@ struct H3MapLoader : compo::SubsystemBase
         u64                          entity{0};
         std::optional<ObjectPhysics> physics;
     };
-    std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */ /*!< Placed objects and skies by name index, for what hangs on them */
+    std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */
+    world::squad_brain_t m_brain;      /*!< The squads' actors */
+    std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
+    time_point           m_last_think{};
+    /*! Squad teams from here on fight the player: Covenant, Flood, Sentinel and beyond */
+    static constexpr i16 hostile_team = 3; /*!< Placed objects and skies by name index, for what hangs on them */
     std::unordered_map<el::datum_index, std::optional<CubeTexture>>
         m_cube_textures;
     el::tag_t const*                                     m_pending_environment_map{nullptr};
