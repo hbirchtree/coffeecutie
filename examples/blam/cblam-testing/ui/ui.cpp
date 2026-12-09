@@ -3160,8 +3160,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             auto& screen = e.ref<Proxy>(entity.id()).get<UIScreen>();
             if(screen.stack.empty())
                 continue;
+            /* A placeholder holding the keyboard waits for it */
             auto const* top = find_item(screen.stack.back().widget);
-            if(!top || top->ui_element->millis_to_auto_close <= 0 ||
+            if(!top || screen.stack.back().keyboard || top->ui_element->millis_to_auto_close <= 0 ||
                std::chrono::steady_clock::now() - screen.stack.back().opened <
                    std::chrono::milliseconds(top->ui_element->millis_to_auto_close))
                 continue;
