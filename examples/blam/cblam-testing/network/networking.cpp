@@ -4476,7 +4476,9 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     continue;
                 m_handouts.erase(held);
             }
-            if(auto* equip = p.get<BipedEquipment>(player.id()))
+            /* Equipment from an earlier map points into what was unloaded */
+            if(auto* equip = p.get<BipedEquipment>(player.id());
+               equip && equip->load_generation == p.subsystem<BlamFiles<halo_version>>().load_generation)
             {
                 if(is_server())
                     note_carried(*equip, info.player_idx, p.subsystem<BlamFiles<halo_version>>().container.magic);
