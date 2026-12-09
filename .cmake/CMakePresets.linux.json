@@ -99,6 +99,7 @@
                 "BUILD_IMGUI": "OFF",
                 "BUILD_OPENAL": "OFF",
                 "BUILD_PVRSCOPE": "ON",
+                "GENERATE_APPDIR": "ON",
                 "VCPKG_DEP_INFO_OVERRIDE_VARS": "beaglebone;sgx;arm;arm32;linux"
             },
             "environment": {

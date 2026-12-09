@@ -237,8 +237,6 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
         m_touching = std::move(now);
     }
 
-    /* As the decomp places them: a flag is marked for the team out to take
-     * it, wherever it is, and its carrier is shown the way to their base */
     void markers(GameState& state)
     {
         auto navs = state.nav_points;

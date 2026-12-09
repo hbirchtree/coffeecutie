@@ -172,11 +172,10 @@ hsc_builder::program_t<BC> slayer(libc_types::i16 score_limit, libc_types::f32 t
     return std::move(b).build();
 }
 
-/* As the decomp's capture the flag plays it: an enemy touching a flag takes
- * it; a teammate touching one that was taken sends it back unless the
- * variant says it must reset, one at its base stays. A carrier at their own
- * base scores, if the variant asks it only while their own flag is home. A
- * flag lying untouched goes back on its own (60 s; the decomp has 17).
+/* An enemy touching a flag takes it; a teammate touching one that was taken
+ * sends it back unless the variant says it must reset, one at its base stays.
+ * A carrier at their own base scores, if the variant asks it only while their
+ * own flag is home. A flag lying untouched goes back on its own.
  * Kills do not score */
 template<typename BC>
 hsc_builder::program_t<BC> ctf(GameSetup const& variant)
