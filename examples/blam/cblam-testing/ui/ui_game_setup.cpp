@@ -347,6 +347,21 @@ constexpr libc_types::i32 juggernaut         = 32;
 constexpr libc_types::i32 waiting_for_player = 35;
 } // namespace pregame_text
 
+/* The pregame's line under the players: its multiplayer_game_text string */
+libc_types::i32 pregame_directions(compo::EntityContainer& e)
+{
+    auto const& lobby  = e.subsystem_cast<LocalLobby>();
+    auto const& setup  = e.subsystem_cast<GameSetup>();
+    auto const  others = remote_players(e).size();
+    /* The host is in, seated or not */
+    if(std::max<size_t>(lobby.seated_controllers().size(), 1) + others < 2)
+        return pregame_text::waiting_for_player;
+    if(setup.game_type != GameSetup::game_type_t::ctf || others > 0)
+        return pregame_text::blank;
+    return lobby.both_teams() ? pregame_text::choose_teams : pregame_text::form_two_teams;
+}
+
+
 namespace {
 
 /* Where players gather for a game: Xbox's menu has a screen for it */
@@ -594,9 +609,17 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.on_function(func_t::net_game_speed_start, [start_multiplayer, joined_lobby](UIFunctionCall const& call) {
         return joined_lobby() ? ui_result_t::failed : start_multiplayer(call);
     });
-    data.bind_text("choose_teams_text", [joined_lobby](std::u16string_view text) {
-        return joined_lobby() ? std::u16string(u"Waiting for the host to start") : std::u16string(text);
+    /* The host's says who it still waits for, as the split screen one does */
+    data.bind_text("choose_teams_text", [&e, joined_lobby](std::u16string_view) {
+        if(joined_lobby())
+            return std::u16string(u"Waiting for the host to start");
+        auto const words = strings_of(e, "ui\\multiplayer_game_text");
+        auto const at    = static_cast<size_t>(pregame_directions(e));
+        return at < words.size() ? words[at] : std::u16string();
     });
+    /* Only the host starts or delays the game; a joined player may leave */
+    for(auto const* key : {"a_butn", "=start_game", "x_butn", "=delay_game"})
+        data.bind_shown(key, [&setup, joined_lobby] { return !(setup.in_lobby && joined_lobby()); });
     /* A server still in its menu has its players wait in the lobby */
     e.subsystem_cast<GameEventBus>().addEventFunction<MapLoadByNameEvent>(
         0, [&setup](GameEvent&, MapLoadByNameEvent* load) {
@@ -849,14 +872,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         auto const goal = score_goal(setup);
         return goal ? pregame_text::captures + goal->unit : pregame_text::blank;
     });
-    data.bind_index(input_t::mp_game_directions, [&e, &setup, &lobby]() -> std::optional<i32> {
-        auto const others = remote_players(e).size();
-        if(lobby.seated_controllers().size() + others < 2)
-            return pregame_text::waiting_for_player;
-        if(setup.game_type != t::ctf || others > 0)
-            return pregame_text::blank;
-        return lobby.both_teams() ? pregame_text::choose_teams : pregame_text::form_two_teams;
-    });
+    data.bind_index(input_t::mp_game_directions, [&e]() -> std::optional<i32> { return pregame_directions(e); });
     data.bind_text("score_limit_value_text_box", [&setup](std::u16string_view) {
         auto const goal = score_goal(setup);
         auto const text = goal ? std::to_string(goal->limit) : std::string();
