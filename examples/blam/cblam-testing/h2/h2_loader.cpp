@@ -160,8 +160,44 @@ struct H2MapLoader : compo::SubsystemBase
     }
 
     /* Scripted placements are picked at load, so a change reloads the map */
+    /* Weapons let go of become weapons lying where they fell, drawn with
+     * their template's geometry */
+    void spawn_drops()
+    {
+        auto& items = m_container.subsystem_cast<world::GameItems>();
+        std::erase_if(items.drops, [&](world::GameItems::drop_t const& drop) {
+            if(drop.weapon.game != MapGameEvent::halo2)
+                return false;
+            auto const it = m_templates.find(drop.weapon.tag);
+            if(it == m_templates.end())
+                return true;
+            auto  ref      = m_container.create_entity(moving_recipe);
+            auto& model    = ref.template get<Model>();
+            model.position = drop.at;
+            model.rotation = Quatf(1.f, 0.f, 0.f, 0.f);
+            model.update_matrix();
+            auto physics = it->second.physics;
+            physics.item = true;
+            ref.template get<ObjectPhysics>() = std::move(physics);
+            i32 const slot = static_cast<i32>(m_scene.moving_objects.size());
+            m_scene.moving_objects.push_back(ref.id());
+            for(auto& mat : m_scene.materials)
+                for(size_t i = 0, n = mat.section_draws.size(); i < n; i++)
+                    if(mat.section_draws[i].tag.object == it->second.slot)
+                    {
+                        auto copy       = mat.section_draws[i];
+                        copy.tag.object = slot;
+                        mat.section_draws.push_back(copy);
+                    }
+            items.items.push_back({.entity = ref.id(), .weapon = drop.weapon, .rounds = drop.rounds});
+            cDebug("H2: weapon {:#x} dropped at {}", drop.weapon.tag, drop.at);
+            return true;
+        });
+    }
+
     void start_frame(ContainerProxy&, time_point const&) override
     {
+        spawn_drops();
         bool const show =
             m_container.subsystem_cast<RenderingParameters>().show_scripted_placements;
         if(!m_source || show == m_scripted_shown)
@@ -2799,8 +2835,9 @@ struct H2MapLoader : compo::SubsystemBase
                          i32                       origin_bsp,
                          u32                       unique_id,
                          dim::string_id            variant,
-                         bool                      collides = true,
-                         bool                      animates = true) {
+                         bool                      collides       = true,
+                         bool                      animates       = true,
+                         bool                      spawn_template = false) {
             Vecf3 pos{from_le(position[0]), from_le(position[1]), from_le(position[2])};
             /* Radians on disk (Assembly's "degree3" is a display unit);
              * same yaw/pitch/roll order as the Halo 1 spawns */
@@ -2910,6 +2947,16 @@ struct H2MapLoader : compo::SubsystemBase
                     .entity    = hit_body,
                     .death     = hit_body ? static_cast<i32>(object_animation(map, pool, *object, *mode_tag, true).value_or(~0u)) : -1,
                 });
+            /* A template keeps a moving slot with no entity: drawn only through its spawns */
+            if(placed && physics && spawn_template)
+            {
+                m_templates[object->tag_id.value()] = {
+                    .slot    = static_cast<i32>(m_scene.moving_objects.size()),
+                    .physics = std::move(*physics),
+                };
+                m_scene.moving_objects.push_back(0);
+                return placed;
+            }
             if(placed && physics)
             {
                 auto  ref   = m_container.create_entity(moving_recipe);
@@ -3035,6 +3082,26 @@ struct H2MapLoader : compo::SubsystemBase
             cDebug("H2: netgame equipment: {} placed, {} skipped", placed, skipped);
             cDebug("H2: {} weapons to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         }
+        /* What a player can drop: each weapon's geometry once, under a template */
+        m_templates.clear();
+        std::vector<dim::tag_reference<> const*> droppable;
+        for(auto const& entry : map.span(scnr.weapon_palette))
+            droppable.push_back(&entry.tag.untyped());
+        for(auto const& profile : map.span(scnr.player_starting_profiles))
+            droppable.insert(droppable.end(), {&profile.primary_weapon.untyped(), &profile.secondary_weapon.untyped()});
+        for(auto const& spawn : map.span(scnr.netgame_equipment))
+            if(auto const coll = map.template get<dim::scn::item_collection_t>(spawn.collection))
+                for(auto const& perm : map.span(coll->permutations))
+                    droppable.push_back(&perm.item.untyped());
+        for(auto const* ref : droppable)
+        {
+            auto const* tag = ref->valid() ? map.tag_at(ref->tag_id) : nullptr;
+            if(!tag || !tag->matches(blam::tag_class_t::weap) || m_templates.contains(ref->tag_id.value()))
+                continue;
+            if(auto const* mode_tag = render_model_of(map, *ref))
+                place(mode_tag, ref, Vecf3(0.f), Vecf3(0.f), 1.f, -1, -1, 0, {}, false, false, true);
+        }
+        cDebug("H2: {} weapons can be dropped", m_templates.size());
         cDebug(
             "H2: {} of {} objects resolved to a cluster; {} contribute {} "
             "collision triangles; {} lit per vertex, {} from the lightmap "
@@ -4058,6 +4125,12 @@ struct H2MapLoader : compo::SubsystemBase
     std::unordered_map<u64, std::optional<u32>> m_animation_index;
     std::unordered_map<u32, Texture> m_textures; /* bitm tag | image << 16 -> gpu */
     std::unordered_map<u32, u32>     m_particle_looks; /*!< prt3 tag to look */
+    struct spawn_template_t
+    {
+        i32           slot{-1}; /*!< Its moving slot, with no entity */
+        ObjectPhysics physics;
+    };
+    std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */
     std::unordered_map<
         u16,
         std::pair<std::shared_ptr<gfx::texture_cube_t>, std::shared_ptr<gfx::sampler_t>>>
