@@ -23,6 +23,13 @@ struct look_t
     libc_types::u16 billboard{0}; /*!< 2 along its travel, 3 across it, 4 upright, 5 flat */
     f32     stretch{0.f};         /*!< Lengthens along its travel by speed, as motion blur */
     bool    ribbon{false};        /*!< Contrail segments: as long as the gap they span */
+    /*! Palettized: the base map indexes `palette`, and `alpha_map` shapes the billboard */
+    bool           palettized{false};
+    world::Texture palette;
+    world::Texture alpha_map;
+    bool           hidden{false}; /*!< Distortion: bends what is behind it, not drawn as colour */
+    /*! The base map's sprite on a sheet: left, right, top, bottom */
+    typing::vector_types::Vecf4 sprite{0.f, 1.f, 0.f, 1.f};
 };
 
 /*! Sprites strung behind what carries them, as a light volume's */
@@ -240,7 +247,8 @@ struct drawer_t
         auto const& basis = camera.camera_.cached;
         Vecf3 const right = basis.right, up = basis.up;
         Vecf3 const eye   = camera.camera.position;
-        i32         first = 0, billboard = 0;
+        i32         first = 0, billboard = 0, palettized = 0;
+        typing::vector_types::Vecf4 sprite{0.f, 1.f, 0.f, 1.f};
         f32         curve = 2.f, stretch = 0.f, exposure = out.exposure;
         auto vert_u = gfx::make_uniform_list(
             stage_t::Vertex,
@@ -255,7 +263,10 @@ struct drawer_t
         auto frag_u = gfx::make_uniform_list(
             stage_t::Fragment,
             gfx::uniform_pair<const f32>{{"exposure"}, semantic::SpanOne<const f32>(exposure)},
-            gfx::uniform_pair<const f32>{{"diffuse_curve"}, semantic::SpanOne<const f32>(curve)});
+            gfx::uniform_pair<const f32>{{"diffuse_curve"}, semantic::SpanOne<const f32>(curve)},
+            gfx::uniform_pair<const i32>{{"palettized"}, semantic::SpanOne<const i32>(palettized)},
+            gfx::uniform_pair<typing::vector_types::Vecf4 const>{
+                {"sprite"}, semantic::SpanOne<const typing::vector_types::Vecf4>(sprite)});
         auto view = gfx::view_state{
             .view  = typing::vector_types::Veci4{0, 0, out.size.x, out.size.y},
             .depth = gfx::depth_state{.range = typing::vector_types::Vecd2{0.0, 1.0}, .reversed = true},
@@ -267,7 +278,14 @@ struct drawer_t
             while(to < count && sprites[to].look == look)
                 to++;
             look_t const* style = look < library.looks.size() ? &library.looks[look] : nullptr;
+            if(style && style->hidden)
+            {
+                from = to;
+                continue;
+            }
             first               = static_cast<i32>(from);
+            palettized          = style && style->palettized ? 1 : 0;
+            sprite              = style ? style->sprite : typing::vector_types::Vecf4(0.f, 1.f, 0.f, 1.f);
             curve               = style ? style->curve : 2.f;
             billboard           = style ? (style->ribbon ? 2 : style->billboard) : 0;
             /* Motion blur as the games frame it: the distance of a 30 Hz frame */
@@ -275,7 +293,11 @@ struct drawer_t
             auto samplers = gfx::make_sampler_list(
                 gfx::sampler_definition_t{stage_t::Vertex, {"instances", 0}, instances_sampler},
                 gfx::sampler_definition_t{
-                    stage_t::Fragment, {"diffuse", 1}, style && style->texture.sampler ? style->texture.sampler : out.white});
+                    stage_t::Fragment, {"diffuse", 1}, style && style->texture.sampler ? style->texture.sampler : out.white},
+                gfx::sampler_definition_t{
+                    stage_t::Fragment, {"palette", 2}, style && style->palette.sampler ? style->palette.sampler : out.white},
+                gfx::sampler_definition_t{
+                    stage_t::Fragment, {"alpha_map", 3}, style && style->alpha_map.sampler ? style->alpha_map.sampler : out.white});
             draw_data.resize(1);
             draw_data[0].arrays    = {.count = 6, .offset = 0};
             draw_data[0].instances = {.count = static_cast<u32>(to - from), .offset = 0};

@@ -543,18 +543,37 @@ struct H3MapLoader : compo::SubsystemBase
     }
 
     /* A render method's look: its base map and blending */
-    particles::look_t method_look(el::tagged<el::render_method_t> method)
+    particles::look_t method_look(el::tagged<el::render_method_t> method, i16 sequence = 0)
     {
         auto const&       map = *m_map;
         particles::look_t look;
-        auto const        view = el::render_method_view::of(map, method);
-        if(auto const* base = view ? view.texture("base_map") : nullptr)
-            if(auto const bitmap = map.get<el::bitmap_t>(base->bitmap))
-                if(auto tex = texture_for(*bitmap.tag))
-                {
-                    look.texture = *tex;
-                    look.curve   = curve_of(*bitmap.tag);
-                }
+        auto const        view    = el::render_method_view::of(map, method);
+        auto              texture = [&](std::string_view name, f32* curve) -> world::Texture {
+            if(auto const* slot = view ? view.texture(name) : nullptr)
+                if(auto const bitmap = map.get<el::bitmap_t>(slot->bitmap))
+                    if(auto tex = texture_for(*bitmap.tag))
+                    {
+                        if(curve)
+                            *curve = curve_of(*bitmap.tag);
+                        return *tex;
+                    }
+            return {};
+        };
+        look.palettized = view && view.option("albedo").starts_with("palettized");
+        look.texture    = texture("base_map", look.palettized ? nullptr : &look.curve);
+        /* A sheet of sprites draws its sequence's first */
+        if(auto const* slot = view ? view.texture("base_map") : nullptr)
+            if(auto const bitmap = map.get<el::bitmap_t>(slot->bitmap))
+                if(auto const sequences = map.span(bitmap->sequences);
+                   sequence >= 0 && static_cast<size_t>(sequence) < sequences.size())
+                    if(auto const sprites = map.span(sequences[static_cast<size_t>(sequence)].sprites); !sprites.empty())
+                        look.sprite = {sprites[0].left.value(), sprites[0].right.value(), sprites[0].top.value(), sprites[0].bottom.value()};
+        if(look.palettized)
+        {
+            look.palette   = texture("palette", &look.curve);
+            look.alpha_map = texture("alpha_map", nullptr);
+        }
+        look.hidden      = view && view.option("specialized_rendering") == "distortion";
         auto const blend = view ? view.option("blend_mode") : std::string_view("additive");
         look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
         return look;
@@ -606,18 +625,10 @@ struct H3MapLoader : compo::SubsystemBase
             return 0;
         if(auto it = m_particle_looks.find(ref.tag_id.value()); it != m_particle_looks.end())
             return it->second;
-        particles::look_t look;
-        auto const view = el::render_method_view::of(map, el::tagged<el::render_method_t>{particle.tag, &particle->method});
-        if(auto const* base = view ? view.texture("base_map") : nullptr)
-            if(auto const bitmap = map.get<el::bitmap_t>(base->bitmap))
-                if(auto tex = texture_for(*bitmap.tag))
-                {
-                    look.texture = *tex;
-                    look.curve   = curve_of(*bitmap.tag);
-                }
-        auto const blend = view ? view.option("blend_mode") : std::string_view("additive");
-        look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
-        look.billboard   = particle->billboard.value();
+        auto look      = method_look(el::tagged<el::render_method_t>{particle.tag, &particle->method}, particle->first_sequence.value());
+        look.billboard = particle->billboard.value();
+        /* Particle models (world, velocity horizontal) draw meshes, not sprites */
+        look.hidden = look.hidden || look.billboard >= particle_models;
         look.stretch     = particle->fades_and_blur[2].value();
         u32 const index = static_cast<u32>(m_scene.particles.looks.size());
         m_scene.particles.looks.push_back(std::move(look));
@@ -3876,6 +3887,7 @@ struct H3MapLoader : compo::SubsystemBase
 
     el::material_effects_t const* m_footsteps{nullptr}; /*!< The player unit's */
     std::unordered_map<u32, u32>  m_particle_looks;     /*!< prt3 tag to look */
+    static constexpr u16 particle_models = 8; /*!< prt3 billboard types from here on are meshes */
     WaterSurfaces                 m_water;
     std::optional<Vecf3>          m_step_from;
     time_point                    m_step_time{};
