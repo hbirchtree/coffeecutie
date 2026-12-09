@@ -518,7 +518,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         {
             auto const _     = m_api->debug().scope("H3Renderer particles");
             auto const timer = m_system->gpu_timer("H3Renderer particles");
-            draw_particles(scene, resources, *camera, exposure, now, first_person);
+            draw_particles(scene, resources, *camera, now, first_person);
         }
         {
             auto const _     = m_api->debug().scope("H3Renderer camouflage");
@@ -1015,7 +1015,6 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         H3Scene const&       scene,
         BlamResources const& resources,
         PlayerCamera const&  camera,
-        f32                  exposure,
         time_point const&    now,
         Model const&         first_person)
     {
@@ -1033,7 +1032,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 .target   = resources.offscreen,
                 .size     = resources.offscreen_size,
                 .white    = m_fallback.white_sampler,
-                .exposure = exposure,
+                /* Emissive, as self-illumination: independent of exposure */
+                .exposure = 1.f,
             },
             now);
     }
