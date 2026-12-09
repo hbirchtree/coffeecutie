@@ -16,6 +16,7 @@
 #include "ticks.h"
 #include "game/save_state.h"
 #include "combat/weapons.h"
+#include "scripting/cinematic.h"
 
 #include "animation/animation.h"
 
@@ -53,6 +54,7 @@ using ActorManifest = compo::SubsystemManifest<
         const NetworkState,
         const LoadingStatus,
         const BlamFiles<halo_version>,
+        const CinematicState,
         AllegianceState>,
     type_list_t<comp_app::EventBus<SoundEvent>>>;
 
@@ -209,6 +211,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         m_level    = p.template subsystem<GameState>().difficulty;
         m_grenades_ok = p.template subsystem<GameState>().ai_grenades;
         m_preferred   = &p.template subsystem<GameState>().preferred_targets;
+        m_cinematic   = p.template subsystem<CinematicState>().playing;
         m_dialogue_ok = p.template subsystem<GameState>().ai_dialogue;
         refresh_nav(p);
         if(m_fire_queue)
@@ -582,6 +585,12 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             break;
         }
         case state_t::combat: {
+            if(m_cinematic && p.template get<PlayerInfo>(actor.target))
+            {
+                actor.target = 0;
+                enter(actor, state_t::idle);
+                break;
+            }
             if(!alive(p, actor.target))
             {
                 /* Seen fall, it may crow over it in a moment */
@@ -1134,6 +1143,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
      * up close, for knowing where one is rather than following */
     u64 nearest_player(Proxy& p, Model const& model, bool sighted = false)
     {
+        if(m_cinematic)
+            return 0;
         u64 best   = 0;
         f32 best_d = std::numeric_limits<f32>::max();
         for(auto player : p.template select<PlayerInfo, Model, BipedStatus>())
@@ -1298,7 +1309,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         for(auto player : p.template select<PlayerInfo, Model, BipedStatus>())
         {
             auto [info, target, status] = player.components();
-            if(!info.mode.physics || status.dead || !enemies(actor.team, team_t::player))
+            if(m_cinematic || !info.mode.physics || status.dead || !enemies(actor.team, team_t::player))
                 continue;
             consider(player.id(), target, info.riding.vehicle, info.crouched || !moving(player.id()),
                      info.camouflaged || target.camouflaged);
@@ -3400,6 +3411,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     blam::globals::difficulty const*                                 m_difficulty{nullptr};
     u16                                                              m_level{1};
     bool                                                             m_grenades_ok{true};
+    /* In a cutscene players are out of the fight, wherever they are put */
+    bool                                                             m_cinematic{false};
     bool                                                             m_dialogue_ok{true};
     std::set<u64> const*                                             m_preferred{nullptr};
     static constexpr f32                                             preferred_scale = .25f;
