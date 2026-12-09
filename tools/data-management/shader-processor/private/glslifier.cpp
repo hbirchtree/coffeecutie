@@ -47,6 +47,12 @@ std::string guard_clip_distance(std::string const& source)
         auto line  = std::string_view(source).substr(start, end - start);
         bool clip  = line.find("gl_ClipDistance") != std::string_view::npos ||
                     line.find("GL_EXT_clip_cull_distance") != std::string_view::npos;
+        /* The extension's built-in needs no redeclaring, which Adreno rejects */
+        if(line.find("out float gl_ClipDistance") != std::string_view::npos)
+        {
+            start = end;
+            continue;
+        }
         if(clip)
             out.append("#ifdef GLW_CLIP_DISTANCE\n");
         out.append(line);
