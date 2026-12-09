@@ -697,6 +697,9 @@ struct alignas(8) GrabInput
     Quatf to_world; /*!< Camera to world; the view is its -Z */
     u32   held{0};
     u32   player_idx{0}; /*!< One of the sender's own */
+    typing::vector_types::Vecf2 turn{}; /*!< Physics::Grab's */
+    libc_types::f32 grow{0.f};
+    u32   padding{0};
 };
 
 /*! What the server has a client carrying, as it changes */
@@ -779,7 +782,7 @@ struct alignas(8) ObjectSync
 
     u64     tick{0}; /*!< Server tick this is the state after */
     Quatf   rotation;
-    Vecf4   position; /*!< w unused, as are the velocities' */
+    Vecf4   position; /*!< w the object's scale, 0 = not said; the velocities' w unused */
     Vecf4   linear_velocity;
     Vecf4   angular_velocity;
     u32     net_id{0};
@@ -969,7 +972,7 @@ static_assert(sizeof(SyncPoint) == 64);
 static_assert(sizeof(DriveInput) == 32);
 static_assert(sizeof(WeaponFire) == 88);
 static_assert(sizeof(ObjectHit) == 72);
-static_assert(sizeof(GrabInput) == 40);
+static_assert(sizeof(GrabInput) == 56);
 static_assert(sizeof(GrabState) == 8);
 static_assert(sizeof(TickSync) == 40);
 static_assert(sizeof(TickInput) == 56);

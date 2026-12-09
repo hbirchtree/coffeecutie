@@ -1414,6 +1414,8 @@ struct PlayerInput
         bool  zoom{false};           /*!< Pressed; cleared once taken */
         libc_types::u8 light{0};     /*!< Flashlight presses so far; readers keep the count they saw */
         bool  crouch{false};         /*!< Held */
+        Vecf2 forge_turn{};          /*!< Forge, LB + d-pad: right and up turn the carried object */
+        f32   forge_grow{0.f};       /*!< Forge, LB + right stick: up grows the carried object */
     } intent;
 
     std::optional<intent_t> driven; /*!< A bot's, taken in place of the devices' */
