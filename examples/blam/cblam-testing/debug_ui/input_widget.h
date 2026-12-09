@@ -1,5 +1,6 @@
 #pragma once
 
+#include "debug_ui/debug_windows.h"
 #include <coffee/comp_app/subsystems.h>
 #include <coffee/imgui/imgui_binding.h>
 
@@ -78,6 +79,8 @@ struct InputDebugWidget
                 });
             }
 
+        if(debug_windows_hidden)
+            return;
         if(ImGui::Begin("Text input"))
         {
             ImGui::InputText("##field", m_field.data(), m_field.size());
@@ -109,6 +112,8 @@ struct InputDebugWidget
 
         auto* controllers = e.service<comp_app::ControllerInput>();
 
+        if(debug_windows_hidden)
+            return;
         while(ImGui::Begin("Controller"))
         {
             if(!controllers || controllers->count() < 1)

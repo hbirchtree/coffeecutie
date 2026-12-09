@@ -27,6 +27,7 @@
 #if defined(FEATURE_ENABLE_OAF)
 
 #if defined(FEATURE_ENABLE_ImGui)
+#include "debug_ui/debug_windows.h"
 #include <imgui.h>
 #endif
 
@@ -1798,6 +1799,8 @@ struct SoundUISystem
         if(loading.loading)
             return;
 
+        if(debug_windows_hidden)
+            return;
         if(ImGui::Begin("Sound"))
         {
             if(ImGui::BeginTabBar("AudioTabs"))

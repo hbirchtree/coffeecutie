@@ -33,6 +33,7 @@
 #endif
 
 #if defined(FEATURE_ENABLE_ImGui)
+#include "debug_ui/debug_windows.h"
 #include <imgui.h>
 #endif
 
@@ -729,89 +730,92 @@ struct RS2CacheLoader
 
         auto current_region = Veci2{last_region.x, last_region.y};
 #if defined(FEATURE_ENABLE_ImGui)
-        if(ImGui::Begin("Cursed Control"))
+        if(!debug_windows_hidden)
         {
-            // ImGui::InputFloat("World scale", &world_scale);
-            ImGui::SliderInt2("Region coords", &current_region.x, 0, 100);
+            if(ImGui::Begin("Cursed Control"))
             {
-                auto const& pos = camera->camera.position;
+                // ImGui::InputFloat("World scale", &world_scale);
+                ImGui::SliderInt2("Region coords", &current_region.x, 0, 100);
+                {
+                    auto const& pos = camera->camera.position;
+                    ImGui::Text(
+                        "World position: (%f, %f, %f)", pos.x, pos.y, pos.z);
+                }
+                {
+                    auto pos = camera->camera.position * world_scale;
+                    ImGui::Text(
+                        "Runescape space: (%f, %f, %f)", pos.x, pos.y, pos.z);
+                }
                 ImGui::Text(
-                    "World position: (%f, %f, %f)", pos.x, pos.y, pos.z);
-            }
-            {
-                auto pos = camera->camera.position * world_scale;
-                ImGui::Text(
-                    "Runescape space: (%f, %f, %f)", pos.x, pos.y, pos.z);
-            }
-            ImGui::Text(
-                "Resident regions: %zu (%zu pending)",
-                resident.size(),
-                pending.size());
-            if(!resident.empty() &&
-               !resident.begin()->second.data->meshes.empty() &&
-               !resident.begin()->second.data->meshes[0].vertices.empty())
-            {
-                auto const& v =
-                    resident.begin()->second.data->meshes[0].vertices[0];
-                Vecf3 probe_pos = {v.x, v.y, v.z};
-                ImGui::Text(
-                    "Probe position: (%f, %f, %f)",
-                    probe_pos.x,
-                    probe_pos.y,
-                    probe_pos.z);
-                if(ImGui::Button("Warp to probe"))
+                    "Resident regions: %zu (%zu pending)",
+                    resident.size(),
+                    pending.size());
+                if(!resident.empty() &&
+                   !resident.begin()->second.data->meshes.empty() &&
+                   !resident.begin()->second.data->meshes[0].vertices.empty())
+                {
+                    auto const& v =
+                        resident.begin()->second.data->meshes[0].vertices[0];
+                    Vecf3 probe_pos = {v.x, v.y, v.z};
+                    ImGui::Text(
+                        "Probe position: (%f, %f, %f)",
+                        probe_pos.x,
+                        probe_pos.y,
+                        probe_pos.z);
+                    if(ImGui::Button("Warp to probe"))
+                    {
+                        GameEvent           ev{GameEvent::PlayerTeleport};
+                        PlayerTeleportEvent teleport{
+                            .seat_idx = 0,
+                            .position = probe_pos / world_scale,
+                        };
+                        p.subsystem<GameEventBus>().process(ev, &teleport);
+                    }
+                }
+                if(ImGui::Button("Lumbridge teleport"))
                 {
                     GameEvent           ev{GameEvent::PlayerTeleport};
                     PlayerTeleportEvent teleport{
                         .seat_idx = 0,
-                        .position = probe_pos / world_scale,
+                        .position = Vecf3{412000, 412000, 1000} / world_scale,
                     };
                     p.subsystem<GameEventBus>().process(ev, &teleport);
                 }
+                if(ImGui::Button("Varrock teleport"))
+                {
+                    GameEvent           ev{GameEvent::PlayerTeleport};
+                    PlayerTeleportEvent teleport{
+                        .seat_idx = 0,
+                        .position = Vecf3{411320, 438290, 1000} / world_scale,
+                    };
+                    p.subsystem<GameEventBus>().process(ev, &teleport);
+                }
+                if(ImGui::Button("Falador teleport"))
+                {
+                    GameEvent           ev{GameEvent::PlayerTeleport};
+                    PlayerTeleportEvent teleport{
+                        .seat_idx = 0,
+                        .position = Vecf3{379550, 432380, 1000} / world_scale,
+                    };
+                    p.subsystem<GameEventBus>().process(ev, &teleport);
+                }
+                if(ImGui::Button("Ardougne teleport"))
+                {
+                    GameEvent           ev{GameEvent::PlayerTeleport};
+                    PlayerTeleportEvent teleport{
+                        .seat_idx = 0,
+                        .position = Vecf3{340500, 423000, 1000} / world_scale,
+                    };
+                    p.subsystem<GameEventBus>().process(ev, &teleport);
+                }
+                if(ImGui::Button("Spawn physics probe"))
+                {
+                    Physics::Event event{.type = Physics::Event::ProbeHere};
+                    physics.process(event, nullptr);
+                }
             }
-            if(ImGui::Button("Lumbridge teleport"))
-            {
-                GameEvent           ev{GameEvent::PlayerTeleport};
-                PlayerTeleportEvent teleport{
-                    .seat_idx = 0,
-                    .position = Vecf3{412000, 412000, 1000} / world_scale,
-                };
-                p.subsystem<GameEventBus>().process(ev, &teleport);
-            }
-            if(ImGui::Button("Varrock teleport"))
-            {
-                GameEvent           ev{GameEvent::PlayerTeleport};
-                PlayerTeleportEvent teleport{
-                    .seat_idx = 0,
-                    .position = Vecf3{411320, 438290, 1000} / world_scale,
-                };
-                p.subsystem<GameEventBus>().process(ev, &teleport);
-            }
-            if(ImGui::Button("Falador teleport"))
-            {
-                GameEvent           ev{GameEvent::PlayerTeleport};
-                PlayerTeleportEvent teleport{
-                    .seat_idx = 0,
-                    .position = Vecf3{379550, 432380, 1000} / world_scale,
-                };
-                p.subsystem<GameEventBus>().process(ev, &teleport);
-            }
-            if(ImGui::Button("Ardougne teleport"))
-            {
-                GameEvent           ev{GameEvent::PlayerTeleport};
-                PlayerTeleportEvent teleport{
-                    .seat_idx = 0,
-                    .position = Vecf3{340500, 423000, 1000} / world_scale,
-                };
-                p.subsystem<GameEventBus>().process(ev, &teleport);
-            }
-            if(ImGui::Button("Spawn physics probe"))
-            {
-                Physics::Event event{.type = Physics::Event::ProbeHere};
-                physics.process(event, nullptr);
-            }
+            ImGui::End();
         }
-        ImGui::End();
 #endif
 
         current_region = to_rs2_region(camera->camera.position);

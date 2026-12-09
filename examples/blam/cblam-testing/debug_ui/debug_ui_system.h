@@ -1,12 +1,14 @@
 #pragma once
 
 #include "caching/caching.h"
+#include "debug_ui/debug_windows.h"
 #include <coffee/imgui/imgui_binding.h>
 
 struct BlamDebugUi;
 
 using BlamDebugUiManifest = compo::
-    SubsystemManifest<empty_list_t, type_list_t<LoadingStatus>, empty_list_t>;
+    SubsystemManifest<
+    type_list_t<const PlayerInfo, const PlayerCamera>, type_list_t<LoadingStatus>, empty_list_t>;
 
 struct BlamDebugUi
     : compo::RestrictedSubsystem<BlamDebugUi, BlamDebugUiManifest>
@@ -25,6 +27,12 @@ struct BlamDebugUi
 
     void start_restricted(Proxy& e, time_point const& current_time)
     {
+        bool playing = false;
+        for(auto player : e.template select<PlayerInfo, PlayerCamera>())
+            if(auto const& [info, cam] = player.components(); info.is_local_seat() && info.mode.physics && cam.is_active())
+                playing = true;
+        debug_windows_hidden = playing;
+
         if(ImGui::BeginMainMenuBar())
         {
             if(ImGui::BeginMenu("Scripts"))

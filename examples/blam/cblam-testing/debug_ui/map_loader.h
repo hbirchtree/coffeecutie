@@ -4,6 +4,7 @@
 #include "loading/blam_files.h"
 #include "coffee/comp_app/services.h"
 #include "components.h"
+#include "debug_ui/debug_windows.h"
 #include "data.h"
 #include "game/game_mode.h"
 #include "network/networking.h"
@@ -528,6 +529,8 @@ struct BlamMapBrowser
             }
         }
 
+        if(debug_windows_hidden)
+            return;
         if(ImGui::Begin("Game"))
         {
             if(ImGui::BeginTabBar("Game Options"))

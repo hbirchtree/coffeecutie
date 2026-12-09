@@ -41,6 +41,7 @@
 #include <set>
 
 #if defined(FEATURE_ENABLE_ImGui)
+#include "debug_ui/debug_windows.h"
 #include <coffee/imgui/imgui_binding.h>
 #endif
 
@@ -202,9 +203,12 @@ struct BlamScript
             return;
 
 #if defined(FEATURE_ENABLE_ImGui)
-        if(ImGui::Begin("Scripts"))
-            render_tabs();
-        ImGui::End();
+        if(!debug_windows_hidden)
+        {
+            if(ImGui::Begin("Scripts"))
+                render_tabs();
+            ImGui::End();
+        }
 #endif
 
         if(p.template subsystem<NetworkState>().replica)
