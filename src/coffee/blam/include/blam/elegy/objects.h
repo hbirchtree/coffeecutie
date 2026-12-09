@@ -332,6 +332,42 @@ struct damage_effect_t
 
 static_assert(offsetof(damage_effect_t, damage_lower_bound) == 0x1C);
 
+enum class character_weapons_flags_t : u32
+{
+    none                            = 0x0,
+    bursting_inhibits_movement      = 0x1,
+    must_crouch_to_shoot            = 0x2,
+    use_extended_safe_to_save_range = 0x4,
+    fixed_aiming_vector             = 0x8,
+    aim_at_feet                     = 0x10,
+};
+C_FLAGS(character_weapons_flags_t, u32);
+
+struct character_weapons_t
+{
+    be<character_weapons_flags_t> flags;
+    tag_reference<>        weapon;
+    std::array<u8, 0xCC>   unknown_0;
+};
+
+static_assert(sizeof(character_weapons_t) == 0xE0);
+
+/*! character ("char"), as far as what it is and what it carries; empty
+ * fields are its parent's */
+struct character_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::char_;
+
+    be<u32>                        flags; /* TODO: bits unknown */
+    tag_reference<>                parent;
+    tag_reference<>                unit;
+    std::array<u8, 0x150>          unknown_0;
+    tag_block<character_weapons_t> weapons;
+};
+
+static_assert(offsetof(character_t, unit) == 0x14);
+static_assert(offsetof(character_t, weapons) == 0x174);
+
 /*! projectile ("proj"), as far as flying goes */
 struct projectile_t
 {
