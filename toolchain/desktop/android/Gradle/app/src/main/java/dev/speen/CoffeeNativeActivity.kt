@@ -3,10 +3,14 @@ package dev.speen
 import android.annotation.SuppressLint
 import android.app.NativeActivity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.view.Surface
 import android.view.SurfaceControl
 import android.view.SurfaceHolder
@@ -17,12 +21,18 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import java.io.File
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @Suppress("DEPRECATION")
 class CoffeeNativeActivity : NativeActivity() {
+    companion object {
+        /* Outlives the activity, as native code does */
+        @Volatile private var pickGeneration = 0
+    }
+
     fun loadIfExists(libname: String) {
         try {
             System.loadLibrary(libname)
@@ -37,6 +47,7 @@ class CoffeeNativeActivity : NativeActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        pickGeneration++
         loadIfExists("openal")
         try {
             super.onCreate(savedInstanceState);
@@ -54,6 +65,60 @@ class CoffeeNativeActivity : NativeActivity() {
         };
 
         makeFullscreen();
+    }
+
+    /* ---- A folder of the user's choosing, see FolderPickerActivity ---- */
+
+    /* Called from native code: the system's folder picker */
+    fun pickDirectory() = runOnUiThread {
+        startActivity(Intent(this, FolderPickerActivity::class.java))
+    }
+
+    /* Called from native code: moves on with every start, as a pick restarts the activity */
+    fun pickedGeneration(): Int = pickGeneration
+
+    /* Called from native code: a folder picked by path, or empty */
+    fun pickedPath(): String = picks().getString(FolderPickerActivity.PATH, null) ?: ""
+
+    /* Called from native code: the picked documents opened, name and descriptor in turn.
+     * Native code owns the descriptors */
+    fun openPickedDocuments(): Array<String> = try {
+        pickedDocuments().flatMap { (name, document) ->
+            val fd = contentResolver.openFileDescriptor(document, "r")?.detachFd()
+            if(fd != null) listOf(name, fd.toString()) else emptyList()
+        }.toTypedArray()
+    } catch(e: Exception) {
+        System.err.println("Picked documents unreadable: ${e.message}")
+        emptyArray()
+    }
+
+    private fun picks() = getSharedPreferences(FolderPickerActivity.PREFERENCES, Context.MODE_PRIVATE)
+
+    /* A folder's children, or files picked one by one */
+    private fun pickedDocuments(): List<Pair<String, Uri>> {
+        val tree = picks().getString(FolderPickerActivity.TREE, null)?.let { Uri.parse(it) }
+        if(tree == null)
+            return (picks().getStringSet(FolderPickerActivity.FILES, null) ?: emptySet()).mapNotNull { item ->
+                val file = Uri.parse(item)
+                contentResolver.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { rows ->
+                    if(rows.moveToFirst()) rows.getString(0)?.let { it to file } else null
+                }
+            }
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree, DocumentsContract.getTreeDocumentId(tree))
+        val out = mutableListOf<Pair<String, Uri>>()
+        contentResolver.query(children, arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { rows ->
+            while(rows.moveToNext()) {
+                if(rows.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR)
+                    continue
+                val name = rows.getString(1) ?: continue
+                out += name to DocumentsContract.buildDocumentUriUsingTree(tree, rows.getString(0))
+            }
+        }
+        return out
     }
 
     private val textEvents = ArrayDeque<String>()

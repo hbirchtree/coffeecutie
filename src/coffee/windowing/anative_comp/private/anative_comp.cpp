@@ -277,6 +277,21 @@ void KeyboardInput::stopWriting() const
     m_editor = false;
 }
 
+void FilePicker::open_directory()
+{
+    android::picked_directory::pick();
+}
+
+std::optional<std::string> FilePicker::poll()
+{
+    return android::picked_directory::poll();
+}
+
+std::optional<std::string> FilePicker::current()
+{
+    return android::picked_directory::current();
+}
+
 bool MouseInput::mouseGrabbed() const
 {
     return false;

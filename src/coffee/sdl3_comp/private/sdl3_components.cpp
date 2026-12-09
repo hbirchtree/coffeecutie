@@ -1483,7 +1483,8 @@ void FilePicker::open_directory()
                 return;
             auto&            self = *static_cast<FilePicker*>(userdata);
             std::lock_guard _(self.m_lock);
-            self.m_picked = files[0];
+            self.m_picked  = files[0];
+            self.m_current = files[0];
         },
         this,
         SDL_GetKeyboardFocus(),
@@ -1496,6 +1497,12 @@ std::optional<std::string> FilePicker::poll()
 {
     std::lock_guard _(m_lock);
     return std::exchange(m_picked, std::nullopt);
+}
+
+std::optional<std::string> FilePicker::current()
+{
+    std::lock_guard _(m_lock);
+    return m_current;
 }
 
 } // namespace sdl3

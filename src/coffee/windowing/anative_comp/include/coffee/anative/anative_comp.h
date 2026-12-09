@@ -93,6 +93,16 @@ struct KeyboardInput
     mutable bool m_editor{false};
 };
 
+/* Folders from user storage, see android::picked_directory */
+struct FilePicker
+    : comp_app::interfaces::FilePicker
+    , comp_app::AppService<FilePicker, comp_app::FilePicker>
+{
+    virtual void                       open_directory() final;
+    virtual std::optional<std::string> poll() final;
+    virtual std::optional<std::string> current() final;
+};
+
 struct MouseInput
     : comp_app::interfaces::MouseInput
     , comp_app::AppService<MouseInput, comp_app::MouseInput>
@@ -160,6 +170,7 @@ using Services = comp_app::detail::TypeList<
     ControllerInput,
     KeyboardInput,
     MouseInput,
+    FilePicker,
     AndroidEventBus>;
 
 } // namespace anative

@@ -949,7 +949,15 @@ i32 blam_main()
             offline_maps::register_storage();
 
             bool map_was_selected{false};
-            if(!compile_info::supports_command_line && !arguments.count("map"))
+            /* A folder picked on an earlier run (Android): its menu */
+            if constexpr(compile_info::platform::is_android)
+                if(auto* picker = e.service<comp_app::FilePicker>(); picker && !arguments.count("map"))
+                    if(auto picked = picker->poll())
+                    {
+                        map_filename     = MkSysUrl(*picked + "/ui.map");
+                        map_was_selected = true;
+                    }
+            if(!compile_info::supports_command_line && !arguments.count("map") && !map_was_selected)
                 if(auto offline = offline_maps::default_map())
                 {
                     map_filename = MkUrl(*offline, RSCA::AssetFile);

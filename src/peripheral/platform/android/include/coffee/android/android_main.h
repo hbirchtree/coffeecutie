@@ -174,6 +174,18 @@ struct text_input
     static std::optional<event> next();
 };
 
+/* A folder from user storage, through the system's picker. Documents the
+ * picker grants come back as descriptors, linked by name into a private
+ * folder: native code opens paths, and Android 11+ allows no other path in */
+struct picked_directory
+{
+    static void                       pick();
+    /* The folder picked, on this run or an earlier one */
+    static std::optional<std::string> current();
+    /* The folder once per pick, as a pick restarts the activity */
+    static std::optional<std::string> poll();
+};
+
 struct key_character_map
 {
     /* Unicode code point for the key, 0 if it produces none */

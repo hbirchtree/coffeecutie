@@ -22,6 +22,9 @@
 #include <coffee/strings/format.h>
 
 #include <android/asset_manager.h>
+#include <cstdlib>
+#include <unistd.h>
+#include <vector>
 #include <android/looper.h>
 
 #include <filesystem>
@@ -579,6 +582,98 @@ void hdr_layer::release()
     } catch(jnipp::java_exception const&)
     {
     }
+}
+
+void picked_directory::pick()
+{
+    auto pickDirectory = "pickDirectory"_jmethod;
+    try
+    {
+        own_activity()[pickDirectory]();
+    } catch(jnipp::java_exception const&)
+    {
+    }
+}
+
+namespace {
+
+int picked_generation()
+{
+    auto pickedGeneration = "pickedGeneration"_jmethod.ret<re::int_>();
+    try
+    {
+        return own_activity()[pickedGeneration]();
+    } catch(jnipp::java_exception const&)
+    {
+        return -1;
+    }
+}
+
+struct picked_folder_t
+{
+    int                        generation{-1};
+    std::optional<std::string> path;
+    std::vector<int>           descriptors;
+} picked_folder;
+
+std::optional<std::string> link_picked_folder()
+{
+    auto pickedPath          = "pickedPath"_jmethod.ret("java.lang.String");
+    auto openPickedDocuments = "openPickedDocuments"_jmethod.ret<re::object_array_>("java.lang.String");
+    try
+    {
+        std::string path = jnipp::java::type_unwrapper<std::string>(own_activity()[pickedPath]());
+        if(!path.empty())
+            return path;
+        std::vector<std::string> documents;
+        auto opened = own_activity()[openPickedDocuments]();
+        for(auto item : *opened)
+            documents.push_back(jnipp::java::type_unwrapper<std::string>(item));
+        if(documents.size() < 2)
+            return std::nullopt;
+        namespace fs = std::filesystem;
+        fs::path const  dir = fs::path(coffee_app->activity->internalDataPath) / "picked_folder";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        for(std::size_t i = 0; i + 1 < documents.size(); i += 2)
+        {
+            int const fd = std::atoi(documents[i + 1].c_str());
+            picked_folder.descriptors.push_back(fd);
+            fs::create_symlink("/proc/self/fd/" + documents[i + 1], dir / documents[i], ec);
+            if(ec)
+                cWarning("Picked file {} not linked: {}", documents[i], ec.message());
+        }
+        return dir.string();
+    } catch(jnipp::java_exception const&)
+    {
+        return std::nullopt;
+    }
+}
+
+} // namespace
+
+std::optional<std::string> picked_directory::current()
+{
+    int const generation = picked_generation();
+    if(generation == picked_folder.generation)
+        return picked_folder.path;
+    /* A new pick: the last one's descriptors go with its links */
+    for(int fd : std::exchange(picked_folder.descriptors, {}))
+        ::close(fd);
+    picked_folder.generation = generation;
+    picked_folder.path       = link_picked_folder();
+    return picked_folder.path;
+}
+
+std::optional<std::string> picked_directory::poll()
+{
+    static int polled = -1;
+    int const  generation = picked_generation();
+    if(generation == polled)
+        return std::nullopt;
+    polled = generation;
+    return current();
 }
 
 bool text_input::start()
