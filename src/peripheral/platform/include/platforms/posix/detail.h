@@ -11,6 +11,8 @@
 #include <platforms/base/rdwrio.h>
 #include <url/url.h>
 
+#include <cstdio>
+#include <string_view>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -179,6 +181,24 @@ using posix_fd_t  = semantic::generic_handle_t<
      -1,
      detail::close_fd>;
 
+namespace detail {
+/* Android: files from a picked folder link to descriptors this process
+ * holds, which scoped storage will not reopen by path */
+FORCEDINLINE int reopen_held([[maybe_unused]] char const* path)
+{
+#if defined(COFFEE_ANDROID)
+    char target[64]{};
+    auto prefix = std::string_view("/proc/self/fd/");
+    int  held   = -1;
+    if(readlink(path, target, sizeof(target) - 1) > 0 &&
+       std::string_view(target).starts_with(prefix) &&
+       std::sscanf(target + prefix.size(), "%d", &held) == 1)
+        return fcntl(held, F_DUPFD_CLOEXEC, 0);
+#endif
+    return -1;
+}
+} // namespace detail
+
 FORCEDINLINE result<posix_fd_t, posix_error> open_file(
     Url const&    file,
     RSCA          access = RSCA::ReadOnly,
@@ -189,6 +209,8 @@ FORCEDINLINE result<posix_fd_t, posix_error> open_file(
         resolved.c_str(),
         detail::openmode(access),
         detail::permissions_to_native(perms)));
+    if(fd < 0 && (access & RSCA::WriteOnly) == RSCA::None)
+        fd = posix_fd_t(detail::reopen_held(resolved.c_str()));
     if(fd < 0)
     {
         return failure(common::posix::get_error());

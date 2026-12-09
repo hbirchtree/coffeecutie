@@ -301,10 +301,12 @@ struct FilePicker
 {
     virtual void                       open_directory() final;
     virtual std::optional<std::string> poll() final;
+    virtual std::optional<std::string> current() final;
 
     /* Dialog callbacks may come from another thread */
     std::mutex                 m_lock;
     std::optional<std::string> m_picked;
+    std::optional<std::string> m_current; /* kept for this run only */
 };
 
 using Services = comp_app::subsystem_list<

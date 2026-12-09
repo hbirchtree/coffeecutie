@@ -637,7 +637,9 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
                     std::move(resource);
             }));
 
-    auto map_load_fun = [&e, load_is_stale](
+    /* Without the menu there is no game: on Android, the folder picker again */
+    bool const menu = load.file->path().fileBasename().internUrl == "ui.map";
+    auto map_load_fun = [&e, load_is_stale, menu](
                             result_type                    map,
                             std::shared_ptr<AsyncResource> bitmap_data) -> int {
         ProfContext _("Notifying systems of new map");
@@ -651,6 +653,9 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
         {
             cWarning(
                 "Failed to load map: {}", magic_enum::enum_name(map.error()));
+            if constexpr(compile_info::platform::is_android)
+                if(auto* picker = e.service<comp_app::FilePicker>(); picker && menu)
+                    picker->open_directory();
             return -1;
         }
         auto& files = e.subsystem_cast<BlamFiles<halo_version>>();
