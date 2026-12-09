@@ -273,9 +273,15 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                         light_count   = pack_lights(object.entity, placed->position);
                         change_colors = colors_of(object.entity);
                         m_skinned     = skin(object.entity);
+                        /* Spawned since load: its light by uniform */
+                        auto const spawned = scene.spawned_lights.find(object.entity);
+                        object_lit         = spawned != scene.spawned_lights.end() ? 1 : 0;
+                        if(object_lit)
+                            object_light = spawned->second;
                         if(auto res = submit_draws(frag_u, samplers, object.draws); !out)
                             out = res;
-                        m_skinned = 0;
+                        m_skinned  = 0;
+                        object_lit = 0;
                     }
                     return out;
                 };

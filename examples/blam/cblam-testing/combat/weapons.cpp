@@ -561,10 +561,21 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                         }
                     }
             });
+            if(best->rounds)
+            {
+                taken.rounds_loaded = (*best->rounds)[0];
+                taken.rounds_total  = (*best->rounds)[1];
+            }
             cDebug("Player {} takes weapon {:#x}", info.player_idx, best->weapon.tag);
-            /* An empty slot keeps what was in hand; with both full it goes */
+            /* An empty slot keeps what was in hand; with both full it is dropped */
             if(!equip.weapons[1].id.valid())
                 equip.weapons[1] = equip.weapons[0];
+            else if(equip.weapons[0].id.valid() && equip.weapons[0].id.game != MapGameEvent::halo1)
+                p.template subsystem<world::GameItems>().drops.push_back({
+                    .weapon = equip.weapons[0].id,
+                    .at     = body,
+                    .rounds = {equip.weapons[0].rounds_loaded, equip.weapons[0].rounds_total},
+                });
             equip.weapons[0] = taken;
             spent_press      = true;
             u64 const gone   = best->entity;
