@@ -266,6 +266,7 @@ struct EffectSystem
         u64          id{0};      /* keys its lens flare's fading */
         scale_t      scale{};
         f32          level{1.f}; /* this frame's object function */
+        u32          instance{0}; /* of its marker, e.g. the second headlight */
     };
 
     struct system_instance_t
@@ -279,6 +280,7 @@ struct EffectSystem
         bool                   attached{false};
         scale_t                scale{};
         EffectScene::audience_t audience{};
+        u32                    instance{0}; /* of its marker */
 
         struct type_state_t
         {
@@ -309,6 +311,7 @@ struct EffectSystem
         scale_t                      scale{};
         f32                          owed{0.f};
         std::deque<contrail_point_t> points; /* newest first */
+        u32                          instance{0}; /* of its marker */
     };
 
     struct lightning_instance_t
@@ -326,6 +329,7 @@ struct EffectSystem
         u64                 parent{0};
         std::string         marker{};
         scale_t             scale{};
+        u32                 instance{0}; /* of its marker */
     };
 
     EffectSystem()
@@ -1149,7 +1153,7 @@ struct EffectSystem
         auto const* model = p.template get<Model>(entity);
         if(marker.empty() || !model || !model->tag)
             return marker.empty();
-        auto key = std::pair{model->tag, marker};
+        auto key = std::tuple{model->tag, marker, u32(0)};
         auto it  = m_markers.find(key);
         if(it == m_markers.end())
             it = m_markers
@@ -1159,7 +1163,7 @@ struct EffectSystem
     }
 
     std::optional<place_t> marker_place(
-        Proxy& p, u64 entity, std::string const& marker)
+        Proxy& p, u64 entity, std::string const& marker, u32 instance = 0)
     {
         auto const* model = p.template get<Model>(entity);
         if(!model)
@@ -1167,11 +1171,11 @@ struct EffectSystem
         Matf4 at = model->transform;
         if(!marker.empty() && model->tag)
         {
-            auto key = std::pair{model->tag, marker};
+            auto key = std::tuple{model->tag, marker, instance};
             auto it  = m_markers.find(key);
             if(it == m_markers.end())
                 it = m_markers
-                         .emplace(key, bind_marker_node(*model->tag, marker, *m_magic))
+                         .emplace(key, bind_marker_node(*model->tag, marker, *m_magic, instance))
                          .first;
             if(it->second)
             {
@@ -1197,7 +1201,7 @@ struct EffectSystem
     {
         if(!model.tag)
             return false;
-        auto key = std::pair{model.tag, marker};
+        auto key = std::tuple{model.tag, marker, u32(0)};
         auto it  = m_markers.find(key);
         if(it == m_markers.end())
             it = m_markers.emplace(key, bind_marker_node(*model.tag, marker, *m_magic)).first;
@@ -1207,10 +1211,10 @@ struct EffectSystem
     /* A unit's flashlight shines from the gun in hand where the gun has a
      * marker for it, else from the unit's own; a local player's from its
      * first-person gun, which trails the view as the arms sway */
-    std::optional<place_t> light_place(Proxy& p, u64 entity, std::string const& marker)
+    std::optional<place_t> light_place(Proxy& p, u64 entity, std::string const& marker, u32 instance)
     {
         if(marker != "flashlight")
-            return marker_place(p, entity, marker);
+            return marker_place(p, entity, marker, instance);
         for(auto fp : p.template select<Attachment, Model>())
         {
             auto [attachment, model] = fp.components();
@@ -1390,8 +1394,15 @@ struct EffectSystem
             if(auto attachments = obj.attachments.data(*m_magic);
                attachments.has_value())
                 for(auto const& a : attachments.value())
-                    attach_one(
-                        p, ent.id(), a.type, std::string(a.marker.str()), a.primary_scale);
+                {
+                    /* One at each instance of its marker: both headlights, each wingtip */
+                    auto const marker = std::string(a.marker.str());
+                    u32 const  count  = model.tag && !marker.empty()
+                                            ? std::max(marker_instances(*model.tag, marker, *m_magic), 1u)
+                                            : 1u;
+                    for(u32 i = 0; i < count; i++)
+                        attach_one(p, ent.id(), a.type, marker, a.primary_scale, i);
+                }
             if(auto widgets = obj.widgets.data(*m_magic); widgets.has_value())
                 for(auto const& w : widgets.value())
                     attach_one(p, ent.id(), w.widget, {}, scale_t::none);
@@ -1405,10 +1416,16 @@ struct EffectSystem
         u64                   entity,
         blam::tagref_t const& ref,
         std::string const&    marker,
-        scale_t               scale)
+        scale_t               scale,
+        u32                   instance = 0)
     {
         using blam::tag_class_t;
-        switch(class_of(ref))
+        auto const kind = class_of(ref);
+        /* What does not hang off a marker instance comes once */
+        if(instance > 0 && kind != tag_class_t::cont && kind != tag_class_t::ligh &&
+           kind != tag_class_t::mgs2 && kind != tag_class_t::pctl)
+            return;
+        switch(kind)
         {
         case tag_class_t::cont:
             if(auto const* tag = tag_data<contrail>(ref, tag_class_t::cont))
@@ -1423,6 +1440,7 @@ struct EffectSystem
                     .head     = flight ? flight->origin : Vecf3{},
                     .has_head = flight != nullptr,
                     .scale    = scale,
+                    .instance = instance,
                 });
             }
             break;
@@ -1430,7 +1448,8 @@ struct EffectSystem
             if(auto const* tag = tag_data<light>(ref, tag_class_t::ligh))
             {
                 m_lights.push_back(make_light(tag, {}, entity, marker, -1.f));
-                m_lights.back().scale = scale;
+                m_lights.back().scale    = scale;
+                m_lights.back().instance = instance;
             }
             break;
         case tag_class_t::elec:
@@ -1454,13 +1473,14 @@ struct EffectSystem
                     .marker = marker.empty()
                                   ? std::string(tag->attachment_marker.str())
                                   : marker,
-                    .scale  = scale,
+                    .scale    = scale,
+                    .instance = instance,
                 });
             break;
         case tag_class_t::pctl:
             if(auto const* tag = tag_data<particle_system>(ref, tag_class_t::pctl))
                 start_system(
-                    tag, {}, entity, marker, {}, true, scale, audience_of(p, entity));
+                    tag, {}, entity, marker, {}, true, scale, audience_of(p, entity), instance);
             break;
         case tag_class_t::effe:
             if(auto const* tag = tag_data<effect>(ref, tag_class_t::effe))
@@ -1854,7 +1874,7 @@ struct EffectSystem
             l.age += dt;
             if(l.parent != 0)
             {
-                auto at = light_place(p, l.parent, l.marker);
+                auto at = light_place(p, l.parent, l.marker, l.instance);
                 if(!at)
                 {
                     it = m_lights.erase(it);
@@ -1913,7 +1933,8 @@ struct EffectSystem
         Vecf3 const&           velocity,
         bool                    attached,
         scale_t                 scale    = scale_t::none,
-        EffectScene::audience_t audience = {})
+        EffectScene::audience_t audience = {},
+        u32                     instance = 0)
     {
         system_instance_t sys{
             .tag      = tag,
@@ -1924,6 +1945,7 @@ struct EffectSystem
             .attached = attached,
             .scale    = scale,
             .audience = audience,
+            .instance = instance,
         };
         auto types = tag->particle_types.data(*m_magic);
         if(!types.has_value())
@@ -1950,7 +1972,7 @@ struct EffectSystem
     {
         if(sys.parent != 0)
         {
-            auto at = marker_place(p, sys.parent, sys.marker);
+            auto at = marker_place(p, sys.parent, sys.marker, sys.instance);
             if(!at)
                 return false;
             sys.place    = *at;
@@ -2414,7 +2436,7 @@ struct EffectSystem
 
             std::optional<place_t> at;
             if(!c.detached)
-                at = marker_place(p, c.parent, c.marker);
+                at = marker_place(p, c.parent, c.marker, c.instance);
             /* A spent shot ends where it hit */
             if(auto const* flight = at ? p.template get<Projectile>(c.parent) : nullptr; flight && flight->spent)
                 at->position = flight->end;
@@ -2616,7 +2638,7 @@ struct EffectSystem
     {
         for(auto it = m_volumes.begin(); it != m_volumes.end();)
         {
-            auto at = marker_place(p, it->parent, it->marker);
+            auto at = marker_place(p, it->parent, it->marker, it->instance);
             if(!at)
             {
                 it = m_volumes.erase(it);
@@ -3276,7 +3298,7 @@ struct EffectSystem
     static constexpr u32 flag_passes    = 4;
     u64                                   m_flare_frame{0};
 
-    std::map<std::pair<blam::tag_t const*, std::string>, std::optional<bound_marker_t>>
+    std::map<std::tuple<blam::tag_t const*, std::string, u32>, std::optional<bound_marker_t>>
         m_markers;
     std::map<std::pair<blam::tag_t const*, i16>, f32> m_sprite_pixels;
     std::map<particle const*, animation_t>            m_animations;
