@@ -2,6 +2,7 @@
 
 #include <coffee/core/debug/formatting.h>
 #include <coffee/net/net_resource.h>
+#include <cstdlib>
 #include <future>
 #include <peripherals/stl/vector.h>
 
@@ -142,6 +143,11 @@ curl_request_data::curl_request_data()
     : handle(curl_easy_init())
 #endif
 {
+#if defined(USE_CURL) && defined(__ANDROID__)
+    /* libcurl ignores SSL_CERT_FILE; the Android startup bundles the system CAs there */
+    if(auto const* bundle = std::getenv("SSL_CERT_FILE"); handle && bundle)
+        curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
+#endif
 }
 
 curl_request_data::~curl_request_data()
