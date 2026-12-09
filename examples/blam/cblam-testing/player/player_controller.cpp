@@ -223,13 +223,16 @@ struct PlayerController
                 /* The dead wait to come back, and nobody plays on once the
                  * game is over */
                 bool const over = p.template subsystem<GameState>().shows_results();
-                /* The carnage report's A and B, once, from any seat here */
+                /* The carnage report's A and B, once, from any seat here;
+                 * only the host picks the next game */
+                bool const pick = input.accept && p.template subsystem<NetworkState>().client_state ==
+                                                      NetworkState::ClientState::None;
                 if(!over)
                     m_postgame_sent = false;
-                else if(!info.is_remote() && !m_postgame_sent && (input.accept || input.back || input.melee))
+                else if(!info.is_remote() && !m_postgame_sent && (pick || input.back || input.melee))
                 {
                     m_postgame_sent = true;
-                    postgame        = PostgameChoiceEvent{.pick_game = static_cast<bool>(input.accept)};
+                    postgame        = PostgameChoiceEvent{.pick_game = pick};
                 }
                 if(auto const* status = p.template get<BipedStatus>(player.id());
                    ((status && status->dead) || over) && info.mode.physics)
