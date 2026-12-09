@@ -23,6 +23,9 @@
 
 #include <android/asset_manager.h>
 #include <android/looper.h>
+
+#include <filesystem>
+#include <fstream>
 #include <android/native_activity.h>
 #include <android/native_window_jni.h>
 #include <android/window.h>
@@ -918,6 +921,39 @@ using namespace android;
  *
  */
 
+/* OpenSSL (libcurl, libdatachannel) has no CA store here. The system's
+ * files are named by the old subject hash, which OpenSSL no longer looks
+ * up, so they go into one bundle instead */
+static std::optional<std::string> system_ca_bundle(char const* data_dir)
+{
+    if(!data_dir)
+        return std::nullopt;
+    for(auto const* dir : {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"})
+    {
+        std::error_code ec;
+        std::string     bundle;
+        for(auto const& entry : std::filesystem::directory_iterator(dir, ec))
+        {
+            std::ifstream file(entry.path());
+            std::string   text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            /* Each holds a PEM block after a text dump of the certificate */
+            constexpr std::string_view end = "-----END CERTIFICATE-----";
+            auto const begin = text.find("-----BEGIN CERTIFICATE-----");
+            auto const stop  = text.find(end, begin);
+            if(begin != std::string::npos && stop != std::string::npos)
+                bundle.append(text, begin, stop + end.size() - begin).push_back('\n');
+        }
+        if(bundle.empty())
+            continue;
+        auto const    out = std::string(data_dir) + "/cacerts.pem";
+        std::ofstream file(out, std::ios::trunc);
+        file << bundle;
+        if(file)
+            return out;
+    }
+    return std::nullopt;
+}
+
 STATICINLINE void GetExtras()
 {
     using namespace jnipp::literals;
@@ -1111,6 +1147,9 @@ STATICINLINE void InitializeState(struct android_app* state)
     cDebug("System memory: {0}", memory.total);
 
     GetExtras();
+    if(!platform::env::var("SSL_CERT_FILE"))
+        if(auto bundle = system_ca_bundle(state->activity->internalDataPath))
+            platform::env::set_var("SSL_CERT_FILE", *bundle);
     auto extras = android::intent().extras();
     if(auto it = extras.find("COFFEE_VERBOSITY"); it != extras.end())
         SetPrintingVerbosity(cast_string<u8>(it->second));
