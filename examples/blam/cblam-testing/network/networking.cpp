@@ -791,6 +791,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         m_clock.estimate    = best.offset;
         m_net_state.server_clock_rtt      = std::chrono::microseconds(best.rtt);
         m_net_state.server_clock_rtt_last = std::chrono::microseconds(rtt);
+        m_net_state.route                 = describe_route();
 
         if(!m_clock.applied ||
            std::abs(best.offset - *m_clock.applied) > clock_snap)
@@ -2018,6 +2019,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         add_pinned_root_config(config);
         m_connection =
             m_impl->ConnectByIPAddress(server, config.size(), config.data());
+        m_route = {.kind = route_t::direct};
         if(m_connection == k_HSteamNetConnection_Invalid)
         {
             join_failed(fmt::format("Couldn't start a connection to {}.", address));
@@ -2074,6 +2076,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         m_utils->SetGlobalConfigValueInt32(
             k_ESteamNetworkingConfig_LogLevel_P2PRendezvous,
             k_ESteamNetworkingSocketsDebugOutputType_Verbose);
+        m_route = {.kind = route_t::direct, .gateway = gateway};
         m_webrtcBootstrap = new webrtc_signaling::GatewayConnectBootstrap(
             gateway, server_id, m_client_auth, m_worker);
         m_webrtcBootstrap->Start();
@@ -2179,6 +2182,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             placeholder.SetIPv4(0x7f000001 /* 127.0.0.1 */, 1);
             m_connection = m_impl->ConnectUDPWebRTCDataChannel(
                 placeholder, pc, dc, config.size(), config.data());
+            m_route.kind = route_t::gateway_relay;
         } else
         {
 #if !defined(COFFEE_WASM)
@@ -2199,6 +2203,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 k_ESteamNetworkingConfig_TimeoutInitial, 180000);
             auto* bootstrap   = m_webrtcBootstrap;
             m_webrtcBootstrap = nullptr;
+            m_route.kind      = route_t::rendezvous;
             m_connection      = m_impl->ConnectP2PWebRTCDataChannel(
                 bootstrap,
                 expected_identity.IsInvalid() ? nullptr : &expected_identity,
@@ -6159,6 +6164,32 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         return out;
     }
 
+    /* A rendezvous stays on the gateway's DataChannel until ICE finds a way
+     * through; the transport names itself in the description */
+    std::string describe_route() const
+    {
+        SteamNetConnectionInfo_t info{};
+        if(m_connection == k_HSteamNetConnection_Invalid || !m_impl->GetConnectionInfo(m_connection, &info))
+            return {};
+        bool const on_datachannel =
+            std::string_view(info.m_szConnectionDescription).find("WebRTC") != std::string_view::npos;
+        auto const via = m_route.gateway.empty() ? std::string() : fmt::format(" via {}", m_route.gateway);
+        switch(m_route.kind)
+        {
+        case route_t::gateway_relay:
+            return "gateway relay" + via;
+        case route_t::rendezvous:
+            if(on_datachannel)
+                return "gateway relay" + via;
+            if(info.m_nFlags & k_nSteamNetworkConnectionInfoFlags_Relayed)
+                return "TURN relay";
+            return "direct (ICE)";
+        case route_t::direct:
+        default:
+            return info.m_nFlags & k_nSteamNetworkConnectionInfoFlags_Fast ? "direct (LAN)" : "direct";
+        }
+    }
+
     std::string remote_name()
     {
         return client_name(m_connection);
@@ -6200,6 +6231,17 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     HSteamListenSocket                m_socket{};
     HSteamNetPollGroup                m_poll_group{};
     HSteamNetConnection               m_connection{};
+    /*! How m_connection was opened, see describe_route() */
+    struct route_t
+    {
+        enum kind_t
+        {
+            direct,        /*!< UDP straight to the server */
+            gateway_relay, /*!< UDP over the gateway's DataChannel */
+            rendezvous,    /*!< Gateway DataChannel until ICE finds a direct route */
+        } kind{direct};
+        std::string gateway;
+    } m_route;
     std::optional<time_point>         m_connection_last_seen{};
     bool                              m_join_confirmed{false};
     bool                              m_left_server{false};
