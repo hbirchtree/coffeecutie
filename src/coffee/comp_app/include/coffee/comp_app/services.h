@@ -170,6 +170,8 @@ struct FilePicker
     /* Asks for a directory, the pick arrives through poll() */
     virtual void                       open_directory() = 0;
     virtual std::optional<std::string> poll()           = 0;
+    /* The directory picked last, if the platform keeps it across runs */
+    virtual std::optional<std::string> current()        = 0;
 };
 
 struct DisplayInfo

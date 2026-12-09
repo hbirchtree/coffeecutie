@@ -540,8 +540,7 @@ struct BlamMapBrowser
                 if(ImGui::BeginTabItem("Local"))
                 {
                     if constexpr(
-                        (compile_info::platform::is_linux &&
-                         !compile_info::platform::is_android) ||
+                        compile_info::platform::is_linux ||
                         compile_info::platform::is_windows ||
                         compile_info::platform::is_macos)
                         if(picker && ImGui::Button("Browse folder..."))

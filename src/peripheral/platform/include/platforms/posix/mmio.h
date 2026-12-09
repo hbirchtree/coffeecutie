@@ -43,6 +43,8 @@ FORCEDINLINE result<mem_mapping_t, posix_error> map(
                                        : 0;
     posix_fd_t fd(
         open(resolved_filename.c_str(), detail::openmode(params.access), mode));
+    if(fd < 0 && (params.access & RSCA::WriteOnly) == RSCA::None)
+        fd = posix_fd_t(detail::reopen_held(resolved_filename.c_str()));
 
     if(fd < 0)
     {

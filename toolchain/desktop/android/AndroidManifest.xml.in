@@ -43,5 +43,10 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>@ANDROID_INTENT_FILTERS@
         </activity>
+        <activity
+                android:name="dev.speen.FolderPickerActivity"
+                android:process=":picker"
+                android:exported="false"
+                android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest> 
