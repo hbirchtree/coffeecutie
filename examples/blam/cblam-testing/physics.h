@@ -201,6 +201,8 @@ struct Grab
     Vecf3                 origin{};
     Quatf to_world{}; /*!< Camera to world; the view is its -Z */
     bool                  held{false};
+    Vecf2                 turn{}; /*!< -1..1: about world up (right +), the view's right (up +) */
+    f32                   grow{0.f}; /*!< -1..1: up grows */
 };
 
 /*! Sent every frame while a driver sits in `vehicle`. The vehicle heads
