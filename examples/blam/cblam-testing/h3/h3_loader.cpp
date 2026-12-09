@@ -262,6 +262,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.cubemap_probes.clear();
         m_scene.lights.clear();
         m_scene.change_colors.clear();
+        m_scene.spawned_lights.clear();
         m_scene.animations.clear();
         m_scene.units.clear();
         m_cube_textures.clear();
@@ -1192,6 +1193,8 @@ struct H3MapLoader : compo::SubsystemBase
         if(m_scene.loaded)
             animate_first_person(now);
         if(m_scene.loaded)
+            spawn_drops();
+        if(m_scene.loaded)
             update_background(now);
         if(m_scene.loaded)
             play_impacts(now);
@@ -1246,6 +1249,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.cubemap_probes.clear();
         m_scene.lights.clear();
         m_scene.change_colors.clear();
+        m_scene.spawned_lights.clear();
         m_scene.animations.clear();
         m_scene.units.clear();
         m_vertices.clear();
@@ -1344,6 +1348,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scenario   = &scnr;
         m_sound_bsps = bsps;
         load_first_person(scnr, eye);
+        load_spawn_templates(scnr);
         load_sky(scnr, bsps);
         for(i16 b = 0; b < 32; b++)
             if(bsps & (1u << b))
@@ -2367,6 +2372,66 @@ struct H3MapLoader : compo::SubsystemBase
                 skin,
                 gpu_skinned);
         return emitted;
+    }
+
+    /* Each holdable weapon's geometry under a template entity, unlit, for a
+     * dropped one to draw with; the template itself is never drawn */
+    void load_spawn_templates(el::scenario_t const& scnr)
+    {
+        auto const& map = *m_map;
+        m_templates.clear();
+        for(auto const* ref : holdable_weapons(scnr))
+        {
+            auto const view  = el::object_view::of(map, *ref);
+            auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+            if(!model)
+                continue;
+            u64 const id = spawn_template_entity + m_templates.size();
+            if(append_model(model, Matf4(1.f), nullptr, id) == 0)
+                continue;
+            m_templates[ref->tag_id.value()] = {.entity = id, .physics = physics_of(view, 1.f)};
+        }
+        cDebug("H3: {} weapons can be dropped", m_templates.size());
+    }
+
+    /* Weapons let go of become weapons lying where they fell, drawn with
+     * their template's geometry and lit by the lightmap under them */
+    void spawn_drops()
+    {
+        auto& items = m_container.subsystem_cast<world::GameItems>();
+        std::erase_if(items.drops, [&](world::GameItems::drop_t const& drop) {
+            if(drop.weapon.game != MapGameEvent::halo3)
+                return false;
+            auto const it = m_templates.find(drop.weapon.tag);
+            if(it == m_templates.end())
+                return true;
+            auto  ref    = m_container.create_entity(object_recipe);
+            auto& placed = *m_container.get<Model>(ref.id());
+            placed.position      = drop.at;
+            placed.rotation      = Quatf(1.f, 0.f, 0.f, 0.f);
+            placed.tick_position = drop.at;
+            placed.tick_rotation = placed.rotation;
+            placed.update_matrix();
+            if(it->second.physics)
+            {
+                auto physics = *it->second.physics;
+                physics.item = true;
+                *m_container.get<ObjectPhysics>(ref.id()) = std::move(physics);
+            }
+            for(auto& mat : m_scene.materials)
+                for(size_t i = 0, n = mat.object_draws.size(); i < n; i++)
+                    if(mat.object_draws[i].entity == it->second.entity)
+                    {
+                        auto copy   = mat.object_draws[i];
+                        copy.entity = ref.id();
+                        mat.object_draws.push_back(std::move(copy));
+                    }
+            if(auto const light = m_scene.light_below(drop.at))
+                m_scene.spawned_lights[ref.id()] = h3::packed(*light);
+            items.items.push_back({.entity = ref.id(), .weapon = drop.weapon, .rounds = drop.rounds});
+            cDebug("H3: weapon {:#x} dropped at {}", drop.weapon.tag, drop.at);
+            return true;
+        });
     }
 
     /* The skies active in this BSP: scenery modelled in world space around
@@ -3752,7 +3817,13 @@ struct H3MapLoader : compo::SubsystemBase
         Matf4                     frame{1.f};
         el::render_model_t const* model{nullptr};
     };
-    std::unordered_map<i16, named_t> m_named; /*!< Placed objects and skies by name index, for what hangs on them */
+    std::unordered_map<i16, named_t> m_named;
+    struct spawn_template_t
+    {
+        u64                          entity{0};
+        std::optional<ObjectPhysics> physics;
+    };
+    std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */ /*!< Placed objects and skies by name index, for what hangs on them */
     std::unordered_map<el::datum_index, std::optional<CubeTexture>>
         m_cube_textures;
     el::tag_t const*                                     m_pending_environment_map{nullptr};

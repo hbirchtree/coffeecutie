@@ -171,6 +171,9 @@ inline constexpr u64 first_person_entity = 0x4650'0000'0000'0000ull;
 /* One view model a weapon that can be held, from first_person_entity up */
 inline constexpr u64 first_person_views = 64;
 
+/*! Geometry built at load for what may be spawned later: never drawn itself */
+inline constexpr u64 spawn_template_entity = 0x5450'0000'0000'0000ull;
+
 inline constexpr bool is_first_person(u64 entity)
 {
     return entity >= first_person_entity && entity < first_person_entity + first_person_views;
@@ -291,6 +294,8 @@ struct H3Scene : compo::SubsystemBase
     std::array<Texture, 2>                      area_specular;
     /* Primary and secondary change colours per object entity */
     std::unordered_map<u64, std::array<Vecf3, 2>> change_colors;
+    /*! Spawned objects' baked light, from the lightmap where they appeared */
+    std::unordered_map<u64, std::array<Vecf4, 5>> spawned_lights;
     /*! A placed unit, skinned on the GPU: its idle loop, then its fall once dead */
     struct unit_t
     {
