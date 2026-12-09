@@ -7,6 +7,7 @@
 #include "peripherals/stl/string/hex.h"
 #include "caching/resource_creation.h"
 
+#include "debug_ui/debug_windows.h"
 #include <coffee/imgui/imgui_binding.h>
 #include <imgui.h>
 
@@ -63,6 +64,8 @@ struct BlamBspWidget
         auto  triggers  = e.template select<TriggerVolume>();
         auto& bsp_cache = e.template subsystem<BSPCache<V>>();
 
+        if(debug_windows_hidden)
+            return;
         if(ImGui::Begin("Rendering"))
         {
             RenderingParameters* rendering;

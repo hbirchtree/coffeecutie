@@ -3,6 +3,7 @@
 #include "caching/caching.h"
 #include "components.h"
 #include "data.h"
+#include "debug_ui/debug_windows.h"
 #include <coffee/imgui/imgui_binding.h>
 
 template<typename V>
@@ -37,6 +38,8 @@ struct BlamTextureBrowser
 
         auto& api = e.template subsystem<gfx::system>();
 
+        if(debug_windows_hidden)
+            return;
         if(ImGui::Begin("Textures"))
         {
             list_textures(e);
