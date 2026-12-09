@@ -214,12 +214,21 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         }
     }
 
-    /* group < 0 lists the groups */
+    /* The top level lists the sections; in Objects, group < 0 lists the
+     * groups */
+    enum class section_t : i32
+    {
+        top = -1,
+        objects,
+    };
+    static constexpr std::array<std::u16string_view, 1> section_titles = {u"Objects"};
+
     struct menu_t
     {
-        i32 group{-1};
-        u32 row{0};
-        u32 scroll{0};
+        section_t section{section_t::top};
+        i32       group{-1};
+        u32       row{0};
+        u32       scroll{0};
     };
 
     static std::u16string widen(std::string_view text)
@@ -331,6 +340,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
 
     u32 rows_of(menu_t const& menu) const
     {
+        if(menu.section == section_t::top)
+            return static_cast<u32>(section_titles.size());
         if(menu.group < 0)
             return static_cast<u32>(m_groups.size());
         return static_cast<u32>(m_groups[menu.group].entries.size());
@@ -344,12 +355,20 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             menu.row--;
         if(pressed.down && menu.row + 1 < rows)
             menu.row++;
-        if(menu.group < 0)
+        bool const enter = (pressed.right || pressed.accept) && rows;
+        bool const back  = pressed.left || pressed.cancel;
+        if(menu.section == section_t::top)
         {
-            if((pressed.right || pressed.accept) && rows)
-                menu = {.group = static_cast<i32>(menu.row)};
-        } else if(pressed.left || pressed.cancel)
-            menu = {.row = static_cast<u32>(menu.group)};
+            if(enter)
+                menu = {.section = static_cast<section_t>(menu.row)};
+        } else if(menu.group < 0)
+        {
+            if(enter)
+                menu = {.section = menu.section, .group = static_cast<i32>(menu.row)};
+            else if(back)
+                menu = {.row = static_cast<u32>(menu.section)};
+        } else if(back)
+            menu = {.section = menu.section, .row = static_cast<u32>(menu.group)};
         else if(pressed.accept && rows && may_spawn)
             spawn(p, m_groups[menu.group].entries[menu.row], camera);
         if(menu.row < menu.scroll)
@@ -429,7 +448,10 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
 
         u32 const rows = rows_of(menu);
         std::u16string header =
-            menu.group < 0 ? u"Spawn" : u"< " + m_groups[menu.group].title;
+            menu.section == section_t::top
+                ? u"Forge"
+                : u"< " + (menu.group < 0 ? std::u16string(section_titles[static_cast<size_t>(menu.section)])
+                                          : m_groups[menu.group].title);
         if(rows)
             header += u"  " + widen(std::to_string(menu.row + 1)) + u"/" +
                       widen(std::to_string(rows));
@@ -444,7 +466,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 break;
             bool const selected = idx == menu.row;
             std::u16string label =
-                menu.group < 0
+                menu.section == section_t::top ? std::u16string(section_titles[idx])
+                : menu.group < 0
                     ? m_groups[idx].title + u" (" +
                           widen(std::to_string(m_groups[idx].entries.size())) +
                           u")"
