@@ -1345,6 +1345,7 @@ struct H3MapLoader : compo::SubsystemBase
         if(auto forced = platform::env::var("H3_BLOOM"); forced.has_value())
             m_scene.bloom.intensity = std::stof(forced.value());
         load_objects(scnr, bsps);
+        load_squads(scnr, bsps);
         m_scenario   = &scnr;
         m_sound_bsps = bsps;
         load_first_person(scnr, eye);
@@ -1706,7 +1707,6 @@ struct H3MapLoader : compo::SubsystemBase
             if(sky.name.value() >= 0)
                 if(auto const model = drawn_model(sky.object))
                     m_named[sky.name.value()] = {Matf4(1.f), model.data};
-        auto const globals = m_map->find<el::phys::globals_t>();
         auto       place   = [&](auto const& placements, auto const& palette, bool item) {
             for(auto const& [placement, object_ref] :
                 el::placements_at_load(*m_map, placements, palette, bsps))
@@ -1768,31 +1768,10 @@ struct H3MapLoader : compo::SubsystemBase
                 physics->item     = item;
                 physics->sleeping = enum_helpers::feval(
                     object.placement_flags.value(), el::placement_flags_t::create_at_rest);
-                auto  ref     = m_container.create_entity(unit ? unit_recipe : object_recipe);
-                auto& placed  = *m_container.get<Model>(ref.id());
-                if(auto* status = unit ? m_container.get<BipedStatus>(ref.id()) : nullptr)
-                    world::arm_unit(*status, view.object ? el::vitality(*view.object, *m_map) : std::nullopt);
-                placed.position      = position;
-                placed.rotation      = q;
-                placed.tick_position = position;
-                placed.tick_rotation = q;
-                placed.update_matrix();
-                if(auto sweeteners = impact_sweeteners(view, globals))
-                    m_impact_sounds[ref.id()] = {.sweeteners = *sweeteners, .mass = physics->mass};
-                *m_container.get<ObjectPhysics>(ref.id()) = std::move(*physics);
-                if(view.object && !m_map->span(view.object->change_colors).empty())
-                    m_scene.change_colors[ref.id()] = change_colors_of(*view.object, object.variant);
-                auto const idle = unit ? unit_clip(view, *model, false) : std::nullopt;
-                if(idle)
-                    m_scene.units[ref.id()] = {
-                        .idle  = *idle,
-                        .death = static_cast<i32>(unit_clip(view, *model, true).value_or(~0u)),
-                    };
-                append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q, {}, idle.has_value());
-                attach_lights(view, *model, glm::scale(Matf4(1.f), Vecf3(scale)), ref.id());
+                u64 const id = place_moving(view, model, lit, position, q, scale, std::move(*physics), unit, object.variant);
                 if(weapon)
                     m_container.subsystem_cast<world::GameItems>().items.push_back(
-                        {ref.id(), GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, object_ref->tag_id)});
+                        {id, GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, object_ref->tag_id)});
                 moving++;
             }
         };
@@ -2372,6 +2351,94 @@ struct H3MapLoader : compo::SubsystemBase
                 skin,
                 gpu_skinned);
         return emitted;
+    }
+
+    /* An object that moves, or a unit: its entity, body and geometry; units
+     * also their vitality and the idle and fall they are skinned through */
+    u64 place_moving(
+        el::object_view const&                view,
+        el::tagged<el::render_model_t> const& model,
+        el::vertex_light_t const*             lit,
+        Vecf3 const&                          position,
+        Quatf const&                          q,
+        f32                                   scale,
+        ObjectPhysics                         physics,
+        bool                                  unit,
+        el::string_id                         variant)
+    {
+        auto  ref    = m_container.create_entity(unit ? unit_recipe : object_recipe);
+        auto& placed = *m_container.get<Model>(ref.id());
+        if(auto* status = unit ? m_container.get<BipedStatus>(ref.id()) : nullptr)
+            world::arm_unit(*status, view.object ? el::vitality(*view.object, *m_map) : std::nullopt);
+        placed.position      = position;
+        placed.rotation      = q;
+        placed.tick_position = position;
+        placed.tick_rotation = q;
+        placed.update_matrix();
+        if(auto sweeteners = impact_sweeteners(view, m_map->find<el::phys::globals_t>()))
+            m_impact_sounds[ref.id()] = {.sweeteners = *sweeteners, .mass = physics.mass};
+        *m_container.get<ObjectPhysics>(ref.id()) = std::move(physics);
+        if(view.object && !m_map->span(view.object->change_colors).empty())
+            m_scene.change_colors[ref.id()] = change_colors_of(*view.object, variant);
+        auto const idle = unit ? unit_clip(view, *model, false) : std::nullopt;
+        if(idle)
+            m_scene.units[ref.id()] = {
+                .idle  = *idle,
+                .death = static_cast<i32>(unit_clip(view, *model, true).value_or(~0u)),
+            };
+        append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q, {}, idle.has_value());
+        attach_lights(view, *model, glm::scale(Matf4(1.f), Vecf3(scale)), ref.id());
+        return ref.id();
+    }
+
+    /* A character's unit, its own or its parents' */
+    el::tag_reference<> const* character_unit(el::tag_reference<> const& ref) const
+    {
+        auto character = m_map->get<el::character_t>(ref);
+        for(int depth = 0; character && depth < 8; depth++)
+        {
+            if(character->unit.valid())
+                return &character->unit;
+            character = m_map->get<el::character_t>(character->parent);
+        }
+        return nullptr;
+    }
+
+    /* Every squad's actors standing at their starting locations in the loaded
+     * BSPs, as units of their characters: until the scripts that place them
+     * (ai_place) run, the level's encounters are all there from the start.
+     * Those starting in a vehicle wait for vehicles */
+    void load_squads(el::scenario_t const& scnr, u32 bsps)
+    {
+        auto const& map = *m_map;
+        auto const  characters = map.span(scnr.character_palette);
+        u32         squads = 0, actors = 0, skipped = 0;
+        for(auto const& squad : map.span(scnr.squads))
+        {
+            squads++;
+            for(auto const& team : map.span(squad.fire_teams))
+                for(auto const& start : map.span(team.starting_locations))
+                {
+                    i16 const  bsp       = start.bsp.value();
+                    i16 const  character = start.character.value() >= 0 ? start.character.value() : team.character.value();
+                    auto const* unit_ref = character >= 0 && static_cast<size_t>(character) < characters.size()
+                                               ? character_unit(characters[static_cast<size_t>(character)])
+                                               : nullptr;
+                    auto const view  = unit_ref ? el::object_view::of(map, *unit_ref) : el::object_view{};
+                    auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+                    if(!model || start.vehicle.value() >= 0 || (bsp >= 0 && bsp < 32 && !(bsps & (1u << bsp))))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    Vecf3 const position = start.position;
+                    Quatf const q        = glm::angleAxis(start.facing.value().x, Vecf3(0.f, 0.f, 1.f));
+                    auto const  light    = m_scene.light_below(position);
+                    place_moving(view, model, light ? &*light : nullptr, position, q, 1.f, world::standing_body(1.f), true, {});
+                    actors++;
+                }
+        }
+        cDebug("H3: squads: {}, {} actors standing, {} not here or in a vehicle", squads, actors, skipped);
     }
 
     /* Each holdable weapon's geometry under a template entity, unlit, for a
