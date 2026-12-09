@@ -1694,7 +1694,13 @@ struct H3MapLoader : compo::SubsystemBase
      * in place. */
     void load_objects(el::scenario_t const& scnr, u32 bsps)
     {
-        u32        moving = 0, fixed = 0, hidden = 0;
+        u32        moving = 0, fixed = 0, hidden = 0, attached = 0;
+        /* Named objects others are placed on, by name index: the skies first */
+        m_named.clear();
+        for(auto const& sky : scnr.skies.span(m_map->magic()))
+            if(sky.name.value() >= 0)
+                if(auto const model = drawn_model(sky.object))
+                    m_named[sky.name.value()] = {Matf4(1.f), model.data};
         auto const globals = m_map->find<el::phys::globals_t>();
         auto       place   = [&](auto const& placements, auto const& palette, bool item) {
             for(auto const& [placement, object_ref] :
@@ -1708,9 +1714,20 @@ struct H3MapLoader : compo::SubsystemBase
                     hidden++;
                     continue;
                 }
-                f32 const   scale    = object.scale_or_one();
-                Quatf const q        = object.orientation();
-                Vecf3 const position = object.position;
+                f32 const scale    = object.scale_or_one();
+                Quatf     q        = object.orientation();
+                Vecf3     position = object.position;
+                /* Placed on another object's marker: relative to that frame */
+                if(auto const frame = parent_frame(object))
+                {
+                    position = Vecf3(*frame * Vecf4(position, 1.f));
+                    q        = glm::quat_cast(glm::mat3(*frame)) * q;
+                    attached++;
+                }
+                Matf4 const placed_at =
+                    glm::translate(Matf4(1.f), position) * glm::mat4_cast(q) * glm::scale(Matf4(1.f), Vecf3(scale));
+                if(object.name.value() >= 0)
+                    m_named[object.name.value()] = {placed_at, model.data};
                 auto const  light    = m_scene.light_below(position);
                 auto const* lit      = light ? &*light : nullptr;
                 auto        physics  = physics_of(view, scale);
@@ -1738,8 +1755,8 @@ struct H3MapLoader : compo::SubsystemBase
                 if(!physics)
                 {
                     auto const skin = stored_pose(*model, object);
-                    append_model(model, object.transform(), lit, 0, Quatf(1.f, 0.f, 0.f, 0.f), skin);
-                    attach_lights(view, *model, object.transform(), 0);
+                    append_model(model, placed_at, lit, 0, Quatf(1.f, 0.f, 0.f, 0.f), skin);
+                    attach_lights(view, *model, placed_at, 0);
                     fixed++;
                     continue;
                 }
@@ -1784,10 +1801,11 @@ struct H3MapLoader : compo::SubsystemBase
         place(scnr.equipment, scnr.equipment_palette, true);
         cDebug("H3: {} weapons to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         cDebug(
-            "H3: objects: {} moving, {} fixed in place, {} editor-only or modelless; {} lights",
+            "H3: objects: {} moving, {} fixed in place, {} editor-only or modelless, {} on a parent; {} lights",
             moving,
             fixed,
             hidden,
+            attached,
             m_scene.lights.size());
     }
 
@@ -2250,6 +2268,19 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* An object's physics model as one body (el::phys::body_of), scaled; flat
      * hulls get their shell's thickness so they have something to rest on */
+    /* Where a placement with a parent hangs: the parent's frame times its
+     * marker's; none when it has no parent placed so far */
+    std::optional<Matf4> parent_frame(el::object_placement_t const& object) const
+    {
+        auto const it = object.parent_name.value() >= 0 ? m_named.find(object.parent_name.value()) : m_named.end();
+        if(it == m_named.end() || !it->second.model)
+            return std::nullopt;
+        auto const& [frame, model] = it->second;
+        auto const nodes  = el::node_matrices(*m_map, *model, el::default_pose(*m_map, *model));
+        auto const marker = el::marker_frame(*m_map, *model, object.parent_marker, nodes);
+        return frame * marker.value_or(Matf4(1.f));
+    }
+
     std::optional<ObjectPhysics> physics_of(el::object_view const& view, f32 scale) const
     {
         auto const& physics = view.physics_model;
@@ -3716,6 +3747,12 @@ struct H3MapLoader : compo::SubsystemBase
     std::unordered_map<el::datum_index, std::optional<el::resource_view>>
         m_model_views;
     std::unordered_map<u64, std::optional<u32>> m_unit_clips; /*!< Graph, model, death: into H3Scene::animations */
+    struct named_t
+    {
+        Matf4                     frame{1.f};
+        el::render_model_t const* model{nullptr};
+    };
+    std::unordered_map<i16, named_t> m_named; /*!< Placed objects and skies by name index, for what hangs on them */
     std::unordered_map<el::datum_index, std::optional<CubeTexture>>
         m_cube_textures;
     el::tag_t const*                                     m_pending_environment_map{nullptr};
