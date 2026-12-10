@@ -11,7 +11,8 @@ layout(location=3) uniform int first_instance;
 /* Three texels a particle: position and size, colour, velocity and rotation */
 layout(location=4, binding=0) uniform sampler2D instances;
 layout(location=8) uniform vec3 eye;
-/* prt3 billboard style: 2 along its travel, 3 across it, 4 upright, 5 flat */
+/* prt3 billboard style: 2 along its travel, 3 across it, 4 upright, 5 flat;
+ * 7 a decal's clipped triangles, a record a vertex */
 layout(location=9) uniform int billboard;
 /* Lengthening along its travel per unit of speed */
 layout(location=10) uniform float stretch;
@@ -28,6 +29,15 @@ vec4 instance_texel(int i)
 
 void main()
 {
+    if(billboard == 7)
+    {
+        int j       = (first_instance + gl_VertexID) * 3;
+        vec2 uv     = instance_texel(j + 2).xy;
+        f_texcoord  = vec2(uv.x, 1.0 - uv.y);
+        f_color     = instance_texel(j + 1);
+        gl_Position = camera * vec4(instance_texel(j).xyz, 1.0);
+        return;
+    }
     int  i      = (first_instance + gl_InstanceID) * 3;
     vec4 at     = instance_texel(i);
     vec4 color  = instance_texel(i + 1);
