@@ -6,6 +6,8 @@ layout(location=1) out vec4 f_color;
 /* Its sprite on the sheet (left, right, top, bottom), and alpha black point */
 layout(location=2) flat out vec4 f_sprite;
 layout(location=3) flat out float f_black_point;
+/* On screen, which way the base map's +u and +v run across the quad (distortion) */
+layout(location=4) flat out vec4 f_screen_axes;
 
 layout(location=0) uniform mat4 camera;
 layout(location=1) uniform vec3 right;
@@ -23,6 +25,7 @@ layout(location=10) uniform float stretch;
 /* The look's sprites on its sheet; none draws the whole map */
 layout(location=16) uniform int sprite_count;
 layout(location=17) uniform vec4 sprites[16]; /* 17-32 */
+layout(location=36) uniform vec2 screen;
 
 const vec2 corners[6] = vec2[6](
     vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5),
@@ -50,6 +53,7 @@ void main()
         vec2 uv     = instance_texel(j + 2).xy;
         f_texcoord  = vec2(uv.x, 1.0 - uv.y);
         f_color     = instance_texel(j + 1);
+        f_screen_axes = vec4(1.0, 0.0, 0.0, 1.0);
         gl_Position = camera * vec4(instance_texel(j).xyz, 1.0);
         return;
     }
@@ -92,4 +96,15 @@ void main()
     f_texcoord = vec2(k.x + 0.5, 0.5 - k.y);
     f_color    = color;
     gl_Position = camera * vec4(at.xyz + u * q.x * at.w + v * q.y * length_v, 1.0);
+
+    /* The quad's turned axes: texcoord u runs along k.x, v against k.y */
+    vec3 along_u = u * cos(turn) + v * sin(turn);
+    vec3 along_v = -(v * cos(turn) - u * sin(turn));
+    vec4 c0      = camera * vec4(at.xyz, 1.0);
+    vec4 cu      = camera * vec4(at.xyz + along_u * at.w * 0.1, 1.0);
+    vec4 cv      = camera * vec4(at.xyz + along_v * at.w * 0.1, 1.0);
+    vec2 su      = (cu.xy / cu.w - c0.xy / c0.w) * screen;
+    vec2 sv      = (cv.xy / cv.w - c0.xy / c0.w) * screen;
+    f_screen_axes = vec4(length(su) > 1e-6 ? normalize(su) : vec2(1.0, 0.0),
+                         length(sv) > 1e-6 ? normalize(sv) : vec2(0.0, 1.0));
 }

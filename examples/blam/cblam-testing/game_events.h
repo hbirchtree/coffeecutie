@@ -589,6 +589,7 @@ struct ImpactEffectEvent
     GameTag<blam::tag_class_t::effe> effect{};
     Vecf3                            position{};
     Vecf3                            normal{0.f, 0.f, 1.f};
+    Vecf3                            incoming{0.f}; /*!< The shot's travel, 0 when unknown */
 };
 
 /*! A Halo 2/3 projectile's effect flying from the barrel to where the shot

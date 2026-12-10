@@ -1540,6 +1540,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     .effect   = {world::game_of<Map>::game, effect->tag_id.value()},
                     .position = ray.point,
                     .normal   = ray.normal,
+                    .incoming = dir,
                 };
                 p.template subsystem<GameEventBus>().inject(fx_ev, &fx);
             }

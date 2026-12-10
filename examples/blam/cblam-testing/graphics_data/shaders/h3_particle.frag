@@ -4,6 +4,7 @@ layout(location=0) in vec2 f_texcoord;
 layout(location=1) in vec4 f_color;
 layout(location=2) flat in vec4 f_sprite;
 layout(location=3) flat in float f_black_point;
+layout(location=4) flat in vec4 f_screen_axes;
 
 layout(location=0) out vec4 out_color;
 
@@ -27,7 +28,10 @@ void main()
     {
         vec4  bend   = texture(diffuse, vec2(mix(f_sprite.x, f_sprite.y, f_texcoord.x), mix(f_sprite.z, f_sprite.w, f_texcoord.y)));
         float amount = clamp((bend.a - f_black_point) / max(1.0 - f_black_point, 1e-3), 0.0, 1.0) * f_color.a;
-        vec2  shift  = (bend.rg * 2.0 - 1.0) * distortion * 0.01 * amount;
+        /* The map's offsets lie across the quad: turned onto the screen, kept to its aspect */
+        vec2  across = bend.rg * 2.0 - 1.0;
+        vec2  pixels = (f_screen_axes.xy * across.x + f_screen_axes.zw * across.y) * min(screen.x, screen.y);
+        vec2  shift  = pixels / screen * distortion * 0.01 * amount;
         out_color    = vec4(texture(scene, gl_FragCoord.xy / screen + shift).rgb, amount);
         return;
     }

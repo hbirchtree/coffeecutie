@@ -356,7 +356,12 @@ struct drawer_t
         {
             if(auto it = library.effects.find(impact.effect.tag); it != library.effects.end())
                 for(u32 system : it->second)
-                    sim.spawn(&library.systems[system], impact.position, impact.normal);
+                {
+                    /* A ripple across the shot (shields) faces the shooter, the rest leave the surface */
+                    look_t const* style = library.systems[system].look < library.looks.size() ? &library.looks[library.systems[system].look] : nullptr;
+                    bool const    faces = style && style->distortion > 0.f && style->billboard == 3 && glm::length(impact.incoming) > 1e-4f;
+                    sim.spawn(&library.systems[system], impact.position, faces ? -glm::normalize(impact.incoming) : impact.normal);
+                }
             mark(library, impact);
         }
         f32 const dt = last == time_point{} ? 0.f : std::clamp(std::chrono::duration<f32>(now - last).count(), 0.f, .1f);
