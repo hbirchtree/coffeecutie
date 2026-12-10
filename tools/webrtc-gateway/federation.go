@@ -235,8 +235,9 @@ func (f *federationState) fromRegional(link *peerLink, m peerMessage) {
 			log.Printf("gateway peer %q: metadata for %q rejected: %v", link.name, m.ServerID, err)
 			return
 		}
+		meta := newServerMetadata([]byte(m.Data), "gateway peer "+link.name+": "+m.ServerID+":")
 		f.mu.Lock()
-		srv.metadata = &serverMetadata{raw: []byte(m.Data), receivedAt: time.Now()}
+		srv.metadata = meta
 		f.mu.Unlock()
 	case "peer-release":
 		f.mu.Lock()
