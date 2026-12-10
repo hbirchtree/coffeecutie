@@ -2033,6 +2033,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             connect_server_webrtc(remote);
             return;
         }
+#else
+        if(remote.starts_with("ws://") || remote.starts_with("wss://"))
+        {
+            join_failed("This build can't join through a gateway.");
+            return;
+        }
 #endif
 
         m_utils->SetGlobalConfigValueString(
