@@ -32,6 +32,7 @@ struct look_t
     world::Texture alpha_map;
     bool           hidden{false}; /*!< Distortion: bends what is behind it, not drawn as colour */
     libc_types::u8 multiply{0}; /*!< Scales what is behind it by its colour, as most decals; 2 doubled */
+    i32            model{-1};   /*!< Model particles: into library_t::models, drawn as meshes */
     /*! The base map's sprites on a sheet: left, right, top, bottom; each
      * particle draws one, the whole map without any */
     std::vector<typing::vector_types::Vecf4> sprites;
@@ -51,6 +52,13 @@ struct volume_t
     std::vector<sprite_t> sprites;
 };
 
+/*! A model particle's triangles, object space, with their coordinates */
+struct model_t
+{
+    std::vector<Vecf3> positions;
+    std::vector<Vecf2> uv;
+};
+
 /*! A mark an effect leaves on the surface it lands on */
 struct decal_t
 {
@@ -66,6 +74,7 @@ struct decal_t
 struct library_t
 {
     std::vector<system_t>                                 systems;
+    std::vector<model_t>                                  models;
     std::vector<decal_t>                                  decals;
     std::unordered_map<libc_types::u32, std::vector<u32>> decals_of;    /*!< effe tag to decals */
     world::decal_surfaces_t                               surfaces;     /*!< What decals are clipped to */
@@ -84,6 +93,7 @@ struct library_t
     void clear()
     {
         systems.clear();
+        models.clear();
         decals.clear();
         decals_of.clear();
         surfaces.clear();
@@ -197,6 +207,25 @@ struct drawer_t
             }
             marks.push_back(std::move(m));
         }
+    }
+
+    /* Model particles become their model's triangles, tumbling about the
+     * axis across their travel and scaled by their size */
+    void tumble_models(library_t const& library)
+    {
+        std::erase_if(sprites, [&](sprite_t const& s) {
+            look_t const* style = s.look < library.looks.size() ? &library.looks[s.look] : nullptr;
+            if(!style || style->model < 0 || static_cast<size_t>(style->model) >= library.models.size())
+                return false;
+            auto const& model = library.models[static_cast<size_t>(style->model)];
+            Vecf3 const side  = glm::cross(s.axis, Vecf3(0.f, 0.f, 1.f));
+            Vecf3 const turn  = glm::length(side) > 1e-3f ? glm::normalize(side) : Vecf3(1.f, 0.f, 0.f);
+            Matf4 const frame = glm::translate(Matf4(1.f), s.position) * glm::mat4_cast(glm::angleAxis(s.rotation, turn)) *
+                                glm::scale(Matf4(1.f), Vecf3(s.size));
+            for(size_t i = 0; i < model.positions.size(); i++)
+                corners.push_back({Vecf3(frame * Vecf4(model.positions[i], 1.f)), model.uv[i], s.color, s.look, s.frame});
+            return true;
+        });
     }
 
     /* Marks age and fade over their decay, then go */
@@ -333,6 +362,7 @@ struct drawer_t
         corners.clear();
         age_marks(dt);
         sim.sprites(sprites);
+        tumble_models(library);
         /* Light volumes string out behind their flights */
         for(auto const& flight : flights)
             for(u32 v : flight.volumes)

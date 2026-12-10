@@ -1,5 +1,6 @@
 #pragma once
 
+#include "geometry.h"
 #include "shader.h"
 #include "structures.h"
 
@@ -248,9 +249,23 @@ struct particle_t
     be<f32>                 curvature;
     std::array<be<f32>, 5>  fades_and_blur; /*!< Angle fade, motion blur scales */
     render_method_t         method;
+    std::array<u8, 0xE4>    unknown_1; /*!< Properties, runtime */
+    tag_reference<>         model;     /*!< pmdf, for model particles */
 };
 
 static_assert(offsetof(particle_t, billboard) == 0x14);
 static_assert(offsetof(particle_t, method) == 0x3C);
+static_assert(offsetof(particle_t, model) == 0x160);
+
+/*! particle model ("pmdf"): geometry each model particle draws */
+struct particle_model_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::pmdf;
+
+    render_geometry_t geometry;
+    tag_block<u8>     variants; /*!< 0x10 each, runtime */
+};
+
+static_assert(sizeof(particle_model_t) == 0x90);
 
 } // namespace blam::elegy

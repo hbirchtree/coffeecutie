@@ -280,6 +280,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.decorators.clear();
         m_scene.particles.clear();
         m_particle_looks.clear();
+        m_particle_models.clear();
         m_container.subsystem_cast<world::GameItems>().items.clear();
         m_indices.clear();
         m_material_index.clear();
@@ -648,6 +649,48 @@ struct H3MapLoader : compo::SubsystemBase
         }
     }
 
+    /* A pmdf's triangles, object space, once each; -1 without any */
+    i32 particle_model(el::tag_reference<> const& ref)
+    {
+        auto const& map   = *m_map;
+        auto const  model = map.get<el::particle_model_t>(ref);
+        if(!model)
+            return -1;
+        if(auto it = m_particle_models.find(ref.tag_id.value()); it != m_particle_models.end())
+            return it->second;
+        m_particle_models[ref.tag_id.value()] = -1;
+        auto const view = m_loader->load(model->geometry.resource);
+        if(!view.has_value())
+            return -1;
+        auto const compression = map.span(model->geometry.compression);
+        particles::model_t out;
+        std::vector<el::vertex_t> vertices;
+        std::vector<std::array<u16, 3>>   triangles;
+        for(auto const& mesh : map.span(model->geometry.meshes))
+        {
+            auto buffers = el::mesh_buffers::from(view.value(), mesh);
+            vertices.clear();
+            if(!buffers.decode(compression.empty() ? nullptr : &compression[0], vertices) || vertices.empty())
+                continue;
+            /* Particle models have no parts: the whole index buffer is the mesh */
+            triangles.clear();
+            buffers.triangles(mesh.index_type, 0, buffers.index_count(), triangles);
+            for(auto const& t : triangles)
+                for(u16 c : {t[0], t[2], t[1]})
+                    if(c < vertices.size())
+                    {
+                        out.positions.push_back(vertices[c].position);
+                        out.uv.push_back(vertices[c].texcoord);
+                    }
+        }
+        if(out.positions.empty())
+            return -1;
+        i32 const index = static_cast<i32>(m_scene.particles.models.size());
+        m_scene.particles.models.push_back(std::move(out));
+        m_particle_models[ref.tag_id.value()] = index;
+        return index;
+    }
+
     /* A prt3's look: its base map and blending, once each */
     u32 particle_look(el::tag_reference<> const& ref)
     {
@@ -660,7 +703,10 @@ struct H3MapLoader : compo::SubsystemBase
         auto look      = method_look(el::tagged<el::render_method_t>{particle.tag, &particle->method}, particle->first_sequence.value());
         look.billboard = particle->billboard.value();
         /* Particle models (world, velocity horizontal) draw meshes, not sprites */
-        look.hidden = look.hidden || look.billboard >= particle_models;
+        /* Particle models (world, velocity horizontal) draw their pmdf's meshes */
+        if(look.billboard >= particle_models)
+            look.model = particle_model(particle->model);
+        look.hidden = look.hidden || (look.billboard >= particle_models && look.model < 0);
         look.stretch     = particle->fades_and_blur[2].value();
         u32 const index = static_cast<u32>(m_scene.particles.looks.size());
         m_scene.particles.looks.push_back(std::move(look));
@@ -1338,6 +1384,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.decorators.clear();
         m_scene.particles.clear();
         m_particle_looks.clear();
+        m_particle_models.clear();
         m_container.subsystem_cast<world::GameItems>().items.clear();
         m_indices.clear();
         build_zone(*scnr, m_zone_masks[static_cast<size_t>(zone_set)], eye);
@@ -4083,6 +4130,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::vector<Physics::Impact>          m_impacts;
 
     el::material_effects_t const* m_footsteps{nullptr}; /*!< The player unit's */
+    std::unordered_map<u32, i32> m_particle_models; /*!< pmdf tag to library_t::models */
     std::unordered_map<u32, u32>  m_particle_looks;     /*!< prt3 tag to look */
     static constexpr u16 particle_models = 8; /*!< prt3 billboard types from here on are meshes */
     WaterSurfaces                 m_water;
