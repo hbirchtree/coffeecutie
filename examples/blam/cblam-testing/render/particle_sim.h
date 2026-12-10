@@ -140,7 +140,11 @@ struct emitter_t
     property_t        scale;
     property_t        tint;
     property_t        alpha;
+    property_t        gravity; /*!< Times the world's; below 0 rises */
+    property_t        drag;    /*!< Of its speed, per second */
 };
+
+constexpr f32 world_gravity = 9.81f / 3.048f; /*!< wu/s^2 */
 
 /*! A particle system: one look and its emitters */
 struct system_t
@@ -379,7 +383,8 @@ struct simulation_t
             auto const& def = systems[p.system].def->emitters[p.emitter];
             p.age += dt;
             p.in[size_t(input_t::particle_age)] = std::min(p.age / p.life, 1.f);
-            p.velocity += def.self_acceleration.value(p.in) * dt;
+            p.velocity += (def.self_acceleration.value(p.in) - Vecf3(0.f, 0.f, def.gravity.value(p.in) * world_gravity)) * dt;
+            p.velocity *= std::exp(-std::max(def.drag.value(p.in), 0.f) * dt);
             p.position += p.velocity * dt;
         }
         for(auto& p : live)

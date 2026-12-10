@@ -4102,6 +4102,19 @@ struct H2MapLoader : compo::SubsystemBase
         }
     }
 
+    /* A pmov's physics parameter (0 gravity scale, 1 drag) */
+    template<typename V>
+    particles::property_t movement_property(dim::map_container<V> const& map, dim::obj::particle_emitter_t const& emitter, i32 id)
+    {
+        if(auto const physics = map.template get<dim::obj::particle_physics_t>(emitter.physics.tag_id))
+            for(auto const& movement : map.span(physics->movements))
+                if(movement.type == 0)
+                    for(auto const& parameter : map.span(movement.parameters))
+                        if(parameter.id == id)
+                            return particle_property(map, parameter.value);
+        return {};
+    }
+
     /* An effe's particle systems, every event's, for spawning where it plays */
     template<typename V>
     void load_effect_particles(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref)
@@ -4141,6 +4154,8 @@ struct H2MapLoader : compo::SubsystemBase
                         .scale            = particle_constant(1.f),
                         .tint             = particle_property(map, emitter.tint),
                         .alpha            = particle_property(map, emitter.alpha),
+                        .gravity          = movement_property(map, emitter, 0),
+                        .drag             = movement_property(map, emitter, 1),
                     });
                 systems.push_back(static_cast<u32>(m_scene.particles.systems.size()));
                 m_scene.particles.systems.push_back(std::move(out));

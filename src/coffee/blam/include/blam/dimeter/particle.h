@@ -25,6 +25,38 @@ struct alignas(4) particle_property_t
 
 static_assert(sizeof(particle_property_t) == 0x10);
 
+/*! One numbered input of a particle movement; physics: gravity scale, drag */
+struct alignas(4) particle_movement_parameter_t
+{
+    i32                 id;
+    particle_property_t value;
+};
+
+static_assert(sizeof(particle_movement_parameter_t) == 0x14);
+
+/*! How particles move: physics, collision, swarming or wind */
+struct alignas(4) particle_movement_t
+{
+    u16                                      type; /*!< physics, collider, swarm, wind */
+    u16                                      unknown_0;
+    tag_block<particle_movement_parameter_t> parameters;
+    std::array<u8, 0x8>                      unknown_1;
+};
+
+static_assert(sizeof(particle_movement_t) == 0x14);
+
+/*! particle physics ("pmov") */
+struct alignas(4) particle_physics_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::pmov;
+
+    tag_reference<>                template_;
+    u32                            flags;
+    tag_block<particle_movement_t> movements;
+};
+
+static_assert(sizeof(particle_physics_t) == 0x14);
+
 /*! One emitter of a particle system: how fast it emits, where, and how each
  * particle moves and looks over its life */
 struct alignas(4) particle_emitter_t

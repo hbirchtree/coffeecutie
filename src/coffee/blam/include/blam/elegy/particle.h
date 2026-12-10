@@ -55,6 +55,39 @@ enum class emission_shape_t : u8
     breakable_surface,
 };
 
+/*! One numbered input of a particle movement; physics: gravity scale, drag */
+struct particle_movement_parameter_t
+{
+    be<i32>             id;
+    particle_property_t value;
+};
+
+static_assert(sizeof(particle_movement_parameter_t) == 0x24);
+
+/*! How particles move: physics, collision, swarming or wind */
+struct particle_movement_t
+{
+    be<u16>                                  type; /*!< physics, collider, swarm, wind */
+    be<u16>                                  unknown_0;
+    tag_block<particle_movement_parameter_t> parameters;
+    be<u32>                                  runtime_constant_parameters;
+    be<u32>                                  runtime_used_states;
+};
+
+static_assert(sizeof(particle_movement_t) == 0x18);
+
+/*! particle physics ("pmov") */
+struct particle_physics_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::pmov;
+
+    tag_reference<>                template_;
+    be<u32>                        flags;
+    tag_block<particle_movement_t> movements;
+};
+
+static_assert(sizeof(particle_physics_t) == 0x20);
+
 /*! One emitter of a particle system: where particles start, how many, and
  * how each moves and looks over its life */
 struct particle_emitter_t
@@ -79,7 +112,7 @@ struct particle_emitter_t
     particle_property_t  lifespan;      /*!< Seconds */
     tag_reference<>      movement_template; /*!< pmov */
     be<u32>              movement_flags;
-    tag_block<u8>        movements;
+    tag_block<particle_movement_t> movements; /*!< The template's, as the emitter overrides them */
     particle_vector_t    self_acceleration;
     particle_property_t  initial_velocity; /*!< World units per second */
     particle_property_t  rotation;         /*!< Turns */
