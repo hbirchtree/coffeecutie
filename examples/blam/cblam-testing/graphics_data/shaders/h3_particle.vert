@@ -3,12 +3,16 @@
  * no vertex attributes */
 layout(location=0) out vec2 f_texcoord;
 layout(location=1) out vec4 f_color;
+/* Its sprite on the sheet (left, right, top, bottom), and alpha black point */
+layout(location=2) flat out vec4 f_sprite;
+layout(location=3) flat out float f_black_point;
 
 layout(location=0) uniform mat4 camera;
 layout(location=1) uniform vec3 right;
 layout(location=2) uniform vec3 up;
 layout(location=3) uniform int first_instance;
-/* Three texels a particle: position and size, colour, velocity and rotation */
+/* Four texels a particle: position and size, colour, velocity and rotation,
+ * sprite pick (0..1) and alpha black point */
 layout(location=4, binding=0) uniform sampler2D instances;
 layout(location=8) uniform vec3 eye;
 /* prt3 billboard style: 2 along its travel, 3 across it, 4 upright, 5 flat;
@@ -16,6 +20,9 @@ layout(location=8) uniform vec3 eye;
 layout(location=9) uniform int billboard;
 /* Lengthening along its travel per unit of speed */
 layout(location=10) uniform float stretch;
+/* The look's sprites on its sheet; none draws the whole map */
+layout(location=16) uniform int sprite_count;
+layout(location=17) uniform vec4 sprites[16]; /* 17-32 */
 
 const vec2 corners[6] = vec2[6](
     vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5),
@@ -27,18 +34,27 @@ vec4 instance_texel(int i)
     return texelFetch(instances, ivec2(i % width, i / width), 0);
 }
 
+void pick_sprite(vec4 extra)
+{
+    int k         = clamp(int(extra.x * float(sprite_count)), 0, max(sprite_count - 1, 0));
+    f_sprite      = sprite_count > 0 ? sprites[k] : vec4(0.0, 1.0, 0.0, 1.0);
+    f_black_point = extra.y;
+}
+
 void main()
 {
     if(billboard == 7)
     {
-        int j       = (first_instance + gl_VertexID) * 3;
+        int j       = (first_instance + gl_VertexID) * 4;
+        pick_sprite(instance_texel(j + 3));
         vec2 uv     = instance_texel(j + 2).xy;
         f_texcoord  = vec2(uv.x, 1.0 - uv.y);
         f_color     = instance_texel(j + 1);
         gl_Position = camera * vec4(instance_texel(j).xyz, 1.0);
         return;
     }
-    int  i      = (first_instance + gl_InstanceID) * 3;
+    int  i      = (first_instance + gl_InstanceID) * 4;
+    pick_sprite(instance_texel(i + 3));
     vec4 at     = instance_texel(i);
     vec4 color  = instance_texel(i + 1);
     vec4 motion = instance_texel(i + 2);

@@ -32,8 +32,9 @@ struct look_t
     world::Texture alpha_map;
     bool           hidden{false}; /*!< Distortion: bends what is behind it, not drawn as colour */
     libc_types::u8 multiply{0}; /*!< Scales what is behind it by its colour, as most decals; 2 doubled */
-    /*! The base map's sprite on a sheet: left, right, top, bottom */
-    typing::vector_types::Vecf4 sprite{0.f, 1.f, 0.f, 1.f};
+    /*! The base map's sprites on a sheet: left, right, top, bottom; each
+     * particle draws one, the whole map without any */
+    std::vector<typing::vector_types::Vecf4> sprites;
 };
 
 /*! Sprites strung behind what carries them, as a light volume's */
@@ -140,6 +141,7 @@ struct drawer_t
         f32   lifespan{0.f};
         f32   decay{0.f};
         u32   look{0};
+        f32   frame{0.f};
         /*! Clipped to the surfaces it covers; empty draws the square */
         std::vector<Vecf3> positions;
         std::vector<Vecf2> uv;
@@ -152,6 +154,7 @@ struct drawer_t
         Vecf2 uv{0.f};
         Vecf4 color{1.f};
         u32   look{0};
+        f32   frame{0.f};
     };
 
     static constexpr size_t max_marks     = 256;
@@ -182,6 +185,7 @@ struct drawer_t
                 .lifespan = between(decal.lifespan),
                 .decay    = between(decal.decay),
                 .look     = decal.look,
+                .frame    = between({0.f, 1.f}),
             };
             if(!library.surfaces.empty() && m.size > 0.f)
             {
@@ -207,7 +211,7 @@ struct drawer_t
             if(!m.positions.empty())
             {
                 for(size_t i = 0; i < m.positions.size(); i++)
-                    corners.push_back({m.positions[i], m.uv[i], Vecf4(m.color, fade), m.look});
+                    corners.push_back({m.positions[i], m.uv[i], Vecf4(m.color, fade), m.look, m.frame});
                 continue;
             }
             sprites.push_back({
@@ -218,6 +222,7 @@ struct drawer_t
                 .rotation = m.rotation,
                 .color    = Vecf4(m.color, fade),
                 .look     = m.look,
+                .frame    = m.frame,
             });
         }
         std::erase_if(marks, [](mark_t const& m) { return m.age > m.lifespan + m.decay; });
@@ -350,10 +355,12 @@ struct drawer_t
         std::stable_sort(order.begin(), order.end(), [this](u32 a, u32 b) { return corners[a * 3].look < corners[b * 3].look; });
 
         /* Three texels a particle: position and size, colour, velocity and rotation */
-        constexpr u32 width   = 3 * 1024;
+        /* Four texels a record: position and size, colour, motion and rotation, sprite and black point */
+        constexpr u32 stride  = 4;
+        constexpr u32 width   = stride * 1024;
         size_t const  count   = std::min(sprites.size(), sim.budget);
         size_t const  records = count + corners.size();
-        u32 const     need    = static_cast<u32>((records * 3 + width - 1) / width);
+        u32 const     need    = static_cast<u32>((records * stride + width - 1) / width);
         if(!instances || rows < need)
         {
             rows      = std::max<u32>(need, 2);
@@ -367,17 +374,19 @@ struct drawer_t
         for(size_t i = 0; i < count; i++)
         {
             auto const& s    = sprites[i];
-            texels[i * 3]     = Vecf4(s.position, s.size);
-            texels[i * 3 + 1] = s.color;
-            texels[i * 3 + 2] = Vecf4(s.axis * std::max(glm::length(s.velocity), 1e-4f), s.rotation);
+            texels[i * stride]     = Vecf4(s.position, s.size);
+            texels[i * stride + 1] = s.color;
+            texels[i * stride + 2] = Vecf4(s.axis * std::max(glm::length(s.velocity), 1e-4f), s.rotation);
+            texels[i * stride + 3] = Vecf4(s.frame, s.black_point, 0.f, 0.f);
         }
         for(size_t k = 0; k < order.size() * 3; k++)
         {
             auto const&  c = corners[order[k / 3] * 3 + k % 3];
             size_t const i = count + k;
-            texels[i * 3]     = Vecf4(c.position, 0.f);
-            texels[i * 3 + 1] = c.color;
-            texels[i * 3 + 2] = Vecf4(c.uv, 0.f, 0.f);
+            texels[i * stride]     = Vecf4(c.position, 0.f);
+            texels[i * stride + 1] = c.color;
+            texels[i * stride + 2] = Vecf4(c.uv, 0.f, 0.f);
+            texels[i * stride + 3] = Vecf4(c.frame, 0.f, 0.f, 0.f);
         }
         auto const* bytes = reinterpret_cast<libc_types::u8 const*>(texels.data());
         instances->upload(
@@ -390,7 +399,9 @@ struct drawer_t
         Vecf3 const right = basis.right, up = basis.up;
         Vecf3 const eye   = camera.camera.position;
         i32         first = 0, billboard = 0, palettized = 0, multiply = 0;
-        typing::vector_types::Vecf4 sprite{0.f, 1.f, 0.f, 1.f};
+        constexpr size_t                                 max_sprites = 16;
+        std::array<typing::vector_types::Vecf4, max_sprites> sprite_rects{};
+        i32                                              sprite_count = 0;
         f32         curve = 2.f, stretch = 0.f, exposure = out.exposure;
         auto vert_u = gfx::make_uniform_list(
             stage_t::Vertex,
@@ -401,15 +412,16 @@ struct drawer_t
             gfx::uniform_pair<const i32>{{"first_instance"}, semantic::SpanOne<const i32>(first)},
             gfx::uniform_pair<Vecf3 const>{{"eye"}, semantic::SpanOne<const Vecf3>(eye)},
             gfx::uniform_pair<const i32>{{"billboard"}, semantic::SpanOne<const i32>(billboard)},
-            gfx::uniform_pair<const f32>{{"stretch"}, semantic::SpanOne<const f32>(stretch)});
+            gfx::uniform_pair<const f32>{{"stretch"}, semantic::SpanOne<const f32>(stretch)},
+            gfx::uniform_pair<const i32>{{"sprite_count"}, semantic::SpanOne<const i32>(sprite_count)},
+            gfx::uniform_pair<typing::vector_types::Vecf4 const>{
+                {"sprites", 17}, semantic::Span<const typing::vector_types::Vecf4>(sprite_rects.data(), sprite_rects.size())});
         auto frag_u = gfx::make_uniform_list(
             stage_t::Fragment,
             gfx::uniform_pair<const f32>{{"exposure"}, semantic::SpanOne<const f32>(exposure)},
             gfx::uniform_pair<const f32>{{"diffuse_curve"}, semantic::SpanOne<const f32>(curve)},
             gfx::uniform_pair<const i32>{{"palettized"}, semantic::SpanOne<const i32>(palettized)},
-            gfx::uniform_pair<const i32>{{"multiply"}, semantic::SpanOne<const i32>(multiply)},
-            gfx::uniform_pair<typing::vector_types::Vecf4 const>{
-                {"sprite"}, semantic::SpanOne<const typing::vector_types::Vecf4>(sprite)});
+            gfx::uniform_pair<const i32>{{"multiply"}, semantic::SpanOne<const i32>(multiply)});
         auto view = gfx::view_state{
             .view  = typing::vector_types::Veci4{0, 0, out.size.x, out.size.y},
             .depth = gfx::depth_state{.range = typing::vector_types::Vecd2{0.0, 1.0}, .reversed = true},
@@ -422,7 +434,9 @@ struct drawer_t
             first               = static_cast<i32>(from);
             palettized          = style && style->palettized ? 1 : 0;
             multiply            = style ? style->multiply : 0;
-            sprite              = style ? style->sprite : typing::vector_types::Vecf4(0.f, 1.f, 0.f, 1.f);
+            sprite_count = style ? static_cast<i32>(std::min(style->sprites.size(), max_sprites)) : 0;
+            for(i32 k = 0; k < sprite_count; k++)
+                sprite_rects[static_cast<size_t>(k)] = style->sprites[static_cast<size_t>(k)];
             curve               = style ? style->curve : 2.f;
             billboard           = mesh ? 7 : style ? (style->ribbon ? 2 : style->billboard) : 0;
             /* Motion blur as the games frame it: the distance of a 30 Hz frame */
