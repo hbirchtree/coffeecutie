@@ -4,6 +4,7 @@ layout(location=0) in vec2 f_texcoord;
 layout(location=1) in vec4 f_color;
 layout(location=2) flat in vec4 f_sprite;
 layout(location=3) flat in float f_black_point;
+layout(location=4) flat in vec4 f_screen_axes;
 
 layout(location=0) out vec4 out_color;
 
@@ -16,9 +17,24 @@ layout(location=12, binding=2) uniform sampler2D palette;
 layout(location=13, binding=3) uniform sampler2D alpha_map;
 /* Multiplied over what is behind, white where it is clear; 2 doubles it, grey neutral */
 layout(location=15) uniform int multiply;
+/* Above 0: the base map's red and green shift the opaque scene behind it, in hundredths of the screen */
+layout(location=34) uniform float distortion;
+layout(location=35, binding=4) uniform sampler2D scene;
+layout(location=36) uniform vec2 screen;
 
 void main()
 {
+    if(distortion > 0.0)
+    {
+        vec4  bend   = texture(diffuse, vec2(mix(f_sprite.x, f_sprite.y, f_texcoord.x), mix(f_sprite.z, f_sprite.w, f_texcoord.y)));
+        float amount = clamp((bend.a - f_black_point) / max(1.0 - f_black_point, 1e-3), 0.0, 1.0) * f_color.a;
+        /* The map's offsets lie across the quad: turned onto the screen, kept to its aspect */
+        vec2  across = bend.rg * 2.0 - 1.0;
+        vec2  pixels = (f_screen_axes.xy * across.x + f_screen_axes.zw * across.y) * min(screen.x, screen.y);
+        vec2  shift  = pixels / screen * distortion * 0.01 * amount;
+        out_color    = vec4(texture(scene, gl_FragCoord.xy / screen + shift).rgb, amount);
+        return;
+    }
     vec4 base = texture(diffuse, vec2(mix(f_sprite.x, f_sprite.y, f_texcoord.x), mix(f_sprite.z, f_sprite.w, f_texcoord.y)));
     if(palettized != 0)
     {

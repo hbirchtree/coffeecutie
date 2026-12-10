@@ -136,7 +136,11 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             if(pass == 1)
             {
                 m_ssao.draw(*m_api, resources, m_vao, params, {.camera = camera->matrix, .eye = camera->camera.position});
-                m_ssr.capture(*m_api, resources, params.ssr, camera->matrix);
+                /* Also the scene distortion particles bend; SSR stays off unless asked for */
+                m_scene_copied = params.ssr || m_particles.distorting;
+                m_ssr.capture(*m_api, resources, m_scene_copied, camera->matrix);
+                if(!params.ssr)
+                    m_ssr.params.x = 0.f;
             }
             if(pass == 1 && params.render_scenery)
             {
@@ -1037,6 +1041,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 .white    = m_fallback.white_sampler,
                 /* Emissive, as self-illumination: independent of exposure */
                 .exposure = 1.f,
+                .scene    = m_scene_copied ? m_ssr.color_sampler : nullptr,
             },
             now);
     }
@@ -1468,6 +1473,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     std::shared_ptr<gfx::program_t>             m_shadow_program;
     blam_render::ssao_pass_t                    m_ssao;
     blam_render::ssr_capture_t                  m_ssr;
+    bool                                        m_scene_copied{false}; /*!< This frame's opaque scene is in m_ssr */
     std::array<Matf4, world::max_skin_nodes>    m_bones{};    /*!< The skinned draw's, bones in h3.vert */
     i32                                         m_skinned{0};
     std::unordered_map<u64, std::array<Matf4, world::max_skin_nodes>> m_unit_bones;
