@@ -1061,10 +1061,16 @@ struct PhysicsSystem
             {
                 glide(static_cast<f32>(++step_no) / static_cast<f32>(steps));
                 m_before_step.clear();
+                m_item_from.clear();
                 for(auto const& [_, body] : m_bodies)
                     if(body.world_body && body.world_body->getInvMass() > 0.f)
+                    {
                         m_before_step[body.world_body.get()] =
                             body.world_body->getLinearVelocity();
+                        if(body.group == Physics::BodyCreationShape::Item && body.world_body->isActive())
+                            m_item_from[body.world_body.get()] =
+                                body.world_body->getWorldTransform().getOrigin();
+                    }
                 /* One 60 Hz step a step: four 120 Hz substeps cost twice
                  * the frame for nothing a walking crowd needs */
                 m_world->stepSimulation(step_seconds, 1, step_seconds);
@@ -1074,6 +1080,7 @@ struct PhysicsSystem
                 hold_walkers_off_steep();
                 unstick();
                 lift_sunk_walkers();
+                stop_tunnelled_items();
             }
             record_bipeds(tick.tick);
         }
@@ -1893,6 +1900,38 @@ struct PhysicsSystem
     /* A hard landing sinks a walker's feet into the ground, where its
      * capsule catches on the terrain's edges and won't walk: lifted back
      * on top of the ground under it */
+    /* A thin item falling fast can pass a floor within a step, its swept
+     * sphere too small to catch it: put it back on the side it came from */
+    void stop_tunnelled_items()
+    {
+        for(auto const& [rb, from] : m_item_from)
+        {
+            auto* body = const_cast<btRigidBody*>(rb);
+            btTransform at = body->getWorldTransform();
+            btVector3 const to = at.getOrigin();
+            if((to - from).length2() < 1e-6f)
+                continue;
+            btCollisionWorld::ClosestRayResultCallback floor(from, to);
+            floor.m_collisionFilterMask = btBroadphaseProxy::StaticFilter;
+            m_world->rayTest(from, to, floor);
+            if(!floor.hasHit() || floor.m_hitNormalWorld.dot(to - from) >= 0.f)
+                continue;
+            btVector3 const n = floor.m_hitNormalWorld;
+            btVector3 lo, hi;
+            body->getAabb(lo, hi);
+            btVector3 const half = (hi - lo) * .5f;
+            f32 const lift = f32(std::abs(n.x()) * half.x() + std::abs(n.y()) * half.y() +
+                                 std::abs(n.z()) * half.z());
+            at.setOrigin(floor.m_hitPointWorld + n * (lift + .01f));
+            body->setWorldTransform(at);
+            if(auto* motion = body->getMotionState())
+                motion->setWorldTransform(at);
+            btVector3 v = body->getLinearVelocity();
+            v -= n * std::min(f32(v.dot(n)), 0.f);
+            body->setLinearVelocity(v);
+        }
+    }
+
     void lift_sunk_walkers()
     {
         for(auto& [id, body] : m_bodies)
@@ -4677,6 +4716,7 @@ struct PhysicsSystem
     std::map<u64, glide_t> m_glides;
     std::map<u64, u32>   m_last_impact;
     std::map<btRigidBody const*, btVector3> m_before_step;
+    std::map<btRigidBody const*, btVector3> m_item_from;
     /* This frame's ticks, from start_restricted to step() to apply() */
     std::vector<TickEvent>       m_pending;
     std::vector<Physics::Velocity> m_tick_velocities;    /*!< For this frame's later ticks */
