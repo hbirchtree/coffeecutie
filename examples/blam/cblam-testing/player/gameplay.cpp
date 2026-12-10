@@ -161,15 +161,16 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
                 *vehicle->tag, name, p.template subsystem<BlamFiles<halo_version>>().container.magic);
         if(!it->second)
             return;
-        Matf4       world = vehicle->transform;
-        auto const* anim  = p.template get<AnimationPlayback>(info.riding.vehicle);
-        auto const  node  = static_cast<size_t>(it->second->node);
+        Matf4       seat = it->second->transform;
+        auto const* anim = p.template get<AnimationPlayback>(info.riding.vehicle);
+        auto const  node = static_cast<size_t>(it->second->node);
         if(anim && it->second->node >= 0 && node < anim->pose.size())
-            world = world * anim->pose[node];
-        world = world * it->second->transform;
+            seat = anim->pose[node] * seat;
+        /* On the vehicle's tick pose, drawn on its drawn one */
+        Matf4 const world = vehicle->placed() * seat;
         model.position    = Vecf3(world[3]);
         model.rotation    = glm::normalize(Quatf(Matf3(world)));
-        model.update_matrix();
+        model.transform   = vehicle->transform * seat;
     }
 
     /* Model space transform of a seat's marker in the bind pose */
@@ -387,7 +388,7 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
             marker = &marker_transform(p, vehicle, name);
         if(!*marker)
             return std::nullopt;
-        return Vecf3(vehicle.transform * (**marker)[3]);
+        return Vecf3(vehicle.placed() * (**marker)[3]);
     }
 
     /* Seats flagged for it get the chase camera behind the vehicle along
@@ -479,7 +480,7 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         auto const& marker = seat_marker(p, vehicle, seat);
         if(!cam || !marker)
             return;
-        Vecf3 const forward = Matf3(vehicle.transform * *marker) * Vecf3{1.f, 0.f, 0.f};
+        Vecf3 const forward = Matf3(vehicle.placed() * *marker) * Vecf3{1.f, 0.f, 0.f};
         f32 const   yaw     = std::atan2(forward.y, forward.x);
         cam->camera.rotation = glm::angleAxis(glm::pi<f32>() - yaw, Vecf3{0.f, 1.f, 0.f});
         if(auto* net = p.template get<NetworkInfo>(rider))
