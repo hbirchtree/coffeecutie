@@ -223,8 +223,9 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     {
         top = -1,
         objects,
+        spawns, /*!< Weapons that come back once taken */
     };
-    static constexpr std::array<std::u16string_view, 1> section_titles = {u"Objects"};
+    static constexpr std::array<std::u16string_view, 2> section_titles = {u"Objects", u"Spawns"};
 
     struct menu_t
     {
@@ -345,6 +346,11 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     {
         if(menu.section == section_t::top)
             return static_cast<u32>(section_titles.size());
+        if(menu.section == section_t::spawns)
+        {
+            auto const* weapons = weapon_group();
+            return weapons ? static_cast<u32>(weapons->entries.size()) : 0u;
+        }
         if(menu.group < 0)
             return static_cast<u32>(m_groups.size());
         return static_cast<u32>(m_groups[menu.group].entries.size());
@@ -364,6 +370,12 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         {
             if(enter)
                 menu = {.section = static_cast<section_t>(menu.row)};
+        } else if(menu.section == section_t::spawns)
+        {
+            if(back)
+                menu = {.row = static_cast<u32>(menu.section)};
+            else if(pressed.accept && rows && may_spawn)
+                spawn(p, weapon_group()->entries[menu.row], camera, true);
         } else if(menu.group < 0)
         {
             if(enter)
@@ -381,7 +393,15 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     }
 
     /* In front of the camera, facing its way; a client asks the server */
-    void spawn(Proxy& p, entry_t const& entry, PlayerCamera const& camera)
+    group_t const* weapon_group() const
+    {
+        auto it = std::find_if(m_groups.begin(), m_groups.end(), [](group_t const& g) {
+            return g.tag_class == blam::tag_class_t::weap;
+        });
+        return it == m_groups.end() ? nullptr : &*it;
+    }
+
+    void spawn(Proxy& p, entry_t const& entry, PlayerCamera const& camera, bool respawns = false)
     {
         auto const& net    = p.subsystem<NetworkState>();
         bool const  client = !net.clock_authority &&
@@ -401,6 +421,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             .rotation     = rotation,
             .server_owned = client,
             .announce     = true,
+            .respawns     = respawns,
         };
         GameEvent ev{.type = GameEvent::SpawnObject};
         p.subsystem<GameEventBus>().inject(ev, &spawn);
@@ -453,8 +474,9 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         std::u16string header =
             menu.section == section_t::top
                 ? u"Forge"
-                : u"< " + (menu.group < 0 ? std::u16string(section_titles[static_cast<size_t>(menu.section)])
-                                          : m_groups[menu.group].title);
+                : u"< " + (menu.group < 0 || menu.section == section_t::spawns
+                               ? std::u16string(section_titles[static_cast<size_t>(menu.section)])
+                               : m_groups[menu.group].title);
         if(rows)
             header += u"  " + widen(std::to_string(menu.row + 1)) + u"/" +
                       widen(std::to_string(rows));
@@ -469,7 +491,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 break;
             bool const selected = idx == menu.row;
             std::u16string label =
-                menu.section == section_t::top ? std::u16string(section_titles[idx])
+                menu.section == section_t::top      ? std::u16string(section_titles[idx])
+                : menu.section == section_t::spawns ? weapon_group()->entries[idx].label
                 : menu.group < 0
                     ? m_groups[idx].title + u" (" +
                           widen(std::to_string(m_groups[idx].entries.size())) +

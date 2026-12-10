@@ -428,6 +428,8 @@ struct SpawnObjectEvent
     bool litter{false};
     /*! Plays its creation effect, or the players' respawn effect if it has none */
     bool announce{false};
+    /*! Forge: a spawn point, its item back on the item timer once taken */
+    bool respawns{false};
     /*! A unit's own change colours, see Model::change_colors */
     std::array<libc_types::u32, 4> change_colors{};
     bool camouflaged{false}; /*!< A unit born under active camouflage */

@@ -842,7 +842,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                         .tag_id    = spawn.object.tag_id,
                     },
                 .request_id = request_id,
-                .announce   = spawn.announce,
+                .announce   = (spawn.announce ? SpawnRequest::announced : 0u) |
+                            (spawn.respawns ? SpawnRequest::respawning : 0u),
                 .age        = spawn.age,
                 .rounds     = spawn.rounds.value_or(std::array<u16, 2>{
                     SpawnRequest::no_rounds, SpawnRequest::no_rounds}),
@@ -5300,7 +5301,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 .rounds   = request.rounds[0] == SpawnRequest::no_rounds
                                 ? std::nullopt
                                 : std::optional(request.rounds),
-                .announce = request.announce != 0,
+                .announce = (request.announce & SpawnRequest::announced) != 0,
+                .respawns = (request.announce & SpawnRequest::respawning) != 0,
             };
             m_game_bus.inject(ev, &spawn);
             replicate_spawn(spawn, connection, request.request_id);

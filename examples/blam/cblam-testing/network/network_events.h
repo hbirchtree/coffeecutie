@@ -878,12 +878,14 @@ struct alignas(8) SpawnRequest
 {
     static constexpr auto message_type = MessageBase::SpawnRequest;
     static constexpr u16  no_rounds    = 0xFFFF;
+    static constexpr u32  announced    = 0x1;
+    static constexpr u32  respawning   = 0x2; /*!< SpawnObjectEvent::respawns */
 
     Vecf4     position{};
     Quatf     direction{};
     EntityTag tag{};
     u32       request_id{EntitySpawn::no_request};
-    u32       announce{0};
+    u32       announce{0}; /*!< announced | respawning */
     f32       age{0.f}; /*!< See SpawnObjectEvent::age */
     /*! See SpawnObjectEvent::rounds; no_rounds for none */
     std::array<u16, 2> rounds{no_rounds, no_rounds};
