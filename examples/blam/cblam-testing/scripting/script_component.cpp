@@ -5391,15 +5391,11 @@ struct BlamScript
     }
 
     /* Ticks left of the cutscene camera's move */
-    f32 camera_time(Proxy& p) const
+    /* Ticks left of the last camera_set: by the script's clock, as the
+     * lerps run on frame time and scripts sleeping on this must not */
+    f32 camera_time(Proxy&) const
     {
-        /* A camera_set this tick has not reached the lerps yet */
-        f32 out = static_cast<f32>(std::max<libc_types::i64>(m_camera_end - m_vm.now(), 0));
-        for(auto camera : p.template select<CameraLerp>())
-            for(auto const& lerp : camera.template get<CameraLerp>().lerps)
-                if(lerp.cinematic)
-                    out = std::max(out, lerp.remaining_time.count() * tick_rate / 1000.f);
-        return out;
+        return static_cast<f32>(std::max<libc_types::i64>(m_camera_end - m_vm.now(), 0));
     }
 
     /* `encounter` or `encounter/squad`: each squad's actors at its own
