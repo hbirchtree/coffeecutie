@@ -2276,10 +2276,11 @@ struct H3MapLoader : compo::SubsystemBase
         move, /*!< The idle's stance, walking forward */
     };
 
-    /* A unit's first stance's idle, its walk, or its death, baked to skinning
-     * matrices per frame; shared by units of the same graph and model. None
-     * without a graph that has one, or with more nodes than a skinned draw takes */
-    std::optional<u32> unit_clip(el::object_view const& view, el::render_model_t const& model, unit_clip_t kind)
+    /* A unit's idle in its weapon's stance (else its first), its walk, or its
+     * death, baked to skinning matrices per frame; shared by units of the same
+     * graph and model. None without a graph that has one, or with more nodes
+     * than a skinned draw takes */
+    std::optional<u32> unit_clip(el::object_view const& view, el::render_model_t const& model, unit_clip_t kind, std::string_view weapon_class = {})
     {
         auto const& map   = *m_map;
         auto const  graph = view.model ? map.get<el::animation_graph_t>(view.model->animation) : el::tagged<el::animation_graph_t>{};
@@ -2287,14 +2288,23 @@ struct H3MapLoader : compo::SubsystemBase
         if(!graph || nodes.empty() || nodes.size() > world::max_skin_nodes)
             return std::nullopt;
         u64 const key = (static_cast<u64>(map.id_of(*graph.tag).raw) << 32 | map.id_of(*view.render_model.tag).raw) ^
-                        (static_cast<u64>(kind) << 61);
+                        (static_cast<u64>(kind) << 61) ^ std::hash<std::string_view>{}(weapon_class);
         if(auto it = m_unit_clips.find(key); it != m_unit_clips.end())
             return it->second;
         m_unit_clips.emplace(key, std::nullopt);
         el::animation_t const* chosen = nullptr;
         std::string             stance;
+        if(kind != unit_clip_t::death && !weapon_class.empty())
+            for(auto const& a : map.span(graph->animations))
+                if(map.string(a.name) == fmt::format("combat:{}:idle", weapon_class))
+                {
+                    chosen = &a;
+                    stance = fmt::format("combat:{}:", weapon_class);
+                }
         for(auto const& a : map.span(graph->animations))
         {
+            if(chosen)
+                break;
             std::string_view const name = map.string(a.name);
             if(kind == unit_clip_t::death ? name.starts_with("combat:landing_dead")
                                           : name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
@@ -2579,6 +2589,15 @@ struct H3MapLoader : compo::SubsystemBase
                         view, model, light ? &*light : nullptr, position, q, 1.f, world::standing_body(1.f), true, {});
                     i16 const weapon = start.weapon.value() >= 0 ? start.weapon.value() : team.weapon.value();
                     auto const* gun  = squad_weapon(scnr, weapon, characters[static_cast<size_t>(character)]);
+                    /* Standing and walking as its weapon is held */
+                    auto const held = gun ? map.get<el::weapon_t>(*gun) : el::tagged<el::weapon_t>{};
+                    if(auto unit = m_scene.units.find(id); held && unit != m_scene.units.end())
+                        if(auto const stance = map.string(held->weapon_class); !stance.empty())
+                            if(auto const idle = unit_clip(view, *model, unit_clip_t::idle, stance))
+                            {
+                                unit->second.idle = *idle;
+                                unit->second.move = static_cast<i32>(unit_clip(view, *model, unit_clip_t::move, stance).value_or(~0u));
+                            }
                     if(gun)
                         hold_weapon(id, model, *gun, position);
                     m_brain.members.push_back({

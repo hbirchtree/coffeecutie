@@ -2600,8 +2600,9 @@ struct H2MapLoader : compo::SubsystemBase
         dim::raw_pool const&         pool,
         dim::tag_reference<> const&  object,
         dim::tag_t const&            mode_tag,
-        bool                         death = false,
-        bool                         move  = false)
+        bool                         death        = false,
+        bool                         move         = false,
+        std::string_view             weapon_class = {})
     {
         auto const  view  = dim::object_view::of(map, object);
         auto const& graph = view.animation;
@@ -2609,7 +2610,8 @@ struct H2MapLoader : compo::SubsystemBase
         if(!graph || !model)
             return std::nullopt;
         u64 const key = ((static_cast<u64>(view.object.tag->tag_id.raw) << 32) |
-                         mode_tag.tag_id.raw) ^ (death ? 1ull << 63 : 0) ^ (move ? 1ull << 62 : 0);
+                         mode_tag.tag_id.raw) ^ (death ? 1ull << 63 : 0) ^ (move ? 1ull << 62 : 0) ^
+                        std::hash<std::string_view>{}(weapon_class);
         if(auto it = m_animation_index.find(key); it != m_animation_index.end())
             return it->second;
         m_animation_index.emplace(key, std::nullopt);
@@ -2620,6 +2622,9 @@ struct H2MapLoader : compo::SubsystemBase
         if(anims.has_error() || groups.has_error() || nodes.has_error())
             return std::nullopt;
         dim::anim::animation_t const* chosen = nullptr;
+        /* A unit holding a weapon stands as it is held */
+        if(!death && !weapon_class.empty())
+            chosen = dim::find_animation(map, *graph, fmt::format("combat:{}:idle", weapon_class));
         for(std::string_view name : {"idle", "device:position"})
             if(!chosen && !death && !move)
                 chosen = dim::find_animation(map, *graph, name);
@@ -3209,6 +3214,15 @@ struct H2MapLoader : compo::SubsystemBase
                 auto const* gun = gun_index.valid() && gun_index.value() < weapons.size()
                                       ? &weapons[gun_index.value()].tag.untyped()
                                       : character_weapon(map, characters[character.value()].character);
+                /* Standing and walking as its weapon is held */
+                if(auto const held = gun && gun->valid() ? map.template get<dim::obj::weapon_t>(gun->tag_id) : decltype(map.template get<dim::obj::weapon_t>(gun->tag_id)){})
+                    if(auto const stance = map.string(held->weapon_class); !stance.empty())
+                        if(auto const idle = object_animation(map, pool, *unit_ref, *mode_tag, false, false, stance))
+                        {
+                            auto& unit     = m_scene.animated_objects.back();
+                            unit.animation = *idle;
+                            unit.move      = static_cast<i32>(object_animation(map, pool, *unit_ref, *mode_tag, false, true, stance).value_or(~0u));
+                        }
                 auto const team = squad.team() != dim::obj::team_t::default_ ? squad.team() : unit_team(map, *unit_ref);
                 m_brain.members.push_back({
                     .entity  = m_scene.animated_objects.back().entity,
