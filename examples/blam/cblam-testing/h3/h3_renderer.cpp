@@ -25,7 +25,7 @@
 namespace h3 {
 
 using H3RendererManifest = compo::SubsystemManifest<
-    compo::type_list_t<const PlayerCamera, const PlayerInfo, const Model, const BipedStatus>,
+    compo::type_list_t<const PlayerCamera, const PlayerInfo, const Model, const BipedStatus, const ObjectPhysics>,
     compo::type_list_t<
         const H3Scene,
         const BlamResources,
@@ -572,8 +572,11 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             {
                 m_died.erase(entity);
                 /* Out of step with each other */
-                f32 const phase = static_cast<f32>(entity % 97) * .37f;
-                world::pose_clip(scene.animations[unit.idle], seconds + phase, true, Span<Matf4>(bones.data(), bones.size()));
+                f32 const   phase   = static_cast<f32>(entity % 97) * .37f;
+                auto const* physics = p.template get<ObjectPhysics>(entity);
+                bool const  walking = unit.move >= 0 && physics && glm::length(physics->walking) > .1f;
+                world::pose_clip(
+                    scene.animations[walking ? static_cast<size_t>(unit.move) : unit.idle], seconds + phase, true, Span<Matf4>(bones.data(), bones.size()));
                 continue;
             }
             f32 const since = seconds - m_died.try_emplace(entity, seconds).first->second;

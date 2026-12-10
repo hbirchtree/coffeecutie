@@ -2269,10 +2269,17 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* Skinning matrices for a placement posed by stored node orientations
      * (corpses), none when it stands in the default pose */
-    /* A unit's first stance's idle, or its death, baked to skinning matrices
-     * per frame; shared by units of the same graph and model. None without
-     * a graph that has one, or with more nodes than a skinned draw takes */
-    std::optional<u32> unit_clip(el::object_view const& view, el::render_model_t const& model, bool dead)
+    enum class unit_clip_t : u8
+    {
+        idle,
+        death,
+        move, /*!< The idle's stance, walking forward */
+    };
+
+    /* A unit's first stance's idle, its walk, or its death, baked to skinning
+     * matrices per frame; shared by units of the same graph and model. None
+     * without a graph that has one, or with more nodes than a skinned draw takes */
+    std::optional<u32> unit_clip(el::object_view const& view, el::render_model_t const& model, unit_clip_t kind)
     {
         auto const& map   = *m_map;
         auto const  graph = view.model ? map.get<el::animation_graph_t>(view.model->animation) : el::tagged<el::animation_graph_t>{};
@@ -2280,20 +2287,30 @@ struct H3MapLoader : compo::SubsystemBase
         if(!graph || nodes.empty() || nodes.size() > world::max_skin_nodes)
             return std::nullopt;
         u64 const key = (static_cast<u64>(map.id_of(*graph.tag).raw) << 32 | map.id_of(*view.render_model.tag).raw) ^
-                        (dead ? 1ull << 63 : 0);
+                        (static_cast<u64>(kind) << 61);
         if(auto it = m_unit_clips.find(key); it != m_unit_clips.end())
             return it->second;
         m_unit_clips.emplace(key, std::nullopt);
         el::animation_t const* chosen = nullptr;
+        std::string             stance;
         for(auto const& a : map.span(graph->animations))
         {
             std::string_view const name = map.string(a.name);
-            if(dead ? name.starts_with("combat:landing_dead")
-                    : name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
+            if(kind == unit_clip_t::death ? name.starts_with("combat:landing_dead")
+                                          : name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
             {
                 chosen = &a;
+                stance = std::string(name.substr(0, name.size() - 4));
                 break;
             }
+        }
+        if(kind == unit_clip_t::move)
+        {
+            auto const* idle = chosen;
+            chosen           = nullptr;
+            for(auto const& a : map.span(graph->animations))
+                if(idle && map.string(a.name) == stance + "move_front")
+                    chosen = &a;
         }
         if(!chosen)
             return std::nullopt;
@@ -2462,11 +2479,12 @@ struct H3MapLoader : compo::SubsystemBase
         *m_container.get<ObjectPhysics>(ref.id()) = std::move(physics);
         if(view.object && !m_map->span(view.object->change_colors).empty())
             m_scene.change_colors[ref.id()] = change_colors_of(*view.object, variant);
-        auto const idle = unit ? unit_clip(view, *model, false) : std::nullopt;
+        auto const idle = unit ? unit_clip(view, *model, unit_clip_t::idle) : std::nullopt;
         if(idle)
             m_scene.units[ref.id()] = {
                 .idle  = *idle,
-                .death = static_cast<i32>(unit_clip(view, *model, true).value_or(~0u)),
+                .death = static_cast<i32>(unit_clip(view, *model, unit_clip_t::death).value_or(~0u)),
+                .move  = static_cast<i32>(unit_clip(view, *model, unit_clip_t::move).value_or(~0u)),
             };
         append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q, {}, idle.has_value());
         attach_lights(view, *model, glm::scale(Matf4(1.f), Vecf3(scale)), ref.id());
