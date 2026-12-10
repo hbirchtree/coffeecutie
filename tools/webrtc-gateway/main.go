@@ -365,6 +365,8 @@ type serverMetadata struct {
 	// receivedAt is when the payload arrived, for HTTP cache headers /
 	// admin display.
 	receivedAt time.Time
+	// displayName is the server_name it carries, washed (names.go).
+	displayName string
 }
 
 type registeredServer struct {
@@ -709,6 +711,9 @@ type ServerListing struct {
 	// Key is the server's Ed25519 public key, base64, for auth=ed25519:<key>.
 	Key      string          `json:"key"`
 	Metadata json.RawMessage `json:"metadata,omitempty"`
+	// DisplayName is the metadata's server_name as the gateway would show
+	// it; absent when there is none or it was refused.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 type ServerList struct {
@@ -723,6 +728,7 @@ func makeListing(id string, key ed25519.PublicKey, meta *serverMetadata) ServerL
 	}
 	if meta != nil && json.Valid(meta.raw) {
 		listing.Metadata = meta.raw
+		listing.DisplayName = meta.displayName
 		var flags struct {
 			Password bool `json:"password"`
 		}
@@ -1610,6 +1616,8 @@ func beginRegistration(conn *websocket.Conn, m signalMessage, origin, originIP s
 	// register-pending.
 	if m.ServerID == "" {
 		m.ServerID = assignedServerID(publicKey)
+	} else if _, err := washName(m.ServerID); err != nil {
+		return "", nil, fmt.Errorf("register: serverId: %w", err)
 	}
 	if len(m.ServerID) > maxServerIDLength {
 		return "", nil, fmt.Errorf("register: serverId longer than %d characters", maxServerIDLength)
@@ -1858,11 +1866,9 @@ func stashServerMetadata(id string, srv *registeredServer, raw []byte) {
 		return
 	}
 	log.Printf("%s server metadata received from %s (%d bytes)", srv.tag(), id, len(raw))
+	meta := newServerMetadata(raw, srv.tag())
 	srv.mu.Lock()
-	srv.metadata = &serverMetadata{
-		raw:        raw,
-		receivedAt: time.Now(),
-	}
+	srv.metadata = meta
 	srv.mu.Unlock()
 }
 
