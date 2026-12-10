@@ -135,6 +135,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             for(auto const& hit : hits)
                 if(auto const* jpt = damage_of(hit.damage))
                 {
+                    if(u64 const driver = hull_driver(p, hit.target, hit.shooter))
+                        hurt(p, driver, *jpt, hit.power, -1, false, player_of(p, hit.shooter), hit.direction, hit.point);
                     if(auto const* coll = breakable(p, hit.target))
                     {
                         break_object(p, hit.target, *coll, *jpt, 1.f);
@@ -730,6 +732,26 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         play(coll.body_destroyed_effect, 0);
         if(auto const* net = p.template get<NetworkInfo>(entity); net && net->instance_id)
             m_gone.push_back(net->instance_id);
+    }
+
+    /* A single-seat vehicle (ghost, banshee) is no cover for its driver:
+     * what hits its hull hits them, unless they fired it */
+    u64 hull_driver(Proxy& p, u64 vehicle, u64 shooter)
+    {
+        auto const* model = p.template get<Model>(vehicle);
+        if(!model || !model->origin_object || !model->origin_object->matches(blam::tag_class_t::vehi))
+            return 0;
+        auto u = model->origin_object->template data<blam::scn::unit>(*m_magic);
+        if(!u.has_value() || u.value()[0].seats.count != 1)
+            return 0;
+        u64 driver = 0;
+        for(auto player : p.template select<PlayerInfo>())
+            if(player.template get<PlayerInfo>().riding.vehicle == vehicle)
+                driver = player.id();
+        for(auto unit : p.template select<ObjectPhysics, BipedStatus>())
+            if(auto const& physics = unit.template get<ObjectPhysics>(); !driver && physics.seated && physics.seated_in == vehicle)
+                driver = unit.id();
+        return driver == shooter ? 0 : driver;
     }
 
     /* Those inside a vehicle as it dies go with it */
