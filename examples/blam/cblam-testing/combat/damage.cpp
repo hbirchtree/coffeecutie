@@ -1595,6 +1595,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             status.shield       = std::min(status.shield + dt / full, 1.f);
             if(was_down && status.shield > 0.f)
                 shield_down(p, unit.id(), false);
+            // Full again: told, for clients that don't recharge it themselves
+            if(status.shield >= 1.f)
+                tell(p, unit.id(), status);
         }
     }
 
