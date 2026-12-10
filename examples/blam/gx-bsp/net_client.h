@@ -74,6 +74,7 @@ struct player_vitality_t
 {
     u32       player_idx;
     f32       body, shield; // 0..1, shield past 1 when overcharged
+    f32       overcharge_decay; // over shield lost per second
     bool      dead;
     bool      respawned;
     glm::vec4 respawn; // where, facing w (radians), when respawned
@@ -745,6 +746,7 @@ class client_t
                             le(m.target_player),
                             le(m.body),
                             le(m.shield),
+                            le(m.overcharge_decay),
                             le(m.dead) != 0,
                             le(m.respawned) != 0,
                             glm::vec4(le(m.respawn)),
