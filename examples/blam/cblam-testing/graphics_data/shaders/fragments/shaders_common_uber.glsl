@@ -342,7 +342,12 @@ vec3 world_key_light()
 
 vec3 light_direction()
 {
-    return normalize(transpose(tbn_matrix()) * world_key_light());
+    /* A space with no key light (c20's interiors): light from straight on,
+     * not a normalised zero that floors the bump shading */
+    vec3 key = world_key_light();
+    if(dot(key, key) < 1e-8)
+        return vec3(0, 0, 1);
+    return normalize(transpose(tbn_matrix()) * key);
 }
 
 /* Coordinates and gradients for one map fetch. Worked out once per sample so
