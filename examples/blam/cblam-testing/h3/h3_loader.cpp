@@ -1904,6 +1904,8 @@ struct H3MapLoader : compo::SubsystemBase
             return;
         if(auto const unit = map.get<el::object_t>(player->third_person_unit))
             m_player_vitality = el::vitality(*unit, map);
+        if(auto const biped = map.get<el::biped_t>(player->third_person_unit))
+            m_brain.player_side = world::side_of(static_cast<u16>(biped->default_team.value()));
         if(auto const unit = map.get<el::object_t>(player->third_person_unit))
         {
             m_scene.change_colors[first_person_entity] = change_colors_of(*unit, player->third_person_variant);
@@ -2514,7 +2516,7 @@ struct H3MapLoader : compo::SubsystemBase
                         .entity  = id,
                         .weapon  = gun ? GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, gun->tag_id)
                                        : GameTag<blam::tag_class_t::weap>{},
-                        .hostile = team_of(squad, *unit_ref) >= hostile_team,
+                        .side    = world::side_of(static_cast<u16>(team_of(squad, *unit_ref))),
                     });
                     actors++;
                 }
@@ -4045,7 +4047,7 @@ struct H3MapLoader : compo::SubsystemBase
         Matf4                     frame{1.f};
         el::render_model_t const* model{nullptr};
     };
-    std::unordered_map<i16, named_t> m_named;
+    std::unordered_map<i16, named_t> m_named; /*!< Placed objects and skies by name index, for what hangs on them */
     struct spawn_template_t
     {
         u64                          entity{0};
@@ -4063,8 +4065,6 @@ struct H3MapLoader : compo::SubsystemBase
     world::squad_brain_t m_brain;      /*!< The squads' actors */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
     time_point           m_last_think{};
-    /*! Squad teams from here on fight the player: Covenant, Flood, Sentinel and beyond */
-    static constexpr i16 hostile_team = 3; /*!< Placed objects and skies by name index, for what hangs on them */
     std::unordered_map<el::datum_index, std::optional<CubeTexture>>
         m_cube_textures;
     el::tag_t const*                                     m_pending_environment_map{nullptr};

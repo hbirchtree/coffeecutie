@@ -14,14 +14,32 @@
 
 namespace world {
 
+/*! Which side a Halo 2/3 team fights on: humans with the player's own
+ * team, the Covenant with the prophets, the Flood, Sentinels and Heretics
+ * each alone. Teams of other sides are foes */
+inline u8 side_of(u16 team)
+{
+    switch(team)
+    {
+    case 1: /* player */
+    case 2: /* human */
+        return 0;
+    case 3: /* covenant */
+    case 7: /* prophet */
+        return 1;
+    default: /* flood, sentinel, heretic, guilty and the rest: their own */
+        return static_cast<u8>(team);
+    }
+}
+
 /*! A Halo 2/3 squad's actor, until the actor AI runs them: it turns to the
- * nearest foe it can see and fires its weapon at them in bursts. Hostile
- * ones fight the players and their allies; allies fight the hostile */
+ * nearest foe it can see and fires its weapon at them in bursts. Foes are
+ * the other sides' actors, and the players unless on the players' side */
 struct squad_member_t
 {
     u64                              entity{0};
     GameTag<blam::tag_class_t::weap> weapon{};
-    bool                             hostile{false};
+    u8                               side{0};
     f32                              fire_in{0.f};
     u8                               burst_left{0};
     u64                              target{0};   /*!< Its foe, 0 = none in sight */
@@ -40,6 +58,7 @@ struct squad_brain_t
     static constexpr f32 look_period  = .5f;  /*!< s between looking for a foe */
 
     std::vector<squad_member_t> members;
+    u8                          player_side{0}; /*!< The players' unit's side */
     std::mt19937                random{0x5eed};
 
     void think(compo::EntityContainer& e, f32 dt)
@@ -49,7 +68,7 @@ struct squad_brain_t
         {
             u64   entity;
             Vecf3 aim;
-            bool  hostile;
+            u8    side;
         };
         std::vector<foe_t> foes;
         for(auto ent : e.select<PlayerInfo, PlayerCamera>())
@@ -57,11 +76,11 @@ struct squad_brain_t
             auto const& info = ent.get<PlayerInfo>();
             if(!is_local_seat(info) || !info.mode.physics || dead(e, ent.id()))
                 continue;
-            foes.push_back({ent.id(), ent.get<PlayerCamera>().camera.position - Vecf3(0.f, 0.f, .1f), false});
+            foes.push_back({ent.id(), ent.get<PlayerCamera>().camera.position - Vecf3(0.f, 0.f, .1f), player_side});
         }
         for(auto const& member : members)
             if(auto const* model = e.get<Model>(member.entity); model && member.weapon.valid() && !dead(e, member.entity))
-                foes.push_back({member.entity, model->position + Vecf3(0.f, 0.f, eye_height), member.hostile});
+                foes.push_back({member.entity, model->position + Vecf3(0.f, 0.f, eye_height), member.side});
         for(auto& member : members)
         {
             auto* model = e.get<Model>(member.entity);
@@ -112,7 +131,7 @@ struct squad_brain_t
         f32 near = sight_range;
         Vecf3 at{};
         for(auto const& foe : foes)
-            if(foe.hostile != member.hostile && foe.entity != member.entity)
+            if(foe.side != member.side && foe.entity != member.entity)
                 if(f32 const d = glm::distance(foe.aim, eye); d < near)
                 {
                     near = d;

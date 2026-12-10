@@ -6,6 +6,7 @@
 #include "../world/map_lifecycle.h"
 #include "../world/player_spawn.h"
 #include "../world/game_items.h"
+#include "../world/squad_brain.h"
 #include "../world/units.h"
 #include "../world/static_collision.h"
 
@@ -160,6 +161,54 @@ struct H2MapLoader : compo::SubsystemBase
     }
 
     /* Scripted placements are picked at load, so a change reloads the map */
+    /* A character's unit, its own or its parents' */
+    template<typename V>
+    dim::tag_reference<> const* character_unit(dim::map_container<V> const& map, dim::tag_reference<blam::tag_class_t::char_> const& ref) const
+    {
+        auto character = map.template get<dim::obj::chr::character_t>(ref);
+        for(int depth = 0; character && depth < 8; depth++)
+        {
+            if(character->unit.valid())
+                return &character->unit.untyped();
+            character = map.template get<dim::obj::chr::character_t>(character->parent_character);
+        }
+        return nullptr;
+    }
+
+    /* A character's own weapon, or its parents' */
+    template<typename V>
+    dim::tag_reference<> const* character_weapon(dim::map_container<V> const& map, dim::tag_reference<blam::tag_class_t::char_> const& ref) const
+    {
+        auto character = map.template get<dim::obj::chr::character_t>(ref);
+        for(int depth = 0; character && depth < 8; depth++)
+        {
+            for(auto const& weapons : map.span(character->weapons))
+                if(weapons.weapon.valid())
+                    return &weapons.weapon.untyped();
+            character = map.template get<dim::obj::chr::character_t>(character->parent_character);
+        }
+        return nullptr;
+    }
+
+    /* A unit's own team */
+    template<typename V>
+    dim::obj::team_t unit_team(dim::map_container<V> const& map, dim::tag_reference<> const& ref) const
+    {
+        auto const biped = map.template get<dim::obj::biped_t>(ref);
+        return biped ? biped->default_team : dim::obj::team_t::default_;
+    }
+
+    /* Players' bodies take their unit's vitality, as Halo 1's take their collision model's */
+    void arm_players()
+    {
+        for(auto e : m_container.select<PlayerInfo, BipedStatus>())
+        {
+            auto& status = e.get<BipedStatus>();
+            if(status.max_body < 0.f && !status.coll)
+                world::arm_unit(status, m_player_vitality);
+        }
+    }
+
     /* Weapons let go of become weapons lying where they fell, drawn with
      * their template's geometry */
     void spawn_drops()
@@ -195,9 +244,16 @@ struct H2MapLoader : compo::SubsystemBase
         });
     }
 
-    void start_frame(ContainerProxy&, time_point const&) override
+    void start_frame(ContainerProxy&, time_point const& now) override
     {
         spawn_drops();
+        if(!m_templates.empty() || !m_brain.members.empty())
+        {
+            arm_players();
+            f32 const dt = m_last_think == time_point{} ? 0.f : std::chrono::duration<f32>(now - m_last_think).count();
+            m_last_think = now;
+            m_brain.think(m_container, std::min(dt, .1f));
+        }
         bool const show =
             m_container.subsystem_cast<RenderingParameters>().show_scripted_placements;
         if(!m_source || show == m_scripted_shown)
@@ -1853,6 +1909,10 @@ struct H2MapLoader : compo::SubsystemBase
         std::optional<u32> stance;
         auto const         unit = map.template get<dim::obj::biped_t>(rep->third_person_unit);
         auto const         unit_view = dim::object_view::of(map, rep->third_person_unit);
+        if(unit_view.object)
+            m_player_vitality = vitality(*unit_view.object, map);
+        if(unit)
+            m_brain.player_side = world::side_of(static_cast<u16>(unit->default_team));
         if(unit)
         {
             m_player_unit = player_unit(map, *globals, *unit);
@@ -3082,6 +3142,43 @@ struct H2MapLoader : compo::SubsystemBase
             cDebug("H2: netgame equipment: {} placed, {} skipped", placed, skipped);
             cDebug("H2: {} weapons to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         }
+        /* Every squad's actors standing at their starting locations: until the
+         * scripts that place them run, the level's encounters are all there.
+         * Those starting in a vehicle wait for vehicles */
+        m_brain.members.clear();
+        u32  actors = 0;
+        auto characters = map.span(scnr.character_palette);
+        auto weapons    = map.span(scnr.weapon_palette);
+        for(auto const& squad : map.span(scnr.squads))
+            for(auto const& start : map.span(squad.starting_locations))
+            {
+                auto const character = start.character_type.valid() ? start.character_type : squad.character_type;
+                auto const* unit_ref = character.valid() && character.value() < characters.size()
+                                           ? character_unit(map, characters[character.value()].character)
+                                           : nullptr;
+                auto const* mode_tag = unit_ref ? render_model_of(map, *unit_ref) : nullptr;
+                if(!mode_tag || start.vehicle_type.valid())
+                    continue;
+                Vecf3 const facing{glm::radians(start.facing.x), 0.f, 0.f};
+                size_t const before = m_scene.animated_objects.size();
+                if(!place(mode_tag, unit_ref, start.position, facing, 1.f, -1, -1, 0, {}, false))
+                    continue;
+                if(m_scene.animated_objects.size() == before || !m_scene.animated_objects.back().entity)
+                    continue;
+                auto const gun_index = start.initial_weapon.valid() ? start.initial_weapon : squad.initial_weapon;
+                auto const* gun = gun_index.valid() && gun_index.value() < weapons.size()
+                                      ? &weapons[gun_index.value()].tag.untyped()
+                                      : character_weapon(map, characters[character.value()].character);
+                auto const team = squad.team() != dim::obj::team_t::default_ ? squad.team() : unit_team(map, *unit_ref);
+                m_brain.members.push_back({
+                    .entity  = m_scene.animated_objects.back().entity,
+                    .weapon  = gun && gun->valid() ? GameTag<blam::tag_class_t::weap>{MapGameEvent::halo2, gun->tag_id.value()}
+                                                   : GameTag<blam::tag_class_t::weap>{},
+                    .side    = world::side_of(static_cast<u16>(team)),
+                });
+                actors++;
+            }
+        cDebug("H2: squads: {} actors standing", actors);
         /* What a player can drop: each weapon's geometry once, under a template */
         m_templates.clear();
         std::vector<dim::tag_reference<> const*> droppable;
@@ -4131,6 +4228,9 @@ struct H2MapLoader : compo::SubsystemBase
         ObjectPhysics physics;
     };
     std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */
+    world::squad_brain_t m_brain; /*!< The squads' actors */
+    time_point           m_last_think{};
+    std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
     std::unordered_map<
         u16,
         std::pair<std::shared_ptr<gfx::texture_cube_t>, std::shared_ptr<gfx::sampler_t>>>
