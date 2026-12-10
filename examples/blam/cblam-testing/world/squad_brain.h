@@ -2,6 +2,7 @@
 
 #include "../components.h"
 #include "../game_events.h"
+#include "../ai/allegiance.h"
 #include "../physics.h"
 #include "player_spawn.h"
 
@@ -14,37 +15,29 @@
 
 namespace world {
 
-/*! Which side a Halo 2/3 team fights on: humans with the player's own
- * team, the Covenant with the prophets, the Flood, Sentinels and Heretics
- * each alone. Teams of other sides are foes */
-inline u8 side_of(u16 team)
-{
-    switch(team)
-    {
-    case 1: /* player */
-    case 2: /* human */
-        return 0;
-    case 3: /* covenant */
-    case 7: /* prophet */
-        return 1;
-    default: /* flood, sentinel, heretic, guilty and the rest: their own */
-        return static_cast<u8>(team);
-    }
-}
-
 /*! A Halo 2/3 squad's actor, until the actor AI runs them: it turns to the
  * nearest foe it can see and fires its weapon at them in bursts. Foes are
- * the other sides' actors, and the players unless on the players' side */
+ * the teams its own is not allied with, as Halo 1's actors take them */
 struct squad_member_t
 {
     u64                              entity{0};
     GameTag<blam::tag_class_t::weap> weapon{};
-    u8                               side{0};
+    u16                              team{0}; /*!< Halo 2/3's teams number as Halo 1's */
     f32                              fire_in{0.f};
     u8                               burst_left{0};
     u64                              target{0};   /*!< Its foe, 0 = none in sight */
     f32                              look_in{0.f}; /*!< Until it looks for one again */
 };
+
+/*! A Halo 2/3 level's allegiances: the Covenant with their Prophets, and
+ * what its scripts ally */
+inline void ally_teams(AllegianceState& allegiance, std::vector<std::pair<u16, u16>> const& scripted)
+{
+    using team_t = AllegianceState::team_t;
+    allegiance.ally(team_t(3), team_t(7));
+    for(auto const& [a, b] : scripted)
+        allegiance.ally(team_t(a), team_t(b));
+}
 
 struct squad_brain_t
 {
@@ -58,7 +51,6 @@ struct squad_brain_t
     static constexpr f32 look_period  = .5f;  /*!< s between looking for a foe */
 
     std::vector<squad_member_t> members;
-    u8                          player_side{0}; /*!< The players' unit's side */
     std::mt19937                random{0x5eed};
 
     void think(compo::EntityContainer& e, f32 dt)
@@ -68,19 +60,20 @@ struct squad_brain_t
         {
             u64   entity;
             Vecf3 aim;
-            u8    side;
+            u16   team;
         };
+        auto const& allegiance = e.subsystem_cast<AllegianceState>();
         std::vector<foe_t> foes;
         for(auto ent : e.select<PlayerInfo, PlayerCamera>())
         {
             auto const& info = ent.get<PlayerInfo>();
             if(!is_local_seat(info) || !info.mode.physics || dead(e, ent.id()))
                 continue;
-            foes.push_back({ent.id(), ent.get<PlayerCamera>().camera.position - Vecf3(0.f, 0.f, .1f), player_side});
+            foes.push_back({ent.id(), ent.get<PlayerCamera>().camera.position - Vecf3(0.f, 0.f, .1f), player_team});
         }
         for(auto const& member : members)
             if(auto const* model = e.get<Model>(member.entity); model && member.weapon.valid() && !dead(e, member.entity))
-                foes.push_back({member.entity, model->position + Vecf3(0.f, 0.f, eye_height), member.side});
+                foes.push_back({member.entity, model->position + Vecf3(0.f, 0.f, eye_height), member.team});
         for(auto& member : members)
         {
             auto* model = e.get<Model>(member.entity);
@@ -92,7 +85,7 @@ struct squad_brain_t
             if(member.look_in <= 0.f)
             {
                 member.look_in = look_period;
-                member.target  = nearest_foe(e, member, eye, foes);
+                member.target  = nearest_foe(e, allegiance, member, eye, foes);
             }
             auto const foe = std::ranges::find(foes, member.target, &foe_t::entity);
             if(foe == foes.end())
@@ -117,21 +110,25 @@ struct squad_brain_t
     }
 
   private:
+    using team_t                       = AllegianceState::team_t;
+    static constexpr u16 player_team   = 1;
+
     static bool dead(compo::EntityContainer& e, u64 id)
     {
         auto const* status = e.get<BipedStatus>(id);
         return status && status->dead;
     }
 
-    /* The nearest of the other side in range, if nothing stands between */
+    /* The nearest foe in range, if nothing stands between */
     template<typename Foes>
-    static u64 nearest_foe(compo::EntityContainer& e, squad_member_t const& member, Vecf3 const& eye, Foes const& foes)
+    static u64 nearest_foe(
+        compo::EntityContainer& e, AllegianceState const& allegiance, squad_member_t const& member, Vecf3 const& eye, Foes const& foes)
     {
         u64 best = 0;
         f32 near = sight_range;
         Vecf3 at{};
         for(auto const& foe : foes)
-            if(foe.side != member.side && foe.entity != member.entity)
+            if(foe.entity != member.entity && allegiance.hostile(team_t(member.team), team_t(foe.team)))
                 if(f32 const d = glm::distance(foe.aim, eye); d < near)
                 {
                     near = d;
