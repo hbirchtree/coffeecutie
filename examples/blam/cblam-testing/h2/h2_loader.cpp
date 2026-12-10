@@ -271,6 +271,7 @@ struct H2MapLoader : compo::SubsystemBase
                     });
                 u64 const gone = held.entity;
                 m_container.remove_entity_if([gone](compo::Entity const& en) { return en.id == gone; });
+                m_scene.spawned_lights.erase(gone);
                 return true;
             }
             Matf4 const frame = unit->transform * held.hand;
@@ -303,6 +304,8 @@ struct H2MapLoader : compo::SubsystemBase
             i32 const slot = static_cast<i32>(m_scene.moving_objects.size());
             m_scene.moving_objects.push_back(ref.id());
             clone_slot(it->second.slot, slot);
+            if(auto const light = light_below(drop.at))
+                m_scene.spawned_lights[ref.id()] = *light;
             items.items.push_back({.entity = ref.id(), .weapon = drop.weapon, .rounds = drop.rounds});
             cDebug("H2: weapon {:#x} dropped at {}", drop.weapon.tag, drop.at);
             return true;
@@ -638,6 +641,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_particle_looks.clear();
         m_container.subsystem_cast<world::GameItems>().items.clear();
         m_scene.moving_objects.clear();
+        m_scene.spawned_lights.clear();
         m_scene.animations.clear();
         m_scene.animated_objects.clear();
         m_scene.first_person = {};
@@ -1696,6 +1700,7 @@ struct H2MapLoader : compo::SubsystemBase
                         t.position[c] = v.position;
                         t.uv[c] = (Vecf2(v.lightmap) - lm_offset) / lm_scale;
                     }
+                    t.average = texel(*lightmap, (t.uv[0] + t.uv[1] + t.uv[2]) / 3.f).value_or(Vecf3(1.f));
                     m_light_triangles.add(t, t.position);
                 }
 
@@ -1738,12 +1743,25 @@ struct H2MapLoader : compo::SubsystemBase
     {
         std::array<Vecf3, 3> position;
         std::array<Vecf2, 3> uv; /*!< Within the image */
-        LightmapImage const* image{nullptr};
+        LightmapImage const* image{nullptr}; /*!< Gone once the lightmaps are uploaded */
+        Vecf3                average{1.f};   /*!< Its colour at the middle, for after */
     };
 
-    /* The lightmap colour of the highest surface under a point */
+    static std::optional<Vecf3> texel(LightmapImage const& img, Vecf2 const& uv)
+    {
+        if(img.rgba.empty())
+            return std::nullopt;
+        u32 const px = std::min(static_cast<u32>(std::clamp(uv.x, 0.f, 1.f) * img.width), img.width - 1);
+        u32 const py = std::min(static_cast<u32>(std::clamp(uv.y, 0.f, 1.f) * img.height), img.height - 1);
+        u8 const* c  = img.rgba.data() + (py * img.width + px) * 4;
+        return Vecf3{c[0], c[1], c[2]} / 255.f;
+    }
+
+    /* The lightmap colour of the highest surface under a point; once the
+     * lightmaps are uploaded, that surface's colour at its middle */
     std::optional<Vecf3> light_below(Vecf3 const& at) const
     {
+        bool const resident = !m_lightmaps.empty();
         f32 const  top  = at.z + 0.25f;
         f32        best = -std::numeric_limits<f32>::max();
         Vecf3      out{};
@@ -1763,16 +1781,11 @@ struct H2MapLoader : compo::SubsystemBase
             f32 const z = w * t.position[0].z + u * t.position[1].z + v * t.position[2].z;
             if(z > top || z <= best)
                 return;
-            Vecf2 const uv  = w * t.uv[0] + u * t.uv[1] + v * t.uv[2];
-            auto const& img = *t.image;
-            if(img.rgba.empty())
+            Vecf2 const uv    = w * t.uv[0] + u * t.uv[1] + v * t.uv[2];
+            auto const  color = resident ? texel(*t.image, uv) : std::optional(t.average);
+            if(!color)
                 return;
-            u32 const px = std::min(
-                static_cast<u32>(std::clamp(uv.x, 0.f, 1.f) * img.width), img.width - 1);
-            u32 const py = std::min(
-                static_cast<u32>(std::clamp(uv.y, 0.f, 1.f) * img.height), img.height - 1);
-            u8 const* c = img.rgba.data() + (py * img.width + px) * 4;
-            out  = Vecf3{c[0], c[1], c[2]} / 255.f;
+            out  = *color;
             best = z;
             hit  = true;
         });
@@ -3349,6 +3362,8 @@ struct H2MapLoader : compo::SubsystemBase
             i32 const slot = static_cast<i32>(m_scene.moving_objects.size());
             m_scene.moving_objects.push_back(ref.id());
             clone_slot(it->second.slot, slot);
+            if(auto const light = light_below(unit->position))
+                m_scene.spawned_lights[ref.id()] = *light;
             m_held_weapons.push_back({.unit = hold.unit, .entity = ref.id(), .hand = hold.hand, .weapon = hold.weapon->tag_id.value()});
             if(auto member = std::ranges::find(m_brain.members, hold.unit, &world::squad_member_t::entity); member != m_brain.members.end())
             {

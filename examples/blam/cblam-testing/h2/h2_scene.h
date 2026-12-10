@@ -333,6 +333,9 @@ struct H2Scene : compo::SubsystemBase
     /*! Entities of the objects with physics; their geometry is in object
      * space and follows the entity's Model */
     std::vector<u64>                            moving_objects;
+    /*! Spawned objects (drops, weapons in hand): the lightmap colour where
+     * they are, as placed objects bake theirs into their vertices */
+    std::unordered_map<u64, Vecf3>              spawned_lights;
 
     /*! One looping animation as skin matrices (bind pose model space to
      * animated model space), frame-major */
