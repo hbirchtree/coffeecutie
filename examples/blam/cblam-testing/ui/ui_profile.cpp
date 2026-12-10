@@ -581,3 +581,16 @@ void alloc_profile_provider(compo::EntityContainer& e)
     audio.push_back(cut_dialogue());
     data.bind_extra_rows("audio_options_menu", std::move(audio));
 }
+
+std::string PlayerProfile::chosen_name(libc_types::i32 index) const
+{
+    std::u16string_view name = at(index).name;
+    while(!name.empty() && name.back() == u' ')
+        name.remove_suffix(1);
+    std::u16string_view stock = name;
+    while(!stock.empty() && stock.back() >= u'0' && stock.back() <= u'9')
+        stock.remove_suffix(1);
+    if(name.empty() || stock == u"Player" || stock == u"Player ")
+        return {};
+    return to_utf8(std::u16string(name));
+}

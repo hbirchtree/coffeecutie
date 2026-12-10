@@ -1329,6 +1329,27 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         return std::string(out);
     }
 
+    /* The name, or a random one when it is empty or another player has it */
+    std::string unused_name(Proxy& p, u64 self, std::string name)
+    {
+        auto taken = [&p, self](std::string const& candidate) {
+            for(auto player : p.select<PlayerInfo>())
+                if(player.id() != self && player.get<PlayerInfo>().name == candidate)
+                    return true;
+            return false;
+        };
+        for(int i = 0; i < 16 && (name.empty() || taken(name)); ++i)
+            name = get_random_name();
+        return name;
+    }
+
+    /* A local seat plays under the name its profile chose, if any */
+    std::string seat_name(Proxy& p, u32 controller, u64 self, std::string fallback)
+    {
+        auto chosen = p.subsystem<PlayerProfile>().chosen_name(p.subsystem<LocalLobby>().profile_of(controller));
+        return unused_name(p, self, chosen.empty() ? std::move(fallback) : std::move(chosen));
+    }
+
     /* Effectively unlimited. Nothing renews the certificate, and a server must
      * not stop accepting authenticated clients after some uptime; the verifier
      * does not check expiry either. A leaked key is handled by rotating it. */
@@ -2799,7 +2820,9 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     continue;
 
                 if(!info.bot)
-                    info.name = (info.seat_idx == 0) ? m_host_name : get_random_name();
+                    info.name = seat_name(
+                        p, cam.controller.index.value_or(info.seat_idx), player.id(),
+                        info.seat_idx == 0 ? m_host_name : std::string{});
                 m_local_player_info.push_back(player.ref<PlayerInfo>());
                 if(auto* net = p.get<NetworkInfo>(player.id()))
                     net->changes.viewport = true;
@@ -3222,8 +3245,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                m_net_state.remote_seats.contains(info.seat_idx) ||
                !m_pending_seats.insert(info.seat_idx).second)
                 continue;
-            if(info.name.empty())
-                info.name = get_random_name();
+            info.name = seat_name(p, cam.controller.index.value_or(info.seat_idx), player.id(), info.name);
             /* The seat's profile colour, whether or not it was set on the
              * seat yet */
             info.color = p.subsystem<PlayerProfile>()
@@ -5209,7 +5231,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 info.seat_idx   = 0xFFFF; /* Not one of our local seats */
             }
 
-            (*player.player_info).name  = player_join.player_name.str();
+            (*player.player_info).name =
+                unused_name(p, player.biped.id(), std::string(player_join.player_name.str()));
             (*player.player_info).color = static_cast<u16>(player_join.color);
             /* A spectator watches from the free camera and acts on nothing */
             if(player_join.flags & PlayerJoin::spectator)
@@ -5874,13 +5897,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             if(!net_state.local_player_name)
                 net_state.local_player_name = get_random_name();
             std::string player_name = *net_state.local_player_name;
-            // TODO: Create global storage for player name + save to disk?
-            for(auto player : p.select<PlayerInfo>())
+            for(auto player : p.select<PlayerInfo, PlayerCamera>())
             {
-                auto* info = p.get<PlayerInfo>(player.id());
-                if(info && info->seat_idx == 0 && !info->is_remote())
+                auto [info, cam] = player.components();
+                if(info.seat_idx == 0 && !info.is_remote())
                 {
-                    info->name = player_name;
+                    info.name = player_name =
+                        seat_name(p, cam.controller.index.value_or(0), player.id(), player_name);
                     break;
                 }
             }

@@ -56,6 +56,9 @@ struct PlayerProfile : compo::SubsystemBase
         return profiles.at(editing);
     }
 
+    /*! The profile's name if its player chose one, not a stock "Player N" */
+    std::string chosen_name(libc_types::i32 index) const;
+
     profile_t const& at(libc_types::i32 index) const
     {
         return profiles.at(index >= 0 && static_cast<size_t>(index) < profiles.size() ? static_cast<size_t>(index) : 0);
