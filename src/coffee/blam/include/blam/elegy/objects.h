@@ -523,7 +523,10 @@ struct weapon_t
     be<f32>                          heat_loss_per_second;
     be<f32>                          heat_illumination;
     be<f32>                          overheated_heat_loss_per_second;
-    std::array<u8, 0x21C>            unknown_1;
+    std::array<u8, 0x1FC>            unknown_1;
+    string_id                        weapon_class; /*!< Its holder's stance, e.g. rifle */
+    string_id                        weapon_name;
+    std::array<u8, 0x18>             unknown_3;
     tag_block<weapon_first_person_t> first_person;
     tag_reference<>                  hud_interface;
     tag_block<u8>                    predicted_resources;
@@ -536,6 +539,7 @@ struct weapon_t
 
 static_assert(offsetof(weapon_t, heat_recovery_threshold) == 0x1E4);
 static_assert(offsetof(weapon_t, heat_loss_per_second) == 0x1F4);
+static_assert(offsetof(weapon_t, weapon_class) == 0x3FC);
 static_assert(offsetof(weapon_t, first_person) == 0x41C);
 static_assert(offsetof(weapon_t, magazines) == 0x444);
 static_assert(offsetof(weapon_t, barrels) == 0x45C);
