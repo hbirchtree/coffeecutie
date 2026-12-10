@@ -283,6 +283,16 @@ struct rigid_vertex_t
 
 static_assert(sizeof(rigid_vertex_t) == 0x18);
 
+/*! A particle model's vertex: a rigid one without tangent frame */
+struct particle_model_vertex_t
+{
+    std::array<be<u16>, 4> position;
+    std::array<be<u16>, 2> texcoord;
+    be<u32>                normal;
+};
+
+static_assert(sizeof(particle_model_vertex_t) == 0x10);
+
 /*! Decorator mesh vertex: the rigid layout without its tangent frame */
 struct decorator_vertex_t
 {
