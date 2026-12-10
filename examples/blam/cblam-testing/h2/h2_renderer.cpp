@@ -824,7 +824,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                     caster.animated = d.tag.animated;
                     caster.cmd.instances.offset =
                         animated_slot(scene, static_cast<size_t>(d.tag.animated));
-                    model = &scene.animated_objects[d.tag.animated].transform;
+                    model = &m_instances[caster.cmd.instances.offset];
                 } else
                     continue;
                 caster.bounds = d.bounds.w >= 0.f ? world::place_sphere(*model, d.bounds)
