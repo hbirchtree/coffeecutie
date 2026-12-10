@@ -2600,11 +2600,14 @@ struct H3MapLoader : compo::SubsystemBase
                             }
                     if(gun)
                         hold_weapon(id, model, *gun, position);
+                    bool const holding = gun && !m_held_weapons.empty() && m_held_weapons.back().unit == id;
                     m_brain.members.push_back({
                         .entity  = id,
                         .weapon  = gun ? GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, gun->tag_id)
                                        : GameTag<blam::tag_class_t::weap>{},
                         .team    = static_cast<u16>(team_of(squad, *unit_ref)),
+                        .held    = holding ? m_held_weapons.back().entity : 0,
+                        .muzzle  = holding ? muzzle_of(*gun) : Vecf3{},
                     });
                     actors++;
                 }
@@ -2666,6 +2669,18 @@ struct H3MapLoader : compo::SubsystemBase
                                glm::mat4_cast(Quatf(r.w, r.x, r.y, r.z));
                     }
         return std::nullopt;
+    }
+
+    /* A weapon's primary trigger in its default pose, weapon space */
+    Vecf3 muzzle_of(el::tag_reference<> const& weapon) const
+    {
+        auto const view  = el::object_view::of(*m_map, weapon);
+        auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+        if(!model)
+            return {};
+        auto const nodes = el::node_matrices(*m_map, *model, el::default_pose(*m_map, *model));
+        auto const at    = named_marker(*model, "primary_trigger", nodes);
+        return at ? Vecf3((*at)[3]) : Vecf3{};
     }
 
     /* A unit's weapon in its right hand, posed as its idle starts */
