@@ -965,6 +965,12 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      state["objects"] = nlohmann::json::array();
                      for(auto& [_, object] : objects)
                          state["objects"].push_back(std::move(object));
+                     state["netgame_flags"] = nlohmann::json::array();
+                     for(auto const& flag : e.subsystem_cast<BlamFiles<halo_version>>().netgame_flags)
+                         state["netgame_flags"].push_back(
+                             {{"type", static_cast<u32>(flag.type)},
+                              {"team", flag.team_index},
+                              {"position", {flag.pos.x, flag.pos.y, flag.pos.z}}});
 
                      /* state_json is a named local, not a temporary passed
                       * straight into ofString(): BytesConst::ofString's

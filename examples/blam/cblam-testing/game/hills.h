@@ -66,14 +66,8 @@ template<typename V>
 std::vector<hill_t> of(BlamFiles<V> const& files)
 {
     std::vector<hill_t> out;
-    auto const*         scenario = files.container.scenario().value_or(nullptr);
-    if(!scenario)
-        return out;
-    auto flags = scenario->netgame.flags.data(files.container.magic);
-    if(!flags.has_value())
-        return out;
     std::map<libc_types::u16, std::vector<typing::vector_types::Vecf3>> corners;
-    for(auto const& flag : flags.value())
+    for(auto const& flag : files.netgame_flags)
         if(flag.type == blam::scn::multiplayer_flag::flag_type_t::hill_flag)
             corners[flag.team_index].push_back(flag.pos);
     for(auto const& [_, points] : corners)

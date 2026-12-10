@@ -62,6 +62,16 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
         auto&       state = p.template subsystem<GameState>();
         if(m_load_generation != files.load_generation)
             begin(state, files);
+        else if(m_flags_revision != files.flags_revision)
+        {
+            /* Forge moved a base: a flag at home goes along */
+            auto const before = state.flags;
+            bases(state, files);
+            for(size_t team = 0; team < GameState::ball; team++)
+                if(m_spawned[team] && state.flags[team].carrier < 0 && !state.flags[team].taken &&
+                   before[team].base != state.flags[team].base)
+                    reset(p, state, team);
+        }
         arm_infected(p, state);
         bool const ctf     = state.game_type == GameSetup::game_type_t::ctf;
         bool const oddball = state.game_type == GameSetup::game_type_t::oddball;
@@ -101,14 +111,16 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
         m_released        = {-1, -1, -1};
         m_ball_spawns.clear();
         m_touching.clear();
-        auto const* scenario = files.container.scenario().value_or(nullptr);
-        if(!scenario)
-            return;
-        auto flags = scenario->netgame.flags.data(files.container.magic);
-        if(!flags.has_value())
-            return;
+        bases(state, files);
+    }
+
+    /* Each team's base, and the ball's spawns, from the flags as they lie */
+    void bases(GameState& state, BlamFiles<halo_version> const& files)
+    {
+        m_flags_revision = files.flags_revision;
+        m_ball_spawns.clear();
         using type_t = blam::scn::multiplayer_flag::flag_type_t;
-        for(auto const& flag : flags.value())
+        for(auto const& flag : files.netgame_flags)
             if(flag.type == type_t::ctf_flag && flag.team_index < state.flags.size())
             {
                 auto& kept  = state.flags[flag.team_index];
@@ -424,6 +436,7 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
     std::shared_ptr<GameEventBus::queue_type<FlagCommandEvent>> m_command_queue;
     std::vector<FlagCommandEvent>                               m_commands;
     u32                                                         m_load_generation{0};
+    u32                                                         m_flags_revision{0};
     std::array<blam::tag_t const*, 3>                           m_weapon{}; /*!< Each slot's: flag, flag, ball */
     std::array<bool, 3>                                         m_active{}; /*!< In play for this game type */
     std::array<bool, 3>                                         m_spawned{};

@@ -663,6 +663,7 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
         files.container   = std::move(map.value());
         files.bitmap_file = std::move(bitmap_data);
         repair_classes(files.container);
+        files.reset_netgame_flags();
 
         auto&     gbus = e.subsystem_cast<GameEventBus>();
         GameEvent event{GameEvent::MapLoadFinished};
