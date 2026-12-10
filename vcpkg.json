@@ -80,7 +80,7 @@
             "description": "GameNetworkingSockets",
             "dependencies": [
                 { "name": "gamenetworkingsockets", "platform": "!emscripten" },
-                { "name": "gamenetworkingsockets", "features": ["webrtc-datachannel"], "platform": "!emscripten & !android & !ios" },
+                { "name": "gamenetworkingsockets", "features": ["webrtc-datachannel"], "platform": "!emscripten & !ios" },
                 { "name": "gamenetworkingsockets", "features": ["webrtc-datachannel"], "platform": "emscripten" }
             ]
         },
