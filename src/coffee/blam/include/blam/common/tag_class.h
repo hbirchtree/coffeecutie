@@ -112,6 +112,7 @@ enum class tag_class_t : libc_types::u32
     phys    = tag_fourcc("phys"), /* Physics */
     play    = tag_fourcc("play"), /* Resource layout table */
     pmov    = tag_fourcc("pmov"),
+    pmdf    = tag_fourcc("pmdf"), /* Particle model (Halo 3) */
     pphy    = tag_fourcc("pphy"), /* Point physics */
     proj    = tag_fourcc("proj"), /* Projectile */
     prt3    = tag_fourcc("prt3"),

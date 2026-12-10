@@ -116,6 +116,14 @@ bool mesh_buffers::decode(
             for(int c = 0; c < 2; c++)
                 v.texcoord[c] = compression_t::expand(unpack_unorm16(d.texcoord[c]), compression->texcoord[c]);
             v.normal = unpack_dhen3n(d.normal);
+        } else if(format == vertex_format_t::particle_model && stride >= sizeof(particle_model_vertex_t) && compression)
+        {
+            auto const& m = *reinterpret_cast<particle_model_vertex_t const*>(at);
+            for(int c = 0; c < 3; c++)
+                v.position[c] = compression_t::expand(unpack_unorm16(m.position[c]), compression->position[c]);
+            for(int c = 0; c < 2; c++)
+                v.texcoord[c] = compression_t::expand(unpack_unorm16(m.texcoord[c]), compression->texcoord[c]);
+            v.normal = unpack_dhen3n(m.normal);
         } else
             return false;
     }
