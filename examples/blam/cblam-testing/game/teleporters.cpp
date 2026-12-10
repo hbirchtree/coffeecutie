@@ -17,18 +17,20 @@ namespace {
 using flag_t = blam::scn::multiplayer_flag;
 
 /* The map's teleporter flags, either end */
-std::vector<flag_t const*> teleporter_flags(BlamFiles<halo_version> const& files)
+std::vector<flag_t> teleporter_flags(BlamFiles<halo_version> const& files)
+{
+    std::vector<flag_t> out;
+    for(auto const& flag : files.netgame_flags)
+        if(flag.type == flag_t::teleport_from || flag.type == flag_t::teleport_to)
+            out.push_back(flag);
+    return out;
+}
+
+std::vector<flag_t const*> pointers(std::vector<flag_t> const& flags)
 {
     std::vector<flag_t const*> out;
-    auto const* scenario = files.container.scenario().value_or(nullptr);
-    if(!scenario)
-        return out;
-    auto flags = scenario->netgame.flags.data(files.container.magic);
-    if(!flags.has_value())
-        return out;
-    for(auto const& flag : flags.value())
-        if(flag.type == flag_t::teleport_from || flag.type == flag_t::teleport_to)
-            out.push_back(&flag);
+    for(auto const& flag : flags)
+        out.push_back(&flag);
     return out;
 }
 
@@ -45,7 +47,8 @@ bool teleporter_hop(BlamFiles<halo_version> const& files, Vecf3 const& before, V
 {
     /* Eyes, and reports a few frames apart: looser than the pads themselves */
     constexpr f32 reach = 3.f;
-    auto const    flags = teleporter_flags(files);
+    auto const    store = teleporter_flags(files);
+    auto const    flags = pointers(store);
     for(auto const* from : flags)
         if(from->type == flag_t::teleport_from && on(*from, before, reach, reach, reach))
             for(auto const* to : flags)
@@ -83,11 +86,16 @@ struct Teleporters : compo::RestrictedSubsystem<Teleporters, TeleporterManifest>
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
         if(m_load_generation != files.load_generation)
         {
-            m_load_generation = files.load_generation;
-            m_flags           = teleporter_flags(files);
             m_inside.clear();
             m_next.clear();
             m_waited.clear();
+        }
+        if(m_load_generation != files.load_generation || m_flags_revision != files.flags_revision)
+        {
+            m_load_generation = files.load_generation;
+            m_flags_revision  = files.flags_revision;
+            m_store           = teleporter_flags(files);
+            m_flags           = pointers(m_store);
         }
         if(m_flags.empty())
             return;
@@ -285,6 +293,8 @@ struct Teleporters : compo::RestrictedSubsystem<Teleporters, TeleporterManifest>
 
     time_point                 m_last{};
     u32                        m_load_generation{0};
+    u32                        m_flags_revision{0};
+    std::vector<flag_t>        m_store;
     std::vector<flag_t const*> m_flags;
     std::map<u64, bool>        m_inside;
     std::map<u16, u32>         m_next;

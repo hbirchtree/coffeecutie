@@ -1,6 +1,7 @@
 #include "game/forge_controller.h"
 
 #include "loading/blam_files.h"
+#include "physics.h"
 #include "components.h"
 #include "crunched/loading_screen.h"
 #include "data.h"
@@ -29,7 +30,8 @@ using ForgeControllerManifest = compo::SubsystemManifest<
         ScreenClear,
         ScreenText,
         GameEventBus,
-        const BlamFiles<halo_version>,
+        PhysicsBus,
+        BlamFiles<halo_version>,
         const LoadingStatus,
         const NetworkState
     >,
@@ -131,6 +133,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 .sampler  = forge_cursor_smp,
             });
             draw_menu(p, player.id(), buttons, camera, bounds, fb_size.h);
+            draw_flags(p, player.id(), camera, bounds);
             if(holding)
                 draw_help(p, bounds, fb_size.h);
             buttons.frame_end();
@@ -224,8 +227,9 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         top = -1,
         objects,
         spawns, /*!< Weapons that come back once taken */
+        flags,  /*!< The map's netgame flags, picked up and put down */
     };
-    static constexpr std::array<std::u16string_view, 2> section_titles = {u"Objects", u"Spawns"};
+    static constexpr std::array<std::u16string_view, 3> section_titles = {u"Objects", u"Spawns", u"Flags"};
 
     struct menu_t
     {
@@ -351,13 +355,15 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             auto const* weapons = weapon_group();
             return weapons ? static_cast<u32>(weapons->entries.size()) : 0u;
         }
+        if(menu.section == section_t::flags)
+            return static_cast<u32>(m_flag_rows.size());
         if(menu.group < 0)
             return static_cast<u32>(m_groups.size());
         return static_cast<u32>(m_groups[menu.group].entries.size());
     }
 
     void navigate(
-        Proxy& p, menu_t& menu, buttons_t const& pressed, PlayerCamera const& camera, bool may_spawn)
+        Proxy& p, u64 player, menu_t& menu, buttons_t const& pressed, PlayerCamera const& camera, bool may_spawn)
     {
         u32 const rows = rows_of(menu);
         if(pressed.up && menu.row > 0)
@@ -376,6 +382,20 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 menu = {.row = static_cast<u32>(menu.section)};
             else if(pressed.accept && rows && may_spawn)
                 spawn(p, weapon_group()->entries[menu.row], camera, true);
+        } else if(menu.section == section_t::flags)
+        {
+            /* A picks the flag up, and A again puts it where it is shown */
+            auto carried = m_carried.find(player);
+            if(carried != m_carried.end())
+            {
+                if(pressed.accept)
+                    put_down(p, carried->second, camera);
+                if(pressed.accept || pressed.cancel)
+                    m_carried.erase(carried);
+            } else if(back)
+                menu = {.row = static_cast<u32>(menu.section)};
+            else if(pressed.accept && rows && may_spawn)
+                m_carried[player] = m_flag_rows[menu.row];
         } else if(menu.group < 0)
         {
             if(enter)
@@ -427,6 +447,131 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         p.subsystem<GameEventBus>().inject(ev, &spawn);
     }
 
+    /* ---- Netgame flags ---- */
+
+    using flag_t = blam::scn::multiplayer_flag;
+
+    /* The flags Forge moves: all but the hills, whose corners shape them */
+    void refresh_flags(BlamFiles<halo_version> const& files)
+    {
+        if(files.flags_revision == m_flags_revision && files.load_generation == m_flags_generation)
+            return;
+        if(files.load_generation != m_flags_generation)
+            m_carried.clear();
+        m_flags_revision   = files.flags_revision;
+        m_flags_generation = files.load_generation;
+        m_flag_rows.clear();
+        m_flag_info.clear();
+        for(u32 i = 0; i < files.netgame_flags.size(); i++)
+        {
+            auto const& flag = files.netgame_flags[i];
+            m_flag_info.push_back({flag.type, flag.team_index, flag.pos});
+            if(flag.type != flag_t::hill_flag)
+                m_flag_rows.push_back(i);
+        }
+    }
+
+    std::u16string flag_label(u32 index) const
+    {
+        auto const& flag = m_flag_info[index];
+        auto const  n    = widen(std::to_string(flag.team));
+        switch(flag.type)
+        {
+        case flag_t::ctf_flag:
+            return flag.team == 0 ? u"CTF flag (red)" : flag.team == 1 ? u"CTF flag (blue)" : u"CTF flag " + n;
+        case flag_t::ctf_vehicle:
+            return u"CTF vehicle " + n;
+        case flag_t::oddball_spawn:
+            return u"Oddball spawn " + n;
+        case flag_t::race_track:
+            return u"Race checkpoint " + n;
+        case flag_t::race_vehicle:
+            return u"Race vehicle " + n;
+        case flag_t::vegas_bank:
+            return u"Vegas bank " + n;
+        case flag_t::teleport_from:
+            return u"Teleporter entrance " + n;
+        case flag_t::teleport_to:
+            return u"Teleporter exit " + n;
+        default:
+            return u"Flag " + n;
+        }
+    }
+
+    static Vecf3 flag_colour(flag_t::flag_type_t type, u16 team)
+    {
+        switch(type)
+        {
+        case flag_t::ctf_flag:
+            return team == 0 ? Vecf3{1.5f, .2f, .15f} : Vecf3{.2f, .4f, 1.5f};
+        case flag_t::oddball_spawn:
+            return {1.5f, 1.2f, .2f};
+        case flag_t::race_track:
+            return {.3f, 1.5f, .3f};
+        case flag_t::teleport_from:
+        case flag_t::teleport_to:
+            return {1.2f, .3f, 1.5f};
+        default:
+            return {1.2f, 1.2f, 1.2f};
+        }
+    }
+
+    /* Where a carried flag would go: the surface looked at, or ahead */
+    Vecf3 aimed_spot(Proxy& p, PlayerCamera const& camera)
+    {
+        Vecf3 const forward = glm::transpose(Matf3(camera.rotation)) * Vecf3{0.f, 0.f, -1.f};
+        Physics::Event   ev{Physics::Event::Raycast};
+        Physics::Raycast ray{
+            .from           = camera.camera.position,
+            .to             = camera.camera.position + forward * flag_reach,
+            .structure_only = true,
+        };
+        p.subsystem<PhysicsBus>().process(ev, &ray);
+        return ray.hit ? ray.point : camera.camera.position + forward * spawn_distance;
+    }
+
+    void put_down(Proxy& p, u32 index, PlayerCamera const& camera)
+    {
+        auto& files = p.subsystem<BlamFiles<halo_version>>();
+        if(index >= files.netgame_flags.size())
+            return;
+        files.netgame_flags[index].pos = aimed_spot(p, camera);
+        files.flags_revision++;
+    }
+
+    /* Each flag a marker, the carried one where it would go */
+    void draw_flags(Proxy& p, u64 player, PlayerCamera const& camera, Vecf4 const& bounds)
+    {
+        auto&      extra_quads = p.subsystem<ScreenClear>().extra_quads;
+        auto const carried     = m_carried.find(player);
+        auto const mark = [&](Vecf3 const& at, Vecf3 const& colour, f32 scale) {
+            Vecf4 const clip = camera.matrix * Vecf4(at, 1.f);
+            if(clip.w <= 1e-4f)
+                return;
+            Vecf2 const ndc = Vecf2(clip) / clip.w;
+            if(std::abs(ndc.x) > 1.f || std::abs(ndc.y) > 1.f)
+                return;
+            f32 const   size = bounds.w * .03f * scale;
+            Vecf2 const spot{bounds.x + (ndc.x * .5f + .5f) * bounds.z, bounds.y + (ndc.y * .5f + .5f) * bounds.w};
+            extra_quads.push_back({
+                .position     = spot + Vecf2{-size / 2, size / 2},
+                .size         = Vecf2{size, -size},
+                .atlas_offset = Vecf2{0.f, 0.5f},
+                .atlas_scale  = Vecf2{0.5f, 0.5f},
+                .tint         = Vecf4(colour, .9f),
+                .sampler      = forge_cursor_smp,
+            });
+        };
+        for(u32 index : m_flag_rows)
+        {
+            auto const& flag = m_flag_info[index];
+            if(carried != m_carried.end() && carried->second == index)
+                mark(aimed_spot(p, camera), flag_colour(flag.type, flag.team), 1.6f);
+            else
+                mark(flag.pos + Vecf3{0.f, 0.f, .2f}, flag_colour(flag.type, flag.team), 1.f);
+        }
+    }
+
     void draw_menu(
         Proxy&              p,
         u64                 player,
@@ -438,7 +583,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         refresh_catalog(p.subsystem<BlamFiles<halo_version>>(), p.subsystem<LoadingStatus>());
         auto& menu = m_menus[player];
         auto const* info = p.template get<PlayerInfo>(player);
-        navigate(p, menu, pressed, camera, info && info->permissions.spawn);
+        refresh_flags(p.subsystem<BlamFiles<halo_version>>());
+        navigate(p, player, menu, pressed, camera, info && info->permissions.spawn);
 
         auto& extra_quads = p.subsystem<ScreenClear>().extra_quads;
         auto& text        = p.subsystem<ScreenText>().lines;
@@ -474,7 +620,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         std::u16string header =
             menu.section == section_t::top
                 ? u"Forge"
-                : u"< " + (menu.group < 0 || menu.section == section_t::spawns
+                : u"< " + (menu.group < 0 || menu.section != section_t::objects
                                ? std::u16string(section_titles[static_cast<size_t>(menu.section)])
                                : m_groups[menu.group].title);
         if(rows)
@@ -493,6 +639,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             std::u16string label =
                 menu.section == section_t::top      ? std::u16string(section_titles[idx])
                 : menu.section == section_t::spawns ? weapon_group()->entries[idx].label
+                : menu.section == section_t::flags  ? flag_label(m_flag_rows[idx])
                 : menu.group < 0
                     ? m_groups[idx].title + u" (" +
                           widen(std::to_string(m_groups[idx].entries.size())) +
@@ -633,6 +780,19 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     std::map<blam::tag_t const*, std::u16string>       m_folders;
     std::map<u64, menu_t>                              m_menus;
     std::map<u64, buttons_t>                           m_buttons;
+
+    struct flag_info_t
+    {
+        flag_t::flag_type_t type;
+        u16                 team;
+        Vecf3               pos;
+    };
+    u32                      m_flags_revision{0};
+    u32                      m_flags_generation{0};
+    std::vector<u32>         m_flag_rows; /*!< Into the netgame flags, the menu's order */
+    std::vector<flag_info_t> m_flag_info;
+    std::map<u64, u32>       m_carried; /*!< Each player's flag in hand */
+    static constexpr f32     flag_reach = 40.f;
 };
 
 void alloc_forge_controller(compo::EntityContainer &e)
