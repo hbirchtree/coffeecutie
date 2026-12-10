@@ -2102,6 +2102,7 @@ struct ResourceLoader
         model.litter        = spawn.litter;
         model.change_colors = spawn.change_colors;
         model.camouflaged   = spawn.camouflaged;
+        model.scale         = spawn.scale;
         if(model_it != index.end())
         {
             model.tag          = &(*model_it);
