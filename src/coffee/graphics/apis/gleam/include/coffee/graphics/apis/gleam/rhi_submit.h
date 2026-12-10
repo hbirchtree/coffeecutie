@@ -96,6 +96,11 @@ inline optional<tuple<error, std::string_view>> api::submit(
                                     : command.render_target.lock();
     auto        vao           = command.vertices.lock();
 
+    /* Empty draws are no-ops; Adreno logs a warning for each */
+    std::erase_if(data, [&call](auto const& d) {
+        return (call.indexed ? d.elements.count : d.arrays.count) == 0 ||
+               (call.instanced && d.instances.count == 0);
+    });
     if(data.empty())
         return std::nullopt;
 
