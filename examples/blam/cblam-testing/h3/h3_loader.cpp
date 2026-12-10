@@ -2514,7 +2514,7 @@ struct H3MapLoader : compo::SubsystemBase
                         .entity  = id,
                         .weapon  = gun ? GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, gun->tag_id)
                                        : GameTag<blam::tag_class_t::weap>{},
-                        .hostile = team_of(squad, *unit_ref) >= hostile_team && gun,
+                        .hostile = team_of(squad, *unit_ref) >= hostile_team,
                     });
                     actors++;
                 }
