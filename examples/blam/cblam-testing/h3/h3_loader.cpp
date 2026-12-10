@@ -567,13 +567,13 @@ struct H3MapLoader : compo::SubsystemBase
         };
         look.palettized = view && view.option("albedo").starts_with("palettized");
         look.texture    = texture("base_map", look.palettized ? nullptr : &look.curve);
-        /* A sheet of sprites draws its sequence's first */
+        /* A sheet of sprites: each particle draws one of its sequence's */
         if(auto const* slot = view ? view.texture("base_map") : nullptr)
             if(auto const bitmap = map.get<el::bitmap_t>(slot->bitmap))
                 if(auto const sequences = map.span(bitmap->sequences);
                    sequence >= 0 && static_cast<size_t>(sequence) < sequences.size())
-                    if(auto const sprites = map.span(sequences[static_cast<size_t>(sequence)].sprites); !sprites.empty())
-                        look.sprite = {sprites[0].left.value(), sprites[0].right.value(), sprites[0].top.value(), sprites[0].bottom.value()};
+                    for(auto const& sprite : map.span(sequences[static_cast<size_t>(sequence)].sprites))
+                        look.sprites.push_back({sprite.left.value(), sprite.right.value(), sprite.top.value(), sprite.bottom.value()});
         if(look.palettized)
         {
             look.palette   = texture("palette", &look.curve);
@@ -726,6 +726,7 @@ struct H3MapLoader : compo::SubsystemBase
                         .scale             = particle_property(emitter.scale),
                         .tint              = particle_property(emitter.tint),
                         .alpha             = particle_property(emitter.alpha),
+                        .alpha_black_point = particle_property(emitter.alpha_black_point),
                         .gravity           = movement_property(emitter, 0),
                         .drag              = movement_property(emitter, 1),
                     });
