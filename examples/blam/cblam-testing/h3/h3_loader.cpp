@@ -1771,6 +1771,7 @@ struct H3MapLoader : compo::SubsystemBase
     /* One static body for the loaded structure BSP */
     void submit_collision(std::shared_ptr<CollisionMesh> mesh, u64 id)
     {
+        m_scene.particles.add_surfaces(*mesh);
         world::submit_static_collision(m_container.subsystem_cast<PhysicsBus>(), std::move(mesh), id);
     }
 

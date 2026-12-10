@@ -2,12 +2,14 @@
 
 #include "../components.h"
 #include "../game_events.h"
+#include "../world/decal_clip.h"
 #include "../world/types.h"
 #include "particle_sim.h"
 
 #include <coffee/graphics/apis/gleam/rhi.h>
 #include <coffee/graphics/apis/gleam/rhi_submit.h>
 
+#include <numeric>
 #include <random>
 #include <unordered_map>
 
@@ -65,6 +67,14 @@ struct library_t
     std::vector<system_t>                                 systems;
     std::vector<decal_t>                                  decals;
     std::unordered_map<libc_types::u32, std::vector<u32>> decals_of;    /*!< effe tag to decals */
+    world::decal_surfaces_t                               surfaces;     /*!< What decals are clipped to */
+
+    /*! A collision mesh's triangles, for decals to lie on */
+    void add_surfaces(world::CollisionMesh const& mesh)
+    {
+        for(size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
+            surfaces.add({mesh.vertices[mesh.indices[i]], mesh.vertices[mesh.indices[i + 1]], mesh.vertices[mesh.indices[i + 2]]});
+    }
     std::vector<look_t>                                   looks;
     std::vector<volume_t>                                 volumes;
     std::unordered_map<libc_types::u32, std::vector<u32>> effects;      /*!< effe tag to systems */
@@ -75,6 +85,7 @@ struct library_t
         systems.clear();
         decals.clear();
         decals_of.clear();
+        surfaces.clear();
         looks.clear();
         volumes.clear();
         effects.clear();
@@ -129,9 +140,23 @@ struct drawer_t
         f32   lifespan{0.f};
         f32   decay{0.f};
         u32   look{0};
+        /*! Clipped to the surfaces it covers; empty draws the square */
+        std::vector<Vecf3> positions;
+        std::vector<Vecf2> uv;
     };
 
-    static constexpr size_t max_marks = 256;
+    /*! A clipped mark's corner, drawn as a record of its own */
+    struct corner_t
+    {
+        Vecf3 position{0.f};
+        Vecf2 uv{0.f};
+        Vecf4 color{1.f};
+        u32   look{0};
+    };
+
+    static constexpr size_t max_marks     = 256;
+    static constexpr f32    mark_facing   = .3f; /*!< Surfaces turned further away are not marked */
+    std::vector<corner_t>   corners;
     static constexpr f32    mark_lift = .005f; /*!< Off the surface, against z-fighting */
 
     std::vector<mark_t> marks;
@@ -148,7 +173,7 @@ struct drawer_t
             auto const& decal = library.decals[index];
             if(marks.size() >= max_marks)
                 marks.erase(marks.begin());
-            marks.push_back({
+            mark_t m{
                 .position = impact.position + impact.normal * mark_lift,
                 .normal   = impact.normal,
                 .color    = glm::mix(decal.color_lower, decal.color_upper, between({0.f, 1.f})),
@@ -157,7 +182,16 @@ struct drawer_t
                 .lifespan = between(decal.lifespan),
                 .decay    = between(decal.decay),
                 .look     = decal.look,
-            });
+            };
+            if(!library.surfaces.empty() && m.size > 0.f)
+            {
+                Vecf3 const n      = glm::normalize(impact.normal);
+                Vecf3 const helper = std::abs(n.z) < .9f ? Vecf3(0.f, 0.f, 1.f) : Vecf3(1.f, 0.f, 0.f);
+                Vecf3 const x      = glm::normalize(glm::cross(n, helper)), y = glm::cross(n, x);
+                Vecf3 const t      = x * std::cos(m.rotation) + y * std::sin(m.rotation);
+                world::clip_decal(library.surfaces, impact.position, n, t, glm::cross(n, t), m.size * .5f, mark_lift, mark_facing, m.positions, m.uv, true);
+            }
+            marks.push_back(std::move(m));
         }
     }
 
@@ -170,6 +204,12 @@ struct drawer_t
             f32 const fade = m.age <= m.lifespan ? 1.f : 1.f - (m.age - m.lifespan) / std::max(m.decay, 1e-3f);
             if(fade <= 0.f)
                 continue;
+            if(!m.positions.empty())
+            {
+                for(size_t i = 0; i < m.positions.size(); i++)
+                    corners.push_back({m.positions[i], m.uv[i], Vecf4(m.color, fade), m.look});
+                continue;
+            }
             sprites.push_back({
                 .position = m.position,
                 .velocity = m.normal,
@@ -285,6 +325,7 @@ struct drawer_t
         fly(library, dt);
         sim.step(dt);
         sprites.clear();
+        corners.clear();
         age_marks(dt);
         sim.sprites(sprites);
         /* Light volumes string out behind their flights */
@@ -300,14 +341,19 @@ struct drawer_t
                             .color    = sprite.color,
                             .look     = library.volumes[v].look,
                         });
-        if(sprites.empty() || !out.program || !out.api)
+        if((sprites.empty() && corners.empty()) || !out.program || !out.api)
             return;
         std::stable_sort(sprites.begin(), sprites.end(), [](auto const& a, auto const& b) { return a.look < b.look; });
+        /* Whole triangles of one look stay together */
+        std::vector<u32> order(corners.size() / 3);
+        std::iota(order.begin(), order.end(), 0u);
+        std::stable_sort(order.begin(), order.end(), [this](u32 a, u32 b) { return corners[a * 3].look < corners[b * 3].look; });
 
         /* Three texels a particle: position and size, colour, velocity and rotation */
-        constexpr u32 width = 3 * 1024;
-        size_t const  count = std::min(sprites.size(), sim.budget);
-        u32 const     need  = static_cast<u32>((count * 3 + width - 1) / width);
+        constexpr u32 width   = 3 * 1024;
+        size_t const  count   = std::min(sprites.size(), sim.budget);
+        size_t const  records = count + corners.size();
+        u32 const     need    = static_cast<u32>((records * 3 + width - 1) / width);
         if(!instances || rows < need)
         {
             rows      = std::max<u32>(need, 2);
@@ -324,6 +370,14 @@ struct drawer_t
             texels[i * 3]     = Vecf4(s.position, s.size);
             texels[i * 3 + 1] = s.color;
             texels[i * 3 + 2] = Vecf4(s.axis * std::max(glm::length(s.velocity), 1e-4f), s.rotation);
+        }
+        for(size_t k = 0; k < order.size() * 3; k++)
+        {
+            auto const&  c = corners[order[k / 3] * 3 + k % 3];
+            size_t const i = count + k;
+            texels[i * 3]     = Vecf4(c.position, 0.f);
+            texels[i * 3 + 1] = c.color;
+            texels[i * 3 + 2] = Vecf4(c.uv, 0.f, 0.f);
         }
         auto const* bytes = reinterpret_cast<libc_types::u8 const*>(texels.data());
         instances->upload(
@@ -360,24 +414,17 @@ struct drawer_t
             .view  = typing::vector_types::Veci4{0, 0, out.size.x, out.size.y},
             .depth = gfx::depth_state{.range = typing::vector_types::Vecd2{0.0, 1.0}, .reversed = true},
         };
-        for(size_t from = 0; from < count;)
-        {
-            u32 const look = sprites[from].look;
-            size_t    to   = from;
-            while(to < count && sprites[to].look == look)
-                to++;
+        /* One look's records, from `from` to `to`: instanced quads, or a vertex each */
+        auto submit = [&](u32 look, size_t from, size_t to, bool mesh) {
             look_t const* style = look < library.looks.size() ? &library.looks[look] : nullptr;
             if(style && style->hidden)
-            {
-                from = to;
-                continue;
-            }
+                return;
             first               = static_cast<i32>(from);
             palettized          = style && style->palettized ? 1 : 0;
             multiply            = style ? style->multiply : 0;
             sprite              = style ? style->sprite : typing::vector_types::Vecf4(0.f, 1.f, 0.f, 1.f);
             curve               = style ? style->curve : 2.f;
-            billboard           = style ? (style->ribbon ? 2 : style->billboard) : 0;
+            billboard           = mesh ? 7 : style ? (style->ribbon ? 2 : style->billboard) : 0;
             /* Motion blur as the games frame it: the distance of a 30 Hz frame */
             stretch       = style ? (style->ribbon ? 1.f : style->stretch / 30.f) : 0.f;
             auto samplers = gfx::make_sampler_list(
@@ -389,8 +436,8 @@ struct drawer_t
                 gfx::sampler_definition_t{
                     stage_t::Fragment, {"alpha_map", 3}, style && style->alpha_map.sampler ? style->alpha_map.sampler : out.white});
             draw_data.resize(1);
-            draw_data[0].arrays    = {.count = 6, .offset = 0};
-            draw_data[0].instances = {.count = static_cast<u32>(to - from), .offset = 0};
+            draw_data[0].arrays    = {.count = mesh ? static_cast<u32>(to - from) : 6u, .offset = 0};
+            draw_data[0].instances = {.count = mesh ? 1u : static_cast<u32>(to - from), .offset = 0};
             out.api->submit(
                 {
                     .program       = out.program,
@@ -405,6 +452,24 @@ struct drawer_t
                 view,
                 gfx::depth_extended_state{.depth_write = false},
                 gfx::blend_state{.additive = !style || (style->additive && !style->multiply), .multiply = style && style->multiply != 0});
+        };
+        /* Decals under what flies above them */
+        for(size_t from = 0; from < order.size() * 3;)
+        {
+            u32 const look = corners[order[from / 3] * 3].look;
+            size_t    to   = from;
+            while(to < order.size() * 3 && corners[order[to / 3] * 3].look == look)
+                to += 3;
+            submit(look, count + from, count + to, true);
+            from = to;
+        }
+        for(size_t from = 0; from < count;)
+        {
+            u32 const look = sprites[from].look;
+            size_t    to   = from;
+            while(to < count && sprites[to].look == look)
+                to++;
+            submit(look, from, to, false);
             from = to;
         }
     }
