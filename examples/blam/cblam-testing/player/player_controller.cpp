@@ -924,7 +924,7 @@ struct PlayerController
         NetworkInfo&        net,
         PhysicsBus&         physics,
         bool                playing,
-        time_point const&   t)
+        time_point const&)
     {
         // TODO: Check for changes in position on physics movement
         net.changes.transform = net.changes.viewport = true;
@@ -967,7 +967,10 @@ struct PlayerController
 
         auto const* data     = p.get<PhysicsData>(id);
         bool const  grounded = data && data->enabled && data->grounded;
-        f32 const   jump     = take_jump(m_jumps[id], input.intent, grounded, t)
+        /* Buffer, coyote time and cooldown count ticks, not frames */
+        time_point const now{std::chrono::duration_cast<time_point::duration>(std::chrono::microseconds(
+            static_cast<libc_types::i64>(p.template subsystem<TickClock>().tick()) * TickClock::tick_us))};
+        f32 const   jump     = take_jump(m_jumps[id], input.intent, grounded, now)
                                    ? info.biped.jump_velocity
                                    : 0.f;
 
