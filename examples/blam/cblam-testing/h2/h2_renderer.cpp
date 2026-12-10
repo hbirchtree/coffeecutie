@@ -523,6 +523,10 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             auto const* model = p.template get<Model>(id);
             m_moving_valid[i] = model != nullptr;
             m_instances.push_back(model ? model->transform : Matf4(1.f));
+            /* A spawned object's light rides in the bottom row, which h2.vert clears */
+            if(auto light = scene.spawned_lights.find(id); light != scene.spawned_lights.end())
+                for(int c = 0; c < 3; c++)
+                    m_instances.back()[c][3] = std::max(light->second[c], 1e-3f);
         }
         /* A unit's look goes where its body walks and turns */
         for(auto const& object : scene.animated_objects)

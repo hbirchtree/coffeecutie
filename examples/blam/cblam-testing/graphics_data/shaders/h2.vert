@@ -34,7 +34,9 @@ layout(location=28) uniform vec2 bump_scale;
  * the camera at sea level: water_fan x = on, y = sea level */
 layout(location=46) uniform vec2 water_fan;
 layout(location=47) uniform vec2 water_eye;
-/* Object space to world, per draw (the instance): identity for structure */
+/* Object space to world, per draw (the instance): identity for structure.
+ * A spawned object's light rides in the bottom row, where an affine
+ * transform holds zeroes */
 layout(binding=0, std140) uniform H2Instances
 {
     mat4 data[64];
@@ -52,6 +54,10 @@ layout(location=96) uniform mat4 bones[64]; /* 96-351 */
 void main()
 {
     mat4 instance_model = instances.data[gl_InstanceID];
+    vec3 spawned_light  = vec3(instance_model[0][3], instance_model[1][3], instance_model[2][3]);
+    instance_model[0][3] = 0.0;
+    instance_model[1][3] = 0.0;
+    instance_model[2][3] = 0.0;
     vec4 local = vec4(position, 1.0);
     vec3 ln    = normal;
     skin_vertex(bone_nodes, bone_weights, local, ln);
@@ -86,6 +92,9 @@ void main()
     f_illum_uv = texcoord * illum_scale;
     f_lightmap = lightmap;
     f_vertex_light = vertex_light;
+    /* Shaded by its normal so the form survives, as baked placements are */
+    if(vertex_light.a == 0.0 && dot(spawned_light, spawned_light) > 0.0)
+        f_vertex_light = vec4(spawned_light * (0.55 + 0.6 * max(dot(normalize(n), normalize(vec3(0.3, 0.2, 1.0))), 0.0)), 1.0);
     f_mask_uv = texcoord * mask_scale;
     f_bump_uv = texcoord * bump_scale;
     f_normal = n;
