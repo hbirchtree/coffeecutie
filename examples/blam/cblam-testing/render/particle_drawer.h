@@ -49,7 +49,7 @@ struct look_t
     world::Texture palette;
     world::Texture alpha_map;
     bool           hidden{false}; /*!< Distortion: bends what is behind it, not drawn as colour */
-    bool           multiply{false}; /*!< Darkens what is behind it by its colour, as most decals */
+    multiply_t     multiply{multiply_t::none};
     /*! The base map's sprite on a sheet: left, right, top, bottom */
     typing::vector_types::Vecf4 sprite{0.f, 1.f, 0.f, 1.f};
 };
@@ -75,6 +75,8 @@ struct decal_t
     Vecf2 radius{0.f};
     Vecf2 lifespan{0.f};
     Vecf2 decay{0.f};
+    Vecf3 color_lower{1.f};
+    Vecf3 color_upper{1.f};
 };
 
 /*! A map's particles: systems, their looks, and the effects that spawn them */
@@ -140,6 +142,7 @@ struct drawer_t
     {
         Vecf3 position{0.f};
         Vecf3 normal{0.f, 0.f, 1.f};
+        Vecf3 color{1.f};
         f32   size{0.f};
         f32   rotation{0.f};
         f32   age{0.f};
@@ -168,6 +171,7 @@ struct drawer_t
             marks.push_back({
                 .position = impact.position + impact.normal * mark_lift,
                 .normal   = impact.normal,
+                .color    = glm::mix(decal.color_lower, decal.color_upper, between({0.f, 1.f})),
                 .size     = 2.f * between(decal.radius),
                 .rotation = between({0.f, glm::two_pi<f32>()}),
                 .lifespan = between(decal.lifespan),
@@ -192,7 +196,7 @@ struct drawer_t
                 .axis     = m.normal,
                 .size     = m.size,
                 .rotation = m.rotation,
-                .color    = Vecf4(1.f, 1.f, 1.f, fade),
+                .color    = Vecf4(m.color, fade),
                 .look     = m.look,
             });
         }
@@ -390,7 +394,7 @@ struct drawer_t
             }
             first               = static_cast<i32>(from);
             palettized          = style && style->palettized ? 1 : 0;
-            multiply            = style && style->multiply ? 1 : 0;
+            multiply            = style ? static_cast<i32>(style->multiply) : 0;
             sprite              = style ? style->sprite : typing::vector_types::Vecf4(0.f, 1.f, 0.f, 1.f);
             curve               = style ? style->curve : 2.f;
             billboard           = static_cast<i32>(!style ? billboard_t::screen_facing : style->ribbon ? billboard_t::along_travel : style->billboard);
@@ -420,7 +424,7 @@ struct drawer_t
                 samplers,
                 view,
                 gfx::depth_extended_state{.depth_write = false},
-                gfx::blend_state{.additive = !style || (style->additive && !style->multiply), .multiply = style && style->multiply});
+                gfx::blend_state{.additive = !style || (style->additive && style->multiply == multiply_t::none), .multiply = style && style->multiply != multiply_t::none});
             from = to;
         }
     }

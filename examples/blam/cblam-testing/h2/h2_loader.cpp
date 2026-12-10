@@ -1790,7 +1790,7 @@ struct H2MapLoader : compo::SubsystemBase
                         load_effect_particles(map, pool, *effect);
                 }
         cDebug("H2: {} weapon firing sounds, {} impact sounds", count, impacts);
-        cDebug("H2: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
+        cDebug("H2: {} impact particle systems, {} decals, {} looks", m_scene.particles.systems.size(), m_scene.particles.decals.size(), m_scene.particles.looks.size());
     }
 
     /* Every weapon a player can hold here: the loadout, the palette and what
@@ -4069,6 +4069,38 @@ struct H2MapLoader : compo::SubsystemBase
         m_scene.particles.systems.push_back(std::move(out));
     }
 
+    /* A decal, as a mark lying across the surface its effect lands on */
+    template<typename V>
+    void load_decal(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref, std::vector<u32>& decals)
+    {
+        auto const decal = map.template get<dim::obj::decal_t>(ref.tag_id);
+        if(!decal)
+            return;
+        /* Lit under the lighting (prelight) darkens the surface by its colour */
+        using layer_t    = dim::obj::decal_layer_t;
+        auto const layer = decal->layer;
+        particles::look_t look{
+            .curve     = 1.f,
+            .additive  = layer == layer_t::add,
+            .billboard = particles::billboard_t::across_travel,
+            .multiply  = layer == layer_t::lit_alpha_blend_prelight || layer == layer_t::multiply ? particles::multiply_t::once
+                         : layer == layer_t::double_multiply                                      ? particles::multiply_t::doubled
+                                                                                                  : particles::multiply_t::none,
+        };
+        if(auto tex = texture_for(map, pool, map.tag_at(decal->map.tag_id)))
+            look.texture = *tex;
+        decals.push_back(static_cast<u32>(m_scene.particles.decals.size()));
+        m_scene.particles.decals.push_back({
+            .look        = static_cast<u32>(m_scene.particles.looks.size()),
+            .radius      = decal->radius,
+            .lifespan    = decal->lifetime,
+            .decay       = decal->decay_time,
+            .color_lower = decal->color_lower,
+            .color_upper = decal->color_upper,
+        });
+        m_scene.particles.looks.push_back(std::move(look));
+    }
+
     /* A light volume's sprites, each volume's curves sampled along its string */
     template<typename V>
     void load_light_volume(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::tag_reference<> const& ref)
@@ -4118,6 +4150,10 @@ struct H2MapLoader : compo::SubsystemBase
         if(!effect || m_scene.particles.effects.contains(ref.tag_id.value()))
             return;
         auto& systems = m_scene.particles.effects[ref.tag_id.value()];
+        for(auto const& event : map.span(effect->events))
+            for(auto const& part : map.span(event.parts))
+                if(part.type.matches(blam::tag_class_t::deca))
+                    load_decal(map, pool, part.type, m_scene.particles.decals_of[ref.tag_id.value()]);
         for(auto const& event : map.span(effect->events))
             for(auto const& system : map.span(event.particle_systems))
             {

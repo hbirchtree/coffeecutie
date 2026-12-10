@@ -163,6 +163,70 @@ struct alignas(4) contrail_state_t
 
 static_assert(sizeof(contrail_state_t) == 0x40);
 
+enum class decal_flags_t : u16
+{
+    none                             = 0x0,
+    geometry_inherited_by_next_decal = 0x1,
+    interpolate_color_in_hsv         = 0x2,
+    more_colors                      = 0x4,
+    no_random_rotation               = 0x8,
+    snap_to_axis                     = 0x20,
+    incremental_counter              = 0x40,
+    preserve_aspect                  = 0x100,
+};
+C_FLAGS(decal_flags_t, u16);
+
+enum class decal_type_t : u16
+{
+    scratch,
+    splatter,
+    burn,
+    painted_sign,
+};
+
+/*! How a decal blends with what it lies on */
+enum class decal_layer_t : u16
+{
+    lit_alpha_blend_prelight,
+    lit_alpha_blend,
+    double_multiply,
+    multiply,
+    max,
+    add,
+    error,
+};
+
+/*! decal ("deca"), as Halo 1's: a mark lying across what is struck */
+struct alignas(4) decal_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::deca;
+
+    decal_flags_t        flags;
+    decal_type_t         type;
+    decal_layer_t        layer;
+    i16                  maximum_overlapping;
+    tag_reference<>      next_decal_in_chain;
+    Vecf2                radius;
+    f32                  radius_overlapping_rejection;
+    Vecf3                color_lower;
+    Vecf3                color_upper;
+    Vecf2                lifetime;   /*!< Seconds */
+    Vecf2                decay_time; /*!< Seconds, fading out */
+    std::array<u8, 0x28> unknown_0;
+    i16                  animation_loop_frame;
+    i16                  animation_speed;
+    std::array<u8, 0x18> unknown_1;
+    tag_reference<>      map;
+    std::array<u8, 0x14> unknown_3;
+    f32                  maximum_sprite_extent;
+    u32                  unknown_4;
+};
+
+static_assert(offsetof(decal_t, radius) == 0x10);
+static_assert(offsetof(decal_t, lifetime) == 0x34);
+static_assert(offsetof(decal_t, map) == 0x88);
+static_assert(sizeof(decal_t) == 0xAC);
+
 enum class contrail_flags_t : u16
 {
     none                             = 0x0,
