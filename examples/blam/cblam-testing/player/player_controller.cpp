@@ -117,7 +117,9 @@ struct PlayerController
                 if(!info.bot)
                     info.color = profile.color;
                 ControllerOpts const base{};
-                f32 const            scale = static_cast<f32>(controls.sensitivity + 1) / default_sensitivity;
+                f32                  scale = static_cast<f32>(controls.sensitivity + 1) / default_sensitivity;
+                if(auto const* status = p.template get<BipedStatus>(player.id()))
+                    scale *= status->turn_scale();
                 cam.controller.opts.sens.look.x = base.sens.look.x * scale;
                 cam.controller.opts.sens.look.y = base.sens.look.y * scale * (controls.invert_look == 0 ? 1.f : -1.f);
                 if(auto* input = p.template get<PlayerInput>(player.id()))

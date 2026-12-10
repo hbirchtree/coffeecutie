@@ -1573,6 +1573,14 @@ struct BipedStatus
     bool dead{false};
     /*! Seconds before the shield starts to come back */
     f32 stunned{0.f};
+    /*! Slowed by damage (jpt stun), 0 to 1, easing off over stun_time */
+    f32 stun{0.f};
+    f32 stun_time{0.f};
+    /*! What is left of its turning speed */
+    f32 turn_scale() const
+    {
+        return 1.f - stun;
+    }
     /*! The "recent shield damage" export, 1 at a blow and fading */
     f32 recent_shield{0.f};
     /*! What it takes damage by; none and it can't be hurt */

@@ -391,6 +391,8 @@ struct AnimationController
                 if(auto unit = model.origin_object->template data<blam::scn::unit>(magic);
                    unit.has_value() && unit.value()[0].aiming_velocity_maximum > 0.f)
                     speed = unit.value()[0].aiming_velocity_maximum;
+            if(auto const* status = p.template get<BipedStatus>(ent.id()))
+                speed *= status->turn_scale();
             Vecf3 const facing = model.rotation * Vecf3{1.f, 0.f, 0.f};
             Vecf3 const want   = glm::length(Vecf2(to)) > 1e-3f ? glm::normalize(to) : facing;
             Vecf3 const from   = has ? glm::normalize(anim.aiming) : facing;
