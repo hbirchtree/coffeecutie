@@ -66,6 +66,15 @@ struct ObjectRespawn : compo::RestrictedSubsystem<ObjectRespawn, ObjectRespawnMa
                     ridden.insert(net->instance_id);
 
         track(live, files);
+        m_placed->poll();
+        for(auto const& spawn : std::exchange(m_points, {}))
+            m_slots[spawn.net_id] = {
+                .tag     = spawn.tag,
+                .home    = spawn.position,
+                .facing  = spawn.rotation,
+                .respawn = default_item_time,
+                .net_id  = spawn.net_id,
+            };
         for(auto& [_, slot] : m_slots)
         {
             if(slot.pending)
@@ -216,13 +225,42 @@ struct ObjectRespawn : compo::RestrictedSubsystem<ObjectRespawn, ObjectRespawnMa
     static constexpr f32 adopt_grace       = 2.f;   /* s */
     static constexpr f32 vehicle_reach     = 2.f;   /* wu, a fresh vehicle settles */
 
+    /* Forge's spawn points, as their first item is made */
+    struct point_t
+    {
+        blam::tag_t const* tag{nullptr};
+        Vecf3              position{};
+        Quatf              rotation{1.f, 0.f, 0.f, 0.f};
+        u32                net_id{0};
+    };
+
     std::unique_ptr<TickQueue> m_ticks;
+    std::shared_ptr<GameEventBus::queue_type<SpawnObjectEvent>> m_placed;
+    std::vector<point_t>       m_points;
     u32                        m_load_generation{0};
-    std::map<u32, slot_t>      m_slots; /*!< By the map's own net id */
+    std::map<u32, slot_t>      m_slots; /*!< By the map's own net id, or a spawn point's first item's */
 };
 
 void alloc_object_respawn(compo::EntityContainer& e)
 {
     auto& respawn   = e.register_subsystem_inplace<ObjectRespawn>();
     respawn.m_ticks = std::make_unique<TickQueue>(e.subsystem_cast<GameEventBus>());
+    /* After networking has given the spawn its net id (prio 0) */
+    respawn.m_placed = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<SpawnObjectEvent>(
+        200, [&respawn, &e](GameEvent&, SpawnObjectEvent* spawn) {
+            if(!spawn->respawns || spawn->net_id == 0 || spawn->deferred ||
+               SpawnObjectEvent::is_impostor(spawn->net_id))
+                return;
+            auto const& files = e.subsystem_cast<BlamFiles<halo_version>>();
+            blam::tag_index_view<halo_version> index(files.container);
+            auto tag = index.find(spawn->object.tag_id);
+            if(tag == index.end())
+                return;
+            respawn.m_points.push_back({
+                .tag      = &(*tag),
+                .position = spawn->position,
+                .rotation = spawn->rotation,
+                .net_id   = spawn->net_id,
+            });
+        });
 }
