@@ -524,8 +524,18 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             m_moving_valid[i] = model != nullptr;
             m_instances.push_back(model ? model->transform : Matf4(1.f));
         }
+        /* A unit's look goes where its body walks and turns */
         for(auto const& object : scene.animated_objects)
-            m_instances.push_back(object.transform);
+        {
+            auto const* body = object.entity ? p.template get<Model>(object.entity) : nullptr;
+            if(!body)
+            {
+                m_instances.push_back(object.transform);
+                continue;
+            }
+            f32 const scale = glm::length(Vecf3(object.transform[0])) / std::max(body->scale, 1e-3f);
+            m_instances.push_back(body->transform * glm::scale(Matf4(1.f), Vecf3(scale)));
+        }
         place_first_person(scene, camera);
         /* A bound range never shorter than the block (WebGL insists) */
         m_instances.resize(m_instances.size() + instance_block, Matf4(1.f));
