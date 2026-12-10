@@ -52,6 +52,7 @@ enum class tag_class_t : libc_types::u32
     dctr    = tag_fourcc("dctr"),
     dec_    = tag_fourcc("dec*"),
     deca    = tag_fourcc("deca"), /* Decal */
+    decs    = tag_fourcc("decs"), /* Decal system (Halo 3) */
     decp    = tag_fourcc("DECP"),
     decr    = tag_fourcc("DECR"),
     DeLa    = tag_fourcc("DeLa"), /* UI item */

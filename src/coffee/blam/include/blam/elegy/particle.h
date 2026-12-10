@@ -167,6 +167,38 @@ struct contrail_system_t
     tag_block<contrail_t> contrails;
 };
 
+/*! One kind of mark a decal system leaves */
+struct decal_t
+{
+    string_id       name;
+    be<u32>         flags;
+    render_method_t method;
+    be<Vecf2>       radius;
+    be<Vecf2>       decay_time; /*!< Seconds fading out */
+    be<Vecf2>       lifespan;   /*!< Seconds before it fades */
+    be<f32>         clamp_angle;
+    be<f32>         cull_angle;
+    std::array<u8, 0xC> unknown_0; /*!< Runtime */
+};
+
+static_assert(offsetof(decal_t, radius) == 0x48);
+static_assert(sizeof(decal_t) == 0x74);
+
+/*! decal system ("decs") */
+struct decal_system_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::decs;
+
+    be<u32>            flags;
+    be<i32>            maximum_overlapping;
+    be<f32>            overlapping_threshold;
+    be<Vecf2>          distance_fade_range;
+    tag_block<decal_t> decals;
+    be<f32>            runtime_maximum_radius;
+};
+
+static_assert(sizeof(decal_system_t) == 0x24);
+
 /*! particle ("prt3"): how a particle looks; its own render method */
 struct particle_t
 {
