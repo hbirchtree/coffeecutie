@@ -13,12 +13,17 @@
 #include <coffee/components/restricted_subsystem.h>
 #include <coffee/core/types/input/keymap_latin1.h>
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <map>
 
 using ForgeControllerManifest = compo::SubsystemManifest<
     type_list_t<
+        const Model,
+        const NetworkInfo,
         const PhysicsData,
         const PlayerCamera,
         const PlayerInfo,
@@ -53,6 +58,13 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         {
             load_resources(p.subsystem<gfx::system>());
         }
+        if(m_spawn_queue)
+            m_spawn_queue->poll();
+        if(auto const generation = p.subsystem<BlamFiles<halo_version>>().load_generation;
+           std::exchange(m_forged_generation, generation) != generation)
+            m_forged.clear();
+        for(auto const& [net_id, respawns] : std::exchange(m_spawned, {}))
+            m_forged[net_id] = respawns;
 
         PostProcessParameters* postproc;
         p.subsystem(postproc);
@@ -228,8 +240,10 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         objects,
         spawns, /*!< Weapons that come back once taken */
         flags,  /*!< The map's netgame flags, picked up and put down */
+        layout, /*!< What was placed, kept on disk per map */
     };
-    static constexpr std::array<std::u16string_view, 3> section_titles = {u"Objects", u"Spawns", u"Flags"};
+    static constexpr std::array<std::u16string_view, 4> section_titles = {u"Objects", u"Spawns", u"Flags", u"Layout"};
+    static constexpr std::array<std::u16string_view, 2> layout_rows    = {u"Save layout", u"Load layout"};
 
     struct menu_t
     {
@@ -357,6 +371,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         }
         if(menu.section == section_t::flags)
             return static_cast<u32>(m_flag_rows.size());
+        if(menu.section == section_t::layout)
+            return static_cast<u32>(layout_rows.size());
         if(menu.group < 0)
             return static_cast<u32>(m_groups.size());
         return static_cast<u32>(m_groups[menu.group].entries.size());
@@ -382,6 +398,12 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 menu = {.row = static_cast<u32>(menu.section)};
             else if(pressed.accept && rows && may_spawn)
                 spawn(p, weapon_group()->entries[menu.row], camera, true);
+        } else if(menu.section == section_t::layout)
+        {
+            if(back)
+                menu = {.row = static_cast<u32>(menu.section)};
+            else if(pressed.accept && may_spawn)
+                menu.row == 0 ? save_layout(p) : load_layout(p);
         } else if(menu.section == section_t::flags)
         {
             /* A picks the flag up, and A again puts it where it is shown */
@@ -442,9 +464,119 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             .server_owned = client,
             .announce     = true,
             .respawns     = respawns,
+            .forged       = true,
         };
         GameEvent ev{.type = GameEvent::SpawnObject};
         p.subsystem<GameEventBus>().inject(ev, &spawn);
+    }
+
+    /* ---- Layouts ---- */
+
+    static Coffee::Resource layout_file(BlamFiles<halo_version> const& files)
+    {
+        return Coffee::Resource(
+            fmt::format("forge/{}.json", files.container.internal_name()), Coffee::RSCA::ConfigFile);
+    }
+
+    /* Forged objects as they stand, and where the flags lie */
+    void save_layout(Proxy& p)
+    {
+        auto const& files = p.subsystem<BlamFiles<halo_version>>();
+        nlohmann::json objects = nlohmann::json::array();
+        for(auto object : p.select<Model, NetworkInfo>())
+        {
+            auto const& model = object.get<Model>();
+            auto const  it    = m_forged.find(object.get<NetworkInfo>().instance_id);
+            if(it == m_forged.end() || !model.origin_object)
+                continue;
+            auto const& tag = *model.origin_object;
+            Vecf3 const at  = model.position;
+            Quatf const rot = model.rotation;
+            objects.push_back({
+                {"tag", std::string(blam::name_of(files.container, tag))},
+                {"class", static_cast<u32>(tag.tag_class())},
+                {"position", {at.x, at.y, at.z}},
+                {"rotation", {rot.w, rot.x, rot.y, rot.z}},
+                {"scale", model.scale},
+                {"respawns", it->second},
+            });
+        }
+        nlohmann::json flags = nlohmann::json::array();
+        for(auto const& flag : files.netgame_flags)
+            flags.push_back({
+                {"type", static_cast<u32>(flag.type)},
+                {"team", flag.team_index},
+                {"position", {flag.pos.x, flag.pos.y, flag.pos.z}},
+            });
+        nlohmann::json const doc{
+            {"map", std::string(files.container.internal_name())},
+            {"objects", std::move(objects)},
+            {"flags", std::move(flags)},
+        };
+        auto text = doc.dump(2);
+        auto file = layout_file(files);
+        std::error_code ignored;
+        std::filesystem::create_directories(std::filesystem::path(file.resource()).parent_path(), ignored);
+        file.data_ro = semantic::SpanOver(text);
+        if(!Coffee::FileCommit(file))
+            cWarning("Failed to save the Forge layout to {}", file.resource());
+        else
+            cDebug("Forge layout saved: {} objects, to {}", doc["objects"].size(), file.resource());
+    }
+
+    /* The saved objects placed again, and the flags moved back */
+    void load_layout(Proxy& p)
+    {
+        auto& files = p.subsystem<BlamFiles<halo_version>>();
+        auto  file  = layout_file(files);
+        if(!Coffee::FilePull(file))
+        {
+            cWarning("No Forge layout for this map at {}", file.resource());
+            return;
+        }
+        auto const doc = nlohmann::json::parse(file.data(), nullptr, false);
+        if(!doc.is_object())
+            return;
+        std::map<std::pair<std::string_view, u32>, blam::tag_t const*> by_name;
+        blam::tag_index_view<halo_version> index(files.container);
+        for(auto const& tag : index)
+            if(tag.valid() && tag.matches(blam::tag_class_t::obje))
+                by_name[{index.name_of(tag), static_cast<u32>(tag.tag_class())}] = &tag;
+        auto const& net    = p.subsystem<NetworkState>();
+        bool const  client = !net.clock_authority && net.client_state != NetworkState::ClientState::None;
+        u32         placed = 0;
+        for(auto const& entry : doc.value("objects", nlohmann::json::array()))
+        {
+            auto const tag = by_name.find({entry.value("tag", std::string()), entry.value("class", 0u)});
+            auto const at  = entry.value("position", std::array<f32, 3>{});
+            auto const rot = entry.value("rotation", std::array<f32, 4>{1.f, 0.f, 0.f, 0.f});
+            if(tag == by_name.end())
+                continue;
+            SpawnObjectEvent spawn{
+                .object       = tag->second->as_ref(),
+                .position     = {at[0], at[1], at[2]},
+                .rotation     = Quatf(rot[0], rot[1], rot[2], rot[3]),
+                .server_owned = client,
+                .respawns     = entry.value("respawns", false),
+                .forged       = true,
+                .scale        = entry.value("scale", 1.f),
+            };
+            GameEvent ev{.type = GameEvent::SpawnObject};
+            p.subsystem<GameEventBus>().inject(ev, &spawn);
+            placed++;
+        }
+        auto const& saved = doc.value("flags", nlohmann::json::array());
+        for(size_t i = 0; i < saved.size() && i < files.netgame_flags.size(); i++)
+        {
+            auto& flag = files.netgame_flags[i];
+            if(saved[i].value("type", ~0u) != static_cast<u32>(flag.type) ||
+               saved[i].value("team", ~0u) != flag.team_index)
+                continue;
+            auto const at = saved[i].value("position", std::array<f32, 3>{});
+            flag.pos      = {at[0], at[1], at[2]};
+        }
+        files.flags_revision++;
+        cDebug("Forge layout loaded: {} objects", placed);
     }
 
     /* ---- Netgame flags ---- */
@@ -640,6 +772,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 menu.section == section_t::top      ? std::u16string(section_titles[idx])
                 : menu.section == section_t::spawns ? weapon_group()->entries[idx].label
                 : menu.section == section_t::flags  ? flag_label(m_flag_rows[idx])
+                : menu.section == section_t::layout ? std::u16string(layout_rows[idx])
                 : menu.group < 0
                     ? m_groups[idx].title + u" (" +
                           widen(std::to_string(m_groups[idx].entries.size())) +
@@ -792,10 +925,22 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     std::vector<u32>         m_flag_rows; /*!< Into the netgame flags, the menu's order */
     std::vector<flag_info_t> m_flag_info;
     std::map<u64, u32>       m_carried; /*!< Each player's flag in hand */
+
+    using spawn_queue_t = GameEventBus::queue_type<SpawnObjectEvent>;
+    std::vector<std::pair<u32, bool>> m_spawned;
+    std::shared_ptr<spawn_queue_t> m_spawn_queue;
+    std::map<u32, bool>            m_forged; /*!< Net ids placed in Forge, and whether each respawns */
+    u32                            m_forged_generation{0};
     static constexpr f32     flag_reach = 40.f;
 };
 
 void alloc_forge_controller(compo::EntityContainer &e)
 {
-    e.register_subsystem_inplace<ForgeController>();
+    auto& forge = e.register_subsystem_inplace<ForgeController>();
+    /* After networking stamps the net id */
+    forge.m_spawn_queue = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<SpawnObjectEvent>(
+        200, [&forge](GameEvent&, SpawnObjectEvent* spawn) {
+            if(spawn->forged && !spawn->deferred && spawn->net_id && !SpawnObjectEvent::is_impostor(spawn->net_id))
+                forge.m_spawned.push_back({spawn->net_id, spawn->respawns});
+        });
 }

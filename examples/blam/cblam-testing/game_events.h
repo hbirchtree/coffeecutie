@@ -430,6 +430,9 @@ struct SpawnObjectEvent
     bool announce{false};
     /*! Forge: a spawn point, its item back on the item timer once taken */
     bool respawns{false};
+    /*! Forge: placed there, kept in its layout */
+    bool            forged{false};
+    libc_types::f32 scale{1.f}; /*!< Model::scale */
     /*! A unit's own change colours, see Model::change_colors */
     std::array<libc_types::u32, 4> change_colors{};
     bool camouflaged{false}; /*!< A unit born under active camouflage */
