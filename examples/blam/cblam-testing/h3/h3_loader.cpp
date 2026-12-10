@@ -580,7 +580,9 @@ struct H3MapLoader : compo::SubsystemBase
             look.palette   = texture("palette", &look.curve);
             look.alpha_map = texture("alpha_map", nullptr);
         }
-        look.hidden      = view && view.option("specialized_rendering") == "distortion";
+        /* Distortion bends what is behind it by its base map, rather than adding colour */
+        if(view && view.option("specialized_rendering") == "distortion")
+            look.distortion = view.constant("distortion_scale").value_or(Vecf4(1.f)).x;
         auto const blend = view ? view.option("blend_mode") : std::string_view("additive");
         look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
         look.multiply    = blend == "multiply" ? 1 : blend == "double_multiply" ? 2 : 0;

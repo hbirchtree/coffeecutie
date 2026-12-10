@@ -30,7 +30,8 @@ struct look_t
     bool           palettized{false};
     world::Texture palette;
     world::Texture alpha_map;
-    bool           hidden{false}; /*!< Distortion: bends what is behind it, not drawn as colour */
+    bool           hidden{false}; /*!< Not drawn */
+    f32            distortion{0.f}; /*!< Above 0: bends the scene behind it this much, instead of colour */
     libc_types::u8 multiply{0}; /*!< Scales what is behind it by its colour, as most decals; 2 doubled */
     i32            model{-1};   /*!< Model particles: into library_t::models, drawn as meshes */
     /*! The base map's sprites on a sheet: left, right, top, bottom; each
@@ -328,7 +329,11 @@ struct drawer_t
         typing::vector_types::Veci2                 size;
         std::shared_ptr<gfx::sampler_t> const&      white;
         f32                                         exposure{1.f};
+        /*! The opaque scene this frame, for distortion; none hides it */
+        std::shared_ptr<gfx::sampler_t>             scene{};
     };
+
+    bool distorting{false}; /*!< Distortion was drawn last frame: the scene must be copied for it */
 
     void draw(library_t const& library, libc_types::u32 loaded, PlayerCamera const& camera, target_t const& out, time_point const& now)
     {
@@ -376,6 +381,9 @@ struct drawer_t
                             .color    = sprite.color,
                             .look     = library.volumes[v].look,
                         });
+        distorting = std::ranges::any_of(sprites, [&](sprite_t const& s) {
+            return s.look < library.looks.size() && library.looks[s.look].distortion > 0.f;
+        });
         if((sprites.empty() && corners.empty()) || !out.program || !out.api)
             return;
         std::stable_sort(sprites.begin(), sprites.end(), [](auto const& a, auto const& b) { return a.look < b.look; });
@@ -429,6 +437,8 @@ struct drawer_t
         Vecf3 const right = basis.right, up = basis.up;
         Vecf3 const eye   = camera.camera.position;
         i32         first = 0, billboard = 0, palettized = 0, multiply = 0;
+        f32         distortion = 0.f;
+        Vecf2 const screen{static_cast<f32>(out.size.x), static_cast<f32>(out.size.y)};
         constexpr size_t                                 max_sprites = 16;
         std::array<typing::vector_types::Vecf4, max_sprites> sprite_rects{};
         i32                                              sprite_count = 0;
@@ -451,7 +461,9 @@ struct drawer_t
             gfx::uniform_pair<const f32>{{"exposure"}, semantic::SpanOne<const f32>(exposure)},
             gfx::uniform_pair<const f32>{{"diffuse_curve"}, semantic::SpanOne<const f32>(curve)},
             gfx::uniform_pair<const i32>{{"palettized"}, semantic::SpanOne<const i32>(palettized)},
-            gfx::uniform_pair<const i32>{{"multiply"}, semantic::SpanOne<const i32>(multiply)});
+            gfx::uniform_pair<const i32>{{"multiply"}, semantic::SpanOne<const i32>(multiply)},
+            gfx::uniform_pair<const f32>{{"distortion", 34}, semantic::SpanOne<const f32>(distortion)},
+            gfx::uniform_pair<Vecf2 const>{{"screen", 36}, semantic::SpanOne<const Vecf2>(screen)});
         auto view = gfx::view_state{
             .view  = typing::vector_types::Veci4{0, 0, out.size.x, out.size.y},
             .depth = gfx::depth_state{.range = typing::vector_types::Vecd2{0.0, 1.0}, .reversed = true},
@@ -459,8 +471,9 @@ struct drawer_t
         /* One look's records, from `from` to `to`: instanced quads, or a vertex each */
         auto submit = [&](u32 look, size_t from, size_t to, bool mesh) {
             look_t const* style = look < library.looks.size() ? &library.looks[look] : nullptr;
-            if(style && style->hidden)
+            if(style && (style->hidden || (style->distortion > 0.f && !out.scene)))
                 return;
+            distortion = style ? style->distortion : 0.f;
             first               = static_cast<i32>(from);
             palettized          = style && style->palettized ? 1 : 0;
             multiply            = style ? style->multiply : 0;
@@ -478,7 +491,8 @@ struct drawer_t
                 gfx::sampler_definition_t{
                     stage_t::Fragment, {"palette", 2}, style && style->palette.sampler ? style->palette.sampler : out.white},
                 gfx::sampler_definition_t{
-                    stage_t::Fragment, {"alpha_map", 3}, style && style->alpha_map.sampler ? style->alpha_map.sampler : out.white});
+                    stage_t::Fragment, {"alpha_map", 3}, style && style->alpha_map.sampler ? style->alpha_map.sampler : out.white},
+                gfx::sampler_definition_t{stage_t::Fragment, {"scene", 4}, out.scene ? out.scene : out.white});
             draw_data.resize(1);
             draw_data[0].arrays    = {.count = mesh ? static_cast<u32>(to - from) : 6u, .offset = 0};
             draw_data[0].instances = {.count = mesh ? 1u : static_cast<u32>(to - from), .offset = 0};
@@ -495,7 +509,9 @@ struct drawer_t
                 samplers,
                 view,
                 gfx::depth_extended_state{.depth_write = false},
-                gfx::blend_state{.additive = !style || (style->additive && !style->multiply), .multiply = style && style->multiply != 0});
+                gfx::blend_state{
+                    .additive = !style || (style->additive && !style->multiply && distortion <= 0.f),
+                    .multiply = style && style->multiply != 0});
         };
         /* Decals under what flies above them */
         for(size_t from = 0; from < order.size() * 3;)
