@@ -662,6 +662,8 @@ struct UnitVitalityEvent
     Vecf3          blow{};
     libc_types::u8 blow_flags{0};
     bool           ping{false}; /*!< Alive: `blow` is one to flinch from */
+    libc_types::f32 stun{0.f}; /*!< BipedStatus' */
+    libc_types::f32 stun_time{0.f};
 };
 
 /*! A player's seat came back into the game after leaving it; it waits to

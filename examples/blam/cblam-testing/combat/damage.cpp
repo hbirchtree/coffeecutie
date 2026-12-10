@@ -349,6 +349,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             return;
         auto const& coll   = *status->coll;
         f32         amount = uniform(jpt.upper_bound) * scale;
+        stun(*status, jpt, amount);
         /* A corpse can still lose limbs (the Flood) */
         if(status->dead)
         {
@@ -752,6 +753,18 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             if(auto const& physics = unit.template get<ObjectPhysics>(); !driver && physics.seated && physics.seated_in == vehicle)
                 driver = unit.id();
         return driver == shooter ? 0 : driver;
+    }
+
+    /* A blow that stuns (the plasma rifle's) slows the unit by its share of
+     * the unit's vitality, up to the blow's maximum */
+    static void stun(BipedStatus& status, jpt_t const& jpt, f32 amount)
+    {
+        f32 const total = status.maximum_body() + std::max(status.maximum_shield(), 0.f);
+        if(jpt.stun <= 0.f || status.dead || total <= 0.f)
+            return;
+        f32 const most  = jpt.maximum_stun > 0.f ? jpt.maximum_stun : 1.f;
+        status.stun      = std::max(status.stun, std::min(status.stun + jpt.stun * amount / total, most));
+        status.stun_time = std::max(jpt.stun_time, 0.f);
     }
 
     /* Those inside a vehicle as it dies go with it */
@@ -1400,6 +1413,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             .blow           = status.dead || ping ? status.blow : Vecf3{},
             .blow_flags     = status.dead || ping ? status.blow_flags : libc_types::u8(0),
             .ping           = ping && !status.dead,
+            .stun           = status.stun,
+            .stun_time      = status.stun_time,
         };
         p.template subsystem<GameEventBus>().inject(ev, &vitality);
     }
@@ -1461,6 +1476,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             return;
         status->body       = vitality.body;
         status->overcharge_decay = vitality.overcharge_decay;
+        status->stun       = vitality.stun;
+        status->stun_time  = vitality.stun_time;
         if(vitality.shield < status->shield)
             status->recent_shield = 1.f;
         bool const was_up = status->shield > 0.f;
@@ -1604,6 +1621,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 status.shield = std::max(status.shield - status.overcharge_decay * dt, 1.f);
             if(status.shield <= 1.f)
                 status.overcharge_decay = 0.f;
+            status.stun = status.stun_time > 0.f ? status.stun * std::exp(-dt / status.stun_time) : 0.f;
+            if(status.stun < .01f)
+                status.stun = 0.f;
             if(status.dead || !status.coll || status.maximum_shield() <= 0.f ||
                status.shield >= 1.f)
                 continue;

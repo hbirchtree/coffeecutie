@@ -567,6 +567,8 @@ struct alignas(8) UnitVitality
     Vecf4 respawn{}; /*!< Dying instead: the killing blow's way */
     f32   overcharge_decay{0.f}; /*!< Over shield lost per second */
     u32   blow_flags{0};         /*!< Dying: BipedStatus::blow_flags */
+    f32   stun{0.f};             /*!< BipedStatus' */
+    f32   stun_time{0.f};
 };
 
 /*! The game being played, as the server keeps it (GameState) */
