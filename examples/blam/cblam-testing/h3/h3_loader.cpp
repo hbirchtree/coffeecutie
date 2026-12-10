@@ -668,6 +668,24 @@ struct H3MapLoader : compo::SubsystemBase
         return index;
     }
 
+    /* A physics movement's parameter (0 gravity scale, 1 drag): the emitter's own, else its pmov's */
+    particles::property_t movement_property(el::particle_emitter_t const& emitter, i32 id)
+    {
+        auto const& map  = *m_map;
+        auto        find = [&](auto const& movements) -> el::particle_property_t const* {
+            for(auto const& movement : map.span(movements))
+                if(movement.type.value() == 0)
+                    for(auto const& parameter : map.span(movement.parameters))
+                        if(parameter.id.value() == id)
+                            return &parameter.value;
+            return nullptr;
+        };
+        auto const* found = find(emitter.movements);
+        if(auto const physics = map.get<el::particle_physics_t>(emitter.movement_template); !found && physics)
+            found = find(physics->movements);
+        return found ? particle_property(*found) : particles::property_t{};
+    }
+
     /* An effe's particle systems, every event's, for spawning where it plays */
     void load_effect_particles(el::tag_reference<> const& ref)
     {
@@ -690,6 +708,7 @@ struct H3MapLoader : compo::SubsystemBase
                     .duration = std::max(event.duration.value().x, event.duration.value().y),
                 };
                 for(auto const& emitter : map.span(system.emitters))
+                for(auto const& emitter : map.span(system.emitters))
                     out.emitters.push_back({
                         .shape             = static_cast<particles::shape_t>(std::min<u8>(static_cast<u8>(emitter.shape), 10)),
                         .offset            = particle_vector(emitter.offset),
@@ -707,6 +726,8 @@ struct H3MapLoader : compo::SubsystemBase
                         .scale             = particle_property(emitter.scale),
                         .tint              = particle_property(emitter.tint),
                         .alpha             = particle_property(emitter.alpha),
+                        .gravity           = movement_property(emitter, 0),
+                        .drag              = movement_property(emitter, 1),
                     });
                 systems.push_back(static_cast<u32>(m_scene.particles.systems.size()));
                 m_scene.particles.systems.push_back(std::move(out));
