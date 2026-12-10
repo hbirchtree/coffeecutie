@@ -14,7 +14,7 @@ layout(location=12, binding=2) uniform sampler2D palette;
 layout(location=13, binding=3) uniform sampler2D alpha_map;
 /* The base map's sprite on its sheet: left, right, top, bottom */
 layout(location=14) uniform vec4 sprite;
-/* Multiplied over what is behind: white where it is clear */
+/* Multiplied over what is behind, white where it is clear; 2 doubles it, grey neutral */
 layout(location=15) uniform int multiply;
 
 void main()
@@ -28,7 +28,7 @@ void main()
     }
     vec3 color = pow(max(base.rgb, vec3(0.0)), vec3(diffuse_curve)) * f_color.rgb * exposure;
     if(multiply != 0)
-        out_color = vec4(mix(vec3(1.0), pow(max(base.rgb, vec3(0.0)), vec3(diffuse_curve)) * f_color.rgb, base.a * f_color.a), 1.0);
+        out_color = vec4(mix(vec3(1.0), float(multiply) * pow(max(base.rgb, vec3(0.0)), vec3(diffuse_curve)) * f_color.rgb, base.a * f_color.a), 1.0);
     else
         out_color = vec4(color, base.a * f_color.a);
 }

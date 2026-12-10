@@ -582,7 +582,7 @@ struct H3MapLoader : compo::SubsystemBase
         look.hidden      = view && view.option("specialized_rendering") == "distortion";
         auto const blend = view ? view.option("blend_mode") : std::string_view("additive");
         look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
-        look.multiply    = blend == "multiply" || blend == "double_multiply";
+        look.multiply    = blend == "multiply" ? 1 : blend == "double_multiply" ? 2 : 0;
         return look;
     }
 
@@ -635,7 +635,8 @@ struct H3MapLoader : compo::SubsystemBase
             auto look      = method_look(el::tagged<el::render_method_t>{system.tag, &decal.method});
             look.billboard = 3;
             /* Albedo laid under the lighting: darkens the surface by its colour */
-            look.multiply = look.multiply || el::render_method_view::of(map, el::tagged<el::render_method_t>{system.tag, &decal.method}).option("render_pass") == "pre_lighting";
+            if(!look.multiply && el::render_method_view::of(map, el::tagged<el::render_method_t>{system.tag, &decal.method}).option("render_pass") == "pre_lighting")
+                look.multiply = 1;
             decals.push_back(static_cast<u32>(m_scene.particles.decals.size()));
             m_scene.particles.decals.push_back({
                 .look     = static_cast<u32>(m_scene.particles.looks.size()),
