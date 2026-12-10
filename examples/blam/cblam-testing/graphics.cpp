@@ -176,6 +176,9 @@ i32 blam_main()
             //
             ("bot-skill", "The bots' skill, 0 (easy) to 3 (legendary)", cxxopts::value<int>())
             //
+            ("server-name", "With --listen, the name server lists show (default: the host player's)",
+             cxxopts::value<std::string>())
+            //
             ("password",
              "With --listen, the password clients must give to join; with "
              "--server, the one to give (only sent to a server whose key the "
@@ -1056,6 +1059,8 @@ i32 blam_main()
                     connect.allow_freecam = !arguments["no-freecam"].as<bool>();
                     if(arguments.count("password"))
                         connect.password = arguments["password"].as<std::string>();
+                    if(arguments.count("server-name"))
+                        connect.server_name = arguments["server-name"].as<std::string>();
                     if(arguments.count("max-clients"))
                         connect.max_clients = arguments["max-clients"].as<libc_types::u32>();
                     e.subsystem_cast<NetworkConfig>().register_with_gateway(connect);

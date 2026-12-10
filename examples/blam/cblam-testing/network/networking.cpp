@@ -470,6 +470,26 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     }
 
 #if defined(USE_WEBRTC_TRANSPORT)
+    /* Printable, at most 32 bytes cut at a character boundary */
+    std::string listed_server_name()
+    {
+        std::string name = m_server_name;
+        if(name.empty())
+            for(auto& local : m_local_player_info)
+                if(local.exists() && (*local).seat_idx == 0)
+                    name = (*local).name;
+        std::replace_if(
+            name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }, ' ');
+        if(name.size() > 32)
+        {
+            size_t end = 32;
+            while(end > 0 && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80)
+                end--;
+            name.resize(end);
+        }
+        return name;
+    }
+
     std::string build_server_metadata()
     {
         nlohmann::json meta = nlohmann::json::object();
@@ -498,6 +518,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
         meta["map_type"]     = map_type;
         meta["game_version"] = halo_version_name;
+        if(auto name = listed_server_name(); !name.empty())
+            meta["server_name"] = std::move(name);
 
         u32 player_count = static_cast<u32>(m_local_player_info.size()) +
                            static_cast<u32>(m_connections.size());
@@ -1585,6 +1607,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 {
                     m_server_password = connect->password;
                     m_max_clients     = connect->max_clients;
+                    m_server_name     = connect->server_name;
                 } else
                     m_join_password = connect->password;
                 if(connect->type == ServerConnectEvent::Server)
@@ -6626,6 +6649,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     /* Client-side auth, from the join URL fragment or --server-key. */
     webrtc_signaling::WebrtcAuth m_client_auth;
     std::string m_server_password; /*!< Listening: what clients must give */
+    std::string m_server_name; /* Listed in the metadata; empty = the host player's */
     u32         m_max_clients{ServerConnectEvent::default_max_clients}; /*!< Listening: connections taken */
     std::string m_join_password;   /*!< Joining: what to give the server */
     bool        m_spectate{false}; /*!< Joining: watch, not play */

@@ -25,7 +25,8 @@ using libc_types::u32;
 struct server_t
 {
     std::string id;
-    std::string key; /*!< Ed25519 public key, base64 */
+    std::string name; /*!< What the host calls it; the id when it doesn't say */
+    std::string key;  /*!< Ed25519 public key, base64 */
     std::string map;
     std::string game_type; /*!< GameSetup::game_type_t's name; empty from older servers, as what follows */
     std::string score_type;
@@ -150,6 +151,7 @@ server_list_t parse(std::string_view body)
             if(auto const version = field(*meta, "game_version", std::string());
                !version.empty() && version != halo_version_name)
                 continue;
+            server.name        = field(*meta, "server_name", std::string());
             server.map         = field(*meta, "map", std::string());
             server.game_type   = field(*meta, "game_type", std::string());
             server.score_type  = field(*meta, "score_type", std::string());
@@ -198,7 +200,7 @@ struct ServerBrowser : compo::SubsystemBase
         auto const& server = servers[row];
         if(widget.starts_with("server_list_item"))
             return (server.locked ? std::u16string(1, UIDataSource::padlock_char) : std::u16string()) +
-                   to_u16(server.id);
+                   to_u16(server.name.empty() ? server.id : server.name);
         if(widget == "mp_game_description_labels")
             return {};
         if(widget == "var_game_status")
@@ -398,7 +400,7 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway, rq::ru
                     return {};
                 auto const& server = browser.servers[row];
                 if(widget == "server_item_server_name")
-                    return to_u16(server.id);
+                    return to_u16(server.name.empty() ? server.id : server.name);
                 if(widget == "server_item_map")
                     return to_u16(server.map);
                 if(widget == "server_item_type")

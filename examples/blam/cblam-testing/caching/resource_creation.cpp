@@ -1326,6 +1326,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      };
                      connect.spectator = ev.data.value("spectate", false);
                      connect.max_clients = ev.data.value("max_clients", connect.max_clients);
+                     connect.server_name = ev.data.value("server_name", std::string{});
                      gbus.process(event, &connect);
                      if(ev.event == "net_connect")
                      {
