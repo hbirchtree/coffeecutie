@@ -14,8 +14,9 @@
 
 namespace world {
 
-/*! A Halo 2/3 squad's actor, until the actor AI runs them: it turns to a
- * player it can see and fires its weapon at them in bursts */
+/*! A Halo 2/3 squad's actor, until the actor AI runs them: it turns to the
+ * nearest foe it can see and fires its weapon at them in bursts. Hostile
+ * ones fight the players and their allies; allies fight the hostile */
 struct squad_member_t
 {
     u64                              entity{0};
@@ -23,6 +24,8 @@ struct squad_member_t
     bool                             hostile{false};
     f32                              fire_in{0.f};
     u8                               burst_left{0};
+    u64                              target{0};   /*!< Its foe, 0 = none in sight */
+    f32                              look_in{0.f}; /*!< Until it looks for one again */
 };
 
 struct squad_brain_t
@@ -34,44 +37,55 @@ struct squad_brain_t
     static constexpr f32 burst_pause  = 1.5f; /*!< s between bursts */
     static constexpr f32 power        = .5f;  /*!< Of its weapon's damage, as Halo 1's AI weapons do less */
     static constexpr f32 aim_error    = .03f; /*!< rad its aim wanders */
+    static constexpr f32 look_period  = .5f;  /*!< s between looking for a foe */
 
     std::vector<squad_member_t> members;
     std::mt19937                random{0x5eed};
 
     void think(compo::EntityContainer& e, f32 dt)
     {
-        u64   player = 0;
-        Vecf3 target{};
+        /* Who can be fought, and where to aim at them */
+        struct foe_t
+        {
+            u64   entity;
+            Vecf3 aim;
+            bool  hostile;
+        };
+        std::vector<foe_t> foes;
         for(auto ent : e.select<PlayerInfo, PlayerCamera>())
         {
             auto const& info = ent.get<PlayerInfo>();
-            if(!is_local_seat(info) || !info.mode.physics)
+            if(!is_local_seat(info) || !info.mode.physics || dead(e, ent.id()))
                 continue;
-            if(auto const* status = e.get<BipedStatus>(ent.id()); status && status->dead)
-                continue;
-            player = ent.id();
-            target = ent.get<PlayerCamera>().camera.position - Vecf3(0.f, 0.f, .1f);
-            break;
+            foes.push_back({ent.id(), ent.get<PlayerCamera>().camera.position - Vecf3(0.f, 0.f, .1f), false});
         }
-        if(!player)
-            return;
+        for(auto const& member : members)
+            if(auto const* model = e.get<Model>(member.entity); model && member.weapon.valid() && !dead(e, member.entity))
+                foes.push_back({member.entity, model->position + Vecf3(0.f, 0.f, eye_height), member.hostile});
         for(auto& member : members)
         {
             auto* model = e.get<Model>(member.entity);
-            if(!member.hostile || !model)
-                continue;
-            if(auto const* status = e.get<BipedStatus>(member.entity); status && status->dead)
+            if(!model || !member.weapon.valid() || dead(e, member.entity))
                 continue;
             member.fire_in -= dt;
+            member.look_in -= dt;
             Vecf3 const eye = model->position + Vecf3(0.f, 0.f, eye_height);
-            Vecf3 const to  = target - eye;
-            f32 const   d   = glm::length(to);
-            if(d > sight_range || d < 1e-3f || !in_sight(e, member.entity, player, eye, target))
+            if(member.look_in <= 0.f)
+            {
+                member.look_in = look_period;
+                member.target  = nearest_foe(e, member, eye, foes);
+            }
+            auto const foe = std::ranges::find(foes, member.target, &foe_t::entity);
+            if(foe == foes.end())
             {
                 member.burst_left = 0;
                 continue;
             }
-            /* Facing the player, about the vertical */
+            Vecf3 const to = foe->aim - eye;
+            f32 const   d  = glm::length(to);
+            if(d > sight_range || d < 1e-3f)
+                continue;
+            /* Facing its foe, about the vertical */
             model->rotation = glm::angleAxis(std::atan2(to.y, to.x), Vecf3(0.f, 0.f, 1.f));
             model->update_matrix();
             if(member.fire_in > 0.f)
@@ -84,10 +98,34 @@ struct squad_brain_t
     }
 
   private:
-    static bool in_sight(compo::EntityContainer& e, u64 self, u64 player, Vecf3 const& from, Vecf3 const& to)
+    static bool dead(compo::EntityContainer& e, u64 id)
+    {
+        auto const* status = e.get<BipedStatus>(id);
+        return status && status->dead;
+    }
+
+    /* The nearest of the other side in range, if nothing stands between */
+    template<typename Foes>
+    static u64 nearest_foe(compo::EntityContainer& e, squad_member_t const& member, Vecf3 const& eye, Foes const& foes)
+    {
+        u64 best = 0;
+        f32 near = sight_range;
+        Vecf3 at{};
+        for(auto const& foe : foes)
+            if(foe.hostile != member.hostile && foe.entity != member.entity)
+                if(f32 const d = glm::distance(foe.aim, eye); d < near)
+                {
+                    near = d;
+                    best = foe.entity;
+                    at   = foe.aim;
+                }
+        return best && in_sight(e, member.entity, best, eye, at) ? best : 0;
+    }
+
+    static bool in_sight(compo::EntityContainer& e, u64 self, u64 other, Vecf3 const& from, Vecf3 const& to)
     {
         Physics::Event   ev{.type = Physics::Event::Raycast};
-        Physics::Raycast ray{.from = from, .to = to, .ignore = self, .ignore_also = player};
+        Physics::Raycast ray{.from = from, .to = to, .ignore = self, .ignore_also = other};
         e.subsystem_cast<PhysicsBus>().process(ev, &ray);
         return !ray.hit;
     }
