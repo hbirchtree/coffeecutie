@@ -10,14 +10,16 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <optional>
 #include <random>
 #include <vector>
 
 namespace world {
 
 /*! A Halo 2/3 squad's actor, until the actor AI runs them: it turns to the
- * nearest foe it can see and fires its weapon at them in bursts. Foes are
- * the teams its own is not allied with, as Halo 1's actors take them */
+ * nearest foe it can see, closes in while it is far, and fires its weapon
+ * at them in bursts; with none in sight it walks back to its post. Foes
+ * are the teams its own is not allied with, as Halo 1's actors take them */
 struct squad_member_t
 {
     u64                              entity{0};
@@ -27,6 +29,8 @@ struct squad_member_t
     u8                               burst_left{0};
     u64                              target{0};   /*!< Its foe, 0 = none in sight */
     f32                              look_in{0.f}; /*!< Until it looks for one again */
+    std::optional<Vecf3>             post;         /*!< Where it started, and keeps near */
+    bool                             walking{false};
 };
 
 /*! A Halo 2/3 level's allegiances: the Covenant with their Prophets, and
@@ -49,6 +53,9 @@ struct squad_brain_t
     static constexpr f32 power        = .5f;  /*!< Of its weapon's damage, as Halo 1's AI weapons do less */
     static constexpr f32 aim_error    = .03f; /*!< rad its aim wanders */
     static constexpr f32 look_period  = .5f;  /*!< s between looking for a foe */
+    static constexpr f32 engage_range = 6.f;  /*!< wu: closer, it stands and fights */
+    static constexpr f32 leash        = 10.f; /*!< wu it strays from its post */
+    static constexpr f32 walk_speed   = 1.5f; /*!< wu/s */
 
     std::vector<squad_member_t> members;
     std::mt19937                random{0x5eed};
@@ -81,6 +88,8 @@ struct squad_brain_t
                 continue;
             member.fire_in -= dt;
             member.look_in -= dt;
+            if(!member.post)
+                member.post = model->position;
             Vecf3 const eye = model->position + Vecf3(0.f, 0.f, eye_height);
             if(member.look_in <= 0.f)
             {
@@ -88,13 +97,20 @@ struct squad_brain_t
                 member.target  = nearest_foe(e, allegiance, member, eye, foes);
             }
             auto const foe = std::ranges::find(foes, member.target, &foe_t::entity);
+            Vecf3 const to = foe != foes.end() ? foe->aim - eye : Vecf3{};
+            f32 const   d  = glm::length(to);
+            /* Toward a far foe, back to its post with none */
+            Vecf3 goal = *member.post;
+            if(foe != foes.end() && d > engage_range)
+                goal = model->position + to;
+            else if(foe != foes.end())
+                goal = model->position;
+            walk(e, member, *model, goal);
             if(foe == foes.end())
             {
                 member.burst_left = 0;
                 continue;
             }
-            Vecf3 const to = foe->aim - eye;
-            f32 const   d  = glm::length(to);
             if(d > sight_range || d < 1e-3f)
                 continue;
             /* Facing its foe, about the vertical */
@@ -136,6 +152,42 @@ struct squad_brain_t
                     at   = foe.aim;
                 }
         return best && in_sight(e, member.entity, best, eye, at) ? best : 0;
+    }
+
+    /* Strides toward `goal` while it is more than a step away, staying within
+     * its leash and off ledges; stops otherwise */
+    static void walk(compo::EntityContainer& e, squad_member_t& member, Model const& model, Vecf3 const& goal)
+    {
+        Vecf3 flat = goal - model.position;
+        flat.z     = 0.f;
+        f32 const left = glm::length(flat);
+        Vecf3     velocity{};
+        if(left > .5f)
+        {
+            Vecf3 const dir  = flat / left;
+            Vecf3 const next = model.position + dir * .5f;
+            Vecf3       from_post = next - *member.post;
+            from_post.z           = 0.f;
+            bool const homeward   = glm::distance(goal, *member.post) < .5f;
+            if((homeward || glm::length(from_post) < leash) && ground_ahead(e, member.entity, next))
+                velocity = dir * walk_speed;
+        }
+        bool const moving = velocity != Vecf3{};
+        if(!moving && !member.walking)
+            return;
+        member.walking = moving;
+        Physics::Event    ev{Physics::Event::Velocity};
+        Physics::Velocity stride{.entity_id = member.entity, .velocity = velocity, .preserve_z = true};
+        e.subsystem_cast<PhysicsBus>().process(ev, &stride);
+    }
+
+    /* Something to stand on just ahead, not a drop */
+    static bool ground_ahead(compo::EntityContainer& e, u64 self, Vecf3 const& at)
+    {
+        Physics::Event   ev{.type = Physics::Event::Raycast};
+        Physics::Raycast ray{.from = at + Vecf3(0.f, 0.f, .5f), .to = at - Vecf3(0.f, 0.f, 1.f), .ignore = self};
+        e.subsystem_cast<PhysicsBus>().process(ev, &ray);
+        return ray.hit;
     }
 
     static bool in_sight(compo::EntityContainer& e, u64 self, u64 other, Vecf3 const& from, Vecf3 const& to)

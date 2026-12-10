@@ -301,6 +301,7 @@ struct H3Scene : compo::SubsystemBase
     {
         u32 idle{0};
         i32 death{-1}; /*!< Into animations; none and it goes from view when dead */
+        i32 move{-1};  /*!< Walking forward, into animations */
     };
     std::vector<world::skin_clip_t>    animations;
     std::unordered_map<u64, unit_t>    units;

@@ -2600,7 +2600,8 @@ struct H2MapLoader : compo::SubsystemBase
         dim::raw_pool const&         pool,
         dim::tag_reference<> const&  object,
         dim::tag_t const&            mode_tag,
-        bool                         death = false)
+        bool                         death = false,
+        bool                         move  = false)
     {
         auto const  view  = dim::object_view::of(map, object);
         auto const& graph = view.animation;
@@ -2608,7 +2609,7 @@ struct H2MapLoader : compo::SubsystemBase
         if(!graph || !model)
             return std::nullopt;
         u64 const key = ((static_cast<u64>(view.object.tag->tag_id.raw) << 32) |
-                         mode_tag.tag_id.raw) ^ (death ? 1ull << 63 : 0);
+                         mode_tag.tag_id.raw) ^ (death ? 1ull << 63 : 0) ^ (move ? 1ull << 62 : 0);
         if(auto it = m_animation_index.find(key); it != m_animation_index.end())
             return it->second;
         m_animation_index.emplace(key, std::nullopt);
@@ -2620,7 +2621,7 @@ struct H2MapLoader : compo::SubsystemBase
             return std::nullopt;
         dim::anim::animation_t const* chosen = nullptr;
         for(std::string_view name : {"idle", "device:position"})
-            if(!chosen && !death)
+            if(!chosen && !death && !move)
                 chosen = dim::find_animation(map, *graph, name);
         /* Units stand in their first stance's idle, combat:<stance>:idle, and
          * fall as a body landing */
@@ -2632,6 +2633,17 @@ struct H2MapLoader : compo::SubsystemBase
             if(death ? name.starts_with("combat:landing_dead")
                      : name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
                 chosen = &a;
+        }
+        /* Walking: the idle's stance, forward */
+        if(move)
+        {
+            auto const* idle = chosen;
+            chosen           = nullptr;
+            if(idle && map.string(idle->name).ends_with(":idle"))
+            {
+                auto const stance = std::string(map.string(idle->name));
+                chosen = dim::find_animation(map, *graph, stance.substr(0, stance.size() - 4) + "move_front");
+            }
         }
         constexpr size_t max_nodes = world::max_skin_nodes;
         size_t const     node_count = nodes.value().size();
@@ -3031,6 +3043,7 @@ struct H2MapLoader : compo::SubsystemBase
                     .animation = *animation,
                     .entity    = hit_body,
                     .death     = hit_body ? static_cast<i32>(object_animation(map, pool, *object, *mode_tag, true).value_or(~0u)) : -1,
+                    .move      = hit_body ? static_cast<i32>(object_animation(map, pool, *object, *mode_tag, false, true).value_or(~0u)) : -1,
                 });
             /* A template keeps a moving slot with no entity: drawn only through its spawns */
             if(placed && physics && spawn_template)
