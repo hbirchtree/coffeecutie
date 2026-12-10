@@ -35,6 +35,7 @@
 #include <blam/volta/blam_antr_sample.h>
 #include <blam/volta/blam_bitm.h>
 #include <blam/volta/blam_bsp_structures.h>
+#include <blam/volta/blam_collision.h>
 #include <blam/volta/blam_globals.h>
 #include <blam/volta/blam_mod2.h>
 #include <blam/volta/blam_scenario.h>
@@ -1297,6 +1298,27 @@ struct unit_hud_t
 static unit_hud_t g_unit_hud;
 static Vecf2      g_vitality{1.f, 1.f}; // our body, shield
 
+/* Our shield between the server's word on it, as the server runs it: a
+ * while stunned after a hit, then back to full over the coll's recharge */
+struct shield_recharge_t
+{
+    f32 stun{1.f}, recharge{2.f}; // s, the player biped's coll
+    f32 wait{0.f};                // s, stunned yet
+    f32 decay{0.f};               // over shield lost per second
+};
+
+static shield_recharge_t g_shield;
+
+static void recharge_shield(f32 dt)
+{
+    f32& shield = g_vitality.y;
+    if(g_vitality.x <= 0.f)
+        return;
+    if(shield > 1.f)
+        shield = std::max(shield - g_shield.decay * dt, 1.f);
+    else if(shield < 1.f && (g_shield.wait -= dt) <= 0.f)
+        shield = std::min(shield + dt / g_shield.recharge, 1.f);
+}
 
 static Vecf3 color_of(blam::argb8_t c)
 {
@@ -2949,6 +2971,16 @@ static void build_objects(
            !unit.has_error())
         {
             g_player_model = unit.value()->model.tag_id;
+            if(auto const* ct = blam::tag_at(c, unit.value()->collider.tag_id))
+                if(auto coll = ct->template data<blam::coll::header>(c.magic);
+                   !coll.has_error())
+                {
+                    if(f32 const s = from_le(coll.value()->stun_time); s > 0.f)
+                        g_shield.stun = s;
+                    if(f32 const r = from_le(coll.value()->recharge_time);
+                       r > 0.f)
+                        g_shield.recharge = r;
+                }
             load_unit_hud(c, *t);
             if(auto u = t->template data<blam::scn::unit>(c.magic);
                !u.has_error() && from_le(u.value()->grenade_velocity) > 0.f)
@@ -5234,6 +5266,7 @@ static void step_combat(f32 dt)
     });
     g_fx.step(dt);
     g_fx_fp.step(dt);
+    recharge_shield(dt);
 }
 
 /* Where a remote player's weapon sits, world space: in the posed hand, else
@@ -5824,7 +5857,10 @@ static void poll_network(u32 frame)
             }
             return;
         }
-        g_vitality = {v.body, v.shield};
+        g_vitality     = {v.body, v.shield};
+        g_shield.decay = v.overcharge_decay;
+        if(v.shield < 1.f)
+            g_shield.wait = g_shield.stun;
         // Brought back elsewhere: our body is ours to move, while the
         // server still lets a respawn jump
         if(v.respawned && g_walking)
