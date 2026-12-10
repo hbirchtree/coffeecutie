@@ -675,6 +675,7 @@ struct H2MapLoader : compo::SubsystemBase
                         material_for(map, pool, sref.shader.tag_id));
 
             gather_collision(*bsp, bsp_magic, *collision);
+            m_scene.particles.add_surfaces(*collision);
             auto const* bsp_tag = located.tag;
             m_scene.sections.push_back(Section{
                 .name      = bsp_tag ? std::string(map.name_of(*bsp_tag)) : "",
