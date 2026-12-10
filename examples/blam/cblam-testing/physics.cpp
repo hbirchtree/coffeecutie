@@ -2582,7 +2582,6 @@ struct PhysicsSystem
             duration_cast<microseconds>(t3 - t2).count());
 
         validate_raycasts(*item);
-        spawn_probe(*item);
         m_frame = 0;
     }
 
@@ -4072,18 +4071,8 @@ struct PhysicsSystem
             max_dev);
     }
 
-    /* Dynamic-body smoke test: drop a sphere onto the world mesh and let
-     * start_restricted() log it settling. */
-    void spawn_probe(BSPItem const& item)
-    {
-        auto [bmin, bmax] = item.mesh->world_bounds.points();
-        Vecf3 center      = (bmin + bmax) * .5f;
-        spawn_probe_at(Vecf3{center.x, center.y, bmax.z + .5f});
-    }
-
-    /* Create the debug probe sphere at an absolute position — used both by
-     * the Halo BSP path (drop from section bounds) and RS2-only sessions,
-     * which have no BSPItem to derive a spawn point from. */
+    /* The debug probe sphere, for RS2-only sessions: a Halo map has no
+     * use for it, and it would sit in the world's solve */
     void spawn_probe_at(Vecf3 const& pos)
     {
         if(m_probe_body)
