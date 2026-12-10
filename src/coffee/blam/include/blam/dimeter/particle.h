@@ -83,6 +83,37 @@ struct alignas(4) contrail_state_t
 
 static_assert(sizeof(contrail_state_t) == 0x40);
 
+/*! decal ("deca"), as Halo 1's: a mark lying across what is struck */
+struct alignas(4) decal_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::deca;
+
+    u16                  flags;
+    u16                  type;  /*!< scratch, splatter, burn, sign */
+    u16                  layer; /*!< Its blending: lit alpha blend (prelight, lit), double multiply, multiply, max, add */
+    i16                  maximum_overlapping;
+    tag_reference<>      next_decal_in_chain;
+    Vecf2                radius;
+    f32                  radius_overlapping_rejection;
+    Vecf3                color_lower;
+    Vecf3                color_upper;
+    Vecf2                lifetime;   /*!< Seconds */
+    Vecf2                decay_time; /*!< Seconds, fading out */
+    std::array<u8, 0x28> unknown_0;
+    i16                  animation_loop_frame;
+    i16                  animation_speed;
+    std::array<u8, 0x18> unknown_1;
+    tag_reference<>      map;
+    std::array<u8, 0x14> unknown_3;
+    f32                  maximum_sprite_extent;
+    u32                  unknown_4;
+};
+
+static_assert(offsetof(decal_t, radius) == 0x10);
+static_assert(offsetof(decal_t, lifetime) == 0x34);
+static_assert(offsetof(decal_t, map) == 0x88);
+static_assert(sizeof(decal_t) == 0xAC);
+
 /*! contrail ("cont"), as Halo 1's: points left along the path */
 struct alignas(4) contrail_t
 {
