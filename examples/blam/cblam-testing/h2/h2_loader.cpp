@@ -10,6 +10,7 @@
 #include "../world/units.h"
 #include "../world/static_collision.h"
 
+#include <fmt/ranges.h>
 #include <blam/common/vertex_pack.h>
 #include "h2_shell_load.h"
 #include "h2_sound.h"
@@ -161,6 +162,29 @@ struct H2MapLoader : compo::SubsystemBase
     }
 
     /* Scripted placements are picked at load, so a change reloads the map */
+    /* The teams the level's scripts ally (ai_allegiance), wherever they do:
+     * the scripts do not run, so every such call counts from the start */
+    template<typename V>
+    std::vector<std::pair<u16, u16>> scripted_allegiances(dim::map_container<V> const& map, dim::scn::scenario_t const& scnr) const
+    {
+        std::vector<std::pair<u16, u16>> out;
+        auto const syntax = scnr.syntax(map.magic());
+        for(auto const& node : syntax.nodes)
+        {
+            if(node.type() != dim::hsc::expression_type_t::group)
+                continue;
+            auto const* head = syntax.at(node.data_datum());
+            if(!head || syntax.string(*head) != "ai_allegiance")
+                continue;
+            auto const* a = syntax.at(head->next);
+            auto const* b = a ? syntax.at(a->next) : nullptr;
+            if(b)
+                out.emplace_back(static_cast<u16>(a->data_i16()), static_cast<u16>(b->data_i16()));
+        }
+        cDebug("H2: {} scripted allegiances: {}", out.size(), out);
+        return out;
+    }
+
     /* A character's unit, its own or its parents' */
     template<typename V>
     dim::tag_reference<> const* character_unit(dim::map_container<V> const& map, dim::tag_reference<blam::tag_class_t::char_> const& ref) const
@@ -250,6 +274,8 @@ struct H2MapLoader : compo::SubsystemBase
         if(!m_templates.empty() || !m_brain.members.empty())
         {
             arm_players();
+            if(!std::exchange(m_allied, true))
+                world::ally_teams(m_container.subsystem_cast<AllegianceState>(), m_allegiances);
             f32 const dt = m_last_think == time_point{} ? 0.f : std::chrono::duration<f32>(now - m_last_think).count();
             m_last_think = now;
             m_brain.think(m_container, std::min(dt, .1f));
@@ -1912,8 +1938,6 @@ struct H2MapLoader : compo::SubsystemBase
         if(unit_view.object)
             m_player_vitality = vitality(*unit_view.object, map);
         if(unit)
-            m_brain.player_side = world::side_of(static_cast<u16>(unit->default_team));
-        if(unit)
         {
             m_player_unit = player_unit(map, *globals, *unit);
             cDebug(
@@ -3146,6 +3170,8 @@ struct H2MapLoader : compo::SubsystemBase
          * scripts that place them run, the level's encounters are all there.
          * Those starting in a vehicle wait for vehicles */
         m_brain.members.clear();
+        m_allegiances = scripted_allegiances(map, scnr);
+        m_allied      = false;
         u32  actors = 0;
         auto characters = map.span(scnr.character_palette);
         auto weapons    = map.span(scnr.weapon_palette);
@@ -3174,7 +3200,7 @@ struct H2MapLoader : compo::SubsystemBase
                     .entity  = m_scene.animated_objects.back().entity,
                     .weapon  = gun && gun->valid() ? GameTag<blam::tag_class_t::weap>{MapGameEvent::halo2, gun->tag_id.value()}
                                                    : GameTag<blam::tag_class_t::weap>{},
-                    .side    = world::side_of(static_cast<u16>(team)),
+                    .team    = static_cast<u16>(team),
                 });
                 actors++;
             }
@@ -4229,6 +4255,8 @@ struct H2MapLoader : compo::SubsystemBase
     };
     std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */
     world::squad_brain_t m_brain; /*!< The squads' actors */
+    std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */
+    bool                             m_allied{false}; /*!< This load's allegiances set */
     time_point           m_last_think{};
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
     std::unordered_map<
