@@ -24,4 +24,18 @@ struct BlamFiles : compo::SubsystemBase
     /* Stash this here, so others can reference it */
     blam::map_container<V> container;
     libc_types::u32        load_generation{0};
+
+    /*! The netgame flags as play has them: the scenario's, as Forge moved
+     *  them. The revision moves with every change */
+    std::vector<blam::scn::multiplayer_flag> netgame_flags;
+    libc_types::u32                          flags_revision{0};
+
+    void reset_netgame_flags()
+    {
+        netgame_flags.clear();
+        if(auto const* scenario = container.scenario().value_or(nullptr))
+            if(auto flags = scenario->netgame.flags.data(container.magic); flags.has_value())
+                netgame_flags.assign(flags.value().begin(), flags.value().end());
+        flags_revision++;
+    }
 };

@@ -204,14 +204,9 @@ struct MultiplayerController
     void build_track(BlamFiles<halo_version> const& files)
     {
         m_track.clear();
-        auto const* scenario = files.container.scenario().value_or(nullptr);
-        if(!scenario)
-            return;
-        auto flags = scenario->netgame.flags.data(files.container.magic);
-        if(!flags.has_value())
-            return;
+        m_track_revision = files.flags_revision;
         std::vector<std::pair<u16, Vecf3>> points;
-        for(auto const& flag : flags.value())
+        for(auto const& flag : files.netgame_flags)
             if(flag.type == blam::scn::multiplayer_flag::flag_type_t::race_track)
                 points.emplace_back(flag.team_index, flag.pos);
         std::stable_sort(points.begin(), points.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
@@ -223,6 +218,9 @@ struct MultiplayerController
      * as they arrive. Each is shown the way to theirs */
     void run_track(Proxy& p, GameState& state)
     {
+        /* Forge moved a checkpoint */
+        if(auto const& files = p.template subsystem<BlamFiles<halo_version>>(); m_track_revision != files.flags_revision)
+            build_track(files);
         if(state.game_type != GameSetup::game_type_t::race || m_track.empty() || !m_vm ||
            state.phase != GameState::phase_t::playing)
             return;
@@ -856,6 +854,7 @@ struct MultiplayerController
     std::optional<u32>              m_speaking_for; /*!< The local player a kill line is for */
     std::vector<hills::hill_t>      m_hills;
     std::vector<Vecf3>              m_track;         /*!< Race checkpoints in order */
+    u32                             m_track_revision{0};
     std::map<u32, i16>              m_race_next;     /*!< By player: the checkpoint they go for */
     bool                            m_rally{false};  /*!< Race flag points come at random, each one scoring */
     std::set<u32>                   m_at_checkpoint; /*!< Players at theirs, heard of already */
