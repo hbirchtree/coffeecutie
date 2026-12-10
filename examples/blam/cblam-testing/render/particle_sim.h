@@ -140,6 +140,7 @@ struct emitter_t
     property_t        scale;
     property_t        tint;
     property_t        alpha;
+    property_t        alpha_black_point; /*!< Base map alpha at or below it is clear */
     property_t        gravity; /*!< Times the world's; below 0 rises */
     property_t        drag;    /*!< Of its speed, per second */
 };
@@ -166,6 +167,8 @@ struct sprite_t
     f32   rotation{0.f}; /*!< Radians */
     Vecf4 color{1.f};
     u32   look{0};
+    f32   frame{0.f};       /*!< 0..1: which of its look's sprites */
+    f32   black_point{0.f}; /*!< Base map alpha at or below it is clear */
 };
 
 /*! Running systems and their particles; deterministic per seed */
@@ -179,6 +182,7 @@ struct simulation_t
         Vecf3    velocity{0.f};
         f32      age{0.f};
         f32      life{1.f};
+        f32      frame{0.f}; /*!< Its sprite on a sheet, 0..1 */
         inputs_t in{};
     };
 
@@ -353,6 +357,7 @@ struct simulation_t
         p.position      = at;
         p.velocity      = (def.shape == shape_t::implode ? -dir : dir) * speed;
         p.life          = std::max(def.lifespan.value(in), 1e-3f);
+        p.frame         = unit();
         p.in            = in;
         s.alive[emitter]++;
         live.push_back(p);
@@ -447,9 +452,11 @@ struct simulation_t
                 .velocity = p.velocity,
                 .axis     = speed > 1e-4f ? p.velocity / speed : s.axis,
                 .size     = def.size.value(p.in) * def.scale.value(p.in),
-                .rotation = (def.rotation.value(p.in) + def.rotation_rate.value(p.in) * p.age) * glm::two_pi<f32>(),
-                .color    = color,
-                .look     = s.def->look,
+                .rotation    = (def.rotation.value(p.in) + def.rotation_rate.value(p.in) * p.age) * glm::two_pi<f32>(),
+                .color       = color,
+                .look        = s.def->look,
+                .frame       = p.frame,
+                .black_point = std::clamp(def.alpha_black_point.value(p.in), 0.f, .99f),
             });
         }
     }
