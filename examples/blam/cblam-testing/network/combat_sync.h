@@ -374,6 +374,8 @@ class CombatSync
             .shield           = status->shield,
             .dead             = status->dead,
             .overcharge_decay = status->overcharge_decay,
+            .stun             = status->stun,
+            .stun_time        = status->stun_time,
         };
         if(auto const* info = p.template get<PlayerInfo>(unit))
             wire.target_player = info->player_idx;
@@ -418,6 +420,8 @@ class CombatSync
             .violent = (wire.dead & 2) != 0,
             .overcharge_decay = wire.overcharge_decay,
             .destroyed        = (wire.dead & 4) != 0,
+            .stun             = wire.stun,
+            .stun_time        = wire.stun_time,
         };
         if(!wire.respawned && (vitality.dead || (wire.blow_flags & ping_flag)))
         {
