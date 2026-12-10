@@ -3350,6 +3350,12 @@ struct H2MapLoader : compo::SubsystemBase
             m_scene.moving_objects.push_back(ref.id());
             clone_slot(it->second.slot, slot);
             m_held_weapons.push_back({.unit = hold.unit, .entity = ref.id(), .hand = hold.hand, .weapon = hold.weapon->tag_id.value()});
+            if(auto member = std::ranges::find(m_brain.members, hold.unit, &world::squad_member_t::entity); member != m_brain.members.end())
+            {
+                member->held = ref.id();
+                if(auto const* weapon_mode = render_model_of(map, *hold.weapon))
+                    member->muzzle = Vecf3(view_marker(map, *weapon_mode, "primary_trigger").second);
+            }
         }
         cDebug("H2: {} squad weapons in hand", m_held_weapons.size());
         cDebug(

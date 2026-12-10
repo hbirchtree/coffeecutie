@@ -31,6 +31,8 @@ struct squad_member_t
     f32                              look_in{0.f}; /*!< Until it looks for one again */
     std::optional<Vecf3>             post;         /*!< Where it started, and keeps near */
     bool                             walking{false};
+    u64                              held{0};      /*!< Its weapon in hand, shots leave its muzzle */
+    Vecf3                            muzzle{0.f};  /*!< The weapon's primary trigger, weapon space */
 };
 
 /*! A Halo 2/3 level's allegiances: the Covenant with their Prophets, and
@@ -120,7 +122,7 @@ struct squad_brain_t
                 continue;
             if(member.burst_left == 0)
                 member.burst_left = burst_shots;
-            fire(e, member, eye, to / d);
+            fire(e, member, eye, foe->aim);
             member.fire_in = --member.burst_left > 0 ? 1.f / burst_rate : burst_pause;
         }
     }
@@ -198,8 +200,17 @@ struct squad_brain_t
         return !ray.hit;
     }
 
-    void fire(compo::EntityContainer& e, squad_member_t const& member, Vecf3 const& eye, Vecf3 dir)
+    void fire(compo::EntityContainer& e, squad_member_t const& member, Vecf3 const& eye, Vecf3 const& aim)
     {
+        /* From its weapon's muzzle, else just ahead of its eyes */
+        auto const* gun  = member.held ? e.get<Model>(member.held) : nullptr;
+        Vecf3       from = gun ? Vecf3(gun->transform * Vecf4(member.muzzle, 1.f)) : eye;
+        Vecf3       dir  = aim - from;
+        if(glm::length(dir) < 1e-3f)
+            return;
+        dir = glm::normalize(dir);
+        if(!gun)
+            from += dir * WeaponFireEvent::muzzle_distance;
         std::uniform_real_distribution<f32> unit(-1.f, 1.f);
         Vecf3 const side = glm::normalize(glm::cross(dir, Vecf3{0.f, 0.f, 1.f}));
         Vecf3 const up   = glm::cross(side, dir);
@@ -211,7 +222,7 @@ struct squad_brain_t
             .player_idx = ObjectHitEvent::no_player,
             .seed       = static_cast<u32>(random()),
             .power      = power,
-            .position   = eye + dir * WeaponFireEvent::muzzle_distance,
+            .position   = from,
             .direction  = dir,
         };
         e.subsystem_cast<GameEventBus>().inject(ev, &shot);
