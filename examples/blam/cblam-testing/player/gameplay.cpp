@@ -9,6 +9,7 @@
 #include "selected_version.h"
 #include "combat/weapons.h"
 #include "network/networking.h"
+#include "ticks.h"
 
 #include <coffee/components/proxy.h>
 #include <coffee/components/restricted_subsystem.h>
@@ -35,7 +36,8 @@ using GameplayManifest = compo::SubsystemManifest<
         PhysicsBus,
         const BlamFiles<halo_version>,
         const LoadingStatus,
-        const NetworkState>,
+        const NetworkState,
+        const TickClock>,
     empty_list_t>;
 
 struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
@@ -50,9 +52,10 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         this->priority = 898;
     }
 
-    void start_restricted(Proxy& p, time_point const& t)
+    void start_restricted(Proxy& p, time_point const&)
     {
-        m_now = t;
+        auto const tick   = p.template subsystem<TickClock>().tick();
+        bool const ticked = std::exchange(m_tick, tick) != tick;
         auto& physics = p.template subsystem<PhysicsBus>();
         auto& game    = p.template subsystem<GameEventBus>();
         if(auto const generation =
@@ -116,13 +119,14 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
                 ride(p, player.id(), info, cam, net);
         }
 
-        for(auto const& enter : std::exchange(m_enters, {}))
+        /* Seat changes keep to ticks, so they land alike at any frame rate */
+        for(auto const& enter : ticked ? std::exchange(m_enters, {}) : decltype(m_enters){})
             enter_vehicle(p, enter);
-        for(auto const& exit : std::exchange(m_exits, {}))
+        for(auto const& exit : ticked ? std::exchange(m_exits, {}) : decltype(m_exits){})
             exit_vehicle(p, exit);
-        for(auto it = m_leaving.begin(); it != m_leaving.end();)
+        for(auto it = m_leaving.begin(); ticked && it != m_leaving.end();)
         {
-            if(it->second > t)
+            if(it->second > m_tick)
             {
                 ++it;
                 continue;
@@ -559,8 +563,7 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         }
         info->riding.exiting = true;
         m_leaving[exit.unit] =
-            m_now + std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::duration<f32>(seconds));
+            m_tick + static_cast<u64>(std::ceil(seconds * TickClock::rate));
     }
 
     /* How long the rider's graph plays the seat's exit for, 0 if none */
@@ -668,8 +671,8 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     std::map<std::pair<blam::tag_t const*, std::string>, std::optional<bound_marker_t>> m_seat_nodes;
     std::map<blam::scn::unit::seat_t const*, std::vector<Vecf3>> m_tracks;
     /* Riders playing their exit, and when they stand up */
-    std::map<u64, time_point> m_leaving;
-    time_point                m_now{};
+    std::map<u64, u64> m_leaving; /*!< Tick the exit animation ends on */
+    u64                m_tick{0};
     u32 m_markers_generation{0};
     blam::tag_t const* m_flag{nullptr}; /*!< Taken by the game type's rules, never offered */
     bool               m_flag_looked{false};
