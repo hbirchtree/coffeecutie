@@ -63,6 +63,12 @@ inline constexpr u64 h3_ids = 0x4833'0000'0000'0000ull;
 /* The structure BSP's static body in the physics world */
 inline constexpr u64 collision_body_id = h3_ids;
 
+/* A weapon in a unit's hand: drawn where its Model is, carried by the unit */
+static const auto held_recipe = compo::EntityRecipe{
+    .components = {compo::type_hash_v<Model>()},
+    .tags       = ObjectGC,
+};
+
 /* A placed object that moves: drawn where its Model is, simulated by physics */
 static const auto object_recipe = compo::EntityRecipe{
     .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>()},
@@ -1204,6 +1210,8 @@ struct H3MapLoader : compo::SubsystemBase
     {
         if(m_scene.loaded)
             animate_first_person(now);
+        if(m_scene.loaded)
+            carry_weapons();
         if(m_scene.loaded)
             spawn_drops();
         if(m_scene.loaded)
@@ -2473,6 +2481,8 @@ struct H3MapLoader : compo::SubsystemBase
         auto const  characters = map.span(scnr.character_palette);
         u32         squads = 0, actors = 0, skipped = 0;
         m_brain.members.clear();
+        m_held_weapons.clear();
+        m_templates.clear();
         for(auto const& squad : map.span(scnr.squads))
         {
             squads++;
@@ -2498,6 +2508,8 @@ struct H3MapLoader : compo::SubsystemBase
                         view, model, light ? &*light : nullptr, position, q, 1.f, world::standing_body(1.f), true, {});
                     i16 const weapon = start.weapon.value() >= 0 ? start.weapon.value() : team.weapon.value();
                     auto const* gun  = squad_weapon(scnr, weapon, characters[static_cast<size_t>(character)]);
+                    if(gun)
+                        hold_weapon(id, model, *gun, position);
                     m_brain.members.push_back({
                         .entity  = id,
                         .weapon  = gun ? GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, gun->tag_id)
@@ -2515,19 +2527,103 @@ struct H3MapLoader : compo::SubsystemBase
     void load_spawn_templates(el::scenario_t const& scnr)
     {
         auto const& map = *m_map;
-        m_templates.clear();
         for(auto const* ref : holdable_weapons(scnr))
-        {
-            auto const view  = el::object_view::of(map, *ref);
-            auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
-            if(!model)
-                continue;
-            u64 const id = spawn_template_entity + m_templates.size();
-            if(append_model(model, Matf4(1.f), nullptr, id) == 0)
-                continue;
-            m_templates[ref->tag_id.value()] = {.entity = id, .physics = physics_of(view, 1.f)};
-        }
+            spawn_template(*ref);
         cDebug("H3: {} weapons can be dropped", m_templates.size());
+    }
+
+    /* A weapon's template entity, built the first time it is asked for; 0 without one */
+    u64 spawn_template(el::tag_reference<> const& ref)
+    {
+        if(auto it = m_templates.find(ref.tag_id.value()); it != m_templates.end())
+            return it->second.entity;
+        auto const view  = el::object_view::of(*m_map, ref);
+        auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+        u64 const  id    = spawn_template_entity + m_templates.size();
+        if(!model || append_model(model, Matf4(1.f), nullptr, id) == 0)
+            return 0;
+        m_templates[ref.tag_id.value()] = {.entity = id, .physics = physics_of(view, 1.f)};
+        return id;
+    }
+
+    /* A template's draws onto another entity, lit as it is where it stands */
+    void clone_draws(u64 from, u64 to, Vecf3 const& at)
+    {
+        for(auto& mat : m_scene.materials)
+            for(size_t i = 0, n = mat.object_draws.size(); i < n; i++)
+                if(mat.object_draws[i].entity == from)
+                {
+                    auto copy   = mat.object_draws[i];
+                    copy.entity = to;
+                    mat.object_draws.push_back(std::move(copy));
+                }
+        if(auto const light = m_scene.light_below(at))
+            m_scene.spawned_lights[to] = h3::packed(*light);
+    }
+
+    /* A marker by its group's name, framed by `nodes` (node_matrices) */
+    std::optional<Matf4> named_marker(el::render_model_t const& model, std::string_view name, Span<Matf4 const> nodes) const
+    {
+        auto const& map = *m_map;
+        for(auto const& group : map.span(model.marker_groups))
+            if(map.string(group.name) == name)
+                for(auto const& marker : map.span(group.markers))
+                    if(marker.node >= 0 && static_cast<size_t>(marker.node) < nodes.size())
+                    {
+                        Vecf4 const r = marker.rotation.value();
+                        return nodes[static_cast<size_t>(marker.node)] *
+                               glm::translate(Matf4(1.f), marker.translation.value()) *
+                               glm::mat4_cast(Quatf(r.w, r.x, r.y, r.z));
+                    }
+        return std::nullopt;
+    }
+
+    /* A unit's weapon in its right hand, posed as its idle starts */
+    void hold_weapon(u64 unit, el::tagged<el::render_model_t> const& model, el::tag_reference<> const& weapon, Vecf3 const& at)
+    {
+        u64 const  tmpl  = spawn_template(weapon);
+        auto const posed = m_scene.units.find(unit);
+        if(!tmpl || posed == m_scene.units.end())
+            return;
+        auto const& clip  = m_scene.animations[posed->second.idle];
+        auto        nodes = el::node_matrices(*m_map, *model, el::default_pose(*m_map, *model));
+        for(size_t n = 0; n < nodes.size() && n < clip.nodes; n++)
+            nodes[n] = clip.palette[n] * nodes[n];
+        auto const hand = named_marker(*model, "right_hand", nodes);
+        if(!hand)
+            return;
+        auto ref = m_container.create_entity(held_recipe);
+        clone_draws(tmpl, ref.id(), at);
+        m_held_weapons.push_back({.unit = unit, .entity = ref.id(), .hand = *hand, .weapon = weapon.tag_id.value()});
+    }
+
+    /* Held weapons follow their units; a unit that dies lets go of its weapon */
+    void carry_weapons()
+    {
+        auto& items = m_container.subsystem_cast<world::GameItems>();
+        std::erase_if(m_held_weapons, [&](held_t const& held) {
+            auto const* unit   = m_container.get<Model>(held.unit);
+            auto const* status = m_container.get<BipedStatus>(held.unit);
+            auto*       model  = m_container.get<Model>(held.entity);
+            if(!model)
+                return true;
+            if(!unit || (status && status->dead))
+            {
+                if(unit)
+                    items.drops.push_back({
+                        .weapon = GameTag<blam::tag_class_t::weap>{MapGameEvent::halo3, held.weapon},
+                        .at     = Vecf3(unit->transform * held.hand * Vecf4(0.f, 0.f, 0.f, 1.f)),
+                    });
+                u64 const gone = held.entity;
+                m_container.remove_entity_if([gone](compo::Entity const& en) { return en.id == gone; });
+                return true;
+            }
+            Matf4 const frame = unit->transform * held.hand;
+            model->position   = Vecf3(frame[3]);
+            model->rotation   = glm::quat_cast(glm::mat3(frame));
+            model->update_matrix();
+            return false;
+        });
     }
 
     /* Weapons let go of become weapons lying where they fell, drawn with
@@ -2554,17 +2650,12 @@ struct H3MapLoader : compo::SubsystemBase
                 physics.item = true;
                 *m_container.get<ObjectPhysics>(ref.id()) = std::move(physics);
             }
-            for(auto& mat : m_scene.materials)
-                for(size_t i = 0, n = mat.object_draws.size(); i < n; i++)
-                    if(mat.object_draws[i].entity == it->second.entity)
-                    {
-                        auto copy   = mat.object_draws[i];
-                        copy.entity = ref.id();
-                        mat.object_draws.push_back(std::move(copy));
-                    }
-            if(auto const light = m_scene.light_below(drop.at))
-                m_scene.spawned_lights[ref.id()] = h3::packed(*light);
-            items.items.push_back({.entity = ref.id(), .weapon = drop.weapon, .rounds = drop.rounds});
+            clone_draws(it->second.entity, ref.id(), drop.at);
+            items.items.push_back({
+                .entity = ref.id(),
+                .weapon = drop.weapon,
+                .rounds = drop.rounds[1] ? std::optional(drop.rounds) : std::nullopt,
+            });
             cDebug("H3: weapon {:#x} dropped at {}", drop.weapon.tag, drop.at);
             return true;
         });
@@ -3961,6 +4052,14 @@ struct H3MapLoader : compo::SubsystemBase
         std::optional<ObjectPhysics> physics;
     };
     std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */
+    struct held_t
+    {
+        u64   unit{0};
+        u64   entity{0};
+        Matf4 hand{1.f}; /*!< The right hand's frame in the unit's space */
+        u32   weapon{0};
+    };
+    std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
     world::squad_brain_t m_brain;      /*!< The squads' actors */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
     time_point           m_last_think{};
