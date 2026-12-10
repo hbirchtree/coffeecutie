@@ -290,6 +290,53 @@ struct contrail_system_t
     tag_block<contrail_t> contrails;
 };
 
+/*! One kind of mark a decal system leaves */
+struct decal_t
+{
+    string_id       name;
+    be<u32>         flags; /* TODO: bits unknown */
+    render_method_t method;
+    be<Vecf2>       radius;
+    be<Vecf2>       decay_time; /*!< Seconds fading out */
+    be<Vecf2>       lifespan;   /*!< Seconds before it fades */
+    be<f32>         clamp_angle;
+    be<f32>         cull_angle;
+    std::array<u8, 0xC> unknown_0; /*!< Runtime */
+};
+
+static_assert(offsetof(decal_t, radius) == 0x48);
+static_assert(sizeof(decal_t) == 0x74);
+
+enum class decal_system_flags_t : u32
+{
+    none                        = 0x0,
+    random_rotation             = 0x1,
+    random_u_mirror             = 0x2,
+    random_v_mirror             = 0x4,
+    force_quad                  = 0x8,
+    force_planar                = 0x10,
+    restrict_to_single_material = 0x20,
+    use_primary_collision_only  = 0x40,
+    dont_collide_with_structure = 0x80,
+    dont_collide_with_instances = 0x100,
+};
+C_FLAGS(decal_system_flags_t, u32);
+
+/*! decal system ("decs") */
+struct decal_system_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::decs;
+
+    be<decal_system_flags_t> flags;
+    be<i32>            maximum_overlapping;
+    be<f32>            overlapping_threshold;
+    be<Vecf2>          distance_fade_range;
+    tag_block<decal_t> decals;
+    be<f32>            runtime_maximum_radius;
+};
+
+static_assert(sizeof(decal_system_t) == 0x24);
+
 enum class particle_flags_t : u32
 {
     none                        = 0x0,
