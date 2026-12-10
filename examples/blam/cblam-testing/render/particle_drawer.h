@@ -8,6 +8,7 @@
 #include <coffee/graphics/apis/gleam/rhi.h>
 #include <coffee/graphics/apis/gleam/rhi_submit.h>
 
+#include <random>
 #include <unordered_map>
 
 /* Particles as the Halo 2 and 3 renderers draw them: each scene holds the
@@ -28,6 +29,7 @@ struct look_t
     world::Texture palette;
     world::Texture alpha_map;
     bool           hidden{false}; /*!< Distortion: bends what is behind it, not drawn as colour */
+    bool           multiply{false}; /*!< Darkens what is behind it by its colour, as most decals */
     /*! The base map's sprite on a sheet: left, right, top, bottom */
     typing::vector_types::Vecf4 sprite{0.f, 1.f, 0.f, 1.f};
 };
@@ -46,10 +48,21 @@ struct volume_t
     std::vector<sprite_t> sprites;
 };
 
+/*! A mark an effect leaves on the surface it lands on */
+struct decal_t
+{
+    u32   look{0};
+    Vecf2 radius{0.f};
+    Vecf2 lifespan{0.f};
+    Vecf2 decay{0.f};
+};
+
 /*! A map's particles: systems, their looks, and the effects that spawn them */
 struct library_t
 {
     std::vector<system_t>                                 systems;
+    std::vector<decal_t>                                  decals;
+    std::unordered_map<libc_types::u32, std::vector<u32>> decals_of;    /*!< effe tag to decals */
     std::vector<look_t>                                   looks;
     std::vector<volume_t>                                 volumes;
     std::unordered_map<libc_types::u32, std::vector<u32>> effects;      /*!< effe tag to systems */
@@ -58,6 +71,8 @@ struct library_t
     void clear()
     {
         systems.clear();
+        decals.clear();
+        decals_of.clear();
         looks.clear();
         volumes.clear();
         effects.clear();
@@ -99,6 +114,70 @@ struct drawer_t
 
     std::vector<flight_t> flights;
     std::optional<Vecf3>  muzzle; /*!< The local view model's barrel, world space, this frame */
+
+    /*! A decal lying on a surface, square across its normal */
+    struct mark_t
+    {
+        Vecf3 position{0.f};
+        Vecf3 normal{0.f, 0.f, 1.f};
+        f32   size{0.f};
+        f32   rotation{0.f};
+        f32   age{0.f};
+        f32   lifespan{0.f};
+        f32   decay{0.f};
+        u32   look{0};
+    };
+
+    static constexpr size_t max_marks = 256;
+    static constexpr f32    mark_lift = .005f; /*!< Off the surface, against z-fighting */
+
+    std::vector<mark_t> marks;
+    std::mt19937        mark_random{0xdeca1};
+
+    void mark(library_t const& library, ImpactEffectEvent const& impact)
+    {
+        auto it = library.decals_of.find(impact.effect.tag);
+        if(it == library.decals_of.end())
+            return;
+        auto between = [this](Vecf2 const& r) { return glm::mix(r.x, r.y, std::uniform_real_distribution<f32>(0.f, 1.f)(mark_random)); };
+        for(u32 index : it->second)
+        {
+            auto const& decal = library.decals[index];
+            if(marks.size() >= max_marks)
+                marks.erase(marks.begin());
+            marks.push_back({
+                .position = impact.position + impact.normal * mark_lift,
+                .normal   = impact.normal,
+                .size     = 2.f * between(decal.radius),
+                .rotation = between({0.f, glm::two_pi<f32>()}),
+                .lifespan = between(decal.lifespan),
+                .decay    = between(decal.decay),
+                .look     = decal.look,
+            });
+        }
+    }
+
+    /* Marks age and fade over their decay, then go */
+    void age_marks(f32 dt)
+    {
+        for(auto& m : marks)
+        {
+            m.age += dt;
+            f32 const fade = m.age <= m.lifespan ? 1.f : 1.f - (m.age - m.lifespan) / std::max(m.decay, 1e-3f);
+            if(fade <= 0.f)
+                continue;
+            sprites.push_back({
+                .position = m.position,
+                .velocity = m.normal,
+                .axis     = m.normal,
+                .size     = m.size,
+                .rotation = m.rotation,
+                .color    = Vecf4(1.f, 1.f, 1.f, fade),
+                .look     = m.look,
+            });
+        }
+        std::erase_if(marks, [](mark_t const& m) { return m.age > m.lifespan + m.decay; });
+    }
 
     /*! Takes `game`'s impact effects off the bus, for draw() to spawn */
     void listen(compo::EntityContainer& e, MapGameEvent::game_t game)
@@ -180,6 +259,7 @@ struct drawer_t
         if(generation != loaded)
         {
             sim.clear();
+            marks.clear();
             impacts.clear();
             launches.clear();
             flights.clear();
@@ -190,14 +270,18 @@ struct drawer_t
         if(flight_queue)
             flight_queue->poll();
         for(auto const& impact : std::exchange(impacts, {}))
+        {
             if(auto it = library.effects.find(impact.effect.tag); it != library.effects.end())
                 for(u32 system : it->second)
                     sim.spawn(&library.systems[system], impact.position, impact.normal);
+            mark(library, impact);
+        }
         f32 const dt = last == time_point{} ? 0.f : std::clamp(std::chrono::duration<f32>(now - last).count(), 0.f, .1f);
         last = now;
         fly(library, dt);
         sim.step(dt);
         sprites.clear();
+        age_marks(dt);
         sim.sprites(sprites);
         /* Light volumes string out behind their flights */
         for(auto const& flight : flights)
@@ -247,7 +331,7 @@ struct drawer_t
         auto const& basis = camera.camera_.cached;
         Vecf3 const right = basis.right, up = basis.up;
         Vecf3 const eye   = camera.camera.position;
-        i32         first = 0, billboard = 0, palettized = 0;
+        i32         first = 0, billboard = 0, palettized = 0, multiply = 0;
         typing::vector_types::Vecf4 sprite{0.f, 1.f, 0.f, 1.f};
         f32         curve = 2.f, stretch = 0.f, exposure = out.exposure;
         auto vert_u = gfx::make_uniform_list(
@@ -265,6 +349,7 @@ struct drawer_t
             gfx::uniform_pair<const f32>{{"exposure"}, semantic::SpanOne<const f32>(exposure)},
             gfx::uniform_pair<const f32>{{"diffuse_curve"}, semantic::SpanOne<const f32>(curve)},
             gfx::uniform_pair<const i32>{{"palettized"}, semantic::SpanOne<const i32>(palettized)},
+            gfx::uniform_pair<const i32>{{"multiply"}, semantic::SpanOne<const i32>(multiply)},
             gfx::uniform_pair<typing::vector_types::Vecf4 const>{
                 {"sprite"}, semantic::SpanOne<const typing::vector_types::Vecf4>(sprite)});
         auto view = gfx::view_state{
@@ -285,6 +370,7 @@ struct drawer_t
             }
             first               = static_cast<i32>(from);
             palettized          = style && style->palettized ? 1 : 0;
+            multiply            = style && style->multiply ? 1 : 0;
             sprite              = style ? style->sprite : typing::vector_types::Vecf4(0.f, 1.f, 0.f, 1.f);
             curve               = style ? style->curve : 2.f;
             billboard           = style ? (style->ribbon ? 2 : style->billboard) : 0;
@@ -314,7 +400,7 @@ struct drawer_t
                 samplers,
                 view,
                 gfx::depth_extended_state{.depth_write = false},
-                gfx::blend_state{.additive = !style || style->additive});
+                gfx::blend_state{.additive = !style || (style->additive && !style->multiply), .multiply = style && style->multiply});
             from = to;
         }
     }

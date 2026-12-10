@@ -489,7 +489,7 @@ struct H3MapLoader : compo::SubsystemBase
                         load_effect_particles(*effect);
                 }
         cDebug("H3: {} weapon firing sounds, {} impact sounds", count, impacts);
-        cDebug("H3: {} impact particle systems, {} looks", m_scene.particles.systems.size(), m_scene.particles.looks.size());
+        cDebug("H3: {} impact particle systems, {} decals, {} looks", m_scene.particles.systems.size(), m_scene.particles.decals.size(), m_scene.particles.looks.size());
     }
 
     static particles::input_t particle_input(u8 value)
@@ -582,6 +582,7 @@ struct H3MapLoader : compo::SubsystemBase
         look.hidden      = view && view.option("specialized_rendering") == "distortion";
         auto const blend = view ? view.option("blend_mode") : std::string_view("additive");
         look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
+        look.multiply    = blend == "multiply" || blend == "double_multiply";
         return look;
     }
 
@@ -622,6 +623,30 @@ struct H3MapLoader : compo::SubsystemBase
         }
     }
 
+    /* A decal system's marks, lying across the surface an effect lands on */
+    void load_decals(el::tag_reference<> const& ref, std::vector<u32>& decals)
+    {
+        auto const& map    = *m_map;
+        auto const  system = map.get<el::decal_system_t>(ref);
+        if(!system)
+            return;
+        for(auto const& decal : map.span(system->decals))
+        {
+            auto look      = method_look(el::tagged<el::render_method_t>{system.tag, &decal.method});
+            look.billboard = 3;
+            /* Albedo laid under the lighting: darkens the surface by its colour */
+            look.multiply = look.multiply || el::render_method_view::of(map, el::tagged<el::render_method_t>{system.tag, &decal.method}).option("render_pass") == "pre_lighting";
+            decals.push_back(static_cast<u32>(m_scene.particles.decals.size()));
+            m_scene.particles.decals.push_back({
+                .look     = static_cast<u32>(m_scene.particles.looks.size()),
+                .radius   = decal.radius.value(),
+                .lifespan = decal.lifespan.value(),
+                .decay    = decal.decay_time.value(),
+            });
+            m_scene.particles.looks.push_back(std::move(look));
+        }
+    }
+
     /* A prt3's look: its base map and blending, once each */
     u32 particle_look(el::tag_reference<> const& ref)
     {
@@ -654,6 +679,8 @@ struct H3MapLoader : compo::SubsystemBase
             for(auto const& part : map.span(event.parts))
                 if(part.type.matches(blam::tag_class_t::cntl))
                     load_contrails(part.type, systems);
+                else if(part.type.matches(blam::tag_class_t::decs))
+                    load_decals(part.type, m_scene.particles.decals_of[ref.tag_id.value()]);
         for(auto const& event : map.span(effect->events))
             for(auto const& system : map.span(event.particle_systems))
             {
