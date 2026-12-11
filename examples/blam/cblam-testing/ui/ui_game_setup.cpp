@@ -18,7 +18,9 @@
 #include <coffee/core/CDebug>
 #include <magic_enum/magic_enum.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <fstream>
 #include <map>
 #include <span>
@@ -81,16 +83,30 @@ struct list_source_t
     std::vector<u16>            entries;
     std::vector<std::u16string> names;
     std::vector<std::u16string> descriptions;
+    /*! Maps past the table, entries from `table` on: named by their file */
+    std::vector<std::string> custom;
+    u16                      table{0};
 
     std::u16string text(std::string_view widget, u16 item) const
     {
         if(item >= entries.size())
             return {};
+        auto const index = entries[item];
+        if(table && index >= table)
+            return widget.ends_with("_data") || index - table >= custom.size()
+                       ? std::u16string{}
+                       : utf8::utf8to16(utf8::replace_invalid(custom[index - table]));
         auto const& from = widget.ends_with("_name") ? names
                            : widget.ends_with("_data") ? descriptions
                                                        : names;
-        auto const index = entries[item];
         return index < from.size() ? from[index] : std::u16string{};
+    }
+
+    std::string map_name(u16 index) const
+    {
+        if(table && index >= table)
+            return index - table < custom.size() ? custom[index - table] : std::string();
+        return std::string(multiplayer_maps[index]);
     }
 };
 
@@ -452,6 +468,26 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     auto levels     = std::make_shared<list_source_t>();
     auto mp_maps    = std::make_shared<list_source_t>();
     auto game_names = std::make_shared<list_source_t>();
+    mp_maps->table  = static_cast<u16>(multiplayer_maps.size());
+    /* The map directory's own maps, e.g. Custom Edition's, follow the stock
+     * ones under the unknown map's picture */
+    auto custom_maps = std::make_shared<std::vector<std::string>>();
+    e.subsystem_cast<GameEventBus>().addEventFunction<MapListingEvent>(
+        0, [custom_maps](GameEvent&, MapListingEvent* listing) {
+            custom_maps->clear();
+            for(auto const& url : listing->maps)
+            {
+                auto name = url.path().fileBasename().removeExt().internUrl;
+                auto lower = name;
+                std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return std::tolower(c); });
+                bool const stock = std::ranges::find(all_multiplayer_maps, lower) != all_multiplayer_maps.end() ||
+                                   std::ranges::find(campaign_maps, lower) != campaign_maps.end() || lower == "ui";
+                if(!stock)
+                    custom_maps->push_back(std::move(name));
+            }
+            if(!custom_maps->empty())
+                Coffee::Logging::cDebug("UI: {} maps past the stock list", custom_maps->size());
+        });
 
     auto ok = [](UIFunctionCall const&) { return ui_result_t::ok; };
 
@@ -477,8 +513,11 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.on_function(func_t::dispose_sp_level_list, ok);
     data.on_function(func_t::solo_level_set_map, ok);
 
-    data.on_function(func_t::mp_level_list_initialize, [&e, mp_maps](UIFunctionCall const&) {
+    data.on_function(func_t::mp_level_list_initialize, [&e, mp_maps, custom_maps](UIFunctionCall const&) {
         mp_maps->entries      = available_maps(e, multiplayer_maps);
+        mp_maps->custom       = *custom_maps;
+        for(size_t i = 0; i < mp_maps->custom.size(); i++)
+            mp_maps->entries.push_back(static_cast<u16>(mp_maps->table + i));
         mp_maps->names        = strings_of(e, "ui\\shell\\main_menu\\mp_map_list");
         mp_maps->descriptions = strings_of(
             e,
@@ -562,7 +601,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                 return ui_result_t::failed;
             setup.seat_team = lobby.team;
             setup.lobby_map.clear();
-            auto const map = multiplayer_maps[mp_maps->entries[setup.mp_map]];
+            auto const map = mp_maps->map_name(mp_maps->entries[setup.mp_map]);
             Coffee::Logging::cDebug(
                 "UI: multiplayer {} ({})",
                 map,
@@ -591,7 +630,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         setup.in_lobby = true;
         if(joined_lobby() || setup.mp_map >= mp_maps->entries.size())
             return ui_result_t::ok;
-        setup.lobby_map = multiplayer_maps[mp_maps->entries[setup.mp_map]];
+        setup.lobby_map = mp_maps->map_name(mp_maps->entries[setup.mp_map]);
         listen();
         return ui_result_t::ok;
     };
@@ -799,7 +838,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             .text  = [mp_maps](std::string_view widget, u16 item) {
                 return mp_maps->text(widget, item);
             },
-            .image = [mp_maps](u16 item) { return mp_maps->entries.at(item); },
+            .image = [mp_maps](u16 item) { return std::min(mp_maps->entries.at(item), mp_maps->table); },
         };
     data.bind_list(input_t::mp_level_select_update, list_t(mp_map_list));
     data.bind_list(input_t::mp_map_list_update, column_of(mp_map_list));
@@ -988,7 +1027,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     auto const chosen_map = [&setup, mp_maps]() -> std::optional<i32> {
         if(setup.mp_map >= mp_maps->entries.size())
             return std::nullopt;
-        return static_cast<i32>(mp_maps->entries[setup.mp_map]);
+        return static_cast<i32>(std::min(mp_maps->entries[setup.mp_map], mp_maps->table));
     };
     data.bind_index(input_t::mp_set_textbox_map_name, chosen_map);
     data.bind_index(input_t::mp_set_bitmap_for_map, chosen_map);
