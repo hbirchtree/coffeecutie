@@ -472,6 +472,19 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return levels(u"TEXTURE DETAIL", {2.f, 1.f, 0.f},
                       [params](compo::EntityContainer& e) -> float& { return params(e).tex_res; });
     };
+    /* Top mip levels dropped at load, saving memory and decode time; small
+     * textures keep 64px. Applies from the next map */
+    auto texture_resolution = [&e, params] {
+        return row_t{
+            .label  = u"TEXTURE RESOLUTION",
+            .values = {u"FULL", u"1/2", u"1/4", u"1/8"},
+            .get    = [&e, params] { return static_cast<u16>(std::min<u32>(params(e).mipmap_bias, 3)); },
+            .set    = [&e, params](u16 value) {
+                params(e).mipmap_bias = std::min<u32>(value, 3);
+                save_settings(e);
+            },
+        };
+    };
     /* The world's share of the window, in tenths; the HUD stays sharp */
     auto resolution = [&e, params] {
         std::vector<std::u16string> shown;
@@ -570,10 +583,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
         std::vector<row_t> pages;
         std::vector<row_t> graphics;
         if(legacy)
-            graphics = {enhanced(), lightmaps(), legacy_renderer()};
+            graphics = {enhanced(), lightmaps(), texture_resolution(), legacy_renderer()};
         else
         {
-            graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
+            graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), legs()};
             if constexpr(compile_info::platform::is_android)
                 graphics.push_back(hdr());
             graphics.push_back(legacy_renderer());
@@ -596,6 +609,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     {
         video.push_back(enhanced());
         video.push_back(lightmaps());
+        video.push_back(texture_resolution());
         video.push_back(legacy_renderer());
     }
     else
@@ -607,6 +621,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         video.push_back(reflections());
         video.push_back(bump_maps());
         video.push_back(model_detail());
+        video.push_back(texture_resolution());
         video.push_back(legs());
         if constexpr(compile_info::platform::is_android)
             video.push_back(hdr());

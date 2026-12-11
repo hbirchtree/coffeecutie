@@ -239,7 +239,8 @@ struct BitmapCache
 
         bool no_mipmap = fmt.pixfmt == pix_fmt::RGB565;
 
-        bucket.mip_bias = no_mipmap ? 0 : params->mipmap_bias;
+        /* At least one level stays: a bias of max_mipmap left no storage */
+        bucket.mip_bias = no_mipmap ? 0 : std::min(params->mipmap_bias, max_mipmap - 1);
 
         if constexpr(std::is_same_v<T, gfx::compat::texture_cube_array_t>)
         {
