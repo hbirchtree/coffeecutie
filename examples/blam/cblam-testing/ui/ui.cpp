@@ -2886,12 +2886,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         }
         m_legacy_vertices->commit(Bytes::ofContainer(m_legacy_data).view);
 
-#if GLEAM_MAX_VERSION >= 0x300 || GLEAM_MAX_VERSION_ES >= 0x300
-        f32 const la_textures = 0.f;
-#else
-        f32 const la_textures =
-            api.feature_info().texture.tex.ext.rg8 ? 0.f : 1.f;
-#endif
+        /* Decided at run time: an ES 3 build on an ES 2 device without
+         * EXT_texture_rg gets luminance-alpha textures too */
+        auto const& rg          = api.feature_info().texture.tex;
+        f32 const   la_textures = rg.gl.rg8 || rg.ext.rg8 ? 0.f : 1.f;
         for(auto const& [matrix, offset, count, blend] : ranges)
             for(u32 first = offset; first < offset + count;)
             {
