@@ -209,6 +209,18 @@ struct rendertarget_t
             dsti);
     }
 
+    /* glCheckFramebufferStatus, as its enum's value */
+    u32 status()
+    {
+        auto target = internal_collapse_target(
+#if GLEAM_MAX_VERSION > 0x300 || GLEAM_MAX_VERSION_ES >= 0x300
+            group::framebuffer_target::draw_framebuffer
+#endif
+        );
+        internal_bind(target);
+        return static_cast<u32>(cmd::check_framebuffer_status(target));
+    }
+
     void resize(typing::geometry::rect<i32> const& size, u32 = 0)
     {
         auto target = internal_collapse_target(

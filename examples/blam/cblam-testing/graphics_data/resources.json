@@ -151,6 +151,8 @@
         "shaders/material_legacy.frag",
         "shaders/ui_legacy.vert",
         "shaders/ui_legacy.frag",
+        "shaders/legacy_present.vert",
+        "shaders/legacy_present.frag",
         "sounds/thefunny.ogg",
         "sounds/thefunny2.ogg",
         "eggs.json",

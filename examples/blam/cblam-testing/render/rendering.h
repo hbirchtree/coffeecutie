@@ -49,6 +49,19 @@ struct ScreenClear
     void end_restricted(Proxy& e, time_point const&);
 
     void load_resources(gfx::system& api, BlamResources& resources);
+    void load_quad(gfx::system& api);
+
+    /* GL ES 2 draws to the window; a scaled world gets a target of its own,
+     * stretched over the window before the UI */
+    bool scaled_es2(Proxy& e, gfx::system& api, BlamResources& resources);
+    void present_es2(gfx::system& api);
+    std::shared_ptr<gfx::rendertarget_t> es2_target;
+    std::shared_ptr<gfx::texture_t>      es2_color;
+    std::shared_ptr<gfx::sampler_t>      es2_sampler;
+    std::shared_ptr<gfx::program_t>      es2_program;
+    Veci2                                es2_size{};
+    Veci2                                es2_window{};
+    bool                                 es2_failed{false};
 
     std::shared_ptr<gfx::buffer_t>       quad_vbo;
     std::shared_ptr<gfx::vertex_array_t> quad_vao;

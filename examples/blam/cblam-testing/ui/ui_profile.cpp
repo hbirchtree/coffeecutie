@@ -599,7 +599,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         std::vector<row_t> pages;
         std::vector<row_t> graphics;
         if(legacy)
-            graphics = {enhanced(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
+            graphics = {enhanced(), resolution(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
         else
         {
             graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
@@ -624,6 +624,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     if(legacy)
     {
         video.push_back(enhanced());
+        video.push_back(resolution());
         video.push_back(lightmaps());
         video.push_back(texture_resolution());
         video.push_back(particles());
