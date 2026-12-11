@@ -287,7 +287,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     std::shared_ptr<gfx::buffer_t>       instance_vertices;
     std::shared_ptr<gfx::vertex_array_t> array;
 
-    /* GL ES 2, only with legacy_enhanced */
+    /* GL ES 2 draws through load_legacy() */
     bool                                 m_legacy{false};
     bool                                 m_legacy_failed{false};
     std::shared_ptr<gfx::program_t>      m_legacy_program;
@@ -2956,10 +2956,6 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         using namespace std::string_view_literals;
         using typing::pixels::CompFmt;
 
-        /* The legacy renderer has no UI unless enhanced */
-        if(m_legacy && !e.subsystem<RenderingParameters>().legacy_enhanced)
-            return;
-
         auto* fb    = e.service<comp_app::GraphicsFramebuffer>();
         screen_size = Vecf2(fb->size().w, fb->size().h);
 
@@ -3470,7 +3466,6 @@ void alloc_ui_system(compo::EntityContainer& e)
 {
     ProfContext _;
     auto&       gfx = e.subsystem_cast<gfx::system>();
-    /* On GL ES 2 it draws only with legacy_enhanced */
     if(!gfx.workarounds().bugs.adreno_3xx)
         e.register_subsystem_inplace<UIRenderer>(
             std::ref(e.subsystem_cast<gfx::system>()),
