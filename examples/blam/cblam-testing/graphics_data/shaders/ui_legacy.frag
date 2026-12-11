@@ -1,10 +1,12 @@
 #version 100
-precision mediump float;
 
-/* ES2 counterpart of ui.frag: one texture per draw, its format a uniform */
+/* ES2 counterpart of ui.frag: one texture per draw, its format a uniform.
+ * highp where offered: Adreno 4xx fails to link this at mediump, without a log */
 #ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
 #define TEXCOORD_PRECISION highp
 #else
+precision mediump float;
 #define TEXCOORD_PRECISION mediump
 #endif
 
