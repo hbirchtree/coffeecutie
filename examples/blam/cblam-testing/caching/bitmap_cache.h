@@ -9,6 +9,9 @@
 #include <blam/volta/blam_p8_palette.h>
 #include <blam/common/swizzle.h>
 #include <coffee/graphics/apis/gleam/rhi_texture_atlas.h>
+#include <chrono>
+#include <deque>
+#include <mutex>
 
 using BitmapManifest =
     compo::SubsystemManifest<empty_list_t, empty_list_t, empty_list_t>;
@@ -41,6 +44,8 @@ struct BitmapCache
 
         Veci2 max_size{};
         u32   layers{0};
+        /* Bumped when storage is replaced: decodes queued before it are stale */
+        std::shared_ptr<u32> generation{std::make_shared<u32>(0)};
 
         gfx::texture_atlas_t packer;
         std::string          debug_name;
@@ -130,8 +135,44 @@ struct BitmapCache
     bool decode_bc{false}; /* BC1-3 go to the RGBA8 bucket, see decodes_bc() */
     /* Where BC1-3 are decoded, off the main thread; null decodes in place */
     rq::runtime_queue* decode_queue{nullptr};
-    /* Bumped on eviction, so a decode finishing after it is dropped */
-    std::shared_ptr<u32> upload_generation{std::make_shared<u32>(0)};
+
+    struct decoded_upload_t
+    {
+        std::shared_ptr<gfx::compat::texture_2da_t> surface;
+        std::shared_ptr<u32>                        generation;
+        u32                                         expected;
+        std::vector<u8>                             bits;
+        Veci3                                       offset;
+        Veci3                                       extent;
+        u32                                         level;
+    };
+    struct decoded_queue_t
+    {
+        std::mutex                   lock;
+        std::deque<decoded_upload_t> ready;
+    };
+    /* Filled by the decoder, drained a few milliseconds per frame */
+    std::shared_ptr<decoded_queue_t> decoded{std::make_shared<decoded_queue_t>()};
+    static constexpr auto upload_budget = std::chrono::milliseconds(4);
+
+    void start_restricted(Proxy&, time_point const&)
+    {
+        auto const start = std::chrono::steady_clock::now();
+        while(std::chrono::steady_clock::now() - start < upload_budget)
+        {
+            decoded_upload_t next;
+            {
+                std::lock_guard _(decoded->lock);
+                if(decoded->ready.empty())
+                    return;
+                next = std::move(decoded->ready.front());
+                decoded->ready.pop_front();
+            }
+            if(*next.generation != next.expected)
+                continue;
+            next.surface->upload(std::move(next.bits), next.offset, next.extent, static_cast<i32>(next.level));
+        }
+    }
 #if defined(GLEAM_ENABLE_SOFTWARE_BCN)
     /* Decoded RGBA as the RGBA8 bucket's B,G,R,A bytes */
     static constexpr gfx::texture_t::soft_swizzle_t bgra_order{{
@@ -489,15 +530,13 @@ struct BitmapCache
         Veci2                    pool_offset,
         u32                      dst_level)
     {
-        auto surface = std::dynamic_pointer_cast<gfx::compat::texture_2da_t>(bucket.surface);
-        auto main    = rq::runtime_queue::GetCurrentQueue().value();
         rq::runtime_queue::QueueImmediate(
             decode_queue,
             {},
-            [surface,
-             main,
-             generation = upload_generation,
-             expected   = *upload_generation,
+            [surface    = std::dynamic_pointer_cast<gfx::compat::texture_2da_t>(bucket.surface),
+             out        = decoded,
+             generation = bucket.generation,
+             expected   = *bucket.generation,
              source     = img.image.mip->to_fmt(),
              fmt        = bucket.fmt,
              data       = std::vector<u8>(mip_data.begin(), mip_data.end()),
@@ -506,6 +545,8 @@ struct BitmapCache
              gutter = img.image.gutter,
              layer  = img.image.layer,
              dst_level]() mutable {
+                if(*generation != expected)
+                    return;
                 auto decoded = surface->transcode(
                     source, semantic::Span<const u8>(data.data(), data.size()),
                     size_3d<i32>{size.x, size.y, 1}, bgra_order);
@@ -513,20 +554,18 @@ struct BitmapCache
                 auto            tile = gfx::pad_tile(
                     padded, gl::tex::format_of(fmt), pool_offset, gutter, dst_level, size,
                     semantic::Span<const u8>(decoded.data(), decoded.size()));
-                std::vector<u8> bits = tile.in_scratch
-                                           ? std::move(padded)
-                                           : std::vector<u8>(tile.data.begin(), tile.data.end());
-                rq::runtime_queue::QueueImmediate(
-                    main,
-                    {},
-                    [surface, generation, expected, bits = std::move(bits),
-                     offset = Veci3{tile.offset[0], tile.offset[1], static_cast<i32>(layer)},
-                     extent = Veci3{tile.size[0], tile.size[1], 1}, dst_level]() mutable {
-                        if(*generation != expected)
-                            return;
-                        surface->upload(std::move(bits), offset, extent, static_cast<i32>(dst_level));
-                    })
-                    .assume_value();
+                decoded_upload_t upload{
+                    .surface    = surface,
+                    .generation = generation,
+                    .expected   = expected,
+                    .bits       = tile.in_scratch ? std::move(padded)
+                                                  : std::vector<u8>(tile.data.begin(), tile.data.end()),
+                    .offset     = Veci3{tile.offset[0], tile.offset[1], static_cast<i32>(layer)},
+                    .extent     = Veci3{tile.size[0], tile.size[1], 1},
+                    .level      = dst_level,
+                };
+                std::lock_guard _(out->lock);
+                out->ready.push_back(std::move(upload));
             })
             .assume_value();
     }
@@ -613,6 +652,7 @@ struct BitmapCache
             static_cast<f32>(layer_bytes * layers) / (1024.f * 1024.f));
         if(before == 0)
             return;
+        ++*bucket.generation;
         auto const hash = create_hash(bucket.fmt, bucket.type);
         for(auto const& [key, id] : this->m_cache_key)
         {
@@ -637,9 +677,9 @@ struct BitmapCache
 
     virtual void evict_impl() override
     {
-        ++*upload_generation;
         for(auto& bucket : tex_buckets)
         {
+            ++*bucket.second.generation;
             bucket.second.sampler->dealloc();
             bucket.second.surface->dealloc();
         }
