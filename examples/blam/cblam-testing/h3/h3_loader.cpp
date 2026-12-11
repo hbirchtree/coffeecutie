@@ -1310,7 +1310,7 @@ struct H3MapLoader : compo::SubsystemBase
         if(m_scene.loaded)
             animate_first_person(now);
         if(m_scene.loaded)
-            carry_weapons();
+            carry_weapons(now);
         if(m_scene.loaded)
             spawn_drops();
         if(m_scene.loaded)
@@ -2739,6 +2739,23 @@ struct H3MapLoader : compo::SubsystemBase
     }
 
     /* A marker by its group's name, framed by `nodes` (node_matrices) */
+    /* A named marker's node, and its frame on that node */
+    std::optional<std::pair<u32, Matf4>> marker_on_node(el::render_model_t const& model, std::string_view name) const
+    {
+        auto const& map = *m_map;
+        for(auto const& group : map.span(model.marker_groups))
+            if(map.string(group.name) == name)
+                for(auto const& marker : map.span(group.markers))
+                    if(marker.node >= 0)
+                    {
+                        Vecf4 const r = marker.rotation.value();
+                        return std::pair{
+                            static_cast<u32>(marker.node),
+                            glm::translate(Matf4(1.f), marker.translation.value()) * glm::mat4_cast(Quatf(r.w, r.x, r.y, r.z))};
+                    }
+        return std::nullopt;
+    }
+
     std::optional<Matf4> named_marker(el::render_model_t const& model, std::string_view name, Span<Matf4 const> nodes) const
     {
         auto const& map = *m_map;
@@ -2775,20 +2792,38 @@ struct H3MapLoader : compo::SubsystemBase
         if(!tmpl || posed == m_scene.units.end())
             return;
         auto const& clip  = m_scene.animations[posed->second.idle];
-        auto        nodes = el::node_matrices(*m_map, *model, el::default_pose(*m_map, *model));
-        for(size_t n = 0; n < nodes.size() && n < clip.nodes; n++)
-            nodes[n] = clip.palette[n] * nodes[n];
-        auto const hand = named_marker(*model, "right_hand", nodes);
-        if(!hand)
+        auto const  nodes = el::node_matrices(*m_map, *model, el::default_pose(*m_map, *model));
+        auto const  local = marker_on_node(*model, "right_hand");
+        if(!local || local->first >= nodes.size())
             return;
-        auto ref = m_container.create_entity(held_recipe);
+        Matf4 const rest = nodes[local->first] * local->second;
+        auto        ref  = m_container.create_entity(held_recipe);
         clone_draws(tmpl, ref.id(), at);
-        m_held_weapons.push_back({.unit = unit, .entity = ref.id(), .hand = *hand, .weapon = weapon.tag_id.value()});
+        m_held_weapons.push_back({
+            .unit   = unit,
+            .entity = ref.id(),
+            .hand   = world::pose_node(clip, 0.f, true, local->first) * rest,
+            .weapon = weapon.tag_id.value(),
+            .node   = local->first,
+            .rest   = rest,
+        });
     }
 
-    /* Held weapons follow their units; a unit that dies lets go of its weapon */
-    void carry_weapons()
+    /* Held weapons follow their units' hands as they are posed; a unit that
+     * dies lets go of its weapon */
+    void carry_weapons(time_point const& now)
     {
+        f32 const seconds = world::pose_seconds(now);
+        for(auto& held : m_held_weapons)
+            if(auto unit = m_scene.units.find(held.unit); unit != m_scene.units.end())
+            {
+                auto const* physics = m_container.get<ObjectPhysics>(held.unit);
+                bool const  walking = unit->second.move >= 0 && physics && glm::length(physics->walking) > .1f;
+                auto const& clip    = m_scene.animations[walking ? static_cast<size_t>(unit->second.move) : unit->second.idle];
+                /* Out of step as the renderer has them */
+                f32 const phase = static_cast<f32>(held.unit % 97) * .37f;
+                held.hand       = world::pose_node(clip, seconds + phase, true, held.node) * held.rest;
+            }
         auto& items = m_container.subsystem_cast<world::GameItems>();
         std::erase_if(m_held_weapons, [&](held_t const& held) {
             auto const* unit   = m_container.get<Model>(held.unit);
@@ -4246,8 +4281,10 @@ struct H3MapLoader : compo::SubsystemBase
     {
         u64   unit{0};
         u64   entity{0};
-        Matf4 hand{1.f}; /*!< The right hand's frame in the unit's space */
+        Matf4 hand{1.f}; /*!< The right hand's frame in the unit's space, this frame */
         u32   weapon{0};
+        u32   node{0};   /*!< The hand's node */
+        Matf4 rest{1.f}; /*!< The hand marker's frame in the bind pose */
     };
     std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
     world::squad_brain_t m_brain;      /*!< The squads' actors */

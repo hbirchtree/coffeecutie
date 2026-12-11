@@ -252,9 +252,21 @@ struct H2MapLoader : compo::SubsystemBase
                 }
     }
 
-    /* Held weapons follow their units; a unit that dies lets go of its weapon */
-    void carry_weapons()
+    /* Held weapons follow their units' hands as they are posed; a unit that
+     * dies lets go of its weapon */
+    void carry_weapons(time_point const& now)
     {
+        f32 const seconds = world::pose_seconds(now);
+        for(auto& held : m_held_weapons)
+        {
+            if(held.animated >= m_scene.animated_objects.size())
+                continue;
+            auto const& look    = m_scene.animated_objects[held.animated];
+            auto const* physics = m_container.get<ObjectPhysics>(held.unit);
+            bool const  walking = look.move >= 0 && physics && glm::length(physics->walking) > .1f;
+            auto const& clip    = m_scene.animations[walking ? static_cast<size_t>(look.move) : look.animation];
+            held.hand           = world::pose_node(clip, seconds, true, held.node) * held.rest;
+        }
         auto& items = m_container.subsystem_cast<world::GameItems>();
         std::erase_if(m_held_weapons, [&](held_t const& held) {
             auto const* unit   = m_container.get<Model>(held.unit);
@@ -314,7 +326,7 @@ struct H2MapLoader : compo::SubsystemBase
 
     void start_frame(ContainerProxy&, time_point const& now) override
     {
-        carry_weapons();
+        carry_weapons(now);
         spawn_drops();
         if(!m_templates.empty() || !m_brain.members.empty())
         {
@@ -2241,10 +2253,9 @@ struct H2MapLoader : compo::SubsystemBase
         return fallback;
     }
 
-    /* A marker's frame on a model posed as `anim` starts, model space */
+    /* A marker's node on a model, and its frame there in the bind pose, model space */
     template<typename V>
-    static std::optional<Matf4> marker_frame(
-        dim::map_container<V> const& map, dim::tag_t const& mode_tag, std::string_view name, H2Scene::animation_t const& anim)
+    static std::optional<std::pair<u32, Matf4>> marker_rest(dim::map_container<V> const& map, dim::tag_t const& mode_tag, std::string_view name)
     {
         auto const* model = mode_tag.template data<geo::model_header_t>(map.magic());
         if(!model)
@@ -2259,9 +2270,9 @@ struct H2MapLoader : compo::SubsystemBase
             auto const& marker = markers[0];
             auto const  bind   = dim::rest_frames(map, *model);
             auto const  node   = static_cast<size_t>(marker.node);
-            if(marker.node < 0 || node >= bind.size() || node >= anim.nodes)
+            if(marker.node < 0 || node >= bind.size())
                 break;
-            return anim.palette[node] * bind[node] * glm::translate(Matf4(1.f), marker.translation) * glm::mat4_cast(marker.rotation);
+            return std::pair{static_cast<u32>(node), bind[node] * glm::translate(Matf4(1.f), marker.translation) * glm::mat4_cast(marker.rotation)};
         }
         return std::nullopt;
     }
@@ -3273,7 +3284,8 @@ struct H2MapLoader : compo::SubsystemBase
         struct hold_t
         {
             u64                         unit;
-            Matf4                       hand;
+            u32                         animated;
+            std::pair<u32, Matf4>       hand; /*!< Node, marker frame in the bind pose */
             dim::tag_reference<> const* weapon;
         };
         std::vector<hold_t> holds;
@@ -3312,8 +3324,13 @@ struct H2MapLoader : compo::SubsystemBase
                             unit.move      = static_cast<i32>(object_animation(map, pool, *unit_ref, *mode_tag, false, true, stance).value_or(~0u));
                         }
                 if(gun && gun->valid())
-                    if(auto const hand = marker_frame(map, *mode_tag, "right_hand", m_scene.animations[m_scene.animated_objects.back().animation]))
-                        holds.push_back({m_scene.animated_objects.back().entity, *hand, gun});
+                    if(auto const hand = marker_rest(map, *mode_tag, "right_hand"))
+                        holds.push_back({
+                            m_scene.animated_objects.back().entity,
+                            static_cast<u32>(m_scene.animated_objects.size() - 1),
+                            *hand,
+                            gun,
+                        });
                 auto const team = squad.team() != dim::obj::team_t::default_ ? squad.team() : unit_team(map, *unit_ref);
                 m_brain.members.push_back({
                     .entity  = m_scene.animated_objects.back().entity,
@@ -3355,7 +3372,9 @@ struct H2MapLoader : compo::SubsystemBase
                 continue;
             auto  ref   = m_container.create_entity(held_recipe);
             auto& model = ref.template get<Model>();
-            Matf4 const frame = unit->transform * hold.hand;
+            Matf4 const hand  = world::pose_node(
+                m_scene.animations[m_scene.animated_objects[hold.animated].animation], 0.f, true, hold.hand.first) * hold.hand.second;
+            Matf4 const frame = unit->transform * hand;
             model.position    = Vecf3(frame[3]);
             model.rotation    = glm::quat_cast(glm::mat3(frame));
             model.update_matrix();
@@ -3364,7 +3383,15 @@ struct H2MapLoader : compo::SubsystemBase
             clone_slot(it->second.slot, slot);
             if(auto const light = light_below(unit->position))
                 m_scene.spawned_lights[ref.id()] = *light;
-            m_held_weapons.push_back({.unit = hold.unit, .entity = ref.id(), .hand = hold.hand, .weapon = hold.weapon->tag_id.value()});
+            m_held_weapons.push_back({
+                .unit     = hold.unit,
+                .entity   = ref.id(),
+                .hand     = hand,
+                .weapon   = hold.weapon->tag_id.value(),
+                .animated = hold.animated,
+                .node     = hold.hand.first,
+                .rest     = hold.hand.second,
+            });
             if(auto member = std::ranges::find(m_brain.members, hold.unit, &world::squad_member_t::entity); member != m_brain.members.end())
             {
                 member->held = ref.id();
@@ -4461,8 +4488,11 @@ struct H2MapLoader : compo::SubsystemBase
     {
         u64   unit{0};
         u64   entity{0};
-        Matf4 hand{1.f}; /*!< Its right hand, unit space */
+        Matf4 hand{1.f}; /*!< Its right hand, unit space, this frame */
         u32   weapon{0};
+        u32   animated{0}; /*!< The unit's look, into H2Scene::animated_objects */
+        u32   node{0};     /*!< The hand's node */
+        Matf4 rest{1.f};   /*!< The hand marker's frame in the bind pose */
     };
     std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
     world::squad_brain_t m_brain; /*!< The squads' actors */
