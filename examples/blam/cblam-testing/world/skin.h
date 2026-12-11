@@ -31,4 +31,20 @@ inline void pose_clip(skin_clip_t const& clip, f32 seconds, bool loop, Span<Matf
         out[i] = clip.palette[f0 * clip.nodes + i] * (1.f - t) + clip.palette[f1 * clip.nodes + i] * t;
 }
 
+/*! One node's skinning matrix `seconds` into `clip`, as pose_clip has it */
+inline Matf4 pose_node(skin_clip_t const& clip, f32 seconds, bool loop, u32 node)
+{
+    if(clip.frames == 0 || node >= clip.nodes)
+        return Matf4(1.f);
+    auto const [f0, f1, t] = loop ? loop_frame(seconds * clip.rate, clip.frames)
+                                  : once_frame(seconds * clip.rate, clip.frames);
+    return clip.palette[f0 * clip.nodes + node] * (1.f - t) + clip.palette[f1 * clip.nodes + node] * t;
+}
+
+/*! Seconds on the clock units are posed by: an hour's wrap keeps f32 precise */
+inline f32 pose_seconds(compo::time_point const& now)
+{
+    return std::fmod(std::chrono::duration<f32>(now.time_since_epoch()).count(), 3600.f);
+}
+
 } // namespace world
