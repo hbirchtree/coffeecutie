@@ -2064,8 +2064,18 @@ bool api::perform_copy(
         auto draw_binding = state::framebuffer_scope_t(
             group::framebuffer_target::draw_framebuffer, m_blitter->target->m_handle);
 
-        m_blitter->source->attach(render_targets::attachment::color, *source, level);
-        m_blitter->target->attach(render_targets::attachment::color, *target, 0);
+        /* Depth goes through a depth attachment: as colour the read
+         * framebuffer is incomplete (WebGL has no image copy) */
+        using typing::pixels::pix_fmt;
+        auto const fmt     = source->m_format.pixfmt;
+        bool const stencil = fmt == pix_fmt::Depth24Stencil8 || fmt == pix_fmt::Depth32FStencil8;
+        bool const depth   = stencil || fmt == pix_fmt::Depth16 || fmt == pix_fmt::Depth24 ||
+                           fmt == pix_fmt::Depth32 || fmt == pix_fmt::Depth16F || fmt == pix_fmt::Depth32F;
+        auto const point   = stencil ? render_targets::attachment::depth_stencil
+                             : depth ? render_targets::attachment::depth
+                                     : render_targets::attachment::color;
+        m_blitter->source->attach(point, *source, level);
+        m_blitter->target->attach(point, *target, 0);
 
         cmd::bind_framebuffer(
             group::framebuffer_target::read_framebuffer, m_blitter->source->m_handle);
@@ -2078,7 +2088,9 @@ bool api::perform_copy(
         cmd::blit_framebuffer(
             0, 0, src_size.w, src_size.h,
             0, 0, src_size.w, src_size.h,
-            group::clear_buffer_mask::color_buffer_bit,
+            stencil ? group::clear_buffer_mask::depth_buffer_bit | group::clear_buffer_mask::stencil_buffer_bit
+            : depth ? group::clear_buffer_mask::depth_buffer_bit
+                    : group::clear_buffer_mask::color_buffer_bit,
             group::blit_framebuffer_filter::nearest);
 
         return true;
