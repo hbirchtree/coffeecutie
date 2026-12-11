@@ -11,6 +11,10 @@
 #include <nlohmann/json.hpp>
 #include <utf8cpp/utf8.h>
 
+#if defined(__EMSCRIPTEN__)
+#include <cstring>
+#include <emscripten/fetch.h>
+#endif
 #if defined(FEATURE_ENABLE_Net)
 #include <coffee/net/net_resource.h>
 #endif
@@ -260,6 +264,24 @@ struct ServerBrowser : compo::SubsystemBase
         [[maybe_unused]] auto queued = rq::runtime_queue::QueueImmediate(
             worker, rq::detail::duration(), [url = *url, done = on_fetched] {
                 auto found = std::make_shared<server_list_t>();
+#if defined(__EMSCRIPTEN__)
+                /* net::Resource's browser fetch is asynchronous and never
+                 * fills its response; this runs on a worker, so wait here */
+                emscripten_fetch_attr_t attrs;
+                emscripten_fetch_attr_init(&attrs);
+                std::strcpy(attrs.requestMethod, "GET");
+                attrs.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY | EMSCRIPTEN_FETCH_SYNCHRONOUS;
+                if(auto* fetch = emscripten_fetch(&attrs, url.c_str()); fetch && fetch->status == 200)
+                {
+                    *found = parse(std::string_view(fetch->data, fetch->numBytes));
+                    emscripten_fetch_close(fetch);
+                } else
+                {
+                    cWarning("Server list: no answer from {} ({})", url, fetch ? fetch->status : 0);
+                    if(fetch)
+                        emscripten_fetch_close(fetch);
+                }
+#else
                 net::Resource list(net::create_curl_context(), net::MkUrl(url));
                 if(auto error = list.fetch(); !error.has_value() && list.data().has_value())
                 {
@@ -267,6 +289,7 @@ struct ServerBrowser : compo::SubsystemBase
                     *found          = parse(std::string_view(reinterpret_cast<char const*>(data.view.data()), data.view.size()));
                 } else
                     cWarning("Server list: no answer from {}", url);
+#endif
                 done(std::move(found));
             });
 #endif
