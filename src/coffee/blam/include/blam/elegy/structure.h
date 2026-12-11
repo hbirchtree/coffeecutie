@@ -607,6 +607,27 @@ struct zone_set_switch_trigger_t
 
 static_assert(sizeof(zone_set_switch_trigger_t) == 0x8);
 
+/*! A node of the level's scripts: a call, a value or a reference */
+struct script_expression_t
+{
+    be<u16>              salt;
+    be<u16>              opcode;
+    be<u16>              value_type;
+    be<u16>              flags;
+    be<u32>              next;           /*!< Datum of the following sibling */
+    be<u32>              string_address; /*!< Into the script strings */
+    std::array<u8, 4>    data;           /*!< Most significant byte first */
+    be<i16>              line;
+    be<i16>              unknown_0;
+
+    inline u32 data_u32() const
+    {
+        return (u32(data[0]) << 24) | (u32(data[1]) << 16) | (u32(data[2]) << 8) | u32(data[3]);
+    }
+};
+
+static_assert(sizeof(script_expression_t) == 0x18);
+
 struct scenario_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::scnr;
@@ -646,7 +667,13 @@ struct scenario_t
     tag_block<squad_t>               squads;
     std::array<u8, 0x18>             unknown_10;
     tag_block<tag_reference<>>       character_palette; /*!< char */
-    std::array<u8, 0x148>            unknown_11;
+    std::array<u8, 0x24>             unknown_11;
+    data_reference                   script_strings;
+    tag_block<std::array<u8, 0x34>>  scripts;
+    tag_block<std::array<u8, 0x28>>  globals;
+    std::array<u8, 0x98>             unknown_12;
+    tag_block<script_expression_t>   script_expressions;
+    std::array<u8, 0x54>             unknown_13;
     tag_block<camera_fx_palette_t>   camera_fx;
     std::array<u8, 0xD8>             unknown_4;
     tag_block<crate_placement_t>     crates;
@@ -672,6 +699,8 @@ static_assert(offsetof(scenario_t, zone_set_switch_triggers) == 0x278);
 static_assert(offsetof(scenario_t, crates) == 0x5E8);
 static_assert(offsetof(scenario_t, squads) == 0x38C);
 static_assert(offsetof(scenario_t, character_palette) == 0x3B0);
+static_assert(offsetof(scenario_t, script_strings) == 0x3E0);
+static_assert(offsetof(scenario_t, script_expressions) == 0x4A4);
 static_assert(offsetof(scenario_t, camera_fx) == 0x504);
 static_assert(offsetof(scenario_t, camera_effects) == 0x6B0);
 
