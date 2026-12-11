@@ -35,12 +35,12 @@ struct squad_member_t
     Vecf3                            muzzle{0.f};  /*!< The weapon's primary trigger, weapon space */
 };
 
-/*! A Halo 2/3 level's allegiances: the Covenant with their Prophets, and
- * what its scripts ally */
+/*! A Halo 2/3 level's allegiances: what its scripts ally, besides players
+ * with humans. Which teams the Covenant's factions are on differs by game
+ * (Halo 3's Brutes are Prophets, its Elites Covenant), so the scripts say */
 inline void ally_teams(AllegianceState& allegiance, std::vector<std::pair<u16, u16>> const& scripted)
 {
     using team_t = AllegianceState::team_t;
-    allegiance.ally(team_t(3), team_t(7));
     for(auto const& [a, b] : scripted)
         allegiance.ally(team_t(a), team_t(b));
 }

@@ -18,6 +18,7 @@
 #include "audio/sound_cache.h"
 #include "audio/sounds.h"
 
+#include <fmt/ranges.h>
 #include <blam/elegy/animation.h>
 #include <blam/elegy/bitmap.h>
 #include <blam/elegy/decorator.h>
@@ -1315,7 +1316,7 @@ struct H3MapLoader : compo::SubsystemBase
         if(m_scene.loaded)
             arm_players();
         if(m_scene.loaded && !std::exchange(m_allied, true))
-            world::ally_teams(m_container.subsystem_cast<AllegianceState>(), {});
+            world::ally_teams(m_container.subsystem_cast<AllegianceState>(), m_allegiances);
         if(m_scene.loaded)
         {
             f32 const dt = m_last_think == time_point{} ? 0.f : std::chrono::duration<f32>(now - m_last_think).count();
@@ -2612,7 +2613,8 @@ struct H3MapLoader : compo::SubsystemBase
         u32         squads = 0, actors = 0, skipped = 0;
         m_brain.members.clear();
         m_held_weapons.clear();
-        m_allied = false;
+        m_allied      = false;
+        m_allegiances = scripted_allegiances(scnr);
         m_templates.clear();
         for(auto const& squad : map.span(scnr.squads))
         {
@@ -2663,6 +2665,38 @@ struct H3MapLoader : compo::SubsystemBase
                 }
         }
         cDebug("H3: squads: {}, {} actors standing, {} not here or in a vehicle", squads, actors, skipped);
+    }
+
+    /* The teams the level's scripts ally (ai_allegiance), wherever they do:
+     * the scripts do not run, so every such call counts from the start */
+    std::vector<std::pair<u16, u16>> scripted_allegiances(el::scenario_t const& scnr) const
+    {
+        auto const& map     = *m_map;
+        auto const  strings = scnr.script_strings.span(map.magic());
+        auto const  nodes   = map.span(scnr.script_expressions);
+        auto string = [&](el::script_expression_t const& node) {
+            u32 const at = node.string_address.value();
+            if(at >= strings.size())
+                return std::string_view{};
+            auto const* start = reinterpret_cast<char const*>(strings.data()) + at;
+            return std::string_view(start, ::strnlen(start, strings.size() - at));
+        };
+        auto at = [&](u32 datum) -> el::script_expression_t const* {
+            u32 const index = datum & 0xFFFF;
+            return datum != 0xFFFFFFFF && index < nodes.size() ? &nodes[index] : nullptr;
+        };
+        std::vector<std::pair<u16, u16>> out;
+        for(auto const& node : nodes)
+        {
+            if(string(node) != "ai_allegiance")
+                continue;
+            auto const* a = at(node.next.value());
+            auto const* b = a ? at(a->next.value()) : nullptr;
+            if(b)
+                out.emplace_back(static_cast<u16>(a->data_u32() >> 16), static_cast<u16>(b->data_u32() >> 16));
+        }
+        cDebug("H3: {} scripted allegiances: {}", out.size(), out);
+        return out;
     }
 
     /* Each holdable weapon's geometry under a template entity, unlit, for a
@@ -4220,6 +4254,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
     time_point           m_last_think{};
     bool                 m_allied{false}; /*!< This load's allegiances set */
+    std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */
     std::unordered_map<el::datum_index, std::optional<CubeTexture>>
         m_cube_textures;
     el::tag_t const*                                     m_pending_environment_map{nullptr};
