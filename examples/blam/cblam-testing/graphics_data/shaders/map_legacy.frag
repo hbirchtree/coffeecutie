@@ -18,13 +18,14 @@ uniform sampler2D base_map;
 uniform sampler2D micro_map;
 
 uniform sampler2D lightmap;
+uniform float lightmap_mix; /* 0: unlit */
 
 void main()
 {
     int instanceId = int(frag_instanceId);
     vec3 base_color = texture2D(base_map, frag_base_tex).rgb;
     vec3 micro = texture2D(micro_map, frag_micro_tex).rgb;
-    vec3 light_color = texture2D(lightmap, frag_light_tex).rgb;
+    vec3 light_color = mix(vec3(1.0), texture2D(lightmap, frag_light_tex).rgb, lightmap_mix);
 
     gl_FragColor = vec4(base_color * micro * light_color, 1.0);
 }
