@@ -302,6 +302,7 @@ struct RenderingParameters : compo::SubsystemBase
     f32  ssao_strength{1.f}; /* Exponent on the unoccluded fraction */
     /* Screen-space reflections on shader_environment surfaces, core only */
     bool ssr{false};
+    f32  render_scale{1.f}; /*!< Share of the window's width and height the world is drawn at */
     /* Bump maps shade BSP surfaces; off for drivers that sample them wrong */
     bool bump_maps{true};
     bool first_person_legs{true}; /*!< A player's own body below the view */

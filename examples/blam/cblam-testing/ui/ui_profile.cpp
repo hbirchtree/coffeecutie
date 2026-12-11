@@ -472,6 +472,27 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return levels(u"TEXTURE DETAIL", {2.f, 1.f, 0.f},
                       [params](compo::EntityContainer& e) -> float& { return params(e).tex_res; });
     };
+    /* The world's share of the window, in tenths; the HUD stays sharp */
+    auto resolution = [&e, params] {
+        std::vector<std::u16string> shown;
+        for(int pct = 30; pct <= 100; pct += 10)
+        {
+            auto const text = std::to_string(pct) + "%";
+            shown.emplace_back(text.begin(), text.end());
+        }
+        return row_t{
+            .label  = u"RESOLUTION",
+            .values = std::move(shown),
+            .get    = [&e, params] {
+                auto const tenths = std::lround(params(e).render_scale * 10.f);
+                return static_cast<u16>(std::clamp<long>(tenths, 3, 10) - 3);
+            },
+            .set = [&e, params](u16 value) {
+                params(e).render_scale = static_cast<f32>(std::min<u16>(value, 7) + 3) / 10.f;
+                save_settings(e);
+            },
+        };
+    };
     /* Over each game's own exposure and gamma */
     auto post = [](compo::EntityContainer& e) -> PostProcessParameters& {
         return e.subsystem_cast<PostProcessParameters>();
@@ -535,7 +556,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
             };
         };
         std::vector<row_t> pages;
-        std::vector<row_t> graphics{brightness(), gamma(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
+        std::vector<row_t> graphics{brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
         if constexpr(compile_info::platform::is_android)
             graphics.push_back(hdr());
         pages.push_back(page("graphics", u"GRAPHICS", std::move(graphics)));
@@ -554,6 +575,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     std::vector<row_t> video;
     video.push_back(brightness());
     video.push_back(gamma());
+    video.push_back(resolution());
     video.push_back(occlusion());
     video.push_back(reflections());
     video.push_back(bump_maps());

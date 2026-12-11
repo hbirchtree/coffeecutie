@@ -5664,8 +5664,28 @@ void ScreenClear::start_restricted(Proxy& e, const time_point&)
 {
     auto& api = e.subsystem<gfx::system>();
     auto  _   = api.debug().scope("ScreenClear::start_restricted");
-    auto  fb  = e.subsystem<gfx::system>().default_rendertarget();
-    e.subsystem<BlamResources>().offscreen->clear(0.0);
+    auto& resources = e.subsystem<BlamResources>();
+    /* The world is drawn at a share of the window, stretched over it after */
+    if(auto* window = e.service<comp_app::GraphicsFramebuffer>();
+       window && resources.color && api.default_rendertarget() != resources.offscreen)
+    {
+        f32 const   scale = std::clamp(e.subsystem<RenderingParameters>().render_scale, .3f, 1.f);
+        auto const  full  = window->size();
+        Veci2 const size(
+            std::max(1, static_cast<i32>(std::lround(static_cast<f32>(full.w) * scale))),
+            std::max(1, static_cast<i32>(std::lround(static_cast<f32>(full.h) * scale))));
+        if(full.w > 0 && full.h > 0 && size != resources.offscreen_size)
+        {
+            auto const extent = size_3d<u32>{static_cast<u32>(size.x), static_cast<u32>(size.y)};
+            resources.color->alloc(extent);
+            resources.depth->alloc(extent);
+            if(resources.normal)
+                resources.normal->alloc(extent);
+            resources.offscreen->resize(typing::geometry::rect<i32>(0, 0, size.x, size.y));
+            resources.offscreen_size = size;
+        }
+    }
+    resources.offscreen->clear(0.0);
 }
 
 void ScreenClear::end_restricted(Proxy& e, const time_point&)

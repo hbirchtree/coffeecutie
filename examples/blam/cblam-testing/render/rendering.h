@@ -25,7 +25,7 @@ using ScreenClearManifest = compo::SubsystemManifest<
         const PlayerInfo,
         const PlayerInput,
         const PhysicsData>,
-    type_list_t<gfx::system, BlamResources, PostProcessParameters, BitmapCache<halo_version>>,
+    type_list_t<gfx::system, BlamResources, PostProcessParameters, BitmapCache<halo_version>, const RenderingParameters>,
     type_list_t<comp_app::GraphicsFramebuffer>>;
 
 struct ScreenClear
