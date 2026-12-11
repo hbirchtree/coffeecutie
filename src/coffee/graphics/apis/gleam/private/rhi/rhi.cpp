@@ -1587,6 +1587,8 @@ optional<error> api::load(load_options_t options)
         {
             if(renderer.find("Adreno (TM) 3") != std::string::npos)
                 m_workarounds.bugs.adreno_3xx = true;
+            if(renderer.find("Adreno (TM) 4") != std::string::npos)
+                m_workarounds.bugs.adreno_4xx = true;
             m_workarounds.bugs.adreno = true;
             m_features.draw.indirect  = false;
             // freedreno for some reason on Arduino Q is extremely slow
