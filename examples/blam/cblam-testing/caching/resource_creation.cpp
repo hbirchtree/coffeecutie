@@ -1377,6 +1377,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     auto __ = api.debug().scope();
 
     resources.background_worker = background_worker;
+    e.subsystem_cast<BitmapCache<halo_version>>().decode_queue = background_worker;
     /* Range reads of the Halo 2 side caches share it */
     auto& file_mapper = e.subsystem_cast<comp_app::FileMapper>();
     file_mapper.set_io_queue(resources.background_worker);
