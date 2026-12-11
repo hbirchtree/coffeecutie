@@ -658,6 +658,126 @@ struct zone_set_switch_trigger_t
 
 static_assert(sizeof(zone_set_switch_trigger_t) == 0x8);
 
+/*! What a script expression evaluates to */
+enum class script_value_type_t : u16
+{
+    unparsed,
+    special_form,
+    function_name,
+    passthrough,
+    void_,
+    boolean,
+    real,
+    short_,
+    long_,
+    string,
+    script,
+    string_id,
+    unit_seat_mapping,
+    trigger_volume,
+    cutscene_flag,
+    cutscene_camera_point,
+    cutscene_title,
+    cutscene_recording,
+    device_group,
+    ai,
+    ai_command_list,
+    ai_command_script,
+    ai_behavior,
+    ai_orders,
+    ai_line,
+    starting_profile,
+    conversation,
+    zone_set,
+    designer_zone,
+    point_reference,
+    style,
+    object_list,
+    folder,
+    sound,
+    effect,
+    damage,
+    looping_sound,
+    animation_graph,
+    damage_effect,
+    object_definition,
+    bitmap,
+    shader,
+    render_model,
+    structure_definition,
+    lightmap_definition,
+    cinematic_definition,
+    cinematic_scene_definition,
+    bink_definition,
+    any_tag,
+    any_tag_not_resolving,
+    game_difficulty,
+    team,
+    mp_team,
+    controller,
+    button_preset,
+    joystick_preset,
+    player_color,
+    player_character_type,
+    voice_output_setting,
+    voice_mask,
+    subtitle_setting,
+    actor_type,
+    model_state,
+    event,
+    character_physics,
+    object,
+    unit,
+    vehicle,
+    weapon,
+    device,
+    scenery,
+    effect_scenery,
+    object_name,
+    unit_name,
+    vehicle_name,
+    weapon_name,
+    device_name,
+    scenery_name,
+    effect_scenery_name,
+    cinematic_lightprobe,
+    animation_budget_reference,
+    looping_sound_budget_reference,
+    sound_budget_reference,
+    invalid = 0xbaba,
+};
+
+enum class script_expression_flags_t : u16
+{
+    none               = 0x0,
+    primitive          = 0x1,
+    script_index       = 0x2,
+    variable_index     = 0x4,
+    parameter_variable = 0x10,
+};
+C_FLAGS(script_expression_flags_t, u16);
+
+/*! A node of the level's scripts: a call, a value or a reference */
+struct script_expression_t
+{
+    be<u16>              salt;
+    be<u16>              opcode;
+    be<script_value_type_t> value_type;
+    be<script_expression_flags_t> flags;
+    be<u32>              next;           /*!< Datum of the following sibling */
+    be<u32>              string_address; /*!< Into the script strings */
+    std::array<u8, 4>    data;           /*!< Most significant byte first */
+    be<i16>              line;
+    be<i16>              unknown_0;
+
+    inline u32 data_u32() const
+    {
+        return (u32(data[0]) << 24) | (u32(data[1]) << 16) | (u32(data[2]) << 8) | u32(data[3]);
+    }
+};
+
+static_assert(sizeof(script_expression_t) == 0x18);
+
 struct scenario_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::scnr;
@@ -697,7 +817,13 @@ struct scenario_t
     tag_block<squad_t>               squads;
     std::array<u8, 0x18>             unknown_10;
     tag_block<tag_reference<>>       character_palette; /*!< char */
-    std::array<u8, 0x148>            unknown_11;
+    std::array<u8, 0x24>             unknown_11;
+    data_reference                   script_strings;
+    tag_block<std::array<u8, 0x34>>  scripts;
+    tag_block<std::array<u8, 0x28>>  globals;
+    std::array<u8, 0x98>             unknown_12;
+    tag_block<script_expression_t>   script_expressions;
+    std::array<u8, 0x54>             unknown_13;
     tag_block<camera_fx_palette_t>   camera_fx;
     std::array<u8, 0xD8>             unknown_4;
     tag_block<crate_placement_t>     crates;
@@ -723,6 +849,8 @@ static_assert(offsetof(scenario_t, zone_set_switch_triggers) == 0x278);
 static_assert(offsetof(scenario_t, crates) == 0x5E8);
 static_assert(offsetof(scenario_t, squads) == 0x38C);
 static_assert(offsetof(scenario_t, character_palette) == 0x3B0);
+static_assert(offsetof(scenario_t, script_strings) == 0x3E0);
+static_assert(offsetof(scenario_t, script_expressions) == 0x4A4);
 static_assert(offsetof(scenario_t, camera_fx) == 0x504);
 static_assert(offsetof(scenario_t, camera_effects) == 0x6B0);
 
