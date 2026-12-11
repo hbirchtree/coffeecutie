@@ -128,6 +128,10 @@ struct BitmapCache
     u32  max_mipmap{3};
     bool supports_tex3d{true};
     bool decode_bc{false}; /* BC1-3 go to the RGBA8 bucket, see decodes_bc() */
+    /* Where BC1-3 are decoded, off the main thread; null decodes in place */
+    rq::runtime_queue* decode_queue{nullptr};
+    /* Bumped on eviction, so a decode finishing after it is dropped */
+    std::shared_ptr<u32> upload_generation{std::make_shared<u32>(0)};
 #if defined(GLEAM_ENABLE_SOFTWARE_BCN)
     /* Decoded RGBA as the RGBA8 bucket's B,G,R,A bytes */
     static constexpr gfx::texture_t::soft_swizzle_t bgra_order{{
@@ -405,6 +409,11 @@ struct BitmapCache
             }
 
 #if defined(GLEAM_ENABLE_SOFTWARE_BCN)
+            if(decode_bc && is_bc(img.image.mip->format) && decode_queue)
+            {
+                queue_decode(bucket, img, mip_data, Veci2{size.x, size.y}, pool_offset, dst_level);
+                return true;
+            }
             if(decode_bc && is_bc(img.image.mip->format))
             {
                 owned = texture.transcode(
@@ -468,6 +477,60 @@ struct BitmapCache
         }
         return true;
     }
+
+#if defined(GLEAM_ENABLE_SOFTWARE_BCN)
+    /* Decodes a BC level on the worker, uploads it back on this thread. The
+     * level is copied first: a map switch frees what it points into */
+    void queue_decode(
+        TextureBucket&           bucket,
+        BitmapItem const&        img,
+        semantic::Span<const u8> mip_data,
+        Veci2                    size,
+        Veci2                    pool_offset,
+        u32                      dst_level)
+    {
+        auto surface = std::dynamic_pointer_cast<gfx::compat::texture_2da_t>(bucket.surface);
+        auto main    = rq::runtime_queue::GetCurrentQueue().value();
+        rq::runtime_queue::QueueImmediate(
+            decode_queue,
+            {},
+            [surface,
+             main,
+             generation = upload_generation,
+             expected   = *upload_generation,
+             source     = img.image.mip->to_fmt(),
+             fmt        = bucket.fmt,
+             data       = std::vector<u8>(mip_data.begin(), mip_data.end()),
+             size,
+             pool_offset,
+             gutter = img.image.gutter,
+             layer  = img.image.layer,
+             dst_level]() mutable {
+                auto decoded = surface->transcode(
+                    source, semantic::Span<const u8>(data.data(), data.size()),
+                    size_3d<i32>{size.x, size.y, 1}, bgra_order);
+                std::vector<u8> padded;
+                auto            tile = gfx::pad_tile(
+                    padded, gl::tex::format_of(fmt), pool_offset, gutter, dst_level, size,
+                    semantic::Span<const u8>(decoded.data(), decoded.size()));
+                std::vector<u8> bits = tile.in_scratch
+                                           ? std::move(padded)
+                                           : std::vector<u8>(tile.data.begin(), tile.data.end());
+                rq::runtime_queue::QueueImmediate(
+                    main,
+                    {},
+                    [surface, generation, expected, bits = std::move(bits),
+                     offset = Veci3{tile.offset[0], tile.offset[1], static_cast<i32>(layer)},
+                     extent = Veci3{tile.size[0], tile.size[1], 1}, dst_level]() mutable {
+                        if(*generation != expected)
+                            return;
+                        surface->upload(std::move(bits), offset, extent, static_cast<i32>(dst_level));
+                    })
+                    .assume_value();
+            })
+            .assume_value();
+    }
+#endif
 
     template<typename BucketType>
     void commit_bitmap(BitmapItem& img)
@@ -574,6 +637,7 @@ struct BitmapCache
 
     virtual void evict_impl() override
     {
+        ++*upload_generation;
         for(auto& bucket : tex_buckets)
         {
             bucket.second.sampler->dealloc();
