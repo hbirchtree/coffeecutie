@@ -130,11 +130,9 @@ struct LegacyMaterials
         model_batch = std::min<u32>(free / instance_vectors, 32);
         /* Halo caps skeletons at 64 */
         max_bones = std::min<u32>(free > 2 ? (free - 2) / 3 : 0, 64);
-#if GLEAM_MAX_VERSION >= 0x300 || GLEAM_MAX_VERSION_ES >= 0x300
-        la_textures = 0.f;
-#else
-        la_textures = api.feature_info().texture.tex.ext.rg8 ? 0.f : 1.f;
-#endif
+        /* An ES 3 build on an ES 2 device without EXT_texture_rg samples
+         * luminance-alpha too */
+        la_textures = api.feature_info().texture.tex.gl.rg8 || api.feature_info().texture.tex.ext.rg8 ? 0.f : 1.f;
         if(model_batch == 0)
             Coffee::cWarning(
                 "Enhanced materials need more than {} vertex uniform vectors",
