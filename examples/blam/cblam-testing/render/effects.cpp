@@ -13,6 +13,7 @@
 #include "game/save_state.h"
 #include "ticks.h"
 #include "caching/bitmap_cache.h"
+#include "world/decal_clip.h"
 
 #include <blam/common/swizzle.h>
 #include <blam/volta/blam_globals.h>
@@ -415,88 +416,26 @@ struct EffectSystem
         f32 alpha{1.f};
     };
 
-    using triangle_t = std::array<Vecf3, 3>;
-
-    static glm::ivec3 decal_cell_of(Vecf3 const& at)
-    {
-        return glm::ivec3(glm::floor(at / decal_cell));
-    }
-    static u64 decal_cell_key(glm::ivec3 const& c)
-    {
-        return (u64(u32(c.x) & 0x1FFFFF) << 42) |
-               (u64(u32(c.y) & 0x1FFFFF) << 21) | u64(u32(c.z) & 0x1FFFFF);
-    }
+    /* The structure's triangles within a square of `radius` about `at`,
+     * clipped to it and lifted off the surface; `spin` turns it, 0..1 */
+    using triangle_t = world::decal_surfaces_t::triangle_t;
 
     /* The resident section's triangles, binned for decals to find */
     void index_decal_triangles(BSPItem const& bsp)
     {
-        m_decal_triangles.clear();
-        m_decal_grid.clear();
-        m_decal_large.clear();
+        m_decal_surfaces.clear();
         for(auto const& probe : bsp.light_probes)
             for(auto const& tri : probe.triangles)
-            {
-                auto const index = static_cast<u32>(m_decal_triangles.size());
-                m_decal_triangles.push_back(tri.position);
-                auto const [lo, hi] = decal_bounds(tri.position);
-                glm::ivec3 const a = decal_cell_of(lo), b = decal_cell_of(hi);
-                glm::i64vec3 const span = glm::i64vec3(b - a) + glm::i64vec3(1);
-                /* Outdoor terrain spans thousands of cells: kept aside and
-                 * tested by its box instead */
-                if(span.x * span.y * span.z > decal_max_cells)
-                {
-                    m_decal_large.push_back(index);
-                    continue;
-                }
-                for(i32 x = a.x; x <= b.x; x++)
-                    for(i32 y = a.y; y <= b.y; y++)
-                        for(i32 z = a.z; z <= b.z; z++)
-                            m_decal_grid[decal_cell_key({x, y, z})].push_back(index);
-            }
+                m_decal_surfaces.add(tri.position);
     }
 
-    static std::pair<Vecf3, Vecf3> decal_bounds(triangle_t const& t)
-    {
-        return {glm::min(glm::min(t[0], t[1]), t[2]), glm::max(glm::max(t[0], t[1]), t[2])};
-    }
-
-    std::vector<u32> decal_candidates(Vecf3 const& lo, Vecf3 const& hi) const
-    {
-        std::vector<u32> out;
-        glm::ivec3 const a = decal_cell_of(lo), b = decal_cell_of(hi);
-        for(i32 x = a.x; x <= b.x; x++)
-            for(i32 y = a.y; y <= b.y; y++)
-                for(i32 z = a.z; z <= b.z; z++)
-                    if(auto it = m_decal_grid.find(decal_cell_key({x, y, z})); it != m_decal_grid.end())
-                        out.insert(out.end(), it->second.begin(), it->second.end());
-        for(u32 index : m_decal_large)
-        {
-            auto const [tlo, thi] = decal_bounds(m_decal_triangles[index]);
-            if(glm::all(glm::lessThanEqual(tlo, hi)) && glm::all(glm::lessThanEqual(lo, thi)))
-                out.push_back(index);
-        }
-        std::sort(out.begin(), out.end());
-        out.erase(std::unique(out.begin(), out.end()), out.end());
-        return out;
-    }
-
-    /* Triangles wind clockwise seen from the front */
-    static Vecf3 triangle_normal(triangle_t const& t)
-    {
-        Vecf3 const n = glm::cross(t[2] - t[0], t[1] - t[0]);
-        f32 const   l = glm::length(n);
-        return l > 1e-9f ? n / l : Vecf3{};
-    }
-
-    /* The structure's triangles within a square of `radius` about `at`,
-     * clipped to it and lifted off the surface; `spin` turns it, 0..1 */
     std::optional<decal_instance_t> make_decal(
         decal_definition const& tag,
         Vecf3 const&            at,
         Vecf3 const&            normal,
         f32                     spin)
     {
-        if(m_decal_triangles.empty() || glm::length(normal) < 1e-4f)
+        if(m_decal_surfaces.empty() || glm::length(normal) < 1e-4f)
             return std::nullopt;
         f32 const radius =
             glm::mix(tag.radius.x, tag.radius.y, uniform(0.f, 1.f));
@@ -526,48 +465,7 @@ struct EffectSystem
                 uniform(0.f, 1.f)),
             out.intensity);
 
-        Vecf3 const reach(radius * 1.5f);
-        for(u32 index : decal_candidates(at - reach, at + reach))
-        {
-            auto const& tri = m_decal_triangles[index];
-            if(glm::dot(triangle_normal(tri), n) < decal_min_facing)
-                continue;
-            /* Sutherland-Hodgman against the box, in decal units */
-            std::vector<Vecf3> poly;
-            for(auto const& v : tri)
-            {
-                Vecf3 const d = v - at;
-                poly.push_back(
-                    Vecf3(glm::dot(d, t), glm::dot(d, b), glm::dot(d, n)) /
-                    radius);
-            }
-            for(u32 axis = 0; axis < 3 && poly.size() >= 3; axis++)
-                for(f32 side : {-1.f, 1.f})
-                {
-                    std::vector<Vecf3> kept;
-                    for(size_t i = 0; i < poly.size(); i++)
-                    {
-                        Vecf3 const& a  = poly[i];
-                        Vecf3 const& c  = poly[(i + 1) % poly.size()];
-                        f32 const    da = 1.f - side * a[axis];
-                        f32 const    dc = 1.f - side * c[axis];
-                        if(da >= 0.f)
-                            kept.push_back(a);
-                        if((da >= 0.f) != (dc >= 0.f))
-                            kept.push_back(glm::mix(a, c, da / (da - dc)));
-                    }
-                    poly = std::move(kept);
-                }
-            /* Counter-clockwise seen from the front, as effects draw */
-            for(size_t i = 1; i + 1 < poly.size(); i++)
-                for(auto const& v : {poly[0], poly[i + 1], poly[i]})
-                {
-                    look.positions.push_back(
-                        at + (t * v.x + b * v.y + n * v.z) * radius +
-                        n * decal_lift);
-                    look.uv.push_back((Vecf2(v.x, v.y) + 1.f) * .5f);
-                }
-        }
+        world::clip_decal(m_decal_surfaces, at, n, t, b, radius, decal_lift, decal_min_facing, look.positions, look.uv);
         if(look.positions.empty())
             return std::nullopt;
         return out;
@@ -617,9 +515,9 @@ struct EffectSystem
         std::optional<std::pair<Vecf3, Vecf3>> out;
         f32                                    best = 1.f;
         for(u32 index :
-            decal_candidates(glm::min(from, to), glm::max(from, to)))
+            m_decal_surfaces.candidates(glm::min(from, to), glm::max(from, to)))
         {
-            auto const& tri = m_decal_triangles[index];
+            auto const& tri = m_decal_surfaces.triangles[index];
             /* Moller-Trumbore over the segment */
             Vecf3 const e1 = tri[1] - tri[0];
             Vecf3 const e2 = tri[2] - tri[0];
@@ -635,7 +533,7 @@ struct EffectSystem
             f32 const   t = glm::dot(e2, r) / a;
             if(u < 0.f || v < 0.f || u + v > 1.f || t < 0.f || t >= best)
                 continue;
-            Vecf3 n = triangle_normal(tri);
+            Vecf3 n = world::decal_surfaces_t::normal(tri);
             if(glm::dot(n, way) > 0.f)
                 n = -n;
             best = t;
@@ -650,10 +548,10 @@ struct EffectSystem
         Vecf3 const          reach(decal_surface_slack);
         std::optional<Vecf3> out;
         f32                  best = decal_surface_slack;
-        for(u32 index : decal_candidates(at - reach, at + reach))
+        for(u32 index : m_decal_surfaces.candidates(at - reach, at + reach))
         {
-            auto const& tri = m_decal_triangles[index];
-            Vecf3 const n   = triangle_normal(tri);
+            auto const& tri = m_decal_surfaces.triangles[index];
+            Vecf3 const n   = world::decal_surfaces_t::normal(tri);
             f32 const   d   = std::abs(glm::dot(at - tri[0], n));
             if(d >= best)
                 continue;
@@ -690,8 +588,7 @@ struct EffectSystem
                 place_scenario_decals(p);
             } else
             {
-                m_decal_triangles.clear();
-                m_decal_grid.clear();
+                m_decal_surfaces.clear();
                 m_placed_decals.clear();
             }
         }
@@ -1334,13 +1231,15 @@ struct EffectSystem
         return {.only_seat = vis->only_render_for, .skip_seat = vis->skip_render_for};
     }
 
-    /* On a first-person model, the sound stays with the one who made it */
+    /* On a first-person model, or a local player's own shot from a vehicle,
+     * the sound stays with the one who made it */
     void play_sound(
         Proxy&                p,
         blam::tagref_t const& sound,
         Vecf3 const&          at,
         u64                   parent    = 0,
-        bool                  on_marker = true)
+        bool                  on_marker = true,
+        u64                   shooter   = 0)
     {
         auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
         if(!sounds || !sound.valid())
@@ -1348,7 +1247,11 @@ struct EffectSystem
         SoundEvent     ev{.type = SoundEvent::play_sound};
         PlaySoundEvent play{.sound = &sound, .position = at};
         auto const*    held = parent ? p.template get<Attachment>(parent) : nullptr;
-        if(auto const* cam = held ? p.template get<PlayerCamera>(held->parent) : nullptr)
+        auto const*    cam  = held ? p.template get<PlayerCamera>(held->parent) : nullptr;
+        if(auto const* info = !cam && shooter ? p.template get<PlayerInfo>(shooter) : nullptr;
+           info && !info->is_remote())
+            cam = p.template get<PlayerCamera>(shooter);
+        if(cam)
         {
             /* Listener space: right, up, back */
             auto const& basis = cam->camera_.cached;
@@ -1568,7 +1471,8 @@ struct EffectSystem
                         part.type,
                         at.position,
                         fx.parent,
-                        has_marker(p, fx.parent, location_name(fx, part.location)));
+                        has_marker(p, fx.parent, location_name(fx, part.location)),
+                        fx.shooter);
                     break;
                 case tag_class_t::ligh:
                     if(auto const* tag = tag_data<light>(part.type, tag_class_t::ligh))
@@ -3218,7 +3122,6 @@ struct EffectSystem
     static constexpr f32    antenna_damping      = 12.f;
     static constexpr f32    antenna_rate         = 120.f; /* steps a second */
     static constexpr f32    antenna_width        = .02f; /* wu */
-    static constexpr f32    decal_cell           = 2.f;  /* wu, triangle bins */
     static constexpr f32    decal_lift           = .004f; /* wu off a face */
     static constexpr f32    decal_min_facing     = .3f;
     static constexpr f32    decal_surface_slack  = .1f;  /* wu off a face */
@@ -3259,10 +3162,7 @@ struct EffectSystem
     std::unordered_map<u64, flare_seen_t> m_flare_seen;
 
     BSPItem const*                            m_decal_bsp{nullptr};
-    std::vector<triangle_t>                   m_decal_triangles;
-    std::unordered_map<u64, std::vector<u32>> m_decal_grid;
-    std::vector<u32> m_decal_large; /*!< Triangles too big to bin */
-    static constexpr libc_types::i64 decal_max_cells = 64;
+    world::decal_surfaces_t                   m_decal_surfaces;
     std::vector<decal_instance_t>             m_placed_decals;
     std::vector<decal_instance_t>             m_effect_decals;
     std::vector<antenna_instance_t>           m_antennas;

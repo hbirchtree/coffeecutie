@@ -45,12 +45,14 @@ enum class tag_class_t : libc_types::u32
     colo    = tag_fourcc("colo"), /* Color group */
     comment = tag_fourcc("/**/"),
     cont    = tag_fourcc("cont"), /* Contrail */
+    cntl    = tag_fourcc("cntl"), /* Contrail system (Halo 3) */
     crea    = tag_fourcc("crea"),
     ctrl    = tag_fourcc("ctrl"), /* Control/button/panel */
     dc_s    = tag_fourcc("dc*s"),
     dctr    = tag_fourcc("dctr"),
     dec_    = tag_fourcc("dec*"),
     deca    = tag_fourcc("deca"), /* Decal */
+    decs    = tag_fourcc("decs"), /* Decal system (Halo 3) */
     decp    = tag_fourcc("DECP"),
     decr    = tag_fourcc("DECR"),
     DeLa    = tag_fourcc("DeLa"), /* UI item */
@@ -110,6 +112,7 @@ enum class tag_class_t : libc_types::u32
     phys    = tag_fourcc("phys"), /* Physics */
     play    = tag_fourcc("play"), /* Resource layout table */
     pmov    = tag_fourcc("pmov"),
+    pmdf    = tag_fourcc("pmdf"), /* Particle model (Halo 3) */
     pphy    = tag_fourcc("pphy"), /* Point physics */
     proj    = tag_fourcc("proj"), /* Projectile */
     prt3    = tag_fourcc("prt3"),

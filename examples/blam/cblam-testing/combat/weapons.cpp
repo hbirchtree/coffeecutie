@@ -15,6 +15,7 @@
 #include "selected_version.h"
 #include "audio/sounds.h"
 #include "ticks.h"
+#include "world/game_items.h"
 #include "world/game_maps.h"
 
 #include <blam/volta/blam_antr.h>
@@ -49,6 +50,7 @@ using WeaponManifest = compo::SubsystemManifest<
         const ObjectPhysics,
         const Actor>,
     world::with_game_maps_t<
+        world::GameItems,
         const GameRandom,
         GameEventBus,
         PhysicsBus,
@@ -120,9 +122,16 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             m_fire_queue->poll();
             m_shots.clear();
             m_grenades.clear();
+            m_landings.clear();
         }
         if(!world::world_loaded(p))
             return;
+        {
+            f32 elapsed = 0.f;
+            for(auto const& tick : ticks)
+                elapsed += tick.seconds;
+            advance_landings(p, elapsed);
+        }
         bool const halo1 =
             p.template subsystem<LoadingStatus>().loaded_map == LoadingStatus::loaded;
         if(halo1)
@@ -192,15 +201,21 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         std::erase_if(m_states, [&live](auto const& e) {
             return !live.contains(e.first);
         });
-        if(!halo1)
-            return;
-        auto const& magic = files.container.magic;
-
-        drive_held(p, files.load_generation, magic);
-        hush(p);
+        if(halo1)
+        {
+            drive_held(p, files.load_generation, files.container.magic);
+            hush(p);
+        }
         m_fire_queue->poll();
         for(auto const& shot : std::exchange(m_shots, {}))
             fire(p, shot, files);
+        if(!halo1)
+        {
+            m_use_queue->poll();
+            if(!p.template subsystem<NetworkState>().replica)
+                take_items(p);
+            return;
+        }
 
         m_use_queue->poll();
         if(!p.template subsystem<NetworkState>().replica)
@@ -503,6 +518,70 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             drive_vehicle(
                 p, vehicle, *weapon, state, pulled || state.spin > 0.f, map.magic,
                 static_cast<u32>(ticks.size()));
+    }
+
+    /* Another game's weapon lying within reach is taken by holding use,
+     * into the hand in place of what was held there */
+    void take_items(Proxy& p)
+    {
+        auto& items = p.template subsystem<world::GameItems>().items;
+        for(auto ent : p.template select<PlayerInfo, PlayerCamera, BipedEquipment>())
+        {
+            auto [info, cam, equip] = ent.components();
+            /* Held on, as Halo 1's swap: one weapon a hold */
+            u32 const held_ticks  = m_using[ent.id()];
+            bool&     spent_press = m_swapped[ent.id()];
+            if(held_ticks == 0)
+                spent_press = false;
+            if(held_ticks < PlayerInput::swap_hold_ticks || spent_press || !info.mode.physics)
+                continue;
+            Vecf3 const body = cam.camera.position - Vecf3(0.f, 0.f, info.biped.eye_height - info.biped.height * .5f);
+            auto        best = items.end();
+            f32         near = item_reach;
+            for(auto it = items.begin(); it != items.end(); ++it)
+                if(auto const* model = p.template get<Model>(it->entity))
+                    if(f32 const d = glm::distance(model->position, body); d < near && it->weapon.key() != equip.weapons[0].id.key())
+                    {
+                        near = d;
+                        best = it;
+                    }
+            if(best == items.end())
+                continue;
+            BipedEquipment::weapon_t taken{.id = best->weapon};
+            world::with_map(p, best->weapon.game, [&](auto const& map) {
+                using weapon_type = typename world::game_of<std::decay_t<decltype(map)>>::weapon;
+                if constexpr(world::game_of<std::decay_t<decltype(map)>>::game != MapGameEvent::halo1)
+                    if(auto const weapon = world::lookup<weapon_type>(map, best->weapon))
+                    {
+                        auto const modes = firing_modes(*weapon, map);
+                        if(auto const* magazine = modes.empty() ? nullptr : magazine_of(*weapon, modes[0], map))
+                        {
+                            taken.rounds_loaded = static_cast<u16>(std::max<i16>(rounds_loaded_maximum(*magazine), 0));
+                            taken.rounds_total  = static_cast<u16>(std::max<i16>(rounds_total_initial(*magazine), 0));
+                        }
+                    }
+            });
+            if(best->rounds)
+            {
+                taken.rounds_loaded = (*best->rounds)[0];
+                taken.rounds_total  = (*best->rounds)[1];
+            }
+            cDebug("Player {} takes weapon {:#x}", info.player_idx, best->weapon.tag);
+            /* An empty slot keeps what was in hand; with both full it is dropped */
+            if(!equip.weapons[1].id.valid())
+                equip.weapons[1] = equip.weapons[0];
+            else if(equip.weapons[0].id.valid() && equip.weapons[0].id.game != MapGameEvent::halo1)
+                p.template subsystem<world::GameItems>().drops.push_back({
+                    .weapon = equip.weapons[0].id,
+                    .at     = body,
+                    .rounds = {equip.weapons[0].rounds_loaded, equip.weapons[0].rounds_total},
+                });
+            equip.weapons[0] = taken;
+            spent_press      = true;
+            u64 const gone   = best->entity;
+            items.erase(best);
+            p.remove_entity_if([gone](compo::Entity const& en) { return en.id == gone; });
+        }
     }
 
     /* The authority hands out what bodies walk over, local and remote alike:
@@ -824,6 +903,13 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     {
         auto&       game  = p.template subsystem<GameEventBus>();
         auto const& magic = files.container.magic;
+        /* Another game's shot lands through its own tags */
+        if(shot.id.valid() && shot.id.game != MapGameEvent::halo1)
+        {
+            if(!shot.thrown && !shot.windup && !shot.melee)
+                world::with_map(p, shot.id.game, [&](auto const& map) { land(p, shot, map); });
+            return;
+        }
         if(shot.thrown)
             return thrown(p, shot, files);
         if(shot.windup)
@@ -908,6 +994,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     .parent        = parent,
                     .marker_parent = parent == first ? third : 0,
                     .visuals_only  = visuals_only,
+                    .shooter       = shot.shooter,
                 };
                 GameEvent ev{.type = GameEvent::SpawnEffect};
                 game.inject(ev, &spawn);
@@ -1178,6 +1265,13 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         return 0;
     }
 
+    /* A local player hears its own weapon in hand, wherever it is going */
+    static bool at_ear(Proxy& p, u64 unit)
+    {
+        auto const* info = p.template get<PlayerInfo>(unit);
+        return info && !info->is_remote();
+    }
+
     void zoom_sounds(Proxy& p, BlamFiles<halo_version> const& files)
     {
         auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
@@ -1194,9 +1288,11 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(!sound.valid())
                 continue;
             SoundEvent     ev{.type = SoundEvent::play_sound};
+            bool const     own = at_ear(p, ent.id());
             PlaySoundEvent play{
                 .sound    = &static_cast<blam::tagref_t const&>(sound),
-                .position = cam.camera.position,
+                .position = own ? PlaySoundEvent::in_hand : cam.camera.position,
+                .relative = own,
             };
             sounds->inject(ev, &play);
         }
@@ -1335,6 +1431,165 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         };
         GameEvent hit_ev{.type = GameEvent::ObjectHit};
         p.template subsystem<GameEventBus>().inject(hit_ev, &hit);
+    }
+
+    /* Another game's hitscan shot: each projectile along the barrel's
+     * spread to what it strikes, which it pushes by the damage effect */
+    template<typename Map>
+    void land(Proxy& p, WeaponFireEvent const& shot, Map const& map)
+    {
+        if constexpr(world::game_of<Map>::game != MapGameEvent::halo1)
+        {
+            auto const weapon = world::lookup<typename world::game_of<Map>::weapon>(map, shot.id);
+            if(!weapon)
+                return;
+            auto const modes = firing_modes(*weapon, map);
+            if(shot.trigger >= modes.size())
+                return;
+            auto const&      mode  = modes[shot.trigger];
+            bool const own = at_ear(p, shot.shooter);
+            if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
+                for(auto const* sound : firing_sounds(mode, map))
+                {
+                    SoundEvent     ev{.type = SoundEvent::play_sound};
+                    PlaySoundEvent play{
+                        .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
+                        .position = own ? PlaySoundEvent::in_hand : shot.position,
+                        .relative = own,
+                    };
+                    sounds->inject(ev, &play);
+                }
+            i32 const        count = std::max<i32>(projectiles_per_shot(mode), 1);
+            f32 const        error = error_angle(mode, shot.error);
+            f32 const        push  = impact_acceleration(mode, map);
+            f32 const        speed = projectile_speed(mode, map);
+            std::minstd_rand rng(shot.seed);
+            bool             heard = false;
+            for(i32 i = 0; i < count; i++)
+            {
+                f32 const spread = count > 1 ? std::max(error, distribution_angle(mode) * .5f) : error;
+                Vecf3 const      dir = cone(rng, shot.direction, spread);
+                Physics::Event   ev{Physics::Event::Raycast};
+                Physics::Raycast ray{
+                    .from   = shot.position,
+                    .to     = shot.position + dir * aim_reach,
+                    .ignore = shot.shooter,
+                };
+                p.template subsystem<PhysicsBus>().process(ev, &ray);
+                /* What rides on the projectile flies to where it lands */
+                Vecf3 const end = ray.hit ? ray.point : ray.to;
+                for(auto const* effect : projectile_effects(mode, map))
+                {
+                    GameEvent             fly_ev{.type = GameEvent::ProjectileFlight};
+                    ProjectileFlightEvent fly{
+                        .effect = {world::game_of<Map>::game, effect->tag_id.value()},
+                        .from   = shot.position,
+                        .to        = end,
+                        .speed     = speed,
+                        .from_view = at_ear(p, shot.shooter),
+                    };
+                    p.template subsystem<GameEventBus>().inject(fly_ev, &fly);
+                }
+                if(!ray.hit)
+                    continue;
+                cDebug("Shot {} from {} lands at {} on {}, material {}, spread {}", shot.id.tag, shot.position, ray.point, ray.entity_id,
+                       static_cast<i16>(ray.material_type), spread);
+                /* The level, whichever game's body holds it, sounds by its
+                 * material, once a shot however many pellets land */
+                bool const level = ray.entity_id == 0 || !p.template get<Model>(ray.entity_id);
+                if(level && std::exchange(heard, true))
+                    continue;
+                f32 const after = speed > 0.f ? glm::distance(shot.position, ray.point) / speed : 0.f;
+                m_landings.push_back({after, [this, &map, mode, ray, dir, shot, push, level](Proxy& p) {
+                    strike(p, map, mode, ray, dir, shot, push, level);
+                }});
+            }
+        }
+    }
+
+    /* A shot arriving: the level sounds and shows its impact, an object is
+     * hit and pushed */
+    template<typename Map, typename Firing>
+    void strike(
+        Proxy&                  p,
+        Map const&              map,
+        Firing const&           mode,
+        Physics::Raycast const& ray,
+        Vecf3 const&            dir,
+        WeaponFireEvent const&  shot,
+        f32                     push,
+        bool                    level)
+    {
+        if(level)
+        {
+            auto const hit = static_cast<i16>(ray.material_type);
+            if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
+                for(auto const* sound : impact_sounds(mode, map, hit))
+                {
+                    SoundEvent     sound_ev{.type = SoundEvent::play_sound};
+                    PlaySoundEvent play{
+                        .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
+                        .position = ray.point,
+                    };
+                    sounds->inject(sound_ev, &play);
+                }
+            for(auto const* effect : impact_effects(mode, map, hit))
+            {
+                GameEvent         fx_ev{.type = GameEvent::ImpactEffect};
+                ImpactEffectEvent fx{
+                    .effect   = {world::game_of<Map>::game, effect->tag_id.value()},
+                    .position = ray.point,
+                    .normal   = ray.normal,
+                    .incoming = dir,
+                };
+                p.template subsystem<GameEventBus>().inject(fx_ev, &fx);
+            }
+            return;
+        }
+        if(!p.template get<Model>(ray.entity_id))
+            return;
+        auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
+        auto const     damage = shot_damage(mode, map);
+        /* Within the damage's range, the same for every peer that lands it */
+        f32 const      roll   = static_cast<f32>(std::minstd_rand(shot.seed ^ static_cast<u32>(ray.entity_id))() % 1024) / 1023.f;
+        ObjectHitEvent hit{
+            .amount         = glm::mix(damage.damage.x, damage.damage.y, roll),
+            .headshots      = damage.headshots,
+            .target         = ray.entity_id,
+            .shooter        = shot.shooter,
+            .target_player  = target ? target->player_idx : ObjectHitEvent::no_player,
+            .shooter_player = shot.player_idx,
+            .point          = ray.point,
+            .normal         = ray.normal,
+            .direction      = dir,
+            .part           = ray.part,
+            .head           = ray.head,
+            .hitscan        = true,
+        };
+        GameEvent hit_ev{.type = GameEvent::ObjectHit};
+        p.template subsystem<GameEventBus>().inject(hit_ev, &hit);
+        if(push == 0.f)
+            return;
+        Physics::Event blast_ev{Physics::Event::Blast};
+        Physics::Blast blast{
+            .position  = ray.point,
+            .speed     = push,
+            .target    = ray.entity_id,
+            .direction = dir,
+        };
+        p.template subsystem<PhysicsBus>().inject(blast_ev, &blast);
+    }
+
+    /* Shots in flight land as their time comes */
+    void advance_landings(Proxy& p, f32 dt)
+    {
+        std::vector<std::function<void(Proxy&)>> due;
+        for(auto& landing : m_landings)
+            if((landing.first -= dt) <= 0.f)
+                due.push_back(std::move(landing.second));
+        std::erase_if(m_landings, [](auto const& landing) { return landing.first <= 0.f; });
+        for(auto& land_now : due)
+            land_now(p);
     }
 
     using fp_slot = blam::antr::first_person_weapon;
@@ -2107,7 +2362,13 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(!loops.contains(loop))
             {
                 SoundEvent     ev{.type = SoundEvent::play_sound, .entity_id = loop};
-                PlaySoundEvent play{.sound = &sound, .position = cam->camera.position, .looping = true};
+                bool const     own = at_ear(p, player);
+                PlaySoundEvent play{
+                    .sound    = &sound,
+                    .position = own ? PlaySoundEvent::in_hand : cam->camera.position,
+                    .relative = own,
+                    .looping  = true,
+                };
                 sounds->inject(ev, &play);
                 loops.insert(loop);
             }
@@ -2220,6 +2481,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     static constexpr f32 melee_time      = .8f;  /* s, a strike to the next */
     static constexpr f32 press_buffer    = .3f;  /* s a press waits for a busy hand */
     static constexpr f32 melee_reach     = 1.2f; /* wu, from the eye */
+    static constexpr f32 item_reach      = .8f;  /* wu, from the body's middle: a weapon to take */
     static constexpr f32 unit_melee_reach = 3.f; /* wu, an NPC's longest blow */
     static constexpr f32 melee_spread    = .15f; /* rad, the side rays */
     static constexpr f32 melee_dip       = .35f; /* rad, the low rays */
@@ -2255,6 +2517,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     std::map<u64, u32>  m_revived; /*!< Frames until it may pick things up */
     static constexpr u32 revive_grace = 30;
     std::unique_ptr<TickQueue>                                 m_ticks;
+    /*! Another game's shots in flight: seconds until each lands, and its landing */
+    std::vector<std::pair<f32, std::function<void(Proxy&)>>> m_landings;
     std::vector<WeaponFireEvent>                               m_shots;
     std::map<u64, std::set<u64>>                               m_hums; /*!< By fp model */
     static constexpr u64 hum_base = 0x48554d0000000000ULL; /* 'HUM' */

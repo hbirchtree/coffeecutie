@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../world/placement.h"
+#include "../world/skin.h"
 #include "../world/types.h"
+#include "../render/particle_drawer.h"
 #include "h3_lighting.h"
 
 #include <coffee/components/subsystem.h>
@@ -166,11 +168,22 @@ struct ObjectDraws
 
 /* Stands in for an entity: the first-person hands and weapon, placed at the camera */
 inline constexpr u64 first_person_entity = 0x4650'0000'0000'0000ull;
+/* One view model a weapon that can be held, from first_person_entity up */
+inline constexpr u64 first_person_views = 64;
+
+/*! Geometry built at load for what may be spawned later: never drawn itself */
+inline constexpr u64 spawn_template_entity = 0x5450'0000'0000'0000ull;
+
+inline constexpr bool is_first_person(u64 entity)
+{
+    return entity >= first_person_entity && entity < first_person_entity + first_person_views;
+}
 
 
 struct Material
 {
     std::vector<gfx::draw_command::data_t> draws;
+    std::vector<Vecf4>                     bounds; /*!< Per draw, world sphere; w < 0 shades nothing */
     std::vector<ObjectDraws>               object_draws;
     std::string                            name;
     Variant                                variant{Variant::base};
@@ -281,6 +294,17 @@ struct H3Scene : compo::SubsystemBase
     std::array<Texture, 2>                      area_specular;
     /* Primary and secondary change colours per object entity */
     std::unordered_map<u64, std::array<Vecf3, 2>> change_colors;
+    /*! Spawned objects' baked light, from the lightmap where they appeared */
+    std::unordered_map<u64, std::array<Vecf4, 5>> spawned_lights;
+    /*! A placed unit, skinned on the GPU: its idle loop, then its fall once dead */
+    struct unit_t
+    {
+        u32 idle{0};
+        i32 death{-1}; /*!< Into animations; none and it goes from view when dead */
+        i32 move{-1};  /*!< Walking forward, into animations */
+    };
+    std::vector<world::skin_clip_t>    animations;
+    std::unordered_map<u64, unit_t>    units;
 
     /*! The baked light under `position`, from whichever loaded BSP's
      * lightmap lies highest below it */
@@ -308,6 +332,13 @@ struct H3Scene : compo::SubsystemBase
     std::shared_ptr<gfx::texture_2d_t> decorator_instances;
     std::shared_ptr<gfx::sampler_t>    decorator_instances_sampler;
     std::shared_ptr<gfx::buffer_t> element_buf;
+
+    /* Impact particles: each loaded effe's systems, ready to spawn */
+    particles::library_t particles;
+    /* The view model's barrel, in its own space, as posed this frame */
+    std::optional<Vecf3> first_person_muzzle;
+    /* The view model drawn: the held weapon's */
+    u64 first_person_active{first_person_entity};
 };
 
 void alloc_h3(compo::EntityContainer& e);

@@ -21,6 +21,7 @@
 #include "h3/h3_sound.h"
 #endif
 #if defined(BLAM_DIMETER) || defined(BLAM_ELEGY)
+#include "world/game_items.h"
 #include "world/map_lifecycle.h"
 #include "world/player_spawn.h"
 #endif
@@ -459,6 +460,7 @@ i32 blam_main()
             alloc_checkpoints(e);
             alloc_devices(e);
             alloc_effects(e);
+            e.register_subsystem_inplace<world::GameItems>();
             alloc_weapons(e);
             alloc_hud(e);
             alloc_chat_input(e);

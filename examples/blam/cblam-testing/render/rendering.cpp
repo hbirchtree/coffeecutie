@@ -15,6 +15,8 @@
 #include "render/map_marker.h"
 #include "render/materials.h"
 #include "render/cascaded_shadows.h"
+#include "render/ssao.h"
+#include "render/ssr.h"
 #include "render/detail_objects.h"
 #include "render/legacy_materials.h"
 #include "selected_version.h"
@@ -1984,22 +1986,15 @@ struct MeshRenderer
     bool                 m_write_normals{false}; /* opaque passes fill BlamResources::normal */
 
     /* Ambient occlusion at half the screen, then blurred into it */
-    std::shared_ptr<gfx::texture_2d_t>   m_ssr_color, m_ssr_depth;
-    std::shared_ptr<gfx::sampler_t>      m_ssr_color_sampler, m_ssr_depth_sampler;
     /* The flashlight gel lit this frame, decoded once per bitmap */
     std::shared_ptr<gfx::texture_2d_t>   m_gel;
     std::shared_ptr<gfx::sampler_t>      m_gel_sampler;
     generation_idx_t                     m_gel_of{};
     bool                                 m_gel_lit{false};
-    Matf4                                m_ssr_prev_camera{1.f};
-    Vecf4                                m_ssr_params{0.f};
+    blam_render::ssr_capture_t           m_ssr;
     Vecf4 const                          m_ssr_off{0.f};
-    std::shared_ptr<gfx::program_t>      m_ssao_program, m_ssao_composite;
     std::shared_ptr<gfx::rendertarget_t> m_depth_rt;
-    std::shared_ptr<gfx::rendertarget_t> m_ssao_rt;
-    std::shared_ptr<gfx::texture_2d_t>   m_ssao_tex;
-    std::shared_ptr<gfx::sampler_t>      m_ssao_sampler, m_scene_depth_sampler, m_scene_normal_sampler;
-    Veci2                                m_ssao_size{};
+    blam_render::ssao_pass_t             m_ssao;
     bool                 m_water_modulate{false};
     bool                 m_first_person{false};
 
@@ -2045,60 +2040,30 @@ struct MeshRenderer
     {
         return std::make_tuple(
             gfx::uniform_pair{
-                {"ssr_prev_camera", 38}, semantic::SpanOne(m_ssr_prev_camera)},
+                {"ssr_prev_camera", 38}, semantic::SpanOne(m_ssr.prev_camera)},
             gfx::uniform_pair{
-                {"ssr_params", 42}, semantic::SpanOne(m_in_mirror || m_first_person ? m_ssr_off : m_ssr_params)});
+                {"ssr_params", 42}, semantic::SpanOne(m_in_mirror || m_first_person ? m_ssr_off : m_ssr.params)});
     }
 
     void add_ssr_samplers(std::vector<gfx::sampler_definition_t>& samplers) const
     {
         /* The first-person pass has its own projection */
-        if(m_in_mirror || m_first_person || m_ssr_params.x <= 0.f)
+        if(m_in_mirror || m_first_person || !m_ssr.active())
             return;
         samplers.push_back(gfx::sampler_definition_t{
-            typing::graphics::ShaderStage::Fragment, {"ssr_color"sv, 19}, m_ssr_color_sampler});
+            typing::graphics::ShaderStage::Fragment, {"ssr_color"sv, 19}, m_ssr.color_sampler});
         samplers.push_back(gfx::sampler_definition_t{
-            typing::graphics::ShaderStage::Fragment, {"ssr_depth"sv, 20}, m_ssr_depth_sampler});
+            typing::graphics::ShaderStage::Fragment, {"ssr_depth"sv, 20}, m_ssr.depth_sampler});
     }
 
     /* The opaque world as seen this frame, for the next frame's
      * reflections: one view, where the shaders kept the samplers */
     void capture_ssr()
     {
-        if(!m_render_params.ssr || m_players.size() != 1 || !screen_samplers(*m_api))
-        {
-            m_ssr_params.x = 0.f;
-            return;
-        }
-        auto const size = m_resources.color->size();
-        if(!m_ssr_color)
-        {
-            m_ssr_color         = m_api->alloc_texture(gfx::textures::d2, m_resources.color->m_format, 1);
-            m_ssr_depth         = m_api->alloc_texture(gfx::textures::d2, m_resources.depth->m_format, 1);
-            m_ssr_color_sampler = m_ssr_color->sampler();
-            m_ssr_color_sampler->alloc();
-            m_ssr_color_sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear);
-            m_ssr_depth_sampler = m_ssr_depth->sampler();
-            m_ssr_depth_sampler->alloc();
-            m_ssr_depth_sampler->set_filtering(typing::Filtering::Nearest, typing::Filtering::Nearest);
-        }
-        if(auto const have = m_ssr_color->size(); have.w != size.w || have.h != size.h)
-        {
-            m_ssr_color->alloc({size.w, size.h, 1});
-            m_ssr_depth->alloc({size.w, size.h, 1});
-        }
-        if(!m_api->perform_copy(m_resources.color, m_ssr_color) ||
-           !m_api->perform_copy(m_resources.depth, m_ssr_depth))
-        {
-            m_ssr_params.x = 0.f;
-            return;
-        }
-        f32 zero_to_one = 0.f;
-#if GLEAM_MAX_VERSION >= 0x450
-        zero_to_one = m_api->feature_info().program.dsa ? 1.f : 0.f;
-#endif
-        m_ssr_prev_camera = m_players[0].matrix;
-        m_ssr_params      = {1.f, zero_to_one, 0.f, 0.f};
+        bool const one_view = m_players.size() == 1;
+        m_ssr.capture(
+            *m_api, m_resources, m_render_params.ssr && one_view && screen_samplers(*m_api),
+            one_view ? m_players[0].matrix : Matf4(1.f));
     }
 
     void add_gel_sampler(std::vector<gfx::sampler_definition_t>& samplers) const
@@ -3833,7 +3798,9 @@ struct MeshRenderer
         m_write_normals = false;
         render_detail_objects(opaque_stencil);
         run_hooks(p, RenderHook::AfterOpaque, opaque_stencil);
-        render_ssao();
+        /* Halo 2/3 run their own over the normals they fill */
+        if(container.map)
+            render_ssao();
         capture_ssr();
 
         // Special case for 3 players; black out the 4th quadrant
@@ -4054,98 +4021,11 @@ struct MeshRenderer
      * into the scene before the sky and transparents */
     void render_ssao()
     {
-        using stage_t = typing::graphics::ShaderStage;
-        if(!m_render_params.ssao || !m_resources.normal || m_players.size() != 1)
+        if(m_players.size() != 1)
             return;
-        auto _ = m_api->debug().scope("SSAO");
-
-        if(!m_ssao_program)
-        {
-            create_program(
-                *m_api,
-                shader_pair_t{.vertex_file = "h3_quad", .fragment_file = "ssao", .shader = m_ssao_program});
-            create_program(
-                *m_api,
-                shader_pair_t{
-                    .vertex_file = "h3_quad", .fragment_file = "ssao_composite", .shader = m_ssao_composite});
-            m_ssao_rt  = m_api->alloc_rendertarget();
-            m_ssao_tex = m_api->alloc_texture(gfx::textures::d2, m_resources.color->m_format, 1);
-            m_ssao_rt->alloc();
-            m_ssao_sampler = m_ssao_tex->sampler();
-            m_ssao_sampler->alloc();
-            m_ssao_sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear);
-            m_scene_depth_sampler = m_resources.depth->sampler();
-            m_scene_depth_sampler->alloc();
-            m_scene_depth_sampler->set_filtering(typing::Filtering::Nearest, typing::Filtering::Nearest);
-            m_scene_normal_sampler = m_resources.normal->sampler();
-            m_scene_normal_sampler->alloc();
-            m_scene_normal_sampler->set_filtering(typing::Filtering::Nearest, typing::Filtering::Nearest);
-        }
-        auto const  full = m_resources.offscreen_size;
-        Veci2 const size(std::max(1, full.x / 2), std::max(1, full.y / 2));
-        if(size != m_ssao_size)
-        {
-            m_ssao_tex->alloc(size_3d<u32>{static_cast<u32>(size.x), static_cast<u32>(size.y)});
-            m_ssao_rt->attach(gfx::render_targets::attachment::color, *m_ssao_tex, 0);
-            m_ssao_rt->resize({0, 0, size.x, size.y});
-            m_ssao_size = size;
-        }
-
-        auto const& player         = m_players[0];
-        Matf4 const inverse_camera = glm::inverse(player.matrix);
-        Vecf3 const eye            = player.position;
-        Vecf4 const quad_rect{1.f, 1.f, 0.f, 0.f};
-        Vecf2 const params{m_render_params.ssao_radius, m_render_params.ssao_strength};
-        Vecf2 const ao_texel{1.f / size.x, 1.f / size.y};
-        i32         zero_to_one = 0;
-#if GLEAM_MAX_VERSION >= 0x450
-        zero_to_one = m_api->feature_info().program.dsa ? 1 : 0;
-#endif
-        auto quad_v = gfx::make_uniform_list(
-            stage_t::Vertex,
-            gfx::uniform_pair<Vecf4 const>{{"quad_rect"}, semantic::SpanOne<const Vecf4>(quad_rect)});
-        auto const call = gfx::draw_command::call_spec_t{.indexed = false, .mode = gfx::drawing::primitive::triangle};
-
-        auto ao_res = m_api->submit(
-            {
-                .program       = m_ssao_program,
-                .vertices      = m_resources.bsp_attr,
-                .render_target = m_ssao_rt,
-                .call          = call,
-                .data          = {{.arrays = {.count = 3}}},
-            },
-            quad_v,
-            gfx::make_uniform_list(
-                stage_t::Fragment,
-                gfx::uniform_pair<Matf4 const>{
-                    {"inverse_camera"}, semantic::SpanOne<const Matf4>(inverse_camera)},
-                gfx::uniform_pair<Matf4 const>{{"camera"}, semantic::SpanOne<const Matf4>(player.matrix)},
-                gfx::uniform_pair<Vecf3 const>{{"eye"}, semantic::SpanOne<const Vecf3>(eye)},
-                gfx::uniform_pair<const i32>{
-                    {"depth_zero_to_one"}, semantic::SpanOne<const i32>(zero_to_one)},
-                gfx::uniform_pair<Vecf2 const>{{"params"}, semantic::SpanOne<const Vecf2>(params)}),
-            gfx::make_sampler_list(
-                gfx::sampler_definition_t{stage_t::Fragment, {"scene_depth", 0}, m_scene_depth_sampler},
-                gfx::sampler_definition_t{stage_t::Fragment, {"scene_normal", 1}, m_scene_normal_sampler}),
-            gfx::view_state{.view = typing::vector_types::Veci4{0, 0, size.x, size.y}});
-        if(ao_res.has_value())
-            return;
-
-        m_api->submit(
-            {
-                .program       = m_ssao_composite,
-                .vertices      = m_resources.bsp_attr,
-                .render_target = m_resources.offscreen,
-                .call          = call,
-                .data          = {{.arrays = {.count = 3}}},
-            },
-            quad_v,
-            gfx::make_uniform_list(
-                stage_t::Fragment,
-                gfx::uniform_pair<Vecf2 const>{{"ao_texel"}, semantic::SpanOne<const Vecf2>(ao_texel)}),
-            gfx::make_sampler_list(gfx::sampler_definition_t{stage_t::Fragment, {"ao_map", 0}, m_ssao_sampler}),
-            gfx::view_state{.view = typing::vector_types::Veci4{0, 0, full.x, full.y}},
-            gfx::blend_state{.multiply = true});
+        m_ssao.draw(
+            *m_api, m_resources, m_resources.bsp_attr, m_render_params,
+            {.camera = m_players[0].matrix, .eye = m_players[0].position});
     }
 
     /* Seat 0's reflection through a live mirror's plane, into a target at a

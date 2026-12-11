@@ -1,5 +1,6 @@
 #pragma once
 
+#include "effect.h"
 #include "map.h"
 #include "objects.h"
 
@@ -79,6 +80,199 @@ inline f32 illumination_recovery_time(firing_t const& f)
     return from_le(f.barrel->illumination_recovery_time);
 }
 
+inline i16 projectiles_per_shot(firing_t const& f)
+{
+    return f.barrel->projectiles_per_shot();
+}
+
+/*! Spread in radians, `t` from at rest (0) to fully spread (1) */
+inline f32 error_angle(firing_t const& f, f32 t)
+{
+    f32 const least = from_le(f.barrel->minimum_error);
+    return glm::mix(
+        std::max(from_le(f.barrel->error_angle.x), least),
+        std::max(from_le(f.barrel->error_angle.y), least),
+        std::clamp(t, 0.f, 1.f));
+}
+
+/*! How far apart a shot's projectiles go, radians */
+inline f32 distribution_angle(firing_t const& f)
+{
+    return from_le(f.barrel->distribution_angle);
+}
+
+/*! What a hit pushes the struck along the shot by, from the barrel's
+ * damage effect */
+template<typename V>
+inline f32 impact_acceleration(firing_t const& f, map_container<V> const& map)
+{
+    auto const jpt = map.template get<damage_effect_t>(f.barrel->damage_effect);
+    return jpt ? from_le(jpt->instantaneous_acceleration) : 0.f;
+}
+
+/*! The sounds a barrel plays as it fires: its first firing effect's */
+template<typename V>
+inline std::vector<tag_reference<> const*> firing_sounds(firing_t const& f, map_container<V> const& map)
+{
+    auto const effects = map.span(f.barrel->firing_effects);
+    return effects.empty() ? std::vector<tag_reference<> const*>{} : effect_sounds(map, effects[0].firing_effect);
+}
+
+/*! The material effect a projectile makes landing (impact_bullet_medium and
+ * the like); the same slot in Halo 2 and 3 */
+inline constexpr size_t impact_effect_index = 15;
+
+/*! What the barrel's projectile makes landing, by material */
+template<typename V>
+inline material_effect_t const* impact_effect_of(firing_t const& f, map_container<V> const& map)
+{
+    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
+    if(!projectile)
+        return nullptr;
+    auto const foot = map.template get<material_effects_t>(projectile->material_effects.tag_id);
+    if(!foot)
+        return nullptr;
+    auto const effects = map.span(foot->effects);
+    return effects.size() > impact_effect_index ? &effects[impact_effect_index] : nullptr;
+}
+
+/*! A response's sounds: a sound itself, or an effect's */
+template<typename V>
+inline void response_sounds(
+    map_container<V> const& map, material_response_t const& r, std::vector<tag_reference<> const*>& out)
+{
+    if(r.tag.matches(tag_class_t::snd))
+        out.push_back(&r.tag);
+    else if(r.tag.matches(tag_class_t::effe))
+        for(auto const* sound : effect_sounds(map, r.tag))
+            out.push_back(sound);
+}
+
+/*! Every sound the barrel's shots can make landing, to load up front */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_container<V> const& map)
+{
+    std::vector<tag_reference<> const*> out;
+    if(auto const* effect = impact_effect_of(f, map))
+        for(auto const* block : {&effect->sounds, &effect->effects})
+            for(auto const& r : map.span(*block))
+                response_sounds(map, r, out);
+    return out;
+}
+
+/*! How a shot answers landing on global material `material`: that
+ * material's responses, else its nearest parent's */
+template<typename V>
+inline std::vector<material_response_t const*> impact_responses(
+    firing_t const& f, map_container<V> const& map, i16 material)
+{
+    std::vector<material_response_t const*> out;
+    auto const* effect  = impact_effect_of(f, map);
+    auto const  globals = map.template find<matg::globals_t>();
+    if(!effect || !globals)
+        return out;
+    auto const  materials = map.span(globals->materials);
+    auto const* m         = material >= 0 && static_cast<size_t>(material) < materials.size()
+                                ? &materials[static_cast<size_t>(material)]
+                                : nullptr;
+    for(u32 depth = 0; m && out.empty() && depth < 8; depth++)
+    {
+        for(auto const* block : {&effect->sounds, &effect->effects})
+            for(auto const& r : map.span(*block))
+                if(r.material.value() == m->name.value())
+                    out.push_back(&r);
+        auto const parent = m->parent_name.value();
+        m                 = nullptr;
+        for(auto const& candidate : materials)
+            if(parent && candidate.name.value() == parent)
+                m = &candidate;
+    }
+    return out;
+}
+
+/*! What a shot sounds like landing on global material `material` */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_container<V> const& map, i16 material)
+{
+    std::vector<tag_reference<> const*> out;
+    for(auto const* r : impact_responses(f, map, material))
+        response_sounds(map, *r, out);
+    return out;
+}
+
+/*! The effects a shot plays landing on global material `material` */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map_container<V> const& map, i16 material)
+{
+    std::vector<tag_reference<> const*> out;
+    for(auto const* r : impact_responses(f, map, material))
+        if(r->tag.matches(tag_class_t::effe))
+            out.push_back(&r->tag);
+    return out;
+}
+
+/*! Every effect the barrel's shots can play landing, to load up front */
+template<typename V>
+inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map_container<V> const& map)
+{
+    std::vector<tag_reference<> const*> out;
+    if(auto const* effect = impact_effect_of(f, map))
+        for(auto const& r : map.span(effect->effects))
+            if(r.tag.matches(tag_class_t::effe))
+                out.push_back(&r.tag);
+    return out;
+}
+
+/*! What a shot does to what it hits: its damage range, and whether it can headshot */
+struct shot_damage_t
+{
+    Vecf2 damage{0.f};
+    bool  headshots{false};
+};
+
+template<typename V>
+inline shot_damage_t shot_damage(firing_t const& f, map_container<V> const& map)
+{
+    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
+    auto const jpt = projectile ? map.template get<damage_effect_t>(projectile->impact_damage.tag_id) : decltype(map.template get<damage_effect_t>(datum_index{})){};
+    if(!jpt)
+        return {};
+    return {jpt->damage_upper_bound, (jpt->damage_flags & 0x2u) != 0};
+}
+
+/*! How much a model takes: body and shield vitality, none when it says nothing */
+template<typename V>
+inline std::optional<Vecf2> vitality(object_t const& object, map_container<V> const& map)
+{
+    auto const model = map.template get<hlmt_t>(object.model.tag_id);
+    auto const info  = model ? map.span(model->damage_info) : decltype(map.span(model->damage_info)){};
+    if(!model || info.empty() || info[0].maximum_vitality <= 0.f)
+        return std::nullopt;
+    return Vecf2(info[0].maximum_vitality, std::max(info[0].maximum_shield_vitality, 0.f));
+}
+
+/*! How fast the barrel's projectile flies, world units a second; 0 when it
+ * has none */
+template<typename V>
+inline f32 projectile_speed(firing_t const& f, map_container<V> const& map)
+{
+    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
+    return projectile ? std::max(projectile->initial_velocity, 0.f) : 0.f;
+}
+
+/*! The effects, contrails and light volumes riding on the barrel's projectile */
+template<typename V>
+inline std::vector<tag_reference<> const*> projectile_effects(firing_t const& f, map_container<V> const& map)
+{
+    std::vector<tag_reference<> const*> out;
+    if(auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id))
+        for(auto const& attachment : map.span(projectile->attachments))
+            if(attachment.type.matches(tag_class_t::effe) || attachment.type.matches(tag_class_t::cont) ||
+               attachment.type.matches(tag_class_t::MGS2))
+                out.push_back(reinterpret_cast<tag_reference<> const*>(&attachment.type));
+    return out;
+}
+
 inline f32 heat_per_round(firing_t const& f)
 {
     return from_le(f.barrel->heat_generated_per_round);
@@ -101,6 +295,12 @@ inline magazine_t const* magazine_of(
 inline i16 rounds_loaded_maximum(magazine_t const& magazine)
 {
     return magazine.rounds_loaded_maximum();
+}
+
+/*! Rounds a weapon comes with, past the first magazine */
+inline i16 rounds_total_initial(magazine_t const& magazine)
+{
+    return magazine.rounds_total_initial();
 }
 
 inline f32 reload_time(magazine_t const& magazine)

@@ -1,3 +1,5 @@
+#include "../render/ssao.h"
+#include "../render/ssr.h"
 #include "h2_scene.h"
 
 #include "data.h"
@@ -26,7 +28,7 @@
 namespace h2 {
 
 using H2RendererManifest = compo::SubsystemManifest<
-    compo::type_list_t<const PlayerCamera, const PlayerInfo, const Model, const BipedEquipment>,
+    compo::type_list_t<const PlayerCamera, const PlayerInfo, const Model, const BipedEquipment, const BipedStatus, const ObjectPhysics>,
     compo::type_list_t<
         const H2Scene,
         const H2Visibility,
@@ -82,9 +84,37 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             camera = &cam;
             player = &info;
             if(auto const* equip = p.template get<BipedEquipment>(e.id()))
+            {
+                /* The held weapon's view model; a change drops what played */
+                auto const* held = equip->drawn(equip->load_generation);
+                auto const  it   = held ? std::ranges::find(scene.view_weapons, held->id.tag) : scene.view_weapons.end();
+                size_t const view = it == scene.view_weapons.end() ? 0 : static_cast<size_t>(it - scene.view_weapons.begin());
+                if(view != m_view)
+                {
+                    m_view   = view;
+                    m_action = nullptr;
+                }
                 act(scene, m_actions.observe(*equip));
+            }
             break;
         }
+        /* A killed unit falls, and its look goes with its body */
+        m_gone.assign(scene.animated_objects.size(), false);
+        m_walking.assign(scene.animated_objects.size(), false);
+        m_died.resize(scene.animated_objects.size(), -1.f);
+        for(size_t j = 0; j < scene.animated_objects.size(); j++)
+            if(auto const id = scene.animated_objects[j].entity)
+            {
+                m_gone[j]         = !p.template get<Model>(id);
+                auto const* body  = p.template get<ObjectPhysics>(id);
+                m_walking[j]      = body && glm::length(body->walking) > .1f;
+                auto const* state = p.template get<BipedStatus>(id);
+                bool const  dead  = state && state->dead;
+                if(!dead)
+                    m_died[j] = -1.f;
+                else if(m_died[j] < 0.f)
+                    m_died[j] = m_seconds;
+            }
         if(!camera)
             return;
         /* View models only with a body: not flying (forge) or in a cutscene */
@@ -121,12 +151,19 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         /* Below the horizon, where the sky model ends */
         resources.offscreen->clear(
             Vecf4(debug.debug_clear ? debug.clear_color : scene.sky_clear, 1.f));
+        if(resources.normal)
+            resources.offscreen->clear(Vecf4(0.f), 1);
         size_t draws_total = 0, draws_visible = 0;
         /* Sky first (never writes depth), opaque, then water blended over
          * everything */
         std::optional<Coffee::DProfContext> prof{std::in_place, "H2 passes"};
         for(int pass = 0; pass < 4; pass++)
         {
+            if(pass == 2)
+            {
+                m_ssao.draw(*m_api, resources, m_vao, debug, {.camera = camera->matrix, .eye = camera->camera.position});
+                m_ssr.capture(*m_api, resources, debug.ssr, camera->matrix);
+            }
             /* Opaque depth done: what the sea measures its depth against */
             if(pass == 2)
                 m_depth_target->copy(
@@ -166,7 +203,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                     }
                     else if(d.tag.animated >= 0)
                     {
-                        if(!d.tag.first_person || m_first_person)
+                        if((!d.tag.first_person || m_first_person) && !other_view(scene, d.tag.animated))
                             m_animated.push_back(d);
                     }
                     else
@@ -222,8 +259,13 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                         {"camera_position"}, semantic::SpanOne<const Vecf3>(eye)});
                 i32  alpha_test = mat.alpha_test ? 1 : 0;
                 i32  bumped     = mat.bump.sampler ? 1 : 0;
+                i32   skip_normal = pass != 1 ? 1 : 0;
+                Vecf4 ssr_params  = m_ssr.params;
                 auto frag_u     = std::tuple_cat(gfx::make_uniform_list(
                     typing::graphics::ShaderStage::Fragment,
+                    gfx::uniform_pair<const i32>{{"skip_normal"}, semantic::SpanOne<const i32>(skip_normal)},
+                    gfx::uniform_pair<Matf4 const>{{"ssr_prev_camera"}, semantic::SpanOne<const Matf4>(m_ssr.prev_camera)},
+                    gfx::uniform_pair<Vecf4 const>{{"ssr_params"}, semantic::SpanOne<const Vecf4>(ssr_params)},
                     gfx::uniform_pair<const i32>{
                         {"alpha_test"},
                         semantic::SpanOne<const i32>(alpha_test)},
@@ -278,6 +320,14 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                                       ? scene.lightmap_sampler
                                       : m_fallback.white_array_sampler;
                 auto samplers = gfx::make_sampler_list(
+                    gfx::sampler_definition_t{
+                        typing::graphics::ShaderStage::Fragment,
+                        {"ssr_color", 9},
+                        m_ssr.color_sampler ? m_ssr.color_sampler : m_fallback.white_sampler},
+                    gfx::sampler_definition_t{
+                        typing::graphics::ShaderStage::Fragment,
+                        {"ssr_depth", 10},
+                        m_ssr.depth_sampler ? m_ssr.depth_sampler : m_fallback.white_sampler},
                     gfx::sampler_definition_t{
                         typing::graphics::ShaderStage::Fragment,
                         {"diffuse", 0},
@@ -368,6 +418,12 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                         .depth_write =
                             !mat.sky && !mat.water && !mat.additive && !mat.blended};
                     gfx::blend_state blend{.additive = mat.additive};
+                    /* The opaque pass also fills the normal buffer, for SSAO; view
+                     * models over the world mark theirs as none */
+                    gfx::draw_buffer_t color{.index = 0};
+                    gfx::draw_buffer_t normals{.index = pass == 1 && resources.normal ? 1u : 0u};
+                    skip_normal = pass != 1 || near ? 1 : 0;
+                    ssr_params  = near ? Vecf4(0.f) : m_ssr.params;
                     /* Only skinned draws pay for the bone palette */
                     auto send = [&](auto&&... extra) {
                         return cull ? m_api->submit(
@@ -380,6 +436,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                                           depth,
                                           blend,
                                           gfx::cull_state{.front_face = false},
+                                          color,
+                                          normals,
                                           extra...)
                                     : m_api->submit(
                                           command,
@@ -390,6 +448,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                                           view,
                                           depth,
                                           blend,
+                                          color,
+                                          normals,
                                           extra...);
                     };
                     auto res = skinned ? send(m_bones_list) : send();
@@ -424,6 +484,24 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 }
             }
         }
+        prof.emplace("H2 particles");
+        /* A local shot's tracer leaves the view model's barrel */
+        m_particles.muzzle = std::nullopt;
+        if(auto const& fp = view_of(scene); m_first_person && fp.weapon >= 0 && fp.muzzle_node >= 0 && fp.muzzle_node < 64)
+            m_particles.muzzle = Vecf3(m_view_transform * posed(scene, static_cast<size_t>(fp.weapon))[static_cast<size_t>(fp.muzzle_node)] * fp.muzzle);
+        m_particles.draw(
+            scene.particles,
+            scene.generation,
+            *camera,
+            {
+                .api      = m_api,
+                .program  = m_particle_program,
+                .vertices = m_vao,
+                .target   = resources.offscreen,
+                .size     = resources.offscreen_size,
+                .white    = m_fallback.white_sampler,
+            },
+            now);
         prof.emplace("H2 flares");
         draw_flares(scene, *camera, resources);
         if(vis.camera_cluster != m_logged_cluster)
@@ -445,9 +523,23 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             auto const* model = p.template get<Model>(id);
             m_moving_valid[i] = model != nullptr;
             m_instances.push_back(model ? model->transform : Matf4(1.f));
+            /* A spawned object's light rides in the bottom row, which h2.vert clears */
+            if(auto light = scene.spawned_lights.find(id); light != scene.spawned_lights.end())
+                for(int c = 0; c < 3; c++)
+                    m_instances.back()[c][3] = std::max(light->second[c], 1e-3f);
         }
+        /* A unit's look goes where its body walks and turns */
         for(auto const& object : scene.animated_objects)
-            m_instances.push_back(object.transform);
+        {
+            auto const* body = object.entity ? p.template get<Model>(object.entity) : nullptr;
+            if(!body)
+            {
+                m_instances.push_back(object.transform);
+                continue;
+            }
+            f32 const scale = glm::length(Vecf3(object.transform[0])) / std::max(body->scale, 1e-3f);
+            m_instances.push_back(body->transform * glm::scale(Matf4(1.f), Vecf3(scale)));
+        }
         place_first_person(scene, camera);
         /* A bound range never shorter than the block (WebGL insists) */
         m_instances.resize(m_instances.size() + instance_block, Matf4(1.f));
@@ -485,7 +577,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
      * with the view */
     void place_first_person(H2Scene const& scene, PlayerCamera const& camera)
     {
-        auto const& fp = scene.first_person;
+        auto const& fp = view_of(scene);
         /* Where the view matrix was built, between physics ticks */
         Vecf3 const eye = camera.drawn_eye;
         Model       hands{};
@@ -493,6 +585,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         for(i32 index : {fp.hands, fp.weapon})
             if(index >= 0)
                 m_instances[animated_slot(scene, static_cast<size_t>(index))] = hands.transform;
+        m_view_transform = hands.transform;
         if(fp.body < 0)
             return;
         Vecf3 const view = glm::transpose(Matf3(camera.rotation)) * Vecf3(0.f, 0.f, -1.f);
@@ -505,6 +598,26 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             glm::translate(Matf4(1.f), -fp.eye);
     }
 
+    /* The view model of the weapon in the local player's hand */
+    H2Scene::first_person_t const& view_of(H2Scene const& scene) const
+    {
+        return m_view < scene.views.size() ? scene.views[m_view] : scene.first_person;
+    }
+
+    /* Whether an animated object is a view model not in hand, or a unit gone */
+    bool other_view(H2Scene const& scene, i32 animated) const
+    {
+        if(animated >= 0 && static_cast<size_t>(animated) < m_gone.size() && m_gone[animated])
+            return true;
+        auto const& fp = view_of(scene);
+        if(animated == fp.hands || animated == fp.weapon || animated == fp.body)
+            return false;
+        for(auto const& view : scene.views)
+            if(animated == view.hands || animated == view.weapon)
+                return true;
+        return false;
+    }
+
     u32 animated_slot(H2Scene const& scene, size_t j) const
     {
         return static_cast<u32>(1 + scene.moving_objects.size() + j);
@@ -515,7 +628,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     void act(H2Scene const& scene, world::view_actions_t::kind_t kind)
     {
         using kind_t = world::view_actions_t::kind_t;
-        auto const& fp = scene.first_person;
+        auto const& fp = view_of(scene);
         auto const* clip = kind == kind_t::fire           ? &fp.fire
                            : kind == kind_t::reload_full  ? &fp.reload_full
                            : kind == kind_t::reload_empty ? &fp.reload_empty
@@ -545,13 +658,17 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         if(!m_posed[j])
         {
             auto const& object = scene.animated_objects[j];
-            auto const& fp     = scene.first_person;
+            auto const& fp     = view_of(scene);
             i32 const   played = !m_action                                ? -1
                                  : static_cast<i32>(j) == fp.hands  ? m_action->hands
                                  : static_cast<i32>(j) == fp.weapon ? m_action->weapon
                                                                     : -1;
             if(played >= 0)
                 pose(scene.animations[static_cast<size_t>(played)], m_seconds - m_action_start, false);
+            else if(object.death >= 0 && j < m_died.size() && m_died[j] >= 0.f)
+                pose(scene.animations[static_cast<size_t>(object.death)], m_seconds - m_died[j], false);
+            else if(object.move >= 0 && j < m_walking.size() && m_walking[j])
+                pose(scene.animations[static_cast<size_t>(object.move)], m_seconds);
             else
                 pose(scene.animations[object.animation], m_seconds);
             m_poses[j] = m_bones;
@@ -564,14 +681,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
      * last frame, between frames blended */
     void pose(H2Scene::animation_t const& animation, f32 seconds, bool loop = true)
     {
-        if(animation.frames == 0)
-            return;
-        auto const [f0, f1, t] = loop ? world::loop_frame(seconds * animation.rate, animation.frames)
-                                      : world::once_frame(seconds * animation.rate, animation.frames);
-        u32 const n            = std::min<u32>(animation.nodes, m_bones.size());
-        for(u32 i = 0; i < n; i++)
-            m_bones[i] = animation.palette[f0 * animation.nodes + i] * (1.f - t) +
-                         animation.palette[f1 * animation.nodes + i] * t;
+        world::pose_clip(animation, seconds, loop, Span<Matf4>(m_bones.data(), m_bones.size()));
     }
 
     /* Moving and animated objects cast into each cascade; the BSP and
@@ -713,10 +823,12 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 } else if(d.tag.animated >= 0 &&
                           static_cast<size_t>(d.tag.animated) < scene.animated_objects.size())
                 {
+                    if(other_view(scene, d.tag.animated))
+                        continue;
                     caster.animated = d.tag.animated;
                     caster.cmd.instances.offset =
                         animated_slot(scene, static_cast<size_t>(d.tag.animated));
-                    model = &scene.animated_objects[d.tag.animated].transform;
+                    model = &m_instances[caster.cmd.instances.offset];
                 } else
                     continue;
                 caster.bounds = d.bounds.w >= 0.f ? world::place_sphere(*model, d.bounds)
@@ -954,6 +1066,13 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         create_program(
             api,
             shader_pair_t{
+                .vertex_file   = "h3_particle",
+                .fragment_file = "h3_particle",
+                .shader        = m_particle_program,
+            });
+        create_program(
+            api,
+            shader_pair_t{
                 .vertex_file   = "h2_fog",
                 .fragment_file = "h2_fog",
                 .shader        = m_fog_program,
@@ -1000,6 +1119,12 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     bool m_draw_error_logged{false};
 
     std::shared_ptr<gfx::program_t>              m_flare_program;
+    std::shared_ptr<gfx::program_t>              m_particle_program;
+
+  public:
+    particles::drawer_t m_particles;
+
+  private:
     std::shared_ptr<gfx::vertex_array_t>         m_flare_vao;
     std::shared_ptr<gfx::buffer_t>               m_flare_buf;
     std::vector<FlareVertex>                     m_flare_vertices;
@@ -1016,6 +1141,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
 
     blam_render::CascadedShadowMap  m_shadows;
     std::shared_ptr<gfx::program_t> m_shadow_program;
+    blam_render::ssao_pass_t        m_ssao;
+    blam_render::ssr_capture_t      m_ssr;
     struct static_draw_t
     {
         gfx::draw_command::data_t cmd;
@@ -1024,6 +1151,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     std::vector<static_draw_t>             m_static;
     static constexpr double first_person_depth = world::first_person_depth;
     bool                 m_first_person{false};
+    Matf4                m_view_transform{1.f}; /*!< The view models', this frame */
 
     struct caster_t
     {
@@ -1053,12 +1181,17 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     f32                                    m_seconds{0.f};
     world::view_actions_t                  m_actions;
     H2Scene::first_person_t::clip_t const* m_action{nullptr}; /* Playing over the idle */
+    size_t                                 m_view{0}; /*!< Into H2Scene::views: the held weapon's */
+    std::vector<bool>                      m_gone;    /*!< Per animated object: its unit is dead and gone */
+    std::vector<f32>                       m_died;    /*!< Per animated object: when its unit died, else -1 */
+    std::vector<bool>                      m_walking; /*!< Per animated object: its unit strides this frame */
     f32                                    m_action_start{0.f};
 };
 
 void alloc_h2_renderer(compo::EntityContainer& e)
 {
-    e.register_subsystem_inplace<H2Renderer>(std::ref(e));
+    auto& renderer = e.register_subsystem_inplace<H2Renderer>(std::ref(e));
+    renderer.m_particles.listen(e, MapGameEvent::halo2);
 }
 
 } // namespace h2

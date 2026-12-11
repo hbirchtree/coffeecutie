@@ -1,6 +1,9 @@
 #include "h3_scene.h"
 #include "h3_map.h"
 #include "../world/column_grid.h"
+#include "../world/game_items.h"
+#include "../world/squad_brain.h"
+#include "../world/units.h"
 #include "../world/placement.h"
 #include "../world/texels.h"
 #include "../world/map_lifecycle.h"
@@ -15,6 +18,7 @@
 #include "audio/sound_cache.h"
 #include "audio/sounds.h"
 
+#include <fmt/ranges.h>
 #include <blam/elegy/animation.h>
 #include <blam/elegy/bitmap.h>
 #include <blam/elegy/decorator.h>
@@ -60,9 +64,21 @@ inline constexpr u64 h3_ids = 0x4833'0000'0000'0000ull;
 /* The structure BSP's static body in the physics world */
 inline constexpr u64 collision_body_id = h3_ids;
 
+/* A weapon in a unit's hand: drawn where its Model is, carried by the unit */
+static const auto held_recipe = compo::EntityRecipe{
+    .components = {compo::type_hash_v<Model>()},
+    .tags       = ObjectGC,
+};
+
 /* A placed object that moves: drawn where its Model is, simulated by physics */
 static const auto object_recipe = compo::EntityRecipe{
     .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>()},
+    .tags       = ObjectGC,
+};
+
+/* A placed unit: hurt and killed like Halo 1's */
+static const auto unit_recipe = compo::EntityRecipe{
+    .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>(), compo::type_hash_v<BipedStatus>()},
     .tags       = ObjectGC,
 };
 
@@ -254,16 +270,24 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.cubemap_probes.clear();
         m_scene.lights.clear();
         m_scene.change_colors.clear();
+        m_scene.spawned_lights.clear();
+        m_scene.animations.clear();
+        m_scene.units.clear();
         m_cube_textures.clear();
         m_scene.baked.clear();
         m_vertices.clear();
         m_object_lights.clear();
         m_decorator_texels.clear();
         m_scene.decorators.clear();
+        m_scene.particles.clear();
+        m_particle_looks.clear();
+        m_particle_models.clear();
+        m_container.subsystem_cast<world::GameItems>().items.clear();
         m_indices.clear();
         m_material_index.clear();
         m_textures.clear();
         m_model_views.clear();
+        m_unit_clips.clear();
         m_side_maps.clear();
         m_side_files.clear();
         m_zone_masks.clear();
@@ -331,6 +355,8 @@ struct H3MapLoader : compo::SubsystemBase
             load_music();
         if(ok)
             load_world_sounds();
+        if(ok)
+            load_weapon_sounds();
         m_loader->trim();
         if(!ok)
         {
@@ -428,6 +454,334 @@ struct H3MapLoader : compo::SubsystemBase
                         m_container.subsystem_cast<SoundCache<halo_version>>().add_external(key, std::move(item)).valid();
         m_sound_keys[key] = ok;
         return ok ? key : 0;
+    }
+
+    /* Every weapon a player can hold here: the starting profiles' and the
+     * palette's, which can be picked up */
+    std::vector<el::tag_reference<> const*> holdable_weapons(el::scenario_t const& scnr) const
+    {
+        std::vector<el::tag_reference<> const*> out;
+        for(auto const& profile : m_map->span(scnr.starting_profiles))
+            for(auto const* ref : {&profile.primary_weapon, &profile.secondary_weapon})
+                out.push_back(ref);
+        for(auto const& entry : m_map->span(scnr.weapon_palette))
+            out.push_back(&entry.object);
+        return out;
+    }
+
+    /* What those weapons play as they fire and land, decoded while the
+     * resources are open */
+    void load_weapon_sounds()
+    {
+        auto const scnr = m_map->find<el::scenario_t>();
+        if(!scnr)
+            return;
+        u32 count = 0, impacts = 0;
+        for(auto const* ref : holdable_weapons(*scnr))
+            if(auto const weapon = m_map->get<el::weapon_t>(*ref))
+                for(auto const& mode : firing_modes(*weapon, *m_map))
+                {
+                    for(auto const* sound : firing_sounds(mode, *m_map))
+                        count += ensure_sound(*sound) != 0;
+                    for(auto const* sound : impact_sounds(mode, *m_map))
+                        impacts += ensure_sound(*sound) != 0;
+                    for(auto const* effect : impact_effects(mode, *m_map))
+                        load_effect_particles(*effect);
+                    for(auto const* effect : projectile_effects(mode, *m_map))
+                        load_effect_particles(*effect);
+                }
+        cDebug("H3: {} weapon firing sounds, {} impact sounds", count, impacts);
+        cDebug("H3: {} impact particle systems, {} decals, {} looks", m_scene.particles.systems.size(), m_scene.particles.decals.size(), m_scene.particles.looks.size());
+    }
+
+    static particles::input_t particle_input(u8 value)
+    {
+        return value < static_cast<u8>(particles::input_t::count) ? static_cast<particles::input_t>(value)
+                                                                  : particles::input_t::particle_age;
+    }
+
+    /* A contrail's inputs: its profiles are particles, the contrail the system */
+    static particles::input_t contrail_input(u8 value)
+    {
+        using in = particles::input_t;
+        static constexpr std::array<in, 15> contrail{
+            in::particle_age,
+            in::particle_random,
+            in::particle_correlation_1,
+            in::particle_correlation_2,
+            in::particle_correlation_3,
+            in::particle_correlation_4,
+            in::game_time,
+            in::system_age,
+            in::system_random,
+            in::system_correlation_1,
+            in::system_correlation_2,
+            in::location_lod, /* Its speed: taken as full */
+            in::location_lod,
+            in::effect_a,
+            in::effect_b,
+        };
+        return value < contrail.size() ? contrail[value] : in::particle_age;
+    }
+
+    /* A property as the shared particles take it; a blob too short to read
+     * stands for its stored constant */
+    particles::property_t particle_property(
+        el::particle_property_t const& in, particles::input_t (*input)(u8) = &particle_input) const
+    {
+        particles::property_t out{
+            .input          = input(in.input),
+            .range          = input(in.range),
+            .modifier       = in.modifier <= 2 ? static_cast<particles::modifier_t>(in.modifier) : particles::modifier_t::none,
+            .modifier_input = input(in.modifier_input),
+            .curve          = in.decode(*m_map),
+        };
+        if(!out.curve.valid)
+        {
+            out.curve.valid = true;
+            out.curve.lower = out.curve.upper = in.constant.value();
+        }
+        return out;
+    }
+
+    particles::vector_property_t particle_vector(
+        el::particle_vector_t const& in, particles::input_t (*input)(u8) = &particle_input) const
+    {
+        return {particle_property(in.mapping, input), in.from.value(), in.to.value()};
+    }
+
+    /* A render method's look: its base map and blending */
+    particles::look_t method_look(el::tagged<el::render_method_t> method, i16 sequence = 0)
+    {
+        auto const&       map = *m_map;
+        particles::look_t look;
+        auto const        view    = el::render_method_view::of(map, method);
+        auto              texture = [&](std::string_view name, f32* curve) -> world::Texture {
+            if(auto const* slot = view ? view.texture(name) : nullptr)
+                if(auto const bitmap = map.get<el::bitmap_t>(slot->bitmap))
+                    if(auto tex = texture_for(*bitmap.tag))
+                    {
+                        if(curve)
+                            *curve = curve_of(*bitmap.tag);
+                        return *tex;
+                    }
+            return {};
+        };
+        look.palettized = view && view.option("albedo").starts_with("palettized");
+        look.texture    = texture("base_map", look.palettized ? nullptr : &look.curve);
+        /* A sheet of sprites: each particle draws one of its sequence's */
+        if(auto const* slot = view ? view.texture("base_map") : nullptr)
+            if(auto const bitmap = map.get<el::bitmap_t>(slot->bitmap))
+                if(auto const sequences = map.span(bitmap->sequences);
+                   sequence >= 0 && static_cast<size_t>(sequence) < sequences.size())
+                    for(auto const& sprite : map.span(sequences[static_cast<size_t>(sequence)].sprites))
+                        look.sprites.push_back({sprite.left.value(), sprite.right.value(), sprite.top.value(), sprite.bottom.value()});
+        if(look.palettized)
+        {
+            look.palette   = texture("palette", &look.curve);
+            look.alpha_map = texture("alpha_map", nullptr);
+        }
+        /* Distortion bends what is behind it by its base map, rather than adding colour */
+        if(view && view.option("specialized_rendering") == "distortion")
+            look.distortion = view.constant("distortion_scale").value_or(Vecf4(1.f)).x;
+        auto const blend = view ? view.option("blend_mode") : std::string_view("additive");
+        look.additive    = blend == "additive" || blend == "add_src_times_srcalpha";
+        look.multiply    = blend == "multiply" ? 1 : blend == "double_multiply" ? 2 : 0;
+        return look;
+    }
+
+    /* A contrail system's contrails, as ribbons of profiles left behind */
+    void load_contrails(el::tag_reference<> const& ref, std::vector<u32>& systems)
+    {
+        auto const& map    = *m_map;
+        auto const  system = map.get<el::contrail_system_t>(ref);
+        if(!system)
+            return;
+        for(auto const& contrail : map.span(system->contrails))
+        {
+            auto look   = method_look(el::tagged<el::render_method_t>{system.tag, &contrail.method});
+            look.ribbon = true;
+            particles::system_t out{.look = static_cast<u32>(m_scene.particles.looks.size()), .ribbon = true};
+            m_scene.particles.looks.push_back(std::move(look));
+            particles::property_t none{}, one{};
+            none.curve = blam::mapping_function::between(0.f, 0.f);
+            one.curve  = blam::mapping_function::between(1.f, 1.f);
+            out.emitters.push_back({
+                .emission_radius   = none,
+                .emission_angle    = none,
+                .starting_count    = none,
+                .maximum_count     = none,
+                .emission_rate     = particle_property(contrail.emission_rate, &contrail_input),
+                .lifespan          = particle_property(contrail.lifespan, &contrail_input),
+                .self_acceleration = particle_vector(contrail.self_acceleration, &contrail_input),
+                .initial_velocity  = none,
+                .rotation          = none,
+                .rotation_rate     = none,
+                .size              = particle_property(contrail.size, &contrail_input),
+                .scale             = one,
+                .tint              = particle_property(contrail.color, &contrail_input),
+                .alpha             = particle_property(contrail.alpha, &contrail_input),
+            });
+            systems.push_back(static_cast<u32>(m_scene.particles.systems.size()));
+            m_scene.particles.systems.push_back(std::move(out));
+        }
+    }
+
+    /* A decal system's marks, lying across the surface an effect lands on */
+    void load_decals(el::tag_reference<> const& ref, std::vector<u32>& decals)
+    {
+        auto const& map    = *m_map;
+        auto const  system = map.get<el::decal_system_t>(ref);
+        if(!system)
+            return;
+        for(auto const& decal : map.span(system->decals))
+        {
+            auto look      = method_look(el::tagged<el::render_method_t>{system.tag, &decal.method});
+            look.billboard = 3;
+            /* Albedo laid under the lighting: darkens the surface by its colour */
+            if(!look.multiply && el::render_method_view::of(map, el::tagged<el::render_method_t>{system.tag, &decal.method}).option("render_pass") == "pre_lighting")
+                look.multiply = 1;
+            decals.push_back(static_cast<u32>(m_scene.particles.decals.size()));
+            m_scene.particles.decals.push_back({
+                .look     = static_cast<u32>(m_scene.particles.looks.size()),
+                .radius   = decal.radius.value(),
+                .lifespan = decal.lifespan.value(),
+                .decay    = decal.decay_time.value(),
+            });
+            m_scene.particles.looks.push_back(std::move(look));
+        }
+    }
+
+    /* A pmdf's triangles, object space, once each; -1 without any */
+    i32 particle_model(el::tag_reference<> const& ref)
+    {
+        auto const& map   = *m_map;
+        auto const  model = map.get<el::particle_model_t>(ref);
+        if(!model)
+            return -1;
+        if(auto it = m_particle_models.find(ref.tag_id.value()); it != m_particle_models.end())
+            return it->second;
+        m_particle_models[ref.tag_id.value()] = -1;
+        auto const view = m_loader->load(model->geometry.resource);
+        if(!view.has_value())
+            return -1;
+        auto const compression = map.span(model->geometry.compression);
+        particles::model_t out;
+        std::vector<el::vertex_t> vertices;
+        std::vector<std::array<u16, 3>>   triangles;
+        for(auto const& mesh : map.span(model->geometry.meshes))
+        {
+            auto buffers = el::mesh_buffers::from(view.value(), mesh);
+            vertices.clear();
+            if(!buffers.decode(compression.empty() ? nullptr : &compression[0], vertices) || vertices.empty())
+                continue;
+            /* Particle models have no parts: the whole index buffer is the mesh */
+            triangles.clear();
+            buffers.triangles(mesh.index_type, 0, buffers.index_count(), triangles);
+            for(auto const& t : triangles)
+                for(u16 c : {t[0], t[2], t[1]})
+                    if(c < vertices.size())
+                    {
+                        out.positions.push_back(vertices[c].position);
+                        out.uv.push_back(vertices[c].texcoord);
+                    }
+        }
+        if(out.positions.empty())
+            return -1;
+        i32 const index = static_cast<i32>(m_scene.particles.models.size());
+        m_scene.particles.models.push_back(std::move(out));
+        m_particle_models[ref.tag_id.value()] = index;
+        return index;
+    }
+
+    /* A prt3's look: its base map and blending, once each */
+    u32 particle_look(el::tag_reference<> const& ref)
+    {
+        auto const& map = *m_map;
+        auto const  particle = map.get<el::particle_t>(ref);
+        if(!particle)
+            return 0;
+        if(auto it = m_particle_looks.find(ref.tag_id.value()); it != m_particle_looks.end())
+            return it->second;
+        auto look      = method_look(el::tagged<el::render_method_t>{particle.tag, &particle->method}, particle->first_sequence.value());
+        look.billboard = particle->billboard.value();
+        /* Particle models (world, velocity horizontal) draw meshes, not sprites */
+        /* Particle models (world, velocity horizontal) draw their pmdf's meshes */
+        if(look.billboard >= particle_models)
+            look.model = particle_model(particle->model);
+        look.hidden = look.hidden || (look.billboard >= particle_models && look.model < 0);
+        look.stretch     = particle->fades_and_blur[2].value();
+        u32 const index = static_cast<u32>(m_scene.particles.looks.size());
+        m_scene.particles.looks.push_back(std::move(look));
+        m_particle_looks.emplace(ref.tag_id.value(), index);
+        return index;
+    }
+
+    /* A physics movement's parameter (0 gravity scale, 1 drag): the emitter's own, else its pmov's */
+    particles::property_t movement_property(el::particle_emitter_t const& emitter, i32 id)
+    {
+        auto const& map  = *m_map;
+        auto        find = [&](auto const& movements) -> el::particle_property_t const* {
+            for(auto const& movement : map.span(movements))
+                if(movement.type.value() == 0)
+                    for(auto const& parameter : map.span(movement.parameters))
+                        if(parameter.id.value() == id)
+                            return &parameter.value;
+            return nullptr;
+        };
+        auto const* found = find(emitter.movements);
+        if(auto const physics = map.get<el::particle_physics_t>(emitter.movement_template); !found && physics)
+            found = find(physics->movements);
+        return found ? particle_property(*found) : particles::property_t{};
+    }
+
+    /* An effe's particle systems, every event's, for spawning where it plays */
+    void load_effect_particles(el::tag_reference<> const& ref)
+    {
+        auto const& map    = *m_map;
+        auto const  effect = map.get<el::effect_t>(ref);
+        if(!effect || m_scene.particles.effects.contains(ref.tag_id.value()))
+            return;
+        auto& systems = m_scene.particles.effects[ref.tag_id.value()];
+        for(auto const& event : map.span(effect->events))
+            for(auto const& part : map.span(event.parts))
+                if(part.type.matches(blam::tag_class_t::cntl))
+                    load_contrails(part.type, systems);
+                else if(part.type.matches(blam::tag_class_t::decs))
+                    load_decals(part.type, m_scene.particles.decals_of[ref.tag_id.value()]);
+        for(auto const& event : map.span(effect->events))
+            for(auto const& system : map.span(event.particle_systems))
+            {
+                particles::system_t out{
+                    .look     = particle_look(system.particle),
+                    .duration = std::max(event.duration.value().x, event.duration.value().y),
+                };
+                for(auto const& emitter : map.span(system.emitters))
+                for(auto const& emitter : map.span(system.emitters))
+                    out.emitters.push_back({
+                        .shape             = static_cast<particles::shape_t>(std::min<u8>(static_cast<u8>(emitter.shape), 10)),
+                        .offset            = particle_vector(emitter.offset),
+                        .emission_radius   = particle_property(emitter.emission_radius),
+                        .emission_angle    = particle_property(emitter.emission_angle),
+                        .starting_count    = particle_property(emitter.starting_count),
+                        .maximum_count     = particle_property(emitter.maximum_count),
+                        .emission_rate     = particle_property(emitter.emission_rate),
+                        .lifespan          = particle_property(emitter.lifespan),
+                        .self_acceleration = particle_vector(emitter.self_acceleration),
+                        .initial_velocity  = particle_property(emitter.initial_velocity),
+                        .rotation          = particle_property(emitter.rotation),
+                        .rotation_rate     = particle_property(emitter.rotation_rate),
+                        .size              = particle_property(emitter.size),
+                        .scale             = particle_property(emitter.scale),
+                        .tint              = particle_property(emitter.tint),
+                        .alpha             = particle_property(emitter.alpha),
+                        .alpha_black_point = particle_property(emitter.alpha_black_point),
+                        .gravity           = movement_property(emitter, 0),
+                        .drag              = movement_property(emitter, 1),
+                    });
+                systems.push_back(static_cast<u32>(m_scene.particles.systems.size()));
+                m_scene.particles.systems.push_back(std::move(out));
+            }
     }
 
     /* A snd! as a one-shot; its key, 0 if it does not play */
@@ -956,6 +1310,20 @@ struct H3MapLoader : compo::SubsystemBase
         if(m_scene.loaded)
             animate_first_person(now);
         if(m_scene.loaded)
+            carry_weapons(now);
+        if(m_scene.loaded)
+            spawn_drops();
+        if(m_scene.loaded)
+            arm_players();
+        if(m_scene.loaded && !std::exchange(m_allied, true))
+            world::ally_teams(m_container.subsystem_cast<AllegianceState>(), m_allegiances);
+        if(m_scene.loaded)
+        {
+            f32 const dt = m_last_think == time_point{} ? 0.f : std::chrono::duration<f32>(now - m_last_think).count();
+            m_last_think = now;
+            m_brain.think(m_container, std::min(dt, .1f));
+        }
+        if(m_scene.loaded)
             update_background(now);
         if(m_scene.loaded)
             play_impacts(now);
@@ -1010,10 +1378,17 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.cubemap_probes.clear();
         m_scene.lights.clear();
         m_scene.change_colors.clear();
+        m_scene.spawned_lights.clear();
+        m_scene.animations.clear();
+        m_scene.units.clear();
         m_vertices.clear();
         m_object_lights.clear();
         m_decorator_texels.clear();
         m_scene.decorators.clear();
+        m_scene.particles.clear();
+        m_particle_looks.clear();
+        m_particle_models.clear();
+        m_container.subsystem_cast<world::GameItems>().items.clear();
         m_indices.clear();
         build_zone(*scnr, m_zone_masks[static_cast<size_t>(zone_set)], eye);
         m_loader->trim();
@@ -1100,9 +1475,11 @@ struct H3MapLoader : compo::SubsystemBase
         if(auto forced = platform::env::var("H3_BLOOM"); forced.has_value())
             m_scene.bloom.intensity = std::stof(forced.value());
         load_objects(scnr, bsps);
+        load_squads(scnr, bsps);
         m_scenario   = &scnr;
         m_sound_bsps = bsps;
         load_first_person(scnr, eye);
+        load_spawn_templates(scnr);
         load_sky(scnr, bsps);
         for(i16 b = 0; b < 32; b++)
             if(bsps & (1u << b))
@@ -1134,6 +1511,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_indices  = {};
         /* Model geometry is decoded; its pages need not stay */
         m_model_views.clear();
+        m_unit_clips.clear();
         return true;
     }
 
@@ -1184,6 +1562,7 @@ struct H3MapLoader : compo::SubsystemBase
 
         u32  clusters = 0, instances = 0;
         auto cluster_list = bsp->clusters.span(magic);
+        m_structure       = true;
         for(size_t i = 0; i < cluster_list.size(); i++)
         {
             auto const* mesh = cluster_list[i].mesh.resolve(meshes);
@@ -1263,6 +1642,7 @@ struct H3MapLoader : compo::SubsystemBase
                              uvs,
                              lights) > 0;
         }
+        m_structure = false;
         cDebug(
             "H3: {}: {} clusters, {} instances; collision {} world + {} instance triangles, {} seams open",
             map.name_of(*bsp.tag),
@@ -1442,6 +1822,7 @@ struct H3MapLoader : compo::SubsystemBase
     /* One static body for the loaded structure BSP */
     void submit_collision(std::shared_ptr<CollisionMesh> mesh, u64 id)
     {
+        m_scene.particles.add_surfaces(*mesh);
         world::submit_static_collision(m_container.subsystem_cast<PhysicsBus>(), std::move(mesh), id);
     }
 
@@ -1450,8 +1831,13 @@ struct H3MapLoader : compo::SubsystemBase
      * in place. */
     void load_objects(el::scenario_t const& scnr, u32 bsps)
     {
-        u32        moving = 0, fixed = 0, hidden = 0;
-        auto const globals = m_map->find<el::phys::globals_t>();
+        u32        moving = 0, fixed = 0, hidden = 0, attached = 0;
+        /* Named objects others are placed on, by name index: the skies first */
+        m_named.clear();
+        for(auto const& sky : scnr.skies.span(m_map->magic()))
+            if(sky.name.value() >= 0)
+                if(auto const model = drawn_model(sky.object))
+                    m_named[sky.name.value()] = {Matf4(1.f), model.data};
         auto       place   = [&](auto const& placements, auto const& palette, bool item) {
             for(auto const& [placement, object_ref] :
                 el::placements_at_load(*m_map, placements, palette, bsps))
@@ -1464,37 +1850,59 @@ struct H3MapLoader : compo::SubsystemBase
                     hidden++;
                     continue;
                 }
-                f32 const   scale    = object.scale_or_one();
-                Quatf const q        = object.orientation();
-                Vecf3 const position = object.position;
+                f32 const scale    = object.scale_or_one();
+                Quatf     q        = object.orientation();
+                Vecf3     position = object.position;
+                /* Placed on another object's marker: relative to that frame */
+                if(auto const frame = parent_frame(object))
+                {
+                    position = Vecf3(*frame * Vecf4(position, 1.f));
+                    q        = glm::quat_cast(glm::mat3(*frame)) * q;
+                    attached++;
+                }
+                Matf4 const placed_at =
+                    glm::translate(Matf4(1.f), position) * glm::mat4_cast(q) * glm::scale(Matf4(1.f), Vecf3(scale));
+                if(object.name.value() >= 0)
+                    m_named[object.name.value()] = {placed_at, model.data};
                 auto const  light    = m_scene.light_below(position);
                 auto const* lit      = light ? &*light : nullptr;
                 auto        physics  = physics_of(view, scale);
+                /* A biped stands still in a body shots can find, head apart */
+                bool const  unit     = !item && object_ref && object_ref->matches(blam::tag_class_t::bipd);
+                if(unit)
+                    physics = world::standing_body(scale);
+                /* A weapon is an entity even without a body, to be taken */
+                bool const  weapon   = item && object_ref && object_ref->matches(blam::tag_class_t::weap);
+                if(!physics && weapon)
+                {
+                    auto  ref    = m_container.create_entity(object_recipe);
+                    auto& placed = *m_container.get<Model>(ref.id());
+                    placed.position      = position;
+                    placed.rotation      = q;
+                    placed.tick_position = position;
+                    placed.tick_rotation = q;
+                    placed.update_matrix();
+                    append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q);
+                    m_container.subsystem_cast<world::GameItems>().items.push_back(
+                        {ref.id(), GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, object_ref->tag_id)});
+                    moving++;
+                    continue;
+                }
                 if(!physics)
                 {
                     auto const skin = stored_pose(*model, object);
-                    append_model(model, object.transform(), lit, 0, Quatf(1.f, 0.f, 0.f, 0.f), skin);
-                    attach_lights(view, *model, object.transform(), 0);
+                    append_model(model, placed_at, lit, 0, Quatf(1.f, 0.f, 0.f, 0.f), skin);
+                    attach_lights(view, *model, placed_at, 0);
                     fixed++;
                     continue;
                 }
                 physics->item     = item;
                 physics->sleeping = enum_helpers::feval(
                     object.placement_flags.value(), el::placement_flags_t::create_at_rest);
-                auto  ref     = m_container.create_entity(object_recipe);
-                auto& placed  = *m_container.get<Model>(ref.id());
-                placed.position      = position;
-                placed.rotation      = q;
-                placed.tick_position = position;
-                placed.tick_rotation = q;
-                placed.update_matrix();
-                if(auto sweeteners = impact_sweeteners(view, globals))
-                    m_impact_sounds[ref.id()] = {.sweeteners = *sweeteners, .mass = physics->mass};
-                *m_container.get<ObjectPhysics>(ref.id()) = std::move(*physics);
-                if(view.object && !m_map->span(view.object->change_colors).empty())
-                    m_scene.change_colors[ref.id()] = change_colors_of(*view.object, object.variant);
-                append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q);
-                attach_lights(view, *model, glm::scale(Matf4(1.f), Vecf3(scale)), ref.id());
+                u64 const id = place_moving(view, model, lit, position, q, scale, std::move(*physics), unit, object.variant);
+                if(weapon)
+                    m_container.subsystem_cast<world::GameItems>().items.push_back(
+                        {id, GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, object_ref->tag_id)});
                 moving++;
             }
         };
@@ -1506,11 +1914,13 @@ struct H3MapLoader : compo::SubsystemBase
         place(scnr.crates, scnr.crate_palette, false);
         place(scnr.weapons, scnr.weapon_palette, true);
         place(scnr.equipment, scnr.equipment_palette, true);
+        cDebug("H3: {} weapons to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         cDebug(
-            "H3: objects: {} moving, {} fixed in place, {} editor-only or modelless; {} lights",
+            "H3: objects: {} moving, {} fixed in place, {} editor-only or modelless, {} on a parent; {} lights",
             moving,
             fixed,
             hidden,
+            attached,
             m_scene.lights.size());
     }
 
@@ -1596,15 +2006,47 @@ struct H3MapLoader : compo::SubsystemBase
         if(!player)
             return;
         if(auto const unit = map.get<el::object_t>(player->third_person_unit))
+            m_player_vitality = el::vitality(*unit, map);
+        if(auto const unit = map.get<el::object_t>(player->third_person_unit))
         {
             m_scene.change_colors[first_person_entity] = change_colors_of(*unit, player->third_person_variant);
             m_footsteps = map.get<el::material_effects_t>(unit->material_effects).data;
         }
-        auto const profiles = map.span(scnr.starting_profiles);
-        auto const weapon   = profiles.empty() ? el::tagged<el::weapon_t>{}
-                                               : map.get<el::weapon_t>(profiles[0].primary_weapon);
-        auto const views = weapon ? map.span(weapon->first_person) : Span<el::weapon_first_person_t const>();
         auto const hands = map.get<el::render_model_t>(player->first_person_hands);
+        auto const light = m_scene.light_below(eye);
+        /* A view model for each weapon that can be held, the starting one first */
+        m_views.clear();
+        m_view_weapons.clear();
+        for(auto const* ref : holdable_weapons(scnr))
+        {
+            auto const weapon = map.get<el::weapon_t>(*ref);
+            if(!weapon || m_views.size() >= first_person_views ||
+               std::ranges::find(m_view_weapons, ref->tag_id.value()) != m_view_weapons.end())
+                continue;
+            fp = {};
+            load_view(map, hands, weapon, first_person_entity + m_views.size(), light ? &*light : nullptr);
+            m_views.push_back(std::move(fp));
+            m_view_weapons.push_back(ref->tag_id.value());
+        }
+        m_view_active = 0;
+        fp            = {};
+        if(!m_views.empty())
+            std::swap(fp, m_views[0]);
+        m_scene.first_person_active = first_person_entity;
+        cDebug("H3: first person: '{}', {} view models, {}", map.name_of(player->first_person_hands), m_view_weapons.size(),
+               fp.idle ? "idle" : "default pose");
+    }
+
+    /* One weapon's view model with the hands, and the clips its graph plays */
+    void load_view(
+        el::map_container const&             map,
+        el::tagged<el::render_model_t> const& hands,
+        el::tagged<el::weapon_t> const&       weapon,
+        u64                                  entity,
+        el::vertex_light_t const*            lit)
+    {
+        auto& fp    = m_first_person;
+        auto const views = map.span(weapon->first_person);
         auto const held  = views.empty() ? el::tagged<el::render_model_t>{} : map.get<el::render_model_t>(views[0].model);
         fp.models.push_back(hands.data);
         if(held)
@@ -1628,20 +2070,14 @@ struct H3MapLoader : compo::SubsystemBase
             for(auto const& node : map.span(graph->nodes))
                 fp.names.push_back(node.name);
         }
-        auto const  light = m_scene.light_below(eye);
-        auto const* lit   = light ? &*light : nullptr;
-        u32         drawn = 0;
+        fp.entity = entity;
         for(size_t i = 0; i < fp.models.size(); i++)
         {
             fp.model = static_cast<i32>(i);
-            drawn += append_model(
-                i == 0 ? hands : held, Matf4(1.f), lit, first_person_entity, Quatf(1.f, 0.f, 0.f, 0.f),
-                first_person_skin(0.f)[i]);
+            append_model(
+                i == 0 ? hands : held, Matf4(1.f), lit, entity, Quatf(1.f, 0.f, 0.f, 0.f), first_person_skin(0.f)[i]);
         }
         fp.model = -1;
-        cDebug("H3: first person: '{}' holding '{}', {} draws, {}", map.name_of(player->first_person_hands),
-               weapon ? map.name_of(*weapon.tag) : std::string_view("nothing"), drawn,
-               fp.idle ? "idle" : "default pose");
     }
 
     /* Per first-person model: its skinning matrices `frame` frames into the
@@ -1696,24 +2132,103 @@ struct H3MapLoader : compo::SubsystemBase
      * match, so posing them never touches the static one */
     void commit_first_person()
     {
-        auto& fp = m_first_person;
-        if(fp.meshes.empty())
+        /* The views' vertices follow each other; the first one's is the base */
+        std::vector<FirstPerson*> all_views{&m_first_person};
+        for(auto& view : m_views)
+            all_views.push_back(&view);
+        u32 base = std::numeric_limits<u32>::max();
+        for(auto const* view : all_views)
+            for(auto const& mesh : view->meshes)
+                base = std::min(base, mesh.first);
+        if(base == std::numeric_limits<u32>::max())
             return;
-        fp.first = fp.meshes.front().first;
         std::vector<Vertex> all;
-        for(auto const& mesh : fp.meshes)
-            all.insert(all.end(), mesh.drawn.begin(), mesh.drawn.end());
+        std::vector<std::pair<u32, FirstPersonMesh const*>> ordered;
+        for(auto* view : all_views)
+        {
+            view->first = base;
+            for(auto const& mesh : view->meshes)
+                ordered.push_back({mesh.first, &mesh});
+        }
+        std::ranges::sort(ordered, {}, &std::pair<u32, FirstPersonMesh const*>::first);
+        for(auto const& [first, mesh] : ordered)
+        {
+            all.resize(first - base);
+            all.insert(all.end(), mesh->drawn.begin(), mesh->drawn.end());
+        }
         m_scene.first_person_buf->commit(Span<const Vertex>(all.data(), all.size()));
         for(auto& mat : m_scene.materials)
             for(auto& object : mat.object_draws)
-                if(object.entity == first_person_entity)
+                if(is_first_person(object.entity))
                     for(auto& draw : object.draws)
-                        draw.elements.vertex_offset -= fp.first;
+                        draw.elements.vertex_offset -= base;
+    }
+
+    /* The held weapon's view model becomes the one posed and drawn */
+    void follow_held_weapon()
+    {
+        for(auto e : m_container.select<PlayerInfo, BipedEquipment>())
+        {
+            if(!world::is_local_seat(e.get<PlayerInfo>()))
+                continue;
+            auto&       equip = e.get<BipedEquipment>();
+            auto const* held  = equip.drawn(equip.load_generation);
+            if(!held || held->id.game != MapGameEvent::halo3)
+                return;
+            auto const it = std::ranges::find(m_view_weapons, held->id.tag);
+            if(it == m_view_weapons.end())
+                return;
+            auto const wanted = static_cast<size_t>(it - m_view_weapons.begin());
+            if(wanted == m_view_active)
+                return;
+            /* Its reload lasts as long as its own view model's clip */
+            auto const& view = wanted == m_view_active ? m_first_person : m_views[wanted];
+            if(view.reload_full && equip.weapons[0].id.tag == held->id.tag)
+                equip.weapons[0].reload_length = static_cast<f32>(view.reload_full->frames) / 30.f;
+            std::swap(m_first_person, m_views[m_view_active]);
+            std::swap(m_first_person, m_views[wanted]);
+            m_view_active              = wanted;
+            m_first_person.start       = {};
+            m_first_person.action      = nullptr;
+            m_scene.first_person_active = m_first_person.entity;
+            return;
+        }
+    }
+
+    /* A marker on the posed view models, in their space: its node's frame
+     * is its skinning matrix with the bind pose put back */
+    std::optional<Vecf3> first_person_marker(std::vector<std::vector<Matf4>> const& skins, std::string_view name) const
+    {
+        auto const& map = *m_map;
+        auto const& fp  = m_first_person;
+        for(size_t i = 0; i < fp.models.size() && i < skins.size(); i++)
+        {
+            auto const nodes = map.span(fp.models[i]->nodes);
+            for(auto const& group : map.span(fp.models[i]->marker_groups))
+            {
+                if(map.string(group.name) != name)
+                    continue;
+                for(auto const& marker : map.span(group.markers))
+                {
+                    auto const n = static_cast<size_t>(marker.node);
+                    if(marker.node < 0 || n >= nodes.size() || n >= skins[i].size())
+                        continue;
+                    Matf4 bind(1.f);
+                    bind[0] = Vecf4(nodes[n].inverse_forward.value(), 0.f);
+                    bind[1] = Vecf4(nodes[n].inverse_left.value(), 0.f);
+                    bind[2] = Vecf4(nodes[n].inverse_up.value(), 0.f);
+                    bind[3] = Vecf4(nodes[n].inverse_position.value(), 1.f);
+                    return Vecf3(skins[i][n] * glm::inverse(bind) * Vecf4(marker.translation.value(), 1.f));
+                }
+            }
+        }
+        return std::nullopt;
     }
 
     /* The idle at 30 frames a second: the meshes posed and uploaded again */
     void animate_first_person(time_point const& now)
     {
+        follow_held_weapon();
         auto& fp = m_first_person;
         if(!fp.idle || fp.meshes.empty())
             return;
@@ -1742,6 +2257,7 @@ struct H3MapLoader : compo::SubsystemBase
             fp.action = nullptr;
         auto const skins = fp.action ? first_person_skin(*fp.action, into, false)
                                      : first_person_skin(std::chrono::duration<f32>(now - fp.start).count() * 30.f);
+        m_scene.first_person_muzzle = first_person_marker(skins, "primary_trigger");
         for(auto& mesh : fp.meshes)
         {
             m_decoded = mesh.bind;
@@ -1804,6 +2320,85 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* Skinning matrices for a placement posed by stored node orientations
      * (corpses), none when it stands in the default pose */
+    enum class unit_clip_t : u8
+    {
+        idle,
+        death,
+        move, /*!< The idle's stance, walking forward */
+    };
+
+    /* A unit's idle in its weapon's stance (else its first), its walk, or its
+     * death, baked to skinning matrices per frame; shared by units of the same
+     * graph and model. None without a graph that has one, or with more nodes
+     * than a skinned draw takes */
+    std::optional<u32> unit_clip(el::object_view const& view, el::render_model_t const& model, unit_clip_t kind, std::string_view weapon_class = {})
+    {
+        auto const& map   = *m_map;
+        auto const  graph = view.model ? map.get<el::animation_graph_t>(view.model->animation) : el::tagged<el::animation_graph_t>{};
+        auto const  nodes = map.span(model.nodes);
+        if(!graph || nodes.empty() || nodes.size() > world::max_skin_nodes)
+            return std::nullopt;
+        u64 const key = (static_cast<u64>(map.id_of(*graph.tag).raw) << 32 | map.id_of(*view.render_model.tag).raw) ^
+                        (static_cast<u64>(kind) << 61) ^ std::hash<std::string_view>{}(weapon_class);
+        if(auto it = m_unit_clips.find(key); it != m_unit_clips.end())
+            return it->second;
+        m_unit_clips.emplace(key, std::nullopt);
+        el::animation_t const* chosen = nullptr;
+        std::string             stance;
+        if(kind != unit_clip_t::death && !weapon_class.empty())
+            for(auto const& a : map.span(graph->animations))
+                if(map.string(a.name) == fmt::format("combat:{}:idle", weapon_class))
+                {
+                    chosen = &a;
+                    stance = fmt::format("combat:{}:", weapon_class);
+                }
+        for(auto const& a : map.span(graph->animations))
+        {
+            if(chosen)
+                break;
+            std::string_view const name = map.string(a.name);
+            if(kind == unit_clip_t::death ? name.starts_with("combat:landing_dead")
+                                          : name.starts_with("combat:") && name.ends_with(":idle") && std::ranges::count(name, ':') == 2)
+            {
+                chosen = &a;
+                stance = std::string(name.substr(0, name.size() - 4));
+                break;
+            }
+        }
+        if(kind == unit_clip_t::move)
+        {
+            auto const* idle = chosen;
+            chosen           = nullptr;
+            for(auto const& a : map.span(graph->animations))
+                if(idle && map.string(a.name) == stance + "move_front")
+                    chosen = &a;
+        }
+        if(!chosen)
+            return std::nullopt;
+        el::render_model_t const* models[] = {&model};
+        auto const                at       = el::default_pose(map, *graph, models);
+        auto const                clip     = el::decode_animation(map, *m_loader, *graph, *chosen, at);
+        if(!clip || clip->frames == 0)
+            return std::nullopt;
+        std::vector<el::string_id> names;
+        for(auto const& node : map.span(graph->nodes))
+            names.push_back(node.name);
+        world::skin_clip_t out{.frames = clip->frames, .nodes = static_cast<u32>(nodes.size())};
+        out.palette.reserve(static_cast<size_t>(out.frames) * out.nodes);
+        for(u32 f = 0; f < clip->frames; f++)
+        {
+            auto const                   frame = clip->frame(f);
+            std::vector<el::node_pose_t> pose(frame.begin(), frame.end());
+            auto const skin = el::skinning_matrices(map, model, names, graph->node_matrices(map, pose));
+            for(u32 n = 0; n < out.nodes; n++)
+                out.palette.push_back(n < skin.size() ? skin[n] : Matf4(1.f));
+        }
+        auto const index = static_cast<u32>(m_scene.animations.size());
+        m_scene.animations.push_back(std::move(out));
+        m_unit_clips[key] = index;
+        return index;
+    }
+
     std::vector<Matf4> stored_pose(el::render_model_t const& model, el::object_placement_t const& object) const
     {
         auto const stored = m_map->span(object.node_orientations);
@@ -1817,6 +2412,19 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* An object's physics model as one body (el::phys::body_of), scaled; flat
      * hulls get their shell's thickness so they have something to rest on */
+    /* Where a placement with a parent hangs: the parent's frame times its
+     * marker's; none when it has no parent placed so far */
+    std::optional<Matf4> parent_frame(el::object_placement_t const& object) const
+    {
+        auto const it = object.parent_name.value() >= 0 ? m_named.find(object.parent_name.value()) : m_named.end();
+        if(it == m_named.end() || !it->second.model)
+            return std::nullopt;
+        auto const& [frame, model] = it->second;
+        auto const nodes  = el::node_matrices(*m_map, *model, el::default_pose(*m_map, *model));
+        auto const marker = el::marker_frame(*m_map, *model, object.parent_marker, nodes);
+        return frame * marker.value_or(Matf4(1.f));
+    }
+
     std::optional<ObjectPhysics> physics_of(el::object_view const& view, f32 scale) const
     {
         auto const& physics = view.physics_model;
@@ -1868,7 +2476,8 @@ struct H3MapLoader : compo::SubsystemBase
         el::vertex_light_t const*             light,
         u64                                   entity         = 0,
         Quatf const&                          light_rotation = Quatf(1.f, 0.f, 0.f, 0.f),
-        Span<Matf4 const>                     skin           = {})
+        Span<Matf4 const>                     skin           = {},
+        bool                                  gpu_skinned    = false)
     {
         auto const& map = *m_map;
         if(!model)
@@ -1899,8 +2508,381 @@ struct H3MapLoader : compo::SubsystemBase
                 light,
                 entity,
                 light_rotation,
-                skin);
+                skin,
+                gpu_skinned);
         return emitted;
+    }
+
+    /* An object that moves, or a unit: its entity, body and geometry; units
+     * also their vitality and the idle and fall they are skinned through */
+    u64 place_moving(
+        el::object_view const&                view,
+        el::tagged<el::render_model_t> const& model,
+        el::vertex_light_t const*             lit,
+        Vecf3 const&                          position,
+        Quatf const&                          q,
+        f32                                   scale,
+        ObjectPhysics                         physics,
+        bool                                  unit,
+        el::string_id                         variant)
+    {
+        auto  ref    = m_container.create_entity(unit ? unit_recipe : object_recipe);
+        auto& placed = *m_container.get<Model>(ref.id());
+        if(auto* status = unit ? m_container.get<BipedStatus>(ref.id()) : nullptr)
+            world::arm_unit(*status, view.object ? el::vitality(*view.object, *m_map) : std::nullopt);
+        placed.position      = position;
+        placed.rotation      = q;
+        placed.tick_position = position;
+        placed.tick_rotation = q;
+        placed.update_matrix();
+        if(auto sweeteners = impact_sweeteners(view, m_map->find<el::phys::globals_t>()))
+            m_impact_sounds[ref.id()] = {.sweeteners = *sweeteners, .mass = physics.mass};
+        *m_container.get<ObjectPhysics>(ref.id()) = std::move(physics);
+        if(view.object && !m_map->span(view.object->change_colors).empty())
+            m_scene.change_colors[ref.id()] = change_colors_of(*view.object, variant);
+        auto const idle = unit ? unit_clip(view, *model, unit_clip_t::idle) : std::nullopt;
+        if(idle)
+            m_scene.units[ref.id()] = {
+                .idle  = *idle,
+                .death = static_cast<i32>(unit_clip(view, *model, unit_clip_t::death).value_or(~0u)),
+                .move  = static_cast<i32>(unit_clip(view, *model, unit_clip_t::move).value_or(~0u)),
+            };
+        append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q, {}, idle.has_value());
+        attach_lights(view, *model, glm::scale(Matf4(1.f), Vecf3(scale)), ref.id());
+        return ref.id();
+    }
+
+    /* Players' bodies take their unit's vitality, as Halo 1's take their collision model's */
+    void arm_players()
+    {
+        for(auto e : m_container.select<PlayerInfo, BipedStatus>())
+        {
+            auto& status = e.get<BipedStatus>();
+            if(status.max_body < 0.f && !status.coll)
+                world::arm_unit(status, m_player_vitality);
+        }
+    }
+
+    /* A squad's team, else its unit's own */
+    i16 team_of(el::squad_t const& squad, el::tag_reference<> const& unit) const
+    {
+        if(squad.team.value() > 0)
+            return squad.team.value();
+        auto const biped = m_map->get<el::biped_t>(unit);
+        return biped ? biped->default_team.value() : 0;
+    }
+
+    /* An actor's weapon: the palette's by index, else its character's own */
+    el::tag_reference<> const* squad_weapon(el::scenario_t const& scnr, i16 index, el::tag_reference<> const& character) const
+    {
+        auto const palette = m_map->span(scnr.weapon_palette);
+        if(index >= 0 && static_cast<size_t>(index) < palette.size() && palette[static_cast<size_t>(index)].object.valid())
+            return &palette[static_cast<size_t>(index)].object;
+        auto data = m_map->get<el::character_t>(character);
+        for(int depth = 0; data && depth < 8; depth++)
+        {
+            for(auto const& weapons : m_map->span(data->weapons))
+                if(weapons.weapon.valid())
+                    return &weapons.weapon;
+            data = m_map->get<el::character_t>(data->parent);
+        }
+        return nullptr;
+    }
+
+    /* A character's unit, its own or its parents' */
+    el::tag_reference<> const* character_unit(el::tag_reference<> const& ref) const
+    {
+        auto character = m_map->get<el::character_t>(ref);
+        for(int depth = 0; character && depth < 8; depth++)
+        {
+            if(character->unit.valid())
+                return &character->unit;
+            character = m_map->get<el::character_t>(character->parent);
+        }
+        return nullptr;
+    }
+
+    /* Every squad's actors standing at their starting locations in the loaded
+     * BSPs, as units of their characters: until the scripts that place them
+     * (ai_place) run, the level's encounters are all there from the start.
+     * Those starting in a vehicle wait for vehicles */
+    void load_squads(el::scenario_t const& scnr, u32 bsps)
+    {
+        auto const& map = *m_map;
+        auto const  characters = map.span(scnr.character_palette);
+        u32         squads = 0, actors = 0, skipped = 0;
+        m_brain.members.clear();
+        m_held_weapons.clear();
+        m_allied      = false;
+        m_allegiances = scripted_allegiances(scnr);
+        m_templates.clear();
+        for(auto const& squad : map.span(scnr.squads))
+        {
+            squads++;
+            for(auto const& team : map.span(squad.fire_teams))
+                for(auto const& start : map.span(team.starting_locations))
+                {
+                    i16 const  bsp       = start.bsp.value();
+                    i16 const  character = start.character.value() >= 0 ? start.character.value() : team.character.value();
+                    auto const* unit_ref = character >= 0 && static_cast<size_t>(character) < characters.size()
+                                               ? character_unit(characters[static_cast<size_t>(character)])
+                                               : nullptr;
+                    auto const view  = unit_ref ? el::object_view::of(map, *unit_ref) : el::object_view{};
+                    auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+                    if(!model || start.vehicle.value() >= 0 || (bsp >= 0 && bsp < 32 && !(bsps & (1u << bsp))))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    Vecf3 const position = start.position;
+                    Quatf const q        = glm::angleAxis(start.facing.value().x, Vecf3(0.f, 0.f, 1.f));
+                    auto const  light    = m_scene.light_below(position);
+                    u64 const   id       = place_moving(
+                        view, model, light ? &*light : nullptr, position, q, 1.f, world::standing_body(1.f), true, {});
+                    i16 const weapon = start.weapon.value() >= 0 ? start.weapon.value() : team.weapon.value();
+                    auto const* gun  = squad_weapon(scnr, weapon, characters[static_cast<size_t>(character)]);
+                    /* Standing and walking as its weapon is held */
+                    auto const held = gun ? map.get<el::weapon_t>(*gun) : el::tagged<el::weapon_t>{};
+                    if(auto unit = m_scene.units.find(id); held && unit != m_scene.units.end())
+                        if(auto const stance = map.string(held->weapon_class); !stance.empty())
+                            if(auto const idle = unit_clip(view, *model, unit_clip_t::idle, stance))
+                            {
+                                unit->second.idle = *idle;
+                                unit->second.move = static_cast<i32>(unit_clip(view, *model, unit_clip_t::move, stance).value_or(~0u));
+                            }
+                    if(gun)
+                        hold_weapon(id, model, *gun, position);
+                    bool const holding = gun && !m_held_weapons.empty() && m_held_weapons.back().unit == id;
+                    m_brain.members.push_back({
+                        .entity  = id,
+                        .weapon  = gun ? GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, gun->tag_id)
+                                       : GameTag<blam::tag_class_t::weap>{},
+                        .team    = static_cast<u16>(team_of(squad, *unit_ref)),
+                        .held    = holding ? m_held_weapons.back().entity : 0,
+                        .muzzle  = holding ? muzzle_of(*gun) : Vecf3{},
+                    });
+                    actors++;
+                }
+        }
+        cDebug("H3: squads: {}, {} actors standing, {} not here or in a vehicle", squads, actors, skipped);
+    }
+
+    /* The teams the level's scripts ally (ai_allegiance), wherever they do:
+     * the scripts do not run, so every such call counts from the start */
+    std::vector<std::pair<u16, u16>> scripted_allegiances(el::scenario_t const& scnr) const
+    {
+        auto const& map     = *m_map;
+        auto const  strings = scnr.script_strings.span(map.magic());
+        auto const  nodes   = map.span(scnr.script_expressions);
+        auto string = [&](el::script_expression_t const& node) {
+            u32 const at = node.string_address.value();
+            if(at >= strings.size())
+                return std::string_view{};
+            auto const* start = reinterpret_cast<char const*>(strings.data()) + at;
+            return std::string_view(start, ::strnlen(start, strings.size() - at));
+        };
+        auto at = [&](u32 datum) -> el::script_expression_t const* {
+            u32 const index = datum & 0xFFFF;
+            return datum != 0xFFFFFFFF && index < nodes.size() ? &nodes[index] : nullptr;
+        };
+        std::vector<std::pair<u16, u16>> out;
+        for(auto const& node : nodes)
+        {
+            if(string(node) != "ai_allegiance")
+                continue;
+            auto const* a = at(node.next.value());
+            auto const* b = a ? at(a->next.value()) : nullptr;
+            if(b)
+                out.emplace_back(static_cast<u16>(a->data_u32() >> 16), static_cast<u16>(b->data_u32() >> 16));
+        }
+        cDebug("H3: {} scripted allegiances: {}", out.size(), out);
+        return out;
+    }
+
+    /* Each holdable weapon's geometry under a template entity, unlit, for a
+     * dropped one to draw with; the template itself is never drawn */
+    void load_spawn_templates(el::scenario_t const& scnr)
+    {
+        auto const& map = *m_map;
+        for(auto const* ref : holdable_weapons(scnr))
+            spawn_template(*ref);
+        cDebug("H3: {} weapons can be dropped", m_templates.size());
+    }
+
+    /* A weapon's template entity, built the first time it is asked for; 0 without one */
+    u64 spawn_template(el::tag_reference<> const& ref)
+    {
+        if(auto it = m_templates.find(ref.tag_id.value()); it != m_templates.end())
+            return it->second.entity;
+        auto const view  = el::object_view::of(*m_map, ref);
+        auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+        u64 const  id    = spawn_template_entity + m_templates.size();
+        if(!model || append_model(model, Matf4(1.f), nullptr, id) == 0)
+            return 0;
+        m_templates[ref.tag_id.value()] = {.entity = id, .physics = physics_of(view, 1.f)};
+        return id;
+    }
+
+    /* A template's draws onto another entity, lit as it is where it stands */
+    void clone_draws(u64 from, u64 to, Vecf3 const& at)
+    {
+        for(auto& mat : m_scene.materials)
+            for(size_t i = 0, n = mat.object_draws.size(); i < n; i++)
+                if(mat.object_draws[i].entity == from)
+                {
+                    auto copy   = mat.object_draws[i];
+                    copy.entity = to;
+                    mat.object_draws.push_back(std::move(copy));
+                }
+        if(auto const light = m_scene.light_below(at))
+            m_scene.spawned_lights[to] = h3::packed(*light);
+    }
+
+    /* A marker by its group's name, framed by `nodes` (node_matrices) */
+    /* A named marker's node, and its frame on that node */
+    std::optional<std::pair<u32, Matf4>> marker_on_node(el::render_model_t const& model, std::string_view name) const
+    {
+        auto const& map = *m_map;
+        for(auto const& group : map.span(model.marker_groups))
+            if(map.string(group.name) == name)
+                for(auto const& marker : map.span(group.markers))
+                    if(marker.node >= 0)
+                    {
+                        Vecf4 const r = marker.rotation.value();
+                        return std::pair{
+                            static_cast<u32>(marker.node),
+                            glm::translate(Matf4(1.f), marker.translation.value()) * glm::mat4_cast(Quatf(r.w, r.x, r.y, r.z))};
+                    }
+        return std::nullopt;
+    }
+
+    std::optional<Matf4> named_marker(el::render_model_t const& model, std::string_view name, Span<Matf4 const> nodes) const
+    {
+        auto const& map = *m_map;
+        for(auto const& group : map.span(model.marker_groups))
+            if(map.string(group.name) == name)
+                for(auto const& marker : map.span(group.markers))
+                    if(marker.node >= 0 && static_cast<size_t>(marker.node) < nodes.size())
+                    {
+                        Vecf4 const r = marker.rotation.value();
+                        return nodes[static_cast<size_t>(marker.node)] *
+                               glm::translate(Matf4(1.f), marker.translation.value()) *
+                               glm::mat4_cast(Quatf(r.w, r.x, r.y, r.z));
+                    }
+        return std::nullopt;
+    }
+
+    /* A weapon's primary trigger in its default pose, weapon space */
+    Vecf3 muzzle_of(el::tag_reference<> const& weapon) const
+    {
+        auto const view  = el::object_view::of(*m_map, weapon);
+        auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+        if(!model)
+            return {};
+        auto const nodes = el::node_matrices(*m_map, *model, el::default_pose(*m_map, *model));
+        auto const at    = named_marker(*model, "primary_trigger", nodes);
+        return at ? Vecf3((*at)[3]) : Vecf3{};
+    }
+
+    /* A unit's weapon in its right hand, posed as its idle starts */
+    void hold_weapon(u64 unit, el::tagged<el::render_model_t> const& model, el::tag_reference<> const& weapon, Vecf3 const& at)
+    {
+        u64 const  tmpl  = spawn_template(weapon);
+        auto const posed = m_scene.units.find(unit);
+        if(!tmpl || posed == m_scene.units.end())
+            return;
+        auto const& clip  = m_scene.animations[posed->second.idle];
+        auto const  nodes = el::node_matrices(*m_map, *model, el::default_pose(*m_map, *model));
+        auto const  local = marker_on_node(*model, "right_hand");
+        if(!local || local->first >= nodes.size())
+            return;
+        Matf4 const rest = nodes[local->first] * local->second;
+        auto        ref  = m_container.create_entity(held_recipe);
+        clone_draws(tmpl, ref.id(), at);
+        m_held_weapons.push_back({
+            .unit   = unit,
+            .entity = ref.id(),
+            .hand   = world::pose_node(clip, 0.f, true, local->first) * rest,
+            .weapon = weapon.tag_id.value(),
+            .node   = local->first,
+            .rest   = rest,
+        });
+    }
+
+    /* Held weapons follow their units' hands as they are posed; a unit that
+     * dies lets go of its weapon */
+    void carry_weapons(time_point const& now)
+    {
+        f32 const seconds = world::pose_seconds(now);
+        for(auto& held : m_held_weapons)
+            if(auto unit = m_scene.units.find(held.unit); unit != m_scene.units.end())
+            {
+                auto const* physics = m_container.get<ObjectPhysics>(held.unit);
+                bool const  walking = unit->second.move >= 0 && physics && glm::length(physics->walking) > .1f;
+                auto const& clip    = m_scene.animations[walking ? static_cast<size_t>(unit->second.move) : unit->second.idle];
+                /* Out of step as the renderer has them */
+                f32 const phase = static_cast<f32>(held.unit % 97) * .37f;
+                held.hand       = world::pose_node(clip, seconds + phase, true, held.node) * held.rest;
+            }
+        auto& items = m_container.subsystem_cast<world::GameItems>();
+        std::erase_if(m_held_weapons, [&](held_t const& held) {
+            auto const* unit   = m_container.get<Model>(held.unit);
+            auto const* status = m_container.get<BipedStatus>(held.unit);
+            auto*       model  = m_container.get<Model>(held.entity);
+            if(!model)
+                return true;
+            if(!unit || (status && status->dead))
+            {
+                if(unit)
+                    items.drops.push_back({
+                        .weapon = GameTag<blam::tag_class_t::weap>{MapGameEvent::halo3, held.weapon},
+                        .at     = Vecf3(unit->transform * held.hand * Vecf4(0.f, 0.f, 0.f, 1.f)),
+                    });
+                u64 const gone = held.entity;
+                m_container.remove_entity_if([gone](compo::Entity const& en) { return en.id == gone; });
+                return true;
+            }
+            Matf4 const frame = unit->transform * held.hand;
+            model->position   = Vecf3(frame[3]);
+            model->rotation   = glm::quat_cast(glm::mat3(frame));
+            model->update_matrix();
+            return false;
+        });
+    }
+
+    /* Weapons let go of become weapons lying where they fell, drawn with
+     * their template's geometry and lit by the lightmap under them */
+    void spawn_drops()
+    {
+        auto& items = m_container.subsystem_cast<world::GameItems>();
+        std::erase_if(items.drops, [&](world::GameItems::drop_t const& drop) {
+            if(drop.weapon.game != MapGameEvent::halo3)
+                return false;
+            auto const it = m_templates.find(drop.weapon.tag);
+            if(it == m_templates.end())
+                return true;
+            auto  ref    = m_container.create_entity(object_recipe);
+            auto& placed = *m_container.get<Model>(ref.id());
+            placed.position      = drop.at;
+            placed.rotation      = Quatf(1.f, 0.f, 0.f, 0.f);
+            placed.tick_position = drop.at;
+            placed.tick_rotation = placed.rotation;
+            placed.update_matrix();
+            if(it->second.physics)
+            {
+                auto physics = *it->second.physics;
+                physics.item = true;
+                *m_container.get<ObjectPhysics>(ref.id()) = std::move(physics);
+            }
+            clone_draws(it->second.entity, ref.id(), drop.at);
+            items.items.push_back({
+                .entity = ref.id(),
+                .weapon = drop.weapon,
+                .rounds = drop.rounds[1] ? std::optional(drop.rounds) : std::nullopt,
+            });
+            cDebug("H3: weapon {:#x} dropped at {}", drop.weapon.tag, drop.at);
+            return true;
+        });
     }
 
     /* The skies active in this BSP: scenery modelled in world space around
@@ -1943,7 +2925,8 @@ struct H3MapLoader : compo::SubsystemBase
         el::vertex_light_t const*              object_light  = nullptr,
         u64                                    entity        = 0,
         Quatf const&                           light_rotation = Quatf(1.f, 0.f, 0.f, 0.f),
-        Span<Matf4 const>                      skin           = {})
+        Span<Matf4 const>                      skin           = {},
+        bool                                   gpu_skinned    = false)
     {
         auto magic   = m_map->magic();
         auto buffers = el::mesh_buffers::from(view, mesh);
@@ -1956,7 +2939,7 @@ struct H3MapLoader : compo::SubsystemBase
         bool const lit        = lightmap_uvs.size() == m_decoded.size();
         bool const vertex_lit = vertex_lights.size() == m_decoded.size() || object_light;
         /* The first person's meshes are posed again every frame */
-        bool const first_person = entity == first_person_entity && m_first_person.model >= 0;
+        bool const first_person = is_first_person(entity) && m_first_person.model >= 0;
         if(first_person)
             m_first_person.meshes.push_back({
                 .mesh  = &mesh,
@@ -1985,6 +2968,18 @@ struct H3MapLoader : compo::SubsystemBase
                      .normal   = glm::normalize(normal * v.normal),
                      .lightmap = lit ? Vecf3(lightmap_uvs[i] * m_slot_uv, static_cast<f32>(m_slot)) : unlit,
             };
+            /* Skinned on the GPU: a rigid mesh by its node, the rest by their weights */
+            if(gpu_skinned)
+            {
+                bool const rigid = mesh.vertex_type == el::vertex_type_t::rigid ||
+                                   mesh.vertex_type == el::vertex_type_t::flat_rigid;
+                for(int k = 0; k < 4; k++)
+                {
+                    out.nodes[k]   = rigid ? (k == 0 ? static_cast<u8>(std::max<i32>(mesh.rigid_node, 0)) : 0) : v.nodes[k];
+                    out.weights[k] = rigid ? (k == 0 && mesh.rigid_node >= 0 ? 255 : 0)
+                                           : static_cast<u8>(std::clamp(v.weights[k], 0.f, 1.f) * 255.f + .5f);
+                }
+            }
             if(vertex_lit)
             {
                 /* Square root of a quarter: 8 bits reach 4x the white point
@@ -2058,6 +3053,15 @@ struct H3MapLoader : compo::SubsystemBase
                     },
                 .instances = {.count = 1, .offset = 0},
             });
+            if(!entity)
+            {
+                Vecf3 lo(std::numeric_limits<f32>::max()), hi(std::numeric_limits<f32>::lowest());
+                for(auto const& t : m_triangles)
+                    for(auto const i : t)
+                        lo = glm::min(lo, m_vertices[vbase + i].position),
+                        hi = glm::max(hi, m_vertices[vbase + i].position);
+                mat.bounds.push_back(Vecf4((lo + hi) * .5f, m_structure ? glm::distance(lo, hi) * .5f : -1.f));
+            }
             for(auto const& t : m_triangles)
                 m_indices.insert(m_indices.end(), t.begin(), t.end());
             keep_lit(m_triangles);
@@ -3197,6 +4201,9 @@ struct H3MapLoader : compo::SubsystemBase
     std::vector<Physics::Impact>          m_impacts;
 
     el::material_effects_t const* m_footsteps{nullptr}; /*!< The player unit's */
+    std::unordered_map<u32, i32> m_particle_models; /*!< pmdf tag to library_t::models */
+    std::unordered_map<u32, u32>  m_particle_looks;     /*!< prt3 tag to look */
+    static constexpr u16 particle_models = 8; /*!< prt3 billboard types from here on are meshes */
     WaterSurfaces                 m_water;
     std::optional<Vecf3>          m_step_from;
     time_point                    m_step_time{};
@@ -3209,6 +4216,7 @@ struct H3MapLoader : compo::SubsystemBase
     i32                     m_zone_set{-1};
     /* The BSP being loaded: its lightprobe slot and corner of the array */
     u32                     m_slot{0};
+    bool                    m_structure{false}; /*!< Appending BSP geometry, which shades the sun */
     Vecf2                   m_slot_uv{1.f, 1.f};
     Vecui2                  m_probe_extent{0};
     std::vector<std::vector<std::vector<u8>>> m_probe_layers;
@@ -3242,7 +4250,13 @@ struct H3MapLoader : compo::SubsystemBase
         i32                                    model{-1}; /*!< Being drawn, while loading */
         u32                                    first{0};  /*!< Its first vertex in the static buffer */
         time_point                             start{};
+        u64                                    entity{first_person_entity}; /*!< Its draws' */
     } m_first_person;
+    /* Every holdable weapon's view model; the held one is swapped into
+     * m_first_person, its own slot left empty meanwhile */
+    std::vector<FirstPerson> m_views;
+    std::vector<u32>         m_view_weapons; /*!< Their weapons' tags */
+    size_t                   m_view_active{0};
     std::vector<std::array<u16, 3>>                    m_triangles;
 
 
@@ -3250,6 +4264,34 @@ struct H3MapLoader : compo::SubsystemBase
     std::unordered_map<el::datum_index, std::optional<Texture>> m_textures;
     std::unordered_map<el::datum_index, std::optional<el::resource_view>>
         m_model_views;
+    std::unordered_map<u64, std::optional<u32>> m_unit_clips; /*!< Graph, model, death: into H3Scene::animations */
+    struct named_t
+    {
+        Matf4                     frame{1.f};
+        el::render_model_t const* model{nullptr};
+    };
+    std::unordered_map<i16, named_t> m_named; /*!< Placed objects and skies by name index, for what hangs on them */
+    struct spawn_template_t
+    {
+        u64                          entity{0};
+        std::optional<ObjectPhysics> physics;
+    };
+    std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */
+    struct held_t
+    {
+        u64   unit{0};
+        u64   entity{0};
+        Matf4 hand{1.f}; /*!< The right hand's frame in the unit's space, this frame */
+        u32   weapon{0};
+        u32   node{0};   /*!< The hand's node */
+        Matf4 rest{1.f}; /*!< The hand marker's frame in the bind pose */
+    };
+    std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
+    world::squad_brain_t m_brain;      /*!< The squads' actors */
+    std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
+    time_point           m_last_think{};
+    bool                 m_allied{false}; /*!< This load's allegiances set */
+    std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */
     std::unordered_map<el::datum_index, std::optional<CubeTexture>>
         m_cube_textures;
     el::tag_t const*                                     m_pending_environment_map{nullptr};

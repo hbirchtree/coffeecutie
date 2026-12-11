@@ -114,6 +114,8 @@ struct GameEvent
         PlayerSuspend,
         WorldReady,
         PlayerHop,
+        ImpactEffect,
+        ProjectileFlight,
     };
 
     EventType type{None};
@@ -578,8 +580,36 @@ struct WeaponFireEvent
 /*! A shot struck an object or a biped, as the authority (the server, or a
  *  peer on its own) decides. Every peer gets each hit once, replicas as
  *  Remote: what shields, health and damage go by */
+/*! A Halo 2/3 effect played where a shot lands, local only; Halo 1's go
+ * through SpawnEffectEvent */
+struct ImpactEffectEvent
+{
+    static constexpr auto event_type = GameEvent::ImpactEffect;
+
+    GameTag<blam::tag_class_t::effe> effect{};
+    Vecf3                            position{};
+    Vecf3                            normal{0.f, 0.f, 1.f};
+    Vecf3                            incoming{0.f}; /*!< The shot's travel, 0 when unknown */
+};
+
+/*! A Halo 2/3 projectile's effect flying from the barrel to where the shot
+ * lands, for drawing; local only */
+struct ProjectileFlightEvent
+{
+    static constexpr auto event_type = GameEvent::ProjectileFlight;
+
+    GameTag<blam::tag_class_t::effe, blam::tag_class_t::cont, blam::tag_class_t::MGS2> effect{}; /*!< Effect, contrail or light volume */
+    Vecf3 from{};
+    Vecf3                            to{};
+    libc_types::f32                  speed{0.f}; /*!< World units per second */
+    bool from_view{false}; /*!< A local seat's own: drawn from its view model's barrel */
+};
+
 struct ObjectHitEvent
 {
+    /*! Another game's shot: its damage, -1 for Halo 1's (which goes by `damage`) */
+    libc_types::f32 amount{-1.f};
+    bool            headshots{false}; /*!< Another game's: its damage can headshot */
     static constexpr auto event_type = GameEvent::ObjectHit;
     static constexpr libc_types::u32 no_player = 0xFFFFFFFF;
 

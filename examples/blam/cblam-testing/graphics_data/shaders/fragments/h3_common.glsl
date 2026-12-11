@@ -100,8 +100,10 @@ layout(location=202) uniform vec4 intensity_scales[2];
 #define CSM_LOCATION 204
 #if H3_TERRAIN
 #define CSM_BINDING 10
+#define CSM_OCCLUDER_BINDING 11
 #else
 #define CSM_BINDING 7
+#define CSM_OCCLUDER_BINDING 8
 #endif
 /* Past every material sampler; CSM_BINDING + 2 would land on the lightprobe */
 #define CSM_OCCLUDER_TILES_BINDING 17
@@ -152,6 +154,20 @@ layout(location=112, binding=13) uniform sampler2D illum_detail_map;
 #endif
 
 layout(location=0) out vec4 out_color;
+/* The opaque world's normals for SSAO; blended surfaces leave them be, view
+ * models mark theirs as none */
+layout(location=1) out vec4 out_normal;
+layout(location=251) uniform int skip_normal;
+
+#include "octahedral.glsl"
+
+/* Screen-space reflections, as Halo 1's */
+const bool SCREEN_SAMPLERS = true;
+layout(location=320) uniform mat4 ssr_prev_camera; /* 320-323 */
+layout(location=324) uniform vec4 ssr_params;
+layout(location=325, binding=21) uniform sampler2D ssr_color;
+layout(location=326, binding=22) uniform sampler2D ssr_depth;
+#include "ssr.glsl"
 
 const float detail_multiplier = 4.59479; /* 2^2.2 */
 
@@ -213,7 +229,7 @@ baked_light_t finish_baked_light(baked_light_t light)
     /* A cast shadow takes away the dominant light where that is the sun */
     float sunlit = smoothstep(0.85, 0.97, dot(light.dir, sun_direction)) *
                    smoothstep(0.02, 0.1, dot(light.intensity, lum));
-    light.shadow = 1.0 - csm_params.z * sunlit *
+    light.shadow = 1.0 - csm_params.y * sunlit *
                              cascade_occlusion(f_world_pos, surface_normal(), sun_direction, camera_position);
     return light;
 }
@@ -432,6 +448,7 @@ vec3 material_specular(
             vec4 c     = texture(env_map, dir);
             reflection = pow(max(c.rgb, vec3(0.0)), vec3(env_curve)) * c.a;
         }
+        reflection = with_screen_reflection(reflection, screen_reflection(f_world_pos, r, 0.0));
         env = reflection * (env_contribution * mask * coeff) * env_tint.rgb * max(area, vec3(0.0));
     }
     return mask * coeff *
@@ -504,6 +521,7 @@ vec3 terrain_layer(
 
 void main()
 {
+    out_normal = blended != 0 || skip_normal != 0 ? vec4(0.0) : vec4(octahedral(surface_normal()), 1.0, 1.0);
 #if H3_TERRAIN
     vec4 w = texture(blend_map, f_texcoord * blend_scale) * layer_enabled;
     float total = w.x + w.y + w.z + w.w;
