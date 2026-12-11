@@ -510,6 +510,11 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return toggle(u"FIRST-PERSON LEGS",
                       [params](compo::EntityContainer& e) -> bool& { return params(e).first_person_legs; });
     };
+    /* GL ES 2's renderer: the tags' own materials and effects, or plain */
+    auto enhanced = [&] {
+        return toggle(u"ENHANCED", [params](compo::EntityContainer& e) -> bool& { return params(e).legacy_enhanced; });
+    };
+    bool const legacy = std::get<0>(gpu.api_version()) == 2;
     /* Asked for as the window is made, so it takes a restart */
     auto hdr = [&] {
         return toggle(u"HDR (RESTART)", [params](compo::EntityContainer& e) -> bool& { return params(e).hdr; });
@@ -556,9 +561,15 @@ void alloc_profile_provider(compo::EntityContainer& e)
             };
         };
         std::vector<row_t> pages;
-        std::vector<row_t> graphics{brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
-        if constexpr(compile_info::platform::is_android)
-            graphics.push_back(hdr());
+        std::vector<row_t> graphics;
+        if(legacy)
+            graphics = {enhanced()};
+        else
+        {
+            graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
+            if constexpr(compile_info::platform::is_android)
+                graphics.push_back(hdr());
+        }
         pages.push_back(page("graphics", u"GRAPHICS", std::move(graphics)));
         pages.push_back(page("audio", u"AUDIO", {cut_dialogue()}));
         pages.push_back(page("network", u"NETWORK", {gateway(), relay_only()}));
@@ -573,16 +584,21 @@ void alloc_profile_provider(compo::EntityContainer& e)
     bind_row("shadows_spinner", shadows());
     bind_row("texture_quality_spinner", texture_detail());
     std::vector<row_t> video;
-    video.push_back(brightness());
-    video.push_back(gamma());
-    video.push_back(resolution());
-    video.push_back(occlusion());
-    video.push_back(reflections());
-    video.push_back(bump_maps());
-    video.push_back(model_detail());
-    video.push_back(legs());
-    if constexpr(compile_info::platform::is_android)
-        video.push_back(hdr());
+    if(legacy)
+        video.push_back(enhanced());
+    else
+    {
+        video.push_back(brightness());
+        video.push_back(gamma());
+        video.push_back(resolution());
+        video.push_back(occlusion());
+        video.push_back(reflections());
+        video.push_back(bump_maps());
+        video.push_back(model_detail());
+        video.push_back(legs());
+        if constexpr(compile_info::platform::is_android)
+            video.push_back(hdr());
+    }
     data.bind_extra_rows("video_options_menu", std::move(video));
     /* The edited profile's, like the map's own control rows */
     auto crouch = [&profile] {
