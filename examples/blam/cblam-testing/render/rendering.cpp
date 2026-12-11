@@ -5690,11 +5690,101 @@ void ScreenClear::start_restricted(Proxy& e, const time_point&)
             resources.offscreen_size = size;
         }
     }
+    if(std::get<0>(api.api_version()) == 2)
+        resources.offscreen = scaled_es2(e, api, resources) ? es2_target : api.default_rendertarget();
     resources.offscreen->clear(0.0);
     /* Straight to the window (GL ES 2): what nothing draws over is otherwise
      * whatever the last frame left */
-    if(api.default_rendertarget() == resources.offscreen)
+    if(std::get<0>(api.api_version()) == 2)
         resources.offscreen->clear(Vecf4{0.f, 0.f, 0.f, 1.f});
+}
+
+bool ScreenClear::scaled_es2(Proxy& e, gfx::system& api, BlamResources&)
+{
+    auto*     window = e.service<comp_app::GraphicsFramebuffer>();
+    f32 const scale  = std::clamp(e.subsystem<RenderingParameters>().render_scale, .3f, 1.f);
+    if(!window || scale > .999f || es2_failed)
+        return false;
+    auto const full = window->size();
+    if(full.w <= 0 || full.h <= 0)
+        return false;
+    Veci2 const size(
+        std::max(1, static_cast<i32>(std::lround(static_cast<f32>(full.w) * scale))),
+        std::max(1, static_cast<i32>(std::lround(static_cast<f32>(full.h) * scale))));
+    if(!es2_target)
+    {
+        using namespace Coffee::resource_literals;
+        es2_failed  = true;
+        es2_program = api.alloc_program();
+        es2_program->add(gfx::program_t::stage_t::Vertex, api.alloc_shader("shaders/legacy_present.vert"_rsc.data()));
+        es2_program->add(gfx::program_t::stage_t::Fragment, api.alloc_shader("shaders/legacy_present.frag"_rsc.data()));
+        if(auto res = es2_program->compile(); res.has_error())
+        {
+            cWarning("Failed to compile the scaled world's present shader: {}", std::get<0>(res.error()));
+            return false;
+        }
+        if(!quad_vao)
+            load_quad(api);
+        es2_target = api.alloc_rendertarget();
+        es2_target->alloc();
+        es2_color = api.alloc_texture(gfx::textures::d2, PixDesc(typing::pixels::pix_fmt::RGBA8), 1);
+        /* A renderbuffer: GL ES 2 depth textures need OES_depth_texture and an
+         * unsized format, where a DEPTH_COMPONENT16 renderbuffer is core */
+        es2_target->attach_renderbuffer(
+            gfx::render_targets::attachment::depth, PixDesc(typing::pixels::pix_fmt::Depth16));
+        es2_sampler = es2_color->sampler();
+        es2_sampler->alloc();
+        es2_sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear);
+        es2_failed = false;
+    }
+    if(size != es2_size)
+    {
+        using gfx::render_targets::attachment;
+        auto const extent = size_3d<u32>{static_cast<u32>(size.x), static_cast<u32>(size.y)};
+        es2_color->alloc(extent);
+        es2_target->attach(attachment::color, *es2_color, 0);
+        es2_target->resize(typing::geometry::rect<i32>(0, 0, size.x, size.y));
+        es2_size = size;
+        /* GL_FRAMEBUFFER_COMPLETE */
+        if(auto const status = es2_target->status(); status != 0x8CD5)
+        {
+            cWarning("Scaled world target incomplete ({:#x}), drawing at full size", status);
+            es2_failed = true;
+            es2_target.reset();
+            return false;
+        }
+    }
+    /* The legacy renderer draws with the viewport it finds, which is global
+     * state on GL ES 2 */
+    es2_window = Veci2(full.w, full.h);
+    api.default_rendertarget()->resize(typing::geometry::rect<i32>(0, 0, size.x, size.y));
+    return true;
+}
+
+void ScreenClear::present_es2(gfx::system& api)
+{
+    using namespace std::string_view_literals;
+    api.default_rendertarget()->resize(typing::geometry::rect<i32>(0, 0, es2_window.x, es2_window.y));
+    api.default_rendertarget()->clear(Vecf4{0.f, 0.f, 0.f, 1.f});
+    // clang-format off
+    auto result = api.submit(gfx::draw_command{
+                     .program = es2_program,
+                     .vertices = quad_vao,
+                     .call = {
+                          .indexed = false,
+                          .mode = gfx::drawing::primitive::triangle_fan,
+                     },
+                     .data = {{ .arrays = { .count = 4, }}},
+                 },
+                 gfx::make_sampler_list(
+                     gfx::sampler_definition_t{
+                         typing::graphics::ShaderStage::Fragment,
+                         {"source"sv, 0},
+                         es2_sampler,
+                     }));
+    // clang-format on
+    if(result.has_value())
+        cWarning("Presenting the scaled world failed: {}", std::get<1>(*result));
 }
 
 void ScreenClear::end_restricted(Proxy& e, const time_point&)
@@ -5702,8 +5792,12 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
     auto& api       = e.subsystem<gfx::system>();
     auto& resources = e.subsystem<BlamResources>();
 
-    if(api.default_rendertarget() == resources.offscreen)
+    if(std::get<0>(api.api_version()) == 2)
+    {
+        if(es2_target && resources.offscreen == es2_target)
+            present_es2(api);
         return;
+    }
 
     auto _            = api.debug().scope("ScreenClear::end_restricted");
     auto render_timer = api.gpu_timer("ScreenClear Full screen render");
@@ -5955,7 +6049,7 @@ bool ScreenClear::zoom_mask_for(
     return true;
 }
 
-void ScreenClear::load_resources(gleam::system& api, BlamResources& resources)
+void ScreenClear::load_quad(gleam::system& api)
 {
     using vecb4 = typing::vectors::tvector<libc_types::i8, 4>;
     using vecb2 = typing::vectors::tvector<libc_types::i8, 2>;
@@ -5991,6 +6085,12 @@ void ScreenClear::load_resources(gleam::system& api, BlamResources& resources)
         {"tex", 1},
     });
     quad_vao->force_attribute_names();
+}
+
+void ScreenClear::load_resources(gleam::system& api, BlamResources& resources)
+{
+    if(!quad_vao)
+        load_quad(api);
 
     if(resources.color)
     {
