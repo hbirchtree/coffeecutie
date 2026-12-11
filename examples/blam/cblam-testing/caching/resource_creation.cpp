@@ -111,6 +111,7 @@ void save_settings(compo::EntityContainer& e)
     graphics["shadows"]       = rp.shadows;
     graphics["ssao"]          = rp.ssao;
     graphics["ssr"]           = rp.ssr;
+    graphics["renderScale"]   = rp.render_scale;
     graphics["bumpMaps"]      = rp.bump_maps;
     graphics["firstPersonLegs"] = rp.first_person_legs;
     graphics["modelDetail"]   = rp.lod_scale;
@@ -190,6 +191,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"shadows", render_params.shadows},
             {"ssao", render_params.ssao},
             {"ssr", render_params.ssr},
+            {"renderScale", render_params.render_scale},
             {"bumpMaps", render_params.bump_maps},
             {"firstPersonLegs", render_params.first_person_legs},
             {"modelDetail", render_params.lod_scale},
@@ -233,6 +235,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.shadows   = graphics.value("shadows", render_params.shadows);
             render_params.ssao      = graphics.value("ssao", render_params.ssao);
             render_params.ssr       = graphics.value("ssr", render_params.ssr);
+            render_params.render_scale = std::clamp(graphics.value("renderScale", render_params.render_scale), .3f, 1.f);
             render_params.bump_maps = graphics.value("bumpMaps", render_params.bump_maps);
             render_params.first_person_legs = graphics.value("firstPersonLegs", render_params.first_person_legs);
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
@@ -561,6 +564,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("meter_value", rp.meter_value);
                      set_val("ssao", rp.ssao);
                      set_val("ssr", rp.ssr);
+                     set_val("render_scale", rp.render_scale);
                      set_val("depth_prepass", rp.depth_prepass);
                      set_val("shadows", rp.shadows);
                      set_val("bump_maps", rp.bump_maps);
@@ -599,6 +603,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("shadow_split", rp.shadow_split);
                      set_val("ssao", rp.ssao);
                      set_val("ssr", rp.ssr);
+                     set_val("render_scale", rp.render_scale);
                      set_val("bump_maps", rp.bump_maps);
                      set_val("ssao_radius", rp.ssao_radius);
                      set_val("ssao_strength", rp.ssao_strength);
