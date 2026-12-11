@@ -112,6 +112,7 @@ void save_settings(compo::EntityContainer& e)
     graphics["ssao"]          = rp.ssao;
     graphics["ssr"]           = rp.ssr;
     graphics["renderScale"]   = rp.render_scale;
+    graphics["legacyEnhanced"] = rp.legacy_enhanced;
     graphics["bumpMaps"]      = rp.bump_maps;
     graphics["firstPersonLegs"] = rp.first_person_legs;
     graphics["modelDetail"]   = rp.lod_scale;
@@ -192,6 +193,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"ssao", render_params.ssao},
             {"ssr", render_params.ssr},
             {"renderScale", render_params.render_scale},
+            {"legacyEnhanced", render_params.legacy_enhanced},
             {"bumpMaps", render_params.bump_maps},
             {"firstPersonLegs", render_params.first_person_legs},
             {"modelDetail", render_params.lod_scale},
@@ -236,6 +238,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.ssao      = graphics.value("ssao", render_params.ssao);
             render_params.ssr       = graphics.value("ssr", render_params.ssr);
             render_params.render_scale = std::clamp(graphics.value("renderScale", render_params.render_scale), .3f, 1.f);
+            render_params.legacy_enhanced = graphics.value("legacyEnhanced", render_params.legacy_enhanced);
             render_params.bump_maps = graphics.value("bumpMaps", render_params.bump_maps);
             render_params.first_person_legs = graphics.value("firstPersonLegs", render_params.first_person_legs);
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
