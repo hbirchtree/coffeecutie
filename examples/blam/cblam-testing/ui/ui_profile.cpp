@@ -515,6 +515,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return toggle(u"ENHANCED", [params](compo::EntityContainer& e) -> bool& { return params(e).legacy_enhanced; });
     };
     bool const legacy = std::get<0>(gpu.api_version()) == 2;
+    auto lightmaps = [&] {
+        return toggle(u"LIGHTMAPS", [params](compo::EntityContainer& e) -> bool& { return params(e).render_lightmaps; });
+    };
     auto legacy_renderer = [&] {
         return toggle(u"LEGACY RENDERER (RESTART)",
                       [params](compo::EntityContainer& e) -> bool& { return params(e).legacy_renderer; });
@@ -567,7 +570,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         std::vector<row_t> pages;
         std::vector<row_t> graphics;
         if(legacy)
-            graphics = {enhanced(), legacy_renderer()};
+            graphics = {enhanced(), lightmaps(), legacy_renderer()};
         else
         {
             graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
@@ -592,6 +595,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     if(legacy)
     {
         video.push_back(enhanced());
+        video.push_back(lightmaps());
         video.push_back(legacy_renderer());
     }
     else

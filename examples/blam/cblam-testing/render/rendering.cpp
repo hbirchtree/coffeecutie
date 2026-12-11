@@ -4285,6 +4285,8 @@ struct LegacyMeshRenderer
 
     EffectDrawer<Ver> m_effects;
 
+    bool m_lightmaps{true}; /*!< Off: the BSP drawn unlit, as a workaround */
+
     LegacyMaterials<Ver> m_materials;
 
     struct skinning_t
@@ -4603,7 +4605,7 @@ struct LegacyMeshRenderer
     {
         using map_t = typename legacy_materials::map_t;
 
-        map_t const lightmap = mat.lit ? light : map_t{};
+        map_t const lightmap = mat.lit && m_lightmaps ? light : map_t{};
         auto const& program =
             m_materials.program_for(frame, mat, kind, lightmap);
         if(!program)
@@ -5166,7 +5168,7 @@ struct LegacyMeshRenderer
             /* Lightmap modulation */
             i32   has_light = 0;
             Vecf2 light_scale{1, 1}, light_offset{0, 0};
-            if(bsp_ref.lightmap.valid())
+            if(bsp_ref.lightmap.valid() && m_lightmaps)
             {
                 if(auto l_it = bitm_cache.find(bsp_ref.lightmap);
                    l_it != bitm_cache.end())
@@ -5265,6 +5267,7 @@ struct LegacyMeshRenderer
         gfx::system*               api;
         p.subsystem(rendering_props);
         p.subsystem(api);
+        m_lightmaps = rendering_props->render_lightmaps;
         BitmapCache<Ver>& bitm_cache = p.template subsystem<BitmapCache<Ver>>();
         ShaderCache<Ver>& shader_cache =
             p.template subsystem<ShaderCache<Ver>>();
@@ -5352,6 +5355,7 @@ struct LegacyMeshRenderer
         {
             Vecf2 base_map_scale{1, 1};
             Vecf2 micro_map_scale{8, 8};
+            f32   lightmap_mix = m_lightmaps ? 1.f : 0.f;
             auto  vertex_u = gfx::make_uniform_list(
                 typing::graphics::ShaderStage::Vertex,
                 gfx::uniform_pair{
@@ -5364,7 +5368,10 @@ struct LegacyMeshRenderer
                     semantic::SpanOne<const Vecf2>(base_map_scale)},
                 gfx::uniform_pair{
                     {"micro_map_scale"sv},
-                    semantic::SpanOne<const Vecf2>(micro_map_scale)});
+                    semantic::SpanOne<const Vecf2>(micro_map_scale)},
+                gfx::uniform_pair{
+                    {"lightmap_mix"sv},
+                    semantic::SpanOne<const f32>(lightmap_mix)});
             light_group.lightmap_sampler->rebind(light_group.lightmap);
             std::vector<gfx::sampler_definition_t> samplers;
             samplers.push_back(
