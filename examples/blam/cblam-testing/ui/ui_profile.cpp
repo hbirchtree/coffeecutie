@@ -485,6 +485,22 @@ void alloc_profile_provider(compo::EntityContainer& e)
             },
         };
     };
+    /* Share of the tags' particles spawned: weapon fire is heavy on slow GPUs */
+    auto particles = [&e, params] {
+        static constexpr std::array<float, 3> steps{.25f, .5f, 1.f};
+        return row_t{
+            .label  = u"PARTICLES",
+            .values = {u"LOW", u"MEDIUM", u"HIGH"},
+            .get    = [&e, params] {
+                auto const value = params(e).particle_density;
+                return static_cast<u16>(value < .375f ? 0 : value < .75f ? 1 : 2);
+            },
+            .set = [&e, params](u16 value) {
+                params(e).particle_density = steps.at(std::min<size_t>(value, steps.size() - 1));
+                save_settings(e);
+            },
+        };
+    };
     /* The world's share of the window, in tenths; the HUD stays sharp */
     auto resolution = [&e, params] {
         std::vector<std::u16string> shown;
@@ -583,10 +599,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
         std::vector<row_t> pages;
         std::vector<row_t> graphics;
         if(legacy)
-            graphics = {enhanced(), lightmaps(), texture_resolution(), legacy_renderer()};
+            graphics = {enhanced(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
         else
         {
-            graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), legs()};
+            graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
             if constexpr(compile_info::platform::is_android)
                 graphics.push_back(hdr());
             graphics.push_back(legacy_renderer());
@@ -610,6 +626,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         video.push_back(enhanced());
         video.push_back(lightmaps());
         video.push_back(texture_resolution());
+        video.push_back(particles());
         video.push_back(legacy_renderer());
     }
     else
@@ -622,6 +639,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         video.push_back(bump_maps());
         video.push_back(model_detail());
         video.push_back(texture_resolution());
+        video.push_back(particles());
         video.push_back(legs());
         if constexpr(compile_info::platform::is_android)
             video.push_back(hdr());

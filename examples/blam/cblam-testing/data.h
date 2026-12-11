@@ -303,6 +303,7 @@ struct RenderingParameters : compo::SubsystemBase
     /* Screen-space reflections on shader_environment surfaces, core only */
     bool ssr{false};
     f32  render_scale{1.f}; /*!< Share of the window's width and height the world is drawn at */
+    f32  particle_density{1.f}; /*!< Share of the tags' particles spawned */
     bool legacy_renderer{false}; /*!< GL ES 2 and its renderer from the next start */
     /* Bump maps shade BSP surfaces; off for drivers that sample them wrong */
     bool bump_maps{true};

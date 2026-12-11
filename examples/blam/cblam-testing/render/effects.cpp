@@ -49,7 +49,8 @@ using EffectManifest = compo::SubsystemManifest<
         const BSPCache<halo_version>,
         const BitmapCache<halo_version>,
         const TickClock,
-        const NetworkState>,
+        const NetworkState,
+        const RenderingParameters>,
     type_list_t<comp_app::EventBus<SoundEvent>>>;
 
 namespace {
@@ -347,6 +348,7 @@ struct EffectSystem
             dt += tick.seconds;
         m_lookahead =
             p.template subsystem<TickClock>().alpha() * TickClock::tick_seconds;
+        m_density = std::clamp(p.template subsystem<RenderingParameters>().particle_density, .1f, 1.f);
 
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
         if(files.load_generation != m_generation)
@@ -1733,8 +1735,8 @@ struct EffectSystem
             return (part->flags & f) != pflags::none;
         };
         i32 const count = static_cast<i32>(
-            std::round(uniform(static_cast<f32>(burst.count.x), static_cast<f32>(burst.count.y))));
-        for(i32 i = 0; i < count && m_particles.size() < max_particles; i++)
+            std::round(uniform(static_cast<f32>(burst.count.x), static_cast<f32>(burst.count.y)) * m_density));
+        for(i32 i = 0; i < count && m_particles.size() < particle_limit(); i++)
         {
             sprite_particle_t s{};
             s.look.position =
@@ -1996,7 +1998,7 @@ struct EffectSystem
             if(states.has_value() && state.state < states.value().size())
             {
                 auto const& s = states.value()[state.state];
-                state.owed += s.particle_creation_rate * dt * level;
+                state.owed += s.particle_creation_rate * dt * level * m_density;
                 state.left -= dt;
                 if(state.left <= 0.f)
                 {
@@ -2011,7 +2013,7 @@ struct EffectSystem
                             uniform(states.value()[state.state].duration_bounds);
                 }
             }
-            for(; level > 0.f && state.owed >= 1.f && m_particles.size() < max_particles;
+            for(; level > 0.f && state.owed >= 1.f && m_particles.size() < particle_limit();
                 state.owed -= 1.f)
                 emit_system(sys, type);
             state.owed = std::min(state.owed, 1.f);
@@ -3216,6 +3218,12 @@ struct EffectSystem
     }
 
     static constexpr size_t max_particles        = 4096;
+    /* Share of the tags' particles spawned, from the particles setting */
+    f32    m_density{1.f};
+    size_t particle_limit() const
+    {
+        return static_cast<size_t>(static_cast<f32>(max_particles) * m_density);
+    }
     static constexpr f32    missing_marker_ahead = 1.f; /* wu */
     static constexpr size_t max_weather          = 3000;
     static constexpr f32    weather_streak       = 1.f / 30.f; /* rain stretches a tick's travel */
