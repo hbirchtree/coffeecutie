@@ -580,6 +580,8 @@ struct workarounds
     {
         bool adreno_3xx{false}; /*!< Adreno 3xx drivers seemingly
                                  *   can't handle complex shaders */
+        bool adreno_4xx{false}; /*!< Adreno 4xx can't link the full ubershaders
+                                 *   (sampler limit), and is slow on large ones */
         bool adreno{false};
         bool freedreno{false}; /*!< Currently only FD device tested
                                 *   is a FD702 which is GARBAGE-tier */
@@ -613,6 +615,7 @@ struct workarounds
                 "}},"
                 "\"bugs\":{{"
                     "\"adreno_3xx\":{},"
+                    "\"adreno_4xx\":{},"
                     "\"adreno\":{},"
                     "\"freedreno\":{},"
                     "\"powervr\":{}"
@@ -629,6 +632,7 @@ struct workarounds
             buffer.disable_immutable_buffers,
             rendertarget.adopt_bound_default,
             bugs.adreno_3xx,
+            bugs.adreno_4xx,
             bugs.adreno,
             bugs.freedreno,
             bugs.powervr);
