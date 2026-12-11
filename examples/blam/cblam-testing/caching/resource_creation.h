@@ -105,3 +105,5 @@ struct hdr_setting_t
     libc_types::f32 effects{2.f};
 };
 hdr_setting_t hdr_setting();
+/*! config.json's choice of the GL ES 2 renderer, read before the GL context is made */
+bool legacy_renderer_setting();

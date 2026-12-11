@@ -533,9 +533,21 @@ i32 blam_main()
                                                         : gfx::api_type_t::core,
                     };
                 }
+                /* Chosen in the settings; taken back below if there is none */
+                if(legacy_renderer_setting())
+                    return gleam::api::load_options_t{
+                        .api_version = 0x200,
+                        .api_type    = gfx::api_type_t::es,
+                    };
                 return {};
             }();
             auto load_error = gfx.load(e, opts);
+            if(load_error && opts.api_version == 0x200 && !arguments.contains("gfx-level") &&
+               !arguments.contains("gfx-emulate"))
+            {
+                cWarning("No GL ES 2 context for the legacy renderer, using the default");
+                load_error = gfx.load(e, {});
+            }
 
             if(load_error)
             {
