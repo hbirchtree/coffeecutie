@@ -172,13 +172,23 @@ struct program_t
             }
     }
 
-    /* Empty-log link failures on Adreno are the compiler giving up, so say so
-     * instead of reporting an empty error */
+    /* Empty-log link failures on Adreno: for a large program the compiler
+     * giving up, otherwise a mismatch between the stages it does not name */
     std::string explain_link_failure(std::string info) const
     {
         constexpr std::string_view blank{" \t\r\n\0", 5};
         if(!m_adreno || info.find_first_not_of(blank) != std::string::npos)
             return info;
+        bool large = false;
+        for(auto const& [stage, shader] : m_stages)
+            large |= shader->m_format == shader_format_t::source &&
+                     shader->m_data.size() >= adreno_large_stage;
+        if(!large)
+            return fmt::format(
+                "Adreno: program link failed with no info log ({}). Not a size "
+                "limit at this size: check that the stages agree on varyings, "
+                "attributes and shared uniforms",
+                stage_sizes());
         return fmt::format(
             "Adreno: program link failed with no info log. The driver likely "
             "hit an internal compiler limit because the program is too large "
