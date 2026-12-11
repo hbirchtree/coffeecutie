@@ -515,6 +515,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return toggle(u"ENHANCED", [params](compo::EntityContainer& e) -> bool& { return params(e).legacy_enhanced; });
     };
     bool const legacy = std::get<0>(gpu.api_version()) == 2;
+    auto legacy_renderer = [&] {
+        return toggle(u"LEGACY RENDERER (RESTART)",
+                      [params](compo::EntityContainer& e) -> bool& { return params(e).legacy_renderer; });
+    };
     /* Asked for as the window is made, so it takes a restart */
     auto hdr = [&] {
         return toggle(u"HDR (RESTART)", [params](compo::EntityContainer& e) -> bool& { return params(e).hdr; });
@@ -563,12 +567,13 @@ void alloc_profile_provider(compo::EntityContainer& e)
         std::vector<row_t> pages;
         std::vector<row_t> graphics;
         if(legacy)
-            graphics = {enhanced()};
+            graphics = {enhanced(), legacy_renderer()};
         else
         {
             graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), legs()};
             if constexpr(compile_info::platform::is_android)
                 graphics.push_back(hdr());
+            graphics.push_back(legacy_renderer());
         }
         pages.push_back(page("graphics", u"GRAPHICS", std::move(graphics)));
         pages.push_back(page("audio", u"AUDIO", {cut_dialogue()}));
@@ -585,7 +590,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
     bind_row("texture_quality_spinner", texture_detail());
     std::vector<row_t> video;
     if(legacy)
+    {
         video.push_back(enhanced());
+        video.push_back(legacy_renderer());
+    }
     else
     {
         video.push_back(brightness());
@@ -598,6 +606,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         video.push_back(legs());
         if constexpr(compile_info::platform::is_android)
             video.push_back(hdr());
+        video.push_back(legacy_renderer());
     }
     data.bind_extra_rows("video_options_menu", std::move(video));
     /* The edited profile's, like the map's own control rows */
