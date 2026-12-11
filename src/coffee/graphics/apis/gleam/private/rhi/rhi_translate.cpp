@@ -226,6 +226,13 @@ std::tuple<T, group::pixel_type, group::pixel_format> to(
     using C = typing::pix_components;
     using M = typing::pixels::comp_flags;
 
+    /* An ES 3 build on an ES 2 context: the build's tables give sized and RG
+     * formats, which that context rejects */
+    bool const unsized = !features.tex.gl.rg8;
+    if constexpr(std::is_same_v<T, group::internal_format>)
+        if(unsized && fmt.pixfmt == P::RGB565)
+            return {f::rgb, b::unsigned_short_5_6_5, p::rgb};
+
     if(auto fmt_ = detail::to_internal<T>(fmt);
        static_cast<u32>(std::get<0>(fmt_)) != 0)
     {
@@ -238,7 +245,13 @@ std::tuple<T, group::pixel_type, group::pixel_format> to(
         direct_mapping.begin(),
         direct_mapping.end(),
         [pix = fmt.pixfmt](auto const& v) { return v.first == pix; });
-    if(it != direct_mapping.end())
+#if defined(GL_LUMINANCE)
+    /* Those fall back to the extension or luminance below */
+    bool const rg = fmt.pixfmt == P::R8 || fmt.pixfmt == P::RG8;
+#else
+    bool const rg = false;
+#endif
+    if(it != direct_mapping.end() && !(unsized && rg))
         return it->second;
 
     switch(fmt.pixfmt)
