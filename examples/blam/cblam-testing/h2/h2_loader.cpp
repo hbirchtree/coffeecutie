@@ -4113,6 +4113,13 @@ struct H2MapLoader : compo::SubsystemBase
                     bitmap = tag;
         if(auto tex = texture_for(map, pool, bitmap))
             look.texture = *tex;
+        /* A sheet of sprites: each particle draws one of its sequence's */
+        if(auto const* sheet = bitmap ? bitmap->template data<dim::bitm::header_t>(map.magic()) : nullptr)
+            if(auto const sequences = map.span(sheet->sequences);
+               particle->first_sequence >= 0 && static_cast<size_t>(particle->first_sequence) < sequences.size())
+                for(auto const& sprite : map.span(sequences[static_cast<size_t>(particle->first_sequence)].sprites))
+                    if(sprite.bitmap_index == 0) /* The image uploaded */
+                        look.sprites.push_back({sprite.left, sprite.right, sprite.top, sprite.bottom});
         auto const* shader = map.tag_at(particle->shader_template.tag_id);
         auto const  name   = shader ? std::string(map.name_of(*shader)) : std::string();
         look.additive      = name.find("additive") != std::string::npos;
