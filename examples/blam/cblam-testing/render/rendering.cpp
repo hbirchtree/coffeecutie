@@ -4752,8 +4752,6 @@ struct LegacyMeshRenderer
             if(!mat.ok)
                 return;
             map_t const light = m_materials.map_of(bitm_cache, group.lightmap);
-            if(mat.data.material.material == materials::id::senv && !light)
-                return;
             draw_material(
                 frame,
                 mat,
@@ -5686,6 +5684,10 @@ void ScreenClear::start_restricted(Proxy& e, const time_point&)
         }
     }
     resources.offscreen->clear(0.0);
+    /* Straight to the window (GL ES 2): what nothing draws over is otherwise
+     * whatever the last frame left */
+    if(api.default_rendertarget() == resources.offscreen)
+        resources.offscreen->clear(Vecf4{0.f, 0.f, 0.f, 1.f});
 }
 
 void ScreenClear::end_restricted(Proxy& e, const time_point&)
