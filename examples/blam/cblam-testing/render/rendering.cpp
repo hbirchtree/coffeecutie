@@ -6053,6 +6053,8 @@ void alloc_renderer(EntityContainer& container)
     auto&       api = container.subsystem_cast<gfx::system>();
 
     container.register_subsystem_inplace<ScreenClear>();
+    /* Others hook in either way; the ES 2.0 renderer just never calls them */
+    container.register_subsystem_inplace<RenderHooks>();
     if(api.api_version() == std::make_tuple<u32, u32>(2, 0))
     {
         container
@@ -6072,7 +6074,6 @@ void alloc_renderer(EntityContainer& container)
             std::ref(container.subsystem_cast<ShaderCache<halo_version>>()),
             std::ref(container.subsystem_cast<BitmapCache<halo_version>>()),
             std::ref(container.subsystem_cast<BSPCache<halo_version>>()));
-        container.register_subsystem_inplace<RenderHooks>();
 #ifndef DISABLE_GAMEPLAY_RENDERERS
         alloc_gravity_storm(container);
         alloc_monitors(container);
