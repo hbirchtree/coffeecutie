@@ -10,6 +10,8 @@
 #include "selected_version.h"
 #include "ui/ui_game_setup.h"
 
+#include <blam/volta/blam_weapon_firing.h>
+
 #include <coffee/components/proxy.h>
 #include <coffee/components/restricted_subsystem.h>
 #include <coffee/core/debug/formatting.h>
@@ -25,7 +27,8 @@ using BotManifest = compo::SubsystemManifest<
         const PlayerCamera,
         const Model,
         const BipedStatus,
-        const BipedEquipment>,
+        const BipedEquipment,
+        const NetworkInfo>,
     type_list_t<
         PhysicsBus,
         const BlamFiles<halo_version>,
@@ -87,6 +90,10 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         Vecf2                aim_error{};
         f32                  reroll_in{0.f};
         f32                  grenade_in{4.f};
+        f32                  swap_wait{0.f};   /*!< s before it swaps again */
+        f32                  search_in{0.f};   /*!< s to the next look for a gun */
+        std::optional<Vecf3> pickup;           /*!< A gun on the ground, while both of its own are dry */
+        bool                 use_held{false};
         std::mt19937         rng;
     };
 
@@ -182,9 +189,19 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         if(!brain.target)
             brain.memory -= dt;
 
+        /* Both guns dry: a loaded one in hand, else the nearest on the ground,
+         * else its fists */
+        bool const unarmed = rearm(p, id, model, intent, brain, dt);
+        if(unarmed && brain.pickup)
+            engaged = false;
+
         /* Where it heads: after the last sighting, else somewhere on the map */
         Vecf3 goal = brain.goal;
-        if(brain.last_seen && brain.memory > 0.f && !engaged)
+        if(unarmed && brain.pickup)
+            goal = *brain.pickup;
+        else if(unarmed && brain.target)
+            goal = aim_at;
+        else if(brain.last_seen && brain.memory > 0.f && !engaged)
             goal = *brain.last_seen;
         else if(!brain.has_goal || glm::distance(Vecf2(model.position), Vecf2(brain.goal)) < arrive)
         {
@@ -237,6 +254,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 intent.grenade   = true;
             }
         }
+        if(unarmed && brain.target && !brain.pickup && glm::distance(eye, aim_at) < melee_range)
+            intent.melee = true;
         if(f32 len = glm::length(move); len > 1.f)
             move /= len;
         intent.move = move;
@@ -248,7 +267,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 brain.burst = skill.burst_on;
             else if(brain.burst > 0.f && (brain.burst -= dt) <= 0.f)
                 brain.burst = -skill.burst_off;
-            intent.fire = brain.burst > 0.f && aim_off < fire_cone && !too_close;
+            intent.fire = brain.burst > 0.f && aim_off < fire_cone && !too_close && !unarmed;
         } else
             brain.burst = 0.f;
     }
@@ -383,6 +402,69 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         f32 blast{0.f};   /* wu */
     };
 
+    /* Out of rounds, or its battery spent */
+    static bool dry(BipedEquipment::weapon_t const& w, blam::map_container<halo_version> const& map)
+    {
+        if(!w.weapon)
+            return false;
+        auto triggers = w.weapon->triggers.data(map.magic);
+        if(!triggers.has_value() || triggers.value().empty())
+            return false;
+        if(blam::scn::magazine_of(*w.weapon, triggers.value()[0], map))
+            return w.rounds_loaded == 0 && w.rounds_total == 0;
+        return w.age >= 1.f;
+    }
+
+    /* Swaps to a loaded gun it carries; with none, finds one lying about
+     * and picks it up. True while it has nothing to shoot */
+    bool rearm(Proxy& p, u64 id, Model const& model, intent_t& intent, brain_t& brain, f32 dt)
+    {
+        auto const& files = p.template subsystem<BlamFiles<halo_version>>();
+        auto const* equip = p.template get<BipedEquipment>(id);
+        brain.swap_wait -= dt;
+        if(!equip || equip->load_generation != files.load_generation)
+            return false;
+        auto const& [held, slung] = equip->weapons;
+        if(!held.weapon || !dry(held, files.container))
+        {
+            brain.pickup.reset();
+            return false;
+        }
+        if(slung.weapon && !dry(slung, files.container))
+        {
+            if(brain.swap_wait <= 0.f)
+            {
+                intent.swap     = true;
+                brain.swap_wait = swap_pause;
+            }
+            brain.pickup.reset();
+            return false;
+        }
+        if((brain.search_in -= dt) <= 0.f)
+        {
+            brain.search_in = search_pause;
+            brain.pickup.reset();
+            f32 best = search_reach;
+            for(auto item : p.template select<Model, NetworkInfo>())
+            {
+                auto [gun, net] = item.components();
+                if(!gun.origin_object || !gun.origin_object->matches(blam::tag_class_t::weap) || net.instance_id == 0 ||
+                   SpawnObjectEvent::is_impostor(net.instance_id) || p.template get<PlayerInfo>(item.id()))
+                    continue;
+                if(f32 const d = glm::distance(gun.position, model.position); d < best)
+                {
+                    best         = d;
+                    brain.pickup = gun.position;
+                }
+            }
+        }
+        /* At it, a tap of use takes it; walking over its kind takes rounds */
+        intent.use     = brain.pickup && glm::distance(Vecf2(model.position), Vecf2(*brain.pickup)) < arrive &&
+                     !brain.use_held;
+        brain.use_held = intent.use;
+        return true;
+    }
+
     shot_t shot_of(Proxy& p, u64 id)
     {
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
@@ -434,6 +516,9 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr f32   grenade_danger  = 2.5f; /* wu, as the actors keep from */
     static constexpr f32   chest_drop      = .25f; /* wu below the eye */
     static constexpr f32   memory_time     = 4.f;  /* s a lost target is chased */
+    static constexpr f32   swap_pause      = 1.f;  /* s between swaps to a loaded gun */
+    static constexpr f32   search_pause    = .5f;  /* s between looks for a gun lying about */
+    static constexpr f32   search_reach    = 60.f; /* wu it goes for one */
     static constexpr f32   arrive          = 1.f;
     static constexpr f32   replan_distance = 2.f;
     static constexpr f32   stuck_distance  = .5f;
