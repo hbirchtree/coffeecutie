@@ -4612,10 +4612,15 @@ struct LegacyMeshRenderer
         if(!program)
             return;
 
-        bool const  senv = mat.data.material.material == materials::id::senv;
+        bool const  senv = mat.data.material.material == materials::id::senv ||
+                          mat.data.material.material == materials::id::spla;
         auto const& in   = mat.data.material.inputs;
         Vecf4 const perpendicular = senv ? in[0] : in[1];
         Vecf4 const parallel      = senv ? in[1] : in[2];
+        Vecf4 const plasma(
+            mat.data.material.inputs1,
+            std::fmod(std::chrono::duration<f32>(frame.time.time_since_epoch()).count(), 600.f),
+            0.f);
         f32 const   brightness    = mat.data.material.inputs1[0];
         /* Alpha names the change colour's source A..D; the object's own wins */
         Vecf4 change_color = in[0];
@@ -4649,6 +4654,8 @@ struct LegacyMeshRenderer
             gfx::uniform_pair{
                 {"ambient"sv}, semantic::SpanOne<const Vecf3>(frame.ambient)},
             gfx::uniform_pair{
+                {"inflate"sv}, semantic::SpanOne<const f32>(mat.inflate)},
+            gfx::uniform_pair{
                 {"sky_lights"sv},
                 semantic::Span<const Vecf4>(
                     frame.lights.data(), frame.lights.size())});
@@ -4659,6 +4666,8 @@ struct LegacyMeshRenderer
                 semantic::SpanOne<const Vecf4>(perpendicular)},
             gfx::uniform_pair{
                 {"parallel"sv}, semantic::SpanOne<const Vecf4>(parallel)},
+            gfx::uniform_pair{
+                {"plasma"sv}, semantic::SpanOne<const Vecf4>(plasma)},
             gfx::uniform_pair{
                 {"lightmap_brightness"sv},
                 semantic::SpanOne<const f32>(brightness)},
