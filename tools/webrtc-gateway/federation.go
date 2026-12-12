@@ -133,7 +133,7 @@ func (f *federationState) masterUp(link *peerLink) {
 	f.mu.Lock()
 	f.master = link
 	f.mu.Unlock()
-	link.send(peerMessage{Type: "peer-info", ProbePort: settings.punchPortToAdvertise, ProbeHost: settings.publicIP})
+	link.send(peerMessage{Type: "peer-info", ProbePort: settings.punchPortToAdvertise, ProbeHost: publicIP()})
 	for id, srv := range activeLocalServers() {
 		if err := f.claim(id, srv.publicKey, srv.transports); err != nil {
 			if errors.Is(err, errMasterUnreachable) {
