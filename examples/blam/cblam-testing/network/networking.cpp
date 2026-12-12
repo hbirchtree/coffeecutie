@@ -1249,9 +1249,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
      * everyone go together once all players are ready */
     void player_init(compo::EntityContainer& e, PlayerInfo& player)
     {
-        player.spawned = false;
+        /* A bot waits for the game mode to find it a free start point */
+        if(!player.bot)
+            player.spawned = false;
         /* In the menu's lobby there is nowhere to be */
-        if(in_menu())
+        if(in_menu() || player.bot)
         {
             send_player_roster();
             return;
@@ -1320,7 +1322,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     return held.spawn;
                 });
                 if(spawn)
+                {
                     std::tie(cam.camera.position, cam.camera.rotation) = spawn_view(*spawn, info);
+                    /* Its peer reports the jump there; let it through */
+                    if(info.is_remote())
+                        order(info.player_idx, cam.camera.position);
+                }
                 info.permissions.camera = true;
                 info.spawned            = true;
                 if(auto* net = p.get<NetworkInfo>(player.id()))
