@@ -5308,13 +5308,15 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 "Player {} is at {}% loaded",
                 m_connections[connection].idx,
                 event.progress);
+            /* Only arriving spawns: a repeat 100% would pull everyone back to the start */
+            bool const arrived = event.progress == 100 && m_connections[connection].loading_progress != 100;
             m_connections[connection].loading_progress = event.progress;
             for(auto& [_, player] : player_info.players)
             {
                 if(!player.player_info.exists())
                     continue;
                 (*player.player_info).loading_progress = event.progress;
-                if(event.progress == 100)
+                if(arrived)
                     player_init(p.unconstrained_container(), *player.player_info);
             }
             break;
