@@ -12,6 +12,9 @@
 #if defined(USE_CURL)
 #include <curl/curl.h>
 #endif
+#if defined(USE_EMSCRIPTEN_HTTP)
+#include <emscripten/threading.h>
+#endif
 
 #if defined(COFFEE_MINGW32)
 #undef DELETE
@@ -332,7 +335,11 @@ std::optional<error_code> Resource::push(
     } else
         resource = m_request.header.resource;
     auto url = fmt::format(
-        "https://{}:{}{}", m_request.host, m_request.port, resource);
+        "{}://{}:{}{}",
+        secure() ? "https" : "http",
+        m_request.host,
+        m_request.port,
+        resource);
     auto method_s = http::header::to_string::method(method);
 
     std::vector<const char*> headers;
@@ -351,6 +358,10 @@ std::optional<error_code> Resource::push(
     emscripten_fetch_attr_t attr;
     emscripten_fetch_attr_init(&attr);
     attr.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY;
+    /* Only a worker may wait; the main thread's answer goes unread */
+    bool const wait = !emscripten_is_main_browser_thread();
+    if(wait)
+        attr.attributes |= EMSCRIPTEN_FETCH_SYNCHRONOUS;
     strcpy(attr.requestMethod, method_s);
     attr.requestHeaders = headers.data();
     attr.userData       = this;
@@ -367,6 +378,34 @@ std::optional<error_code> Resource::push(
     m_fetch = emscripten_fetch(&attr, url.c_str());
 
     if(!m_fetch)
+        return error_code::request_failed;
+    if(!wait)
+        return std::nullopt;
+
+    /* 0 is a request the browser refused or never got an answer to */
+    m_response.header.code = static_cast<libc_types::u16>(m_fetch->status);
+    std::string received(
+        emscripten_fetch_get_response_headers_length(m_fetch) + 1, '\0');
+    emscripten_fetch_get_response_headers(
+        m_fetch, received.data(), received.size());
+    if(char** unpacked =
+           emscripten_fetch_unpack_response_headers(received.c_str()))
+    {
+        for(char** it = unpacked; it[0] && it[1]; it += 2)
+        {
+            if(auto field = http::header::from_string::field(it[0]);
+               field != http::header_field::none)
+                m_response.header.standard_fields[field] = it[1];
+            else
+                m_response.header.fields[it[0]] = it[1];
+        }
+        emscripten_fetch_free_unpacked_response_headers(unpacked);
+    }
+    bool const failed = m_fetch->status == 0 || m_fetch->status >= 400;
+    if(!failed || m_keep_error_payload)
+        m_response.payload.assign(
+            m_fetch->data, m_fetch->data + m_fetch->numBytes);
+    if(failed && !m_keep_error_payload)
         return error_code::request_failed;
     return std::nullopt;
 }
