@@ -1619,7 +1619,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             0, [this](GameEvent&, ServerConnectEvent* connect) {
                 connect->remote = join_string_from_uri(connect->remote);
                 cDebug("Connection requested to server: {}", connect->remote);
-                m_relay_only = connect->relay_only;
+                m_relay_only = connect->relay_only || !NetworkConfig::direct_capable;
                 if(connect->type == ServerConnectEvent::Listen)
                 {
                     m_server_password = connect->password;
@@ -1683,7 +1683,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                             m_server_key,
                             m_impl,
                             m_socket,
-                            connect->relay_only);
+                            m_relay_only);
                         m_fleetRegistration->Start();
                     }
 #endif
