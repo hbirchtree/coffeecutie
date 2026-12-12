@@ -1164,6 +1164,16 @@ static void register_device(
     blam::tag_index<>                       model,
     bool                                    control);
 
+/* The menu's ring turns slowly about its axis (the model's Y) */
+struct spinner_t
+{
+    size_t index; // g_objects
+    Matf4  base;
+};
+
+static std::vector<spinner_t> g_spinners;
+static constexpr f32          kRingSpin = .03f; // rad/s
+
 /* Any object tag (obje and everything deriving from it) -> its model */
 static bool place_object(
     blam::map_container<map_version> const& c,
@@ -1190,6 +1200,8 @@ static bool place_object(
 
     g_objects.push_back({mod2_id, xform, wc, mdl.radius, net_id});
     g_objects.back().tag = object_tag_id;
+    if(t->to_name().to_string(c.magic) == "scenery\\halo\\halo")
+        g_spinners.push_back({g_objects.size() - 1, xform});
     g_kind_count[kind]++;
     if(kind == kind_machine || kind == kind_control)
         register_device(c, object_tag_id, mod2_id, kind == kind_control);
@@ -6571,6 +6583,12 @@ struct game_t
         if(dt <= 0.f || dt > 0.2f)
             dt = 1.f / 50.f; // clamp first/stalled frames
         update_camera(dt);
+        if(g_in_menu)
+            for(auto const& s : g_spinners)
+                place_instance(
+                    g_objects[s.index],
+                    glm::rotate(
+                        s.base, g_secs * kRingSpin, Vecf3{0.f, 1.f, 0.f}));
         ride_camera();
     }
 
