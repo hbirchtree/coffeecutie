@@ -24,14 +24,15 @@
 namespace webrtc_signaling {
 
 /*!
- * Registers a real, already-bound GNS UDP listen socket with a
- * webrtc-gateway fleet registry (tools/webrtc-gateway's /server-signal
- * "register" message), so browsers can be routed to it via
- * "/signal?server=<id>" without the gateway being locked to one -dest at
- * startup.
+ * Registers a bound GNS UDP listen socket with a webrtc-gateway
+ * (tools/webrtc-gateway's /server-signal "register" message), so clients
+ * can be routed to it via "/signal?server=<id>".
  *
- * Per-client relay punches go out directly from the real GNS listen
- * socket (ISteamNetworkingSockets::SendRawPacketOnListenSocket
+ * Per-client relay punches go out from the GNS listen socket itself
+ * (ISteamNetworkingSockets::SendRawPacketOnListenSocket), so the gateway
+ * sees the address a client's packets have to reach. The registration
+ * challenge has a socket of its own: its reply is read here, and that
+ * call only sends.
  */
 class GatewayFleetRegistration;
 

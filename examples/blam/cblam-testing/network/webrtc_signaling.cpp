@@ -746,12 +746,9 @@ void GatewayAcceptSignaling::Start()
 #endif
     m_pc = std::make_shared<rtc::PeerConnection>(config);
 
-    /* This object's own /signal dial plays the same "offerer" role
-     * GatewayConnectBootstrap plays against gateway A -- it's the one
-     * initiating a connection to (a possibly different) gateway B, purely
-     * to bootstrap this GNS connection's data-plane DataChannel. No
-     * gns-rendezvous ever flows over this socket; that goes over
-     * m_owner's /server-signal instead (see SendSignal below). */
+    /* The host-role dial offers, as a client's does. No gns-rendezvous
+     * flows over this socket; that goes over m_owner's /server-signal
+     * (see SendSignal below). */
     rtc::Reliability reliability;
     reliability.unordered      = true;
     reliability.maxRetransmits = 0;
@@ -877,13 +874,9 @@ void GatewayAcceptSignaling::onWebSocketMessage(std::string const& text)
             return;
         }
         m_pc->setRemoteDescription(rtc::Description(sdp, "answer"));
-        /* This gateway's own per-connection session ID (returned
-         * alongside the answer, same as the client role gets one) is
-         * deliberately not kept: nothing ever needs to route a message
-         * back to this specific /signal dial after the DataChannel opens
-         * -- GNS rendezvous for this connection flows over
-         * m_owner's /server-signal, tagged with the session ID gateway A
-         * assigned the ORIGINAL client, not this one. */
+        /* Nothing else in the answer is needed: rendezvous for this
+         * connection goes over m_owner's /server-signal, under the
+         * client's session ID. */
     } else if(type == "error")
     {
         cWarning(
@@ -1191,7 +1184,7 @@ bool GatewayServerRegistration::SendOverServerSignal(
         {"sessionId", sessionId},
         {"data", data},
     };
-    /* Queued, not sent: see m_outgoing's comment. */
+    /* Queued: PollPendingAccepts() sends it from the tick thread. */
     std::lock_guard<std::mutex> lock(m_mutex);
     m_outgoing.push_back(rendezvous.dump());
     return true;

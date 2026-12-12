@@ -25,26 +25,19 @@ class runtime_queue;
 namespace webrtc_signaling {
 
 /*!
- * Bootstraps a DataChannel against a webrtc-gateway (tools/webrtc-gateway)
- * "/signal" endpoint (SDP offer/answer, non-trickle ICE), then serves as
- * the ISteamNetworkingConnectionSignaling for the resulting GNS P2P
- * connection's own rendezvous handshake -- multiplexed as
- * "gns-rendezvous" messages over the same WebSocket once the SDP exchange
- * completes (see WEBRTC_TRANSPORT.md's "GNS-level signaling" section for
- * why both are needed, and the concrete wire protocol).
+ * A client's way in through a webrtc-gateway (tools/webrtc-gateway): opens a
+ * DataChannel against its "/signal" endpoint (SDP offer/answer, non-trickle
+ * ICE) and keeps that WebSocket, over which GNS's own rendezvous for the
+ * connection goes as "gns-rendezvous" messages.
  *
- * Async by necessity: SDP/ICE gathering and the WebSocket round trip both
- * take real wall-clock time, so this can't just block the calling thread.
- * Construct, call Start(), then poll Ready()/Failed() once per frame
- * until one becomes true -- mirrors this codebase's existing poll-driven
- * Networking::start_restricted loop; there's no promise/future or
- * coroutine machinery elsewhere in this codebase to hook into instead.
- * Once Ready(), pass `this` to
- * ISteamNetworkingSockets::ConnectP2PWebRTCDataChannel along with
- * TakePeerConnection()/TakeDataChannel() -- GNS takes ownership of `this`
- * from that call onward (calls Release() when it's done with it, per the
- * ISteamNetworkingConnectionSignaling contract), so don't call
- * Start()/poll this object again afterward.
+ * Async: construct, call Start(), then poll Ready()/Failed() once per frame.
+ * Once Ready(), the DataChannel is taken one of two ways (see
+ * Networking::poll_webrtc_bootstrap):
+ *  - relayed UDP: ConnectUDPWebRTCDataChannel takes the channel alone, and
+ *    the caller keeps this object alive for as long as the connection;
+ *  - rendezvous: ConnectP2PWebRTCDataChannel also takes `this` as its
+ *    ISteamNetworkingConnectionSignaling and owns it from then on (it calls
+ *    Release() when done), so it must not be polled again.
  */
 class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
 {
@@ -157,16 +150,14 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
 class GatewayServerRegistration;
 
 /*!
- * Accept-side counterpart to GatewayConnectBootstrap, for one incoming P2P
- * connection. Unlike the connect side, GNS rendezvous for this connection
- * does NOT flow over this object's own WebSocket -- it goes over the
- * owning GatewayServerRegistration's persistent "/server-signal"
- * connection instead, tagged with the session ID that same rendezvous
- * arrived under from gateway A. This object's own WebSocket dials a
- * (possibly different) gateway's "/signal" purely to bootstrap this
- * connection's own DataChannel (the actual data-plane transport) -- see
- * WEBRTC_TRANSPORT.md's "-relay-udp-port" note for why a second gateway
- * is needed to bridge two native WebRTC peers' DataChannels together.
+ * Accept-side counterpart to GatewayConnectBootstrap, for one incoming
+ * connection to a WebRTC-hosted server. GNS rendezvous for the connection
+ * does not flow over this object's own WebSocket: it goes over the owning
+ * GatewayServerRegistration's persistent "/server-signal" connection, tagged
+ * with the session ID the request arrived under. This object's WebSocket
+ * dials the gateway's "/signal?role=host" for that session, presenting the
+ * host token, only to open the DataChannel the gateway splices to the
+ * client's.
  *
  * Returned from GatewayServerRegistration::OnConnectRequest, so GNS owns
  * it from construction onward (Release() -> delete this, same contract as
