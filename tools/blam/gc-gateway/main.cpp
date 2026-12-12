@@ -6,6 +6,7 @@
 #include <coffee/core/CApplication>
 #include <coffee/core/CDebug>
 #include <coffee/core/coffee.h>
+#include <coffee/core/coffee_args.h>
 
 #include <gc_gateway/protocol.h>
 
@@ -349,15 +350,38 @@ void handle_datagram(sockaddr_in const& from, u8 const* data, u32 size)
 
 i32 coffee_main(i32, cstring_w*)
 {
-    u16  port = gw::default_port;
-    auto args = GetInitArgs();
-    for(size_t i = 1; i + 1 < args.size(); i++)
+    cxxopts::Options options(
+        "BlamGCGateway",
+        "Joins BlamGraphics servers over GameNetworkingSockets for GameCubes, "
+        "which talk plain UDP to it");
+    BaseArgParser::GetBase(options);
+    options.positional_help("").custom_help("[OPTION...]");
+    options.add_options("Gateway")
+        //
+        ("p,port",
+         "UDP port the consoles send to",
+         cxxopts::value<u16>()->default_value(std::to_string(gw::default_port)))
+        //
+        ("s,server",
+         "Server (ip:port) for a console that names none",
+         cxxopts::value<std::string>())
+        //
+        ;
+
+    auto& args = GetInitArgs();
+    u16   port = gw::default_port;
+    try
     {
-        std::string_view const arg = args.at(i);
-        if(arg == "--port")
-            port = static_cast<u16>(std::stoi(args.at(++i)));
-        else if(arg == "--server")
-            g_default_server = args.at(++i);
+        auto const opts = options.parse(args.size(), args.data());
+        if(BaseArgParser::PerformDefaults(options, args) >= 0)
+            return 0;
+        port = opts["port"].as<u16>();
+        if(opts.count("server"))
+            g_default_server = opts["server"].as<std::string>();
+    } catch(cxxopts::exceptions::exception const& e)
+    {
+        cWarning("{}, see --help", e.what());
+        return 1;
     }
 
     SteamNetworkingErrMsg err;

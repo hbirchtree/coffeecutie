@@ -35,6 +35,7 @@
 #include <blam/volta/blam_antr_sample.h>
 #include <blam/volta/blam_bitm.h>
 #include <blam/volta/blam_bsp_structures.h>
+#include <blam/volta/blam_collision.h>
 #include <blam/volta/blam_globals.h>
 #include <blam/volta/blam_mod2.h>
 #include <blam/volta/blam_scenario.h>
@@ -1163,6 +1164,16 @@ static void register_device(
     blam::tag_index<>                       model,
     bool                                    control);
 
+/* The menu's ring turns slowly about its axis (the model's Y) */
+struct spinner_t
+{
+    size_t index; // g_objects
+    Matf4  base;
+};
+
+static std::vector<spinner_t> g_spinners;
+static constexpr f32          kRingSpin = .03f; // rad/s
+
 /* Any object tag (obje and everything deriving from it) -> its model */
 static bool place_object(
     blam::map_container<map_version> const& c,
@@ -1189,6 +1200,8 @@ static bool place_object(
 
     g_objects.push_back({mod2_id, xform, wc, mdl.radius, net_id});
     g_objects.back().tag = object_tag_id;
+    if(t->to_name().to_string(c.magic) == "scenery\\halo\\halo")
+        g_spinners.push_back({g_objects.size() - 1, xform});
     g_kind_count[kind]++;
     if(kind == kind_machine || kind == kind_control)
         register_device(c, object_tag_id, mod2_id, kind == kind_control);
@@ -1297,6 +1310,27 @@ struct unit_hud_t
 static unit_hud_t g_unit_hud;
 static Vecf2      g_vitality{1.f, 1.f}; // our body, shield
 
+/* Our shield between the server's word on it, as the server runs it: a
+ * while stunned after a hit, then back to full over the coll's recharge */
+struct shield_recharge_t
+{
+    f32 stun{1.f}, recharge{2.f}; // s, the player biped's coll
+    f32 wait{0.f};                // s, stunned yet
+    f32 decay{0.f};               // over shield lost per second
+};
+
+static shield_recharge_t g_shield;
+
+static void recharge_shield(f32 dt)
+{
+    f32& shield = g_vitality.y;
+    if(g_vitality.x <= 0.f)
+        return;
+    if(shield > 1.f)
+        shield = std::max(shield - g_shield.decay * dt, 1.f);
+    else if(shield < 1.f && (g_shield.wait -= dt) <= 0.f)
+        shield = std::min(shield + dt / g_shield.recharge, 1.f);
+}
 
 static Vecf3 color_of(blam::argb8_t c)
 {
@@ -2482,18 +2516,25 @@ static std::vector<clip_t>             g_clips;
 static std::map<std::string, stance_t> g_stances; // by weapon label
 
 static constexpr char const* kUnarmed = "unarmed";
+static i32                   g_death_clip = -1; // the player biped falling dead
 
 /* A clip's bytes into g_clips, to play without paging the map */
-static i32 copy_clip(
-    blam::map_container<map_version> const& c, blam::antr::animation const& a)
+template<typename Magic>
+static i32 copy_clip_at(Magic const& magic, blam::antr::animation const& a)
 {
     clip_t out{.header = a};
-    if(auto d = a.default_data.data(c.magic); d.has_value())
+    if(auto d = a.default_data.data(magic); d.has_value())
         out.defaults.assign(d.value().begin(), d.value().end());
-    if(auto f = a.frame_data.data(c.magic); f.has_value())
+    if(auto f = a.frame_data.data(magic); f.has_value())
         out.frames.assign(f.value().begin(), f.value().end());
     g_clips.push_back(std::move(out));
     return static_cast<i32>(g_clips.size() - 1);
+}
+
+static i32 copy_clip(
+    blam::map_container<map_version> const& c, blam::antr::animation const& a)
+{
+    return copy_clip_at(c.magic, a);
 }
 
 /* Standing, with each weapon the catalogue has: like BlamGraphics, a weapon
@@ -2536,6 +2577,12 @@ static void load_biped_clips(
             return it->second;
         return copied[index] = copy_clip(c, anims.value()[index]);
     };
+
+    if(auto death = stand->animations.data(c.magic);
+       death.has_value() &&
+       blam::antr::unit::landing_dead < death.value().size())
+        g_death_clip = clip(
+            from_le(death.value()[blam::antr::unit::landing_dead].animation));
 
     std::set<std::string> labels{kUnarmed};
     for(auto const& [_, entry] : g_catalog)
@@ -2794,13 +2841,31 @@ struct first_person_t
     i32                          idle{-1}, fire{-1};
     std::optional<std::pair<Matf4, i32>>
         muzzle; // the model's "primary trigger"
+
+    /* Clips played now and then, copied out of the map once first played */
+    struct lazy_clip_t
+    {
+        blam::antr::animation const* source{nullptr};
+        i32                          clip{-1};
+    };
+
+    lazy_clip_t melee, reload_empty, reload_full, throw_grenade;
 };
+
+/* A lazy clip's index in g_clips, copying it on first use; -1 for none */
+static i32 clip_of(first_person_t::lazy_clip_t& lazy)
+{
+    if(lazy.clip < 0 && lazy.source)
+        lazy.clip = copy_clip_at(g_map_magic, *lazy.source);
+    return lazy.clip;
+}
 
 static blam::tag_index<> g_hands = blam::tag_index<>::none();
 static std::map<blam::tag_index<>, first_person_t> g_first_person; // by weap
 
 static void load_first_person(blam::map_container<map_version> const& c)
 {
+    g_map_magic     = c.magic; // for the clips copied on first use
     u32 const   cnt = from_le(c.tags->tag_count);
     auto const* tg  = c.tags->tags(c.map);
     for(u32 i = 0; i < cnt && !g_hands.valid(); i++)
@@ -2900,6 +2965,15 @@ static void load_first_person(blam::map_container<map_version> const& c)
         fp.idle = copy_clip(c, anims.value()[idle]);
         if(i32 const fire = slot(first_person_weapon::fire_1); fire >= 0)
             fp.fire = copy_clip(c, anims.value()[fire]);
+        for(auto [lazy, s] : {
+                std::pair{&fp.melee, first_person_weapon::melee},
+                std::pair{&fp.reload_empty, first_person_weapon::reload_empty},
+                std::pair{&fp.reload_full, first_person_weapon::reload_full},
+                std::pair{
+                    &fp.throw_grenade, first_person_weapon::throw_grenade},
+            })
+            if(i32 const a = slot(s); a >= 0)
+                lazy->source = &anims.value()[a];
         g_first_person[id] = std::move(fp);
     }
     LOG("first person: %u weapons",
@@ -2949,6 +3023,16 @@ static void build_objects(
            !unit.has_error())
         {
             g_player_model = unit.value()->model.tag_id;
+            if(auto const* ct = blam::tag_at(c, unit.value()->collider.tag_id))
+                if(auto coll = ct->template data<blam::coll::header>(c.magic);
+                   !coll.has_error())
+                {
+                    if(f32 const s = from_le(coll.value()->stun_time); s > 0.f)
+                        g_shield.stun = s;
+                    if(f32 const r = from_le(coll.value()->recharge_time);
+                       r > 0.f)
+                        g_shield.recharge = r;
+                }
             load_unit_hud(c, *t);
             if(auto u = t->template data<blam::scn::unit>(c.magic);
                !u.has_error() && from_le(u.value()->grenade_velocity) > 0.f)
@@ -4278,6 +4362,19 @@ static Matf4 g_view{1.f};       // this frame's world -> eye
 static f32   g_cam_yaw   = 0.f; // around +Z
 static f32   g_cam_pitch = 0.f; // up/down
 
+/* Our own body while we're dead: it falls where we stood, and the view
+ * leaves first person to circle it until the server brings us back */
+struct own_death_t
+{
+    size_t slot; // g_objects
+    Vecf3  feet;
+    f32    facing; // yaw
+    f32    frame{0.f};
+    f32    since{0.f}; // s
+};
+
+static std::optional<own_death_t> g_own_death;
+
 /* Walking: the server moves the camera with its biped, from our controls */
 static bool  g_walking     = false;
 static bool  g_walk_toggle = false;
@@ -4620,6 +4717,17 @@ static Matf4 make_modelview(f32 spin)
 {
     // First-person fly-cam from the player spawn (Halo world space is Z-up;
     // world units feed the fixed 90deg/0.1-100 GX projection directly).
+    if(g_own_death)
+    {
+        // Behind and above the body, circling it slowly (wu, rad/s)
+        constexpr f32 back = 1.2f, up = .6f, spin_rate = .25f;
+        f32 const     a = g_own_death->facing + glm::pi<f32>() +
+                      g_own_death->since * spin_rate;
+        Vecf3 const at = g_own_death->feet + Vecf3{0.f, 0.f, .15f};
+        Vecf3 const from =
+            at + Vecf3{std::cos(a) * back, std::sin(a) * back, up};
+        return glm::lookAt(from, at, Vecf3{0.f, 0.f, 1.f});
+    }
     if(g_have_spawn || g_cam_ready)
     {
         Vecf3 const fwd = cam_forward();
@@ -5234,6 +5342,7 @@ static void step_combat(f32 dt)
     });
     g_fx.step(dt);
     g_fx_fp.step(dt);
+    recharge_shield(dt);
 }
 
 /* Where a remote player's weapon sits, world space: in the posed hand, else
@@ -5425,11 +5534,14 @@ static void update_poses(f32 dt, frustum_t const& view_frustum)
 /* Our own arms and weapon, while walking */
 struct first_person_pose_t
 {
-    blam::tag_index<>  weapon{blam::tag_index<>::none()};
-    i32                clip{-1};
-    f32                frame{0.f};
-    bool               fired{false}; // a shot of ours since the last frame
-    std::vector<Matf4> hands, held;  // skin matrices
+    blam::tag_index<> weapon{blam::tag_index<>::none()};
+    i32               clip{-1};
+    f32               frame{0.f};
+    bool              fired{false}; // a shot of ours since the last frame
+    // Our strike, reload or throw begun since the last frame
+    bool                struck{false}, threw{false};
+    std::optional<bool> reloaded;    // the magazine was empty
+    std::vector<Matf4>  hands, held; // skin matrices
 };
 
 static first_person_pose_t g_fp_pose;
@@ -5447,7 +5559,7 @@ using lens_t = gexxo::draw_command::perspective_t;
 static lens_t const kFirstPersonLens{
     .fov_y = 55.f, .aspect = 4.f / 3.f, .z_near = 0.01f, .z_far = 10.f};
 
-static first_person_t const* update_first_person(f32 dt)
+static first_person_t* update_first_person(f32 dt)
 {
     auto held  = g_held.find(g_net.player_idx());
     auto fp    = held != g_held.end() ? g_first_person.find(held->second)
@@ -5458,11 +5570,21 @@ static first_person_t const* update_first_person(f32 dt)
     auto& pose = g_fp_pose;
     if(pose.weapon != fp->first)
         pose = {.weapon = fp->first, .clip = fp->second.idle};
-    if(std::exchange(pose.fired, false) && fp->second.fire >= 0)
-    {
-        pose.clip  = fp->second.fire;
+    auto const play = [&pose](i32 clip) {
+        if(clip < 0)
+            return;
+        pose.clip  = clip;
         pose.frame = 0.f;
-    }
+    };
+    if(std::exchange(pose.fired, false))
+        play(fp->second.fire);
+    if(std::exchange(pose.struck, false))
+        play(clip_of(fp->second.melee));
+    if(auto const empty = std::exchange(pose.reloaded, std::nullopt))
+        play(
+            clip_of(*empty ? fp->second.reload_empty : fp->second.reload_full));
+    if(std::exchange(pose.threw, false))
+        play(clip_of(fp->second.throw_grenade));
     bool const idle = pose.clip == fp->second.idle;
     if(!advance_clip(g_clips[pose.clip], pose.frame, dt, idle) && !idle)
     {
@@ -5538,6 +5660,54 @@ static std::optional<size_t> add_object(object_inst const& obj)
     }
     g_objects.push_back(obj);
     return g_objects.size() - 1;
+}
+
+/* We died: our body, where we stood, falls; the view leaves us */
+static void start_own_death()
+{
+    auto const model = g_models.find(g_player_model);
+    if(g_own_death || model == g_models.end())
+        return;
+    Vecf3 const feet = g_cam_pos - Vecf3{0.f, 0.f, kEyeHeight};
+    auto const  slot =
+        add_object({g_player_model, Matf4{1.f}, {}, model->second.radius});
+    if(!slot)
+        return;
+    place_instance(
+        g_objects[*slot],
+        glm::rotate(
+            glm::translate(Matf4{1.f}, feet), g_cam_yaw, Vecf3{0.f, 0.f, 1.f}));
+    g_own_death = own_death_t{.slot = *slot, .feet = feet, .facing = g_cam_yaw};
+}
+
+/* Brought back: the body goes */
+static void end_own_death()
+{
+    if(!g_own_death)
+        return;
+    g_objects[g_own_death->slot].hidden = true;
+    g_posed.erase(g_own_death->slot);
+    g_free_slots.push_back(g_own_death->slot);
+    g_own_death.reset();
+}
+
+/* The fall, played once, its last frame held */
+static void step_own_death(f32 dt)
+{
+    if(!g_own_death)
+        return;
+    auto& death = *g_own_death;
+    death.since += dt;
+    auto const model = g_models.find(g_player_model);
+    if(g_death_clip < 0 || model == g_models.end())
+        return;
+    advance_clip(g_clips[g_death_clip], death.frame, dt, false);
+    static std::vector<Quatf> rot;
+    static std::vector<Vecf3> trans;
+    if(sample_clip(
+           g_clips[g_death_clip], static_cast<u32>(death.frame), rot, trans))
+        g_posed[death.slot].skin =
+            gx_skin::skin(model->second.skeleton, rot, trans);
 }
 
 /* In a seat the eye is the seat's: its camera marker, or chasing the
@@ -5691,10 +5861,25 @@ static std::optional<std::pair<hud_icon_t, f32>> offered_weapon()
     return best;
 }
 
+// A strike's swing to its blow, at most (the server's melee_time)
+static constexpr f32 kStrikeTime = .8f;
+
 /* A shot or throw as the server tells it: its sound and muzzle flash, and the
  * projectile flown here until the server says where it ends */
 static void show_shot(gx_net::shot_t const& s)
 {
+    // A strike fires nothing; ours swings, from its windup or else its blow
+    if(s.melee || s.windup)
+    {
+        static f32 swung = -1.f;
+        if(s.player_idx == g_net.player_idx() &&
+           (s.windup || g_secs - swung > kStrikeTime))
+        {
+            g_fp_pose.struck = true;
+            swung            = g_secs;
+        }
+        return;
+    }
     auto weapon = g_catalog.find(s.weapon);
     if(weapon == g_catalog.end())
         return;
@@ -5824,7 +6009,14 @@ static void poll_network(u32 frame)
             }
             return;
         }
-        g_vitality = {v.body, v.shield};
+        if(v.dead && !v.respawned)
+            start_own_death();
+        else
+            end_own_death();
+        g_vitality     = {v.body, v.shield};
+        g_shield.decay = v.overcharge_decay;
+        if(v.shield < 1.f)
+            g_shield.wait = g_shield.stun;
         // Brought back elsewhere: our body is ours to move, while the
         // server still lets a respawn jump
         if(v.respawned && g_walking)
@@ -5894,7 +6086,14 @@ static void poll_network(u32 frame)
     };
     on.equipment = [known](gx_net::equipment_t const& e) {
         if(e.player_idx == g_net.player_idx())
+        {
+            // A reload or throw begun: its first-person clip
+            if(e.reloading && !g_own_equipment.reloading)
+                g_fp_pose.reloaded = e.loaded[0] == 0;
+            if(e.throwing && !g_own_equipment.throwing)
+                g_fp_pose.threw = true;
             g_own_equipment = e;
+        }
         if(g_held[e.player_idx] != e.held && e.held.valid())
         {
             LOG("net: player %u holds %08x", e.player_idx, e.held.value());
@@ -6384,6 +6583,12 @@ struct game_t
         if(dt <= 0.f || dt > 0.2f)
             dt = 1.f / 50.f; // clamp first/stalled frames
         update_camera(dt);
+        if(g_in_menu)
+            for(auto const& s : g_spinners)
+                place_instance(
+                    g_objects[s.index],
+                    glm::rotate(
+                        s.base, g_secs * kRingSpin, Vecf3{0.f, 1.f, 0.f}));
         ride_camera();
     }
 
@@ -6422,7 +6627,10 @@ struct game_t
 #if defined(COFFEE_GEKKO)
         place_riders();
         update_poses(dt, fr);
-        held_view = g_walking && !g_ride ? update_first_person(dt) : nullptr;
+        step_own_death(dt);
+        held_view = g_walking && !g_ride && !g_own_death
+                        ? update_first_person(dt)
+                        : nullptr;
 #endif
     }
 
@@ -6834,7 +7042,8 @@ struct game_t
         }
         if(g_show_scores)
             score_pieces(pieces);
-        if(!g_walking)
+        // Dead, the view is on our body, not our gun
+        if(!g_walking || g_own_death)
         {
             g_hud.draw(
                 pieces, g_fx_lib.frames, static_cast<f32>(fb.w), static_cast<f32>(fb.h));
