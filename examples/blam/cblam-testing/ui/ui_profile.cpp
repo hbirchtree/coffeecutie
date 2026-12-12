@@ -609,7 +609,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
         }
         pages.push_back(page("graphics", u"GRAPHICS", std::move(graphics)));
         pages.push_back(page("audio", u"AUDIO", {cut_dialogue()}));
-        pages.push_back(page("network", u"NETWORK", {gateway(), relay_only()}));
+        std::vector<row_t> network{gateway()};
+        if constexpr(NetworkConfig::direct_capable)
+            network.push_back(relay_only());
+        pages.push_back(page("network", u"NETWORK", std::move(network)));
         data.bind_extra_rows("profile_edit_select_list", std::move(pages));
     }
 
@@ -660,7 +663,8 @@ void alloc_profile_provider(compo::EntityContainer& e)
     data.bind_extra_rows("controls_options_menu", {crouch()});
     std::vector<row_t> network;
     network.push_back(gateway());
-    network.push_back(relay_only());
+    if constexpr(NetworkConfig::direct_capable)
+        network.push_back(relay_only());
     data.bind_extra_rows("network_options_menu", std::move(network));
     std::vector<row_t> audio;
     audio.push_back(cut_dialogue());

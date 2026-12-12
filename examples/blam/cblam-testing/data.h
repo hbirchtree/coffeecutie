@@ -347,7 +347,11 @@ struct NetworkConfig : compo::SubsystemBase
 
     std::string        gateway_url;
     platform::url::Url key_location;
-    bool relay_only{false}; /*!< Hosting: reached only through the gateway's relay */
+    /* GNS finds no LAN address in Android builds below API 24 (no getifaddrs),
+     * so direct routes cannot form: they host and join through the relay */
+    static constexpr bool direct_capable =
+        !compile_info::platform::is_android || compile_info::android::api >= 24;
+    bool relay_only{!direct_capable}; /*!< Hosting and joining go through the gateway's relay */
     std::string gateway_server_id; /*!< Hosting: the id to register under; else assigned */
     std::string gateway_auth_key;  /*!< Hosting: the key PEM's path */
 
