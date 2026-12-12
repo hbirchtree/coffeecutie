@@ -24,6 +24,9 @@ class runtime_queue;
 
 namespace webrtc_signaling {
 
+/* libdatachannel's warnings into ours: its TLS and handshake failures only go there */
+void install_rtc_logger();
+
 /*!
  * A client's way in through a webrtc-gateway (tools/webrtc-gateway): opens a
  * DataChannel against its "/signal" endpoint (SDP offer/answer, non-trickle
