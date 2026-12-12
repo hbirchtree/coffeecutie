@@ -28,6 +28,7 @@
 #endif
 
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -42,48 +43,99 @@ namespace webrtc_signaling {
  * HTTP does */
 struct GatewayConnectBootstrap::RefusalQuery
 {
-#if defined(FEATURE_ENABLE_Net) && defined(USE_CURL)
+#if defined(FEATURE_ENABLE_Net) && (defined(USE_CURL) || defined(COFFEE_WASM))
     using clock = std::chrono::steady_clock;
 
+    struct answer_t
+    {
+        std::atomic_bool done{false};
+        unsigned         code{};
+        std::string      body;
+    };
+
+    std::shared_ptr<answer_t> answer   = std::make_shared<answer_t>();
+    clock::time_point         deadline = clock::now() + std::chrono::seconds(3);
+
+    static net::Url url_of(std::string const& signal_url)
+    {
+        return net::MkUrl(
+            "http" + signal_url.substr(2), /* ws to http, wss to https */
+            semantic::HTTPAccess::GET | semantic::HTTPAccess::NoRedirect);
+    }
+
+    static void keep(answer_t& answer, net::Resource const& request)
+    {
+        answer.code = request.responseCode();
+        if(auto const data = request.data())
+            answer.body.assign(
+                reinterpret_cast<char const*>(data->view.data()),
+                data->view.size());
+        answer.done.store(true, std::memory_order_release);
+    }
+
+#if defined(USE_CURL)
     /* The shared context belongs to the server list's thread */
     net::curl_context context = std::make_shared<net::curl_data>(
         net::queue_behavior::none, std::chrono::milliseconds(10));
-    net::Resource     request;
-    clock::time_point deadline = clock::now() + std::chrono::seconds(3);
-    bool              answered{false};
+    net::Resource request;
 
-    explicit RefusalQuery(std::string const& signal_url)
-        : request(
-              context,
-              net::MkUrl(
-                  "http" + signal_url.substr(2), /* ws to http, wss to https */
-                  semantic::HTTPAccess::GET | semantic::HTTPAccess::NoRedirect))
+    RefusalQuery(std::string const& signal_url, rq::runtime_queue*)
+        : request(context, url_of(signal_url))
     {
         /* Not an address it could parse */
         if(request.request().host.empty())
         {
-            answered = true;
+            answer->done = true;
             return;
         }
         request.keepErrorPayload();
         request.pushAsync(
-            http::method_t::get, {}, [this] { answered = true; }, [this] { answered = true; });
+            http::method_t::get,
+            {},
+            [this] { keep(*answer, request); },
+            [this] { keep(*answer, request); });
     }
 
     bool done()
     {
-        if(!answered)
+        if(!answer->done)
             context->process();
-        return answered || clock::now() > deadline;
+        return answer->done || clock::now() > deadline;
     }
+#else
+    /* The browser only waits for an answer off the main thread */
+    RefusalQuery(std::string const& signal_url, rq::runtime_queue* worker)
+    {
+        if(!worker)
+        {
+            answer->done = true;
+            return;
+        }
+        [[maybe_unused]] auto queued = rq::runtime_queue::QueueImmediate(
+            worker,
+            rq::detail::duration(),
+            [answer = answer, url = url_of(signal_url)] {
+                net::Resource request(net::create_curl_context(), url);
+                if(!request.request().host.empty())
+                {
+                    request.keepErrorPayload();
+                    request.fetch();
+                }
+                keep(*answer, request);
+            });
+    }
+
+    bool done()
+    {
+        return answer->done || clock::now() > deadline;
+    }
+#endif
 
     std::string field(char const* name) const
     {
-        auto const data = request.data();
-        if(!answered || !data)
+        if(!answer->done.load(std::memory_order_acquire))
             return {};
-        auto const json = nlohmann::json::parse(
-            std::string_view(reinterpret_cast<char const*>(data->view.data()), data->view.size()), nullptr, false);
+        auto const json = nlohmann::json::parse(answer->body, nullptr, false);
         if(!json.is_object() || !json.contains(name) || !json[name].is_string())
             return {};
         auto value = json[name].get<std::string>();
@@ -93,16 +145,18 @@ struct GatewayConnectBootstrap::RefusalQuery
     /* 400 is what a request for a server that is there gets */
     std::string message() const
     {
-        return request.responseCode() > 400 ? field("message") : std::string();
+        return answer->done && answer->code > 400 ? field("message")
+                                                  : std::string();
     }
 
     /* 421: the server is joined at another gateway */
     std::string gateway() const
     {
-        return request.responseCode() == 421 ? field("gateway") : std::string();
+        return answer->done && answer->code == 421 ? field("gateway")
+                                                   : std::string();
     }
 #else
-    explicit RefusalQuery(std::string const&)
+    RefusalQuery(std::string const&, rq::runtime_queue*)
     {
     }
     bool done()
@@ -624,7 +678,7 @@ bool GatewayConnectBootstrap::Failed()
             return m_failed;
     }
     if(!m_refusal)
-        m_refusal = std::make_unique<RefusalQuery>(signalUrl());
+        m_refusal = std::make_unique<RefusalQuery>(signalUrl(), m_worker);
     if(!m_refusal->done())
         return false;
     if(auto why = m_refusal->message(); !why.empty())
