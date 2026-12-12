@@ -1029,7 +1029,17 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             return std::nullopt;
         return static_cast<i32>(std::min(mp_maps->entries[setup.mp_map], mp_maps->table));
     };
-    data.bind_index(input_t::mp_set_textbox_map_name, chosen_map);
+    /* A custom map by its own name, not the list's unknown level; its
+     * picture the unknown map's */
+    data.bind_index(input_t::mp_set_textbox_map_name, [&setup, mp_maps]() -> std::optional<i32> {
+        if(setup.mp_map >= mp_maps->entries.size())
+            return std::nullopt;
+        return static_cast<i32>(mp_maps->entries[setup.mp_map]);
+    });
+    data.bind_index_text(input_t::mp_set_textbox_map_name, [mp_maps](i32 index) {
+        return index >= mp_maps->table ? utf8::utf8to16(utf8::replace_invalid(mp_maps->map_name(static_cast<u16>(index))))
+                                       : std::u16string{};
+    });
     data.bind_index(input_t::mp_set_bitmap_for_map, chosen_map);
     /* No countdown to start: its label stays hidden */
     data.bind_text("autostart_label", [](std::u16string_view) { return std::u16string{}; });
