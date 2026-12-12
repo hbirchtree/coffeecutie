@@ -2366,21 +2366,26 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             return;
         /* As a player's: from the gun's muzzle in its hand, at what it looks at */
         Vecf3 const eye    = eye_of(p, id);
-        Vecf3 const target = actor.last_seen + chest_of(p, actor.target);
+        auto const  arc    = arc_of(p, gun->tag, false);
+        f32 const   blast  = blast_of(p, projectile_of(gun->tag));
+        /* A straight explosive (rocket) goes for the feet, whose splash a
+         * dodge doesn't escape; the flood don't think of it */
+        bool const  feet   = blast > 0.f && !arc && static_cast<team_t>(actor.team) != team_t::flood;
+        Vecf3 const target = actor.last_seen + (feet ? Vecf3{0.f, 0.f, .1f} : chest_of(p, actor.target));
         Vecf3 const aim    = burst_aim(actor, actv, eye, target, starting);
         Vecf3 const muzzle = trigger_of(p, id, *gun).value_or(
             eye + glm::normalize(aim - eye) * WeaponFireEvent::muzzle_distance);
         /* A friend in the line of fire: the burst waits, and it looks for
          * another spot */
         if(starting && (friend_before(p, id, actor, muzzle, aim) ||
-                        friends_in_blast(p, id, actor, actor.last_seen, blast_of(p, projectile_of(gun->tag)))))
+                        friends_in_blast(p, id, actor, actor.last_seen, blast)))
         {
             actor.burst_left    = 0;
             actor.fire_in       = look_period;
             actor.reposition_in = 0.f;
             return;
         }
-        Vecf3       dir    = aim_direction(p, actor, muzzle, aim, arc_of(p, gun->tag, false), leading(actv));
+        Vecf3       dir    = aim_direction(p, actor, muzzle, aim, arc, leading(actv));
         /* Its aim wanders by the variant's error, scaled for the difficulty */
         if(f32 const error = actv.projectile_error * scaled(&blam::globals::difficulty::projectile_error); error > 0.f)
         {
@@ -2616,9 +2621,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     Vecf3 aim_direction(
         Proxy& p, Actor const& actor, Vecf3 const& muzzle, Vecf3 const& aim, std::optional<arc_t> arc, f32 leading)
     {
-        if(!arc || leading <= 0.f)
+        if(!arc)
             return glm::normalize(aim - muzzle);
-        Vecf3 const lead = velocity_of(p, actor.target) * leading;
+        /* Gravity drops every shot; leading only says how far ahead to aim */
+        Vecf3 const lead = leading > 0.f ? velocity_of(p, actor.target) * leading : Vecf3{};
         Vecf3       at   = aim;
         Vecf3       dir  = glm::normalize(aim - muzzle);
         for(u32 pass = 0; pass < 3; pass++)
