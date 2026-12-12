@@ -177,9 +177,9 @@ i32 blam_main()
             ("bot-skill", "The bots' skill, 0 (easy) to 3 (legendary)", cxxopts::value<int>())
             //
             ("password",
-             "With --listen, the password clients must give to join; with "
-             "--server, the one to give (only sent to a server whose key the "
-             "address pins)",
+             "With --listen, the password clients must know to join; with "
+             "--server, the one to prove (never sent, and only proven to a "
+             "server whose key the address pins)",
              cxxopts::value<std::string>())
             //
             ("net-lag",

@@ -127,11 +127,14 @@ struct MessageBase
         /* A player teleported or respawned: never blended across */
         PlayerWarp,
 
-        /* Client -> server first: the join password */
+        /* Client -> server: its answer to AuthChallenge */
         ClientAuth,
 
         /* Server -> owner: one of its players is put somewhere */
         PlayerPlace,
+
+        /* Server -> client first, if it has a password: the nonce to answer */
+        AuthChallenge,
     } type{None};
 
     u32 request{};
@@ -284,14 +287,22 @@ struct MapVerify
     MapFingerprint fingerprint{};
 };
 
-/*! Client -> server as soon as it is connected; a server with a password
- *  admits nothing else until this matches it */
+/*! Server -> client as soon as it is connected, if it has a password */
+struct AuthChallenge
+{
+    static constexpr auto message_type = MessageBase::AuthChallenge;
+
+    std::array<libc_types::u8, 32> nonce{};
+};
+
+/*! Client -> server, answering AuthChallenge; the server admits nothing else
+ *  until the proof matches. See password_auth.h */
 struct ClientAuth
 {
     static constexpr auto message_type = MessageBase::ClientAuth;
-    static constexpr libc_types::u32 max_length = 64;
 
-    std::array<char, max_length> password{};
+    std::array<libc_types::u8, 32> proof{};
+    libc_types::u32                given{0}; /*!< 0: it has no password to try */
 };
 
 struct GameLoadState
@@ -950,7 +961,10 @@ struct alignas(8) PlayerChatMessage
  */
 static_assert(sizeof(Message<GameJoin>) == 68);
 static_assert(sizeof(Message<MapVerify>) == 32);
-static_assert(sizeof(Message<ClientAuth>) == sizeof(MessageBase) + 64);
+static_assert(sizeof(Message<ClientAuth>) == sizeof(MessageBase) + 36);
+static_assert(sizeof(Message<AuthChallenge>) == sizeof(MessageBase) + 32);
+/* BlamGCGateway answers the challenge by these numbers */
+static_assert(MessageBase::ClientAuth == 42 && MessageBase::AuthChallenge == 44);
 static_assert(sizeof(EntityTag) == 12);
 static_assert(sizeof(EntitySpawn) == 96);
 static_assert(sizeof(SpawnRequest) == 64);

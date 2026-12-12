@@ -9,6 +9,7 @@ are fetched as needed. Exit code: 0 pass, 1 fail, 2 could not run.
   run.py net --route relay --out DIR
   run.py scenarios [NAME[@NETWORK]...] --out DIR
   run.py pinned-cert --out DIR
+  run.py password --out DIR
   run.py web-client [BUNDLE] --server-role wasm --out DIR
   run.py nat-punch [BUNDLE] --out DIR      (GATEWAY_URL in the environment)
   run.py webgl [BUNDLE] --map xbox_ex/beavercreek.map --out DIR
@@ -72,6 +73,11 @@ def main():
     p = command("pinned-cert", native.run_pinned_cert,
                 "server certificate pinned by its Ed25519 key", "/tmp/pinned_cert_test")
     p.add_argument("--port", type=int, default=19701)
+    native.add_timeouts(p)
+
+    p = command("password", native.run_password,
+                "server password proven by challenge, never sent", "/tmp/password_test")
+    p.add_argument("--port", type=int, default=19702)
     native.add_timeouts(p)
 
     command("web-client", web.run_web_client, "wasm client through a gateway",

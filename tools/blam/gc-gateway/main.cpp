@@ -8,6 +8,8 @@
 #include <coffee/core/coffee.h>
 
 #include <gc_gateway/protocol.h>
+#include <network/password_auth.h>
+#include <peripherals/stl/base64.h>
 
 #include <GameNetworkingSockets/steam/isteamnetworkingsockets.h>
 #include <GameNetworkingSockets/steam/isteamnetworkingutils.h>
@@ -23,10 +25,12 @@
 #include <unistd.h>
 #endif
 
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <deque>
 #include <map>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -41,12 +45,16 @@ namespace {
  * num_values, then num_values values of one size */
 constexpr u32 message_base_size = 16;
 constexpr u32 message_multiple  = 0x2;
+/* MessageBase::ClientAuth and ::AuthChallenge, the two answered here */
+constexpr u32 message_client_auth    = 42;
+constexpr u32 message_auth_challenge = 44;
 
 struct session_t
 {
     sockaddr_in            addr{};
     HSteamNetConnection    conn{k_HSteamNetConnection_Invalid};
     gw::status_t::state_t  state{gw::status_t::closed};
+    bool                   pinned{false}; /* to the default server, by its key */
     clock_type::time_point last_seen{};
     u64                    rx{0};
     mutable u64            tx{0};
@@ -77,6 +85,9 @@ constexpr int      recv_flags     = MSG_DONTWAIT;
 socket_t                           g_socket = invalid_socket;
 ISteamNetworkingSockets*           g_gns    = nullptr;
 std::string                        g_default_server;
+std::string                        g_server_key; /* base64, the default server's */
+std::vector<u8>                    g_server_key_raw;
+std::optional<password_auth::bytes_t> g_password_key;
 std::map<u64, session_t>           g_sessions;
 std::map<HSteamNetConnection, u64> g_by_conn;
 
@@ -158,6 +169,33 @@ void pump_reliable(session_t& s)
             sizeof(s.addr));
         p.sent = now;
     }
+}
+
+/* The server's password challenge is answered here, bound to the key pinned
+ * for it, so the password never crosses the plain UDP leg to the console */
+bool answer_challenge(session_t const& s, u8 const* data, u32 size)
+{
+    password_auth::bytes_t nonce;
+    u32                    type = 0;
+    if(size != message_base_size + nonce.size() || !s.pinned || !g_password_key)
+        return false;
+    std::memcpy(&type, data, sizeof(type));
+    if(type != message_auth_challenge)
+        return false;
+    std::memcpy(nonce.data(), data + message_base_size, nonce.size());
+    auto const proof = password_auth::prove(*g_password_key, nonce, g_server_key_raw);
+    if(!proof)
+        return false;
+    /* ClientAuth: the proof, then that one is given */
+    constexpr u32 head[4] = {message_client_auth, 0, 0, 1};
+    constexpr u32 given   = 1;
+    std::array<u8, message_base_size + sizeof(*proof) + sizeof(given)> answer{};
+    std::memcpy(answer.data(), head, sizeof(head));
+    std::memcpy(answer.data() + message_base_size, proof->data(), proof->size());
+    std::memcpy(answer.data() + message_base_size + proof->size(), &given, sizeof(given));
+    g_gns->SendMessageToConnection(
+        s.conn, answer.data(), answer.size(), k_nSteamNetworkingSend_Reliable, nullptr);
+    return true;
 }
 
 void forward_to_console(session_t& s, u8 const* data, u32 size, bool reliable)
@@ -253,11 +291,15 @@ void connect_session(session_t& s, std::string const& server)
             "{} asked for a bad server address: {}", name_of(s.addr), server);
         return send_status(s);
     }
-    SteamNetworkingConfigValue_t config;
-    config.SetPtr(
+    std::array<SteamNetworkingConfigValue_t, 2> config;
+    config[0].SetPtr(
         k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
         reinterpret_cast<void*>(&on_status_changed));
-    s.conn = g_gns->ConnectByIPAddress(addr, 1, &config);
+    /* The key is the default server's; a server a console names has none */
+    s.pinned = !g_server_key.empty() && server == g_default_server;
+    if(s.pinned)
+        config[1].SetString(k_ESteamNetworkingConfig_PinnedRootCertPublicKey, g_server_key.c_str());
+    s.conn = g_gns->ConnectByIPAddress(addr, s.pinned ? 2 : 1, config.data());
     if(s.conn == k_HSteamNetConnection_Invalid)
         return send_status(s);
     s.state           = gw::status_t::connecting;
@@ -349,8 +391,9 @@ void handle_datagram(sockaddr_in const& from, u8 const* data, u32 size)
 
 i32 coffee_main(i32, cstring_w*)
 {
-    u16  port = gw::default_port;
-    auto args = GetInitArgs();
+    u16         port = gw::default_port;
+    std::string password;
+    auto        args = GetInitArgs();
     for(size_t i = 1; i + 1 < args.size(); i++)
     {
         std::string_view const arg = args.at(i);
@@ -358,7 +401,21 @@ i32 coffee_main(i32, cstring_w*)
             port = static_cast<u16>(std::stoi(args.at(++i)));
         else if(arg == "--server")
             g_default_server = args.at(++i);
+        else if(arg == "--password")
+            password = args.at(++i);
     }
+    /* The join string as the server prints it: ip:port#auth=ed25519:<key> */
+    if(constexpr std::string_view auth = "#auth=ed25519:"; g_default_server.find(auth) != std::string::npos)
+    {
+        auto const at    = g_default_server.find(auth);
+        g_server_key     = g_default_server.substr(at + auth.size());
+        g_server_key_raw = b64::decode(g_server_key);
+        g_default_server.resize(at);
+    }
+    if(!password.empty() && g_server_key_raw.empty())
+        cWarning("--password is only answered for a --server that names its key (ip:port#auth=ed25519:<key>)");
+    else if(!password.empty())
+        g_password_key = password_auth::derive_key(password, g_server_key_raw);
 
     SteamNetworkingErrMsg err;
     if(!GameNetworkingSockets_Init(nullptr, err))
@@ -433,11 +490,10 @@ i32 coffee_main(i32, cstring_w*)
                     g_gns->ReceiveMessagesOnConnection(s.conn, msgs, 32);
                 for(int i = 0; i < n; i++)
                 {
-                    forward_to_console(
-                        s,
-                        static_cast<u8 const*>(msgs[i]->m_pData),
-                        static_cast<u32>(msgs[i]->m_cbSize),
-                        msgs[i]->m_nFlags & k_nSteamNetworkingSend_Reliable);
+                    auto const* data = static_cast<u8 const*>(msgs[i]->m_pData);
+                    auto const  size = static_cast<u32>(msgs[i]->m_cbSize);
+                    if(!answer_challenge(s, data, size))
+                        forward_to_console(s, data, size, msgs[i]->m_nFlags & k_nSteamNetworkingSend_Reliable);
                     msgs[i]->Release();
                 }
             }

@@ -11,6 +11,7 @@ target_include_directories(BlamBots PRIVATE
 )
 target_link_libraries(BlamBots PRIVATE
     GameNetworkingSockets::GameNetworkingSockets_s
+    OpenSSL::Crypto
 )
 if(WIN32)
     target_link_libraries(BlamBots PRIVATE ws2_32)

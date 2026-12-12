@@ -808,6 +808,10 @@ jobs:
       run: >
         python3 source/.github/tests/run.py pinned-cert
         --artifacts server_artifacts --out /tmp/pinned_cert_test
+    - name: Run password test
+      run: >
+        python3 source/.github/tests/run.py password
+        --artifacts server_artifacts --out /tmp/pinned_cert_test/password
     - name: Uploading test artifacts
       if: always()
       uses: actions/upload-artifact@v7
