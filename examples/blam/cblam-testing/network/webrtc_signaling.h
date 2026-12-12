@@ -27,6 +27,10 @@ namespace webrtc_signaling {
 /* libdatachannel's warnings into ours: its TLS and handshake failures only go there */
 void install_rtc_logger();
 
+/* A WebSocket checking certificates against SSL_CERT_FILE, as curl does:
+ * OpenSSL's own default store is empty on Android */
+std::shared_ptr<rtc::WebSocket> make_websocket();
+
 /*!
  * A client's way in through a webrtc-gateway (tools/webrtc-gateway): opens a
  * DataChannel against its "/signal" endpoint (SDP offer/answer, non-trickle
