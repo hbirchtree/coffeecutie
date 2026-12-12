@@ -104,6 +104,7 @@ struct equipment_t
     std::array<u16, 2>  reserve{}, loaded{}; // held, then slung
     std::array<u8, 4>   grenades{};          // of each kind the globals list
     u8                  grenade_type{0};     // the kind thrown next
+    bool                reloading{false}, throwing{false};
 };
 
 struct shot_t
@@ -112,6 +113,8 @@ struct shot_t
     glm::vec3         position, direction;
     blam::tag_index<> weapon; // the grenade's proj when thrown
     bool              thrown;
+    bool              melee{false};  // a strike: nothing fired
+    bool              windup{false}; // the strike's swing, its blow follows
 };
 
 struct hit_t
@@ -701,6 +704,10 @@ class client_t
                             {le(m.loaded[0]), le(m.loaded[1])},
                             m.grenades,
                             m.grenade_type,
+                            (le(std::to_underlying(m.flags)) &
+                             nm::EquipmentSync::reloading) != 0,
+                            (le(std::to_underlying(m.flags)) &
+                             nm::EquipmentSync::throwing) != 0,
                         });
                 });
             break;
@@ -714,7 +721,11 @@ class client_t
                              glm::vec3(le(m.direction)),
                              m.weapon,
                              (le(std::to_underlying(m.flags)) &
-                              nm::WeaponFire::thrown) != 0});
+                              nm::WeaponFire::thrown) != 0,
+                             (le(std::to_underlying(m.flags)) &
+                              nm::WeaponFire::melee) != 0,
+                             (le(std::to_underlying(m.flags)) &
+                              nm::WeaponFire::windup) != 0});
                 });
             break;
         case msg::ObjectHit:
