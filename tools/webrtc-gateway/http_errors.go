@@ -46,6 +46,19 @@ func publicRead(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// refusalReadable lets a page that may open the websocket read why it was
+// refused: browsers hide that from the socket, so the page asks again over
+// plain HTTP.
+func refusalReadable(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
+		if origin := r.Header.Get("Origin"); origin != "" && checkOrigin(r) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+		}
+		h(w, r)
+	}
+}
+
 // upgradeError is the websocket upgrader's refusal, e.g. a plain GET or a
 // disallowed origin.
 func upgradeError(w http.ResponseWriter, _ *http.Request, status int, reason error) {
