@@ -1978,8 +1978,16 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     void push_typeset(HudScene::view_t const& view, f32 scale, widget_data_t& data)
     {
         load_typeface();
-        for(auto const& line : view.typeset)
+        for(auto line : view.typeset)
         {
+            if(line.centred && m_typeface)
+            {
+                f32 width = 0.f;
+                for(auto const& run : line.runs)
+                    if(auto const* set = typeset(run.text, line.size * scale, 0.f))
+                        width += set->advance / scale;
+                line.at.x -= width * .5f;
+            }
             if(line.backing.a > 0.f)
                 push_solid(
                     data,

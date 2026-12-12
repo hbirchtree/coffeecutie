@@ -71,6 +71,7 @@ struct HudScene : compo::SubsystemBase
         f32         max_width{0.f};  /*!< cut short with "..." past this; 0 = none */
         bool        shadow{false};   /*!< a black copy under it, a unit down and right */
         Vecf4       backing{0.f};    /*!< a box behind it, max_width wide; alpha 0 for none */
+        bool        centred{false};  /*!< at is the middle of the line, not its start */
     };
 
     struct view_t

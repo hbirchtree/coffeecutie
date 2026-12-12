@@ -1596,6 +1596,26 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
      * them: their own kills as theirs, betrayals as such, the rest by what
      * did it; under them, the line this seat is typing. Set in the full
      * typeface, which has the characters chat needs */
+    /* Under the reticle, the name of the player it rests on, in its colour */
+    void aimed_name(Proxy& p, BipedEquipment const& equip)
+    {
+        auto const& game = p.template subsystem<GameState>();
+        auto const* info = equip.aimed_unit ? p.template get<PlayerInfo>(equip.aimed_unit) : nullptr;
+        if(game.kind != GameState::kind_t::multiplayer || !info || info->name.empty() || !m_crosshair ||
+           p.template subsystem<ChatState>().streaming())
+            return;
+        Vecf4 const color = equip.aimed > 0 ? Vecf4(1.f, .2f, .2f, 1.f) : Vecf4(.3f, 1.f, .3f, 1.f);
+        m_view->typeset.push_back({
+            .runs    = {{info->name, color}},
+            .at      = {m_width * .5f, HudScene::height * .5f + aimed_name_drop},
+            .size    = aimed_name_em,
+            .shadow  = true,
+            .centred = true,
+        });
+    }
+    static constexpr f32 aimed_name_drop = 34.f; /* HUD units under the screen's centre */
+    static constexpr f32 aimed_name_em   = 11.f;
+
     void kill_feed(Proxy& p, PlayerInfo const& viewer)
     {
         auto&       chat   = p.template subsystem<ChatState>();
@@ -2168,6 +2188,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             }
             messages(p, cinematic, *info, *cam, *equip);
             kill_feed(p, *info);
+            aimed_name(p, *equip);
             standing(p, *info);
             nav_points(p, *info, *cam);
             team_chevrons(p, *info, *cam);
