@@ -83,7 +83,8 @@ void ProfilingExport()
                     hex::encode(
                         net::hmac::digest<>(
                             C_OCAST<BytesConst>(profile).view,
-                            env::var("COFFEE_HMAC_KEY").value_or("0000"))));
+                            env::var("COFFEE_HMAC_KEY").value_or("0000"),
+                            net::hmac::digest_type::sha1)));
 
         reportBinRsc.setHeaderField(
             http::header_field::accept,

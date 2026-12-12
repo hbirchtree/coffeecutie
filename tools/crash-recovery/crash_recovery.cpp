@@ -244,7 +244,8 @@ i32 crash_main(i32, cstring_w*)
             hex::encode(
                 net::hmac::digest(
                     semantic::Span<char>(stderrBuf),
-                    platform::env::var("COFFEE_HMAC_KEY").value_or("0000"))));
+                    platform::env::var("COFFEE_HMAC_KEY").value_or("0000"),
+                    net::hmac::digest_type::sha1)));
 
     if(auto error = crashPush.push(http::method_t::post, BytesConst()))
     {
