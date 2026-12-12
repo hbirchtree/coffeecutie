@@ -136,6 +136,7 @@ struct MultiplayerController
             state.time_left = 0.f;
             over(state);
         }
+        m_claimed.clear();
         respawn(p, state, files, dt);
         place(p, state, files);
     }
@@ -719,14 +720,17 @@ struct MultiplayerController
         }
     }
 
-    /* A team game puts each player first at one of its team's start points */
+    /* A team game puts each player first at one of its team's start points, and a
+     * bot waits out of play until a start point is free */
     void place(Proxy& p, GameState& state, BlamFiles<halo_version> const& files)
     {
-        if(!state.teams || state.phase == GameState::phase_t::over)
+        if(state.phase == GameState::phase_t::over)
             return;
         for(auto ent : p.template select<PlayerInfo, BipedStatus>())
         {
             auto [info, status] = ent.components();
+            if(!state.teams && !(info.bot && !info.spawned))
+                continue;
             if(status.dead || !state.player(info.player_idx) || m_placed.contains(info.player_idx))
                 continue;
             auto const spot = spot_for(p, state, files, info);
@@ -779,9 +783,9 @@ struct MultiplayerController
             auto [oinfo, cam, status] = other.components();
             auto const* them = state.player(oinfo.player_idx);
             Vecf3 const feet = cam.camera.position - Vecf3{0.f, 0.f, oinfo.eye_height()};
-            /* Seats not in the game are nobody; where anyone fell, this
-             * player too, is no place to come back */
-            if(!them)
+            /* Seats not in the game, and those held out of it, are nobody;
+             * where anyone fell, this player too, is no place to come back */
+            if(!them || !oinfo.spawned)
                 continue;
             if(status.dead)
             {
@@ -798,6 +802,8 @@ struct MultiplayerController
                 around.views.push_back({cam.camera.position, look});
             }
         }
+        /* Handed out this frame, before anyone moved there */
+        around.standing.insert(around.standing.end(), m_claimed.begin(), m_claimed.end());
         if(auto last = m_last_spot.find(info.player_idx); last != m_last_spot.end())
             around.last = last->second;
         /* The level and its scenery block sight; bodies do not */
@@ -813,6 +819,7 @@ struct MultiplayerController
         if(!picked)
             return std::nullopt;
         m_last_spot[info.player_idx] = picked->second;
+        m_claimed.push_back(picked->first->first);
         return picked->first;
     }
 
@@ -861,6 +868,7 @@ struct MultiplayerController
     std::mt19937               m_random{std::random_device{}()};
     libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
     std::map<u32, size_t>      m_last_spot; /*!< Each player's last start point */
+    std::vector<Vecf3>         m_claimed;   /*!< Start points given out this frame */
     std::map<u32, i32>         m_deaths;    /*!< Each player's deaths this game */
     i32                        m_lives{0};  /*!< Each player's; 0 for no limit */
 };

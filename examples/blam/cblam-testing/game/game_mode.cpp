@@ -95,7 +95,8 @@ struct GameModeSystem : compo::RestrictedSubsystem<GameModeSystem, GameModeManif
         for(auto player : p.template select<PlayerInfo, PlayerCamera, NetworkInfo>())
         {
             auto [info, cam, net] = player.components();
-            if(!biped_shown(info, cam, net) || state.player(info.player_idx) || info.permissions.spectator)
+            /* A bot is in the game while it waits for a free start point */
+            if(!(biped_shown(info, cam, net) || info.bot) || state.player(info.player_idx) || info.permissions.spectator)
                 continue;
             /* A local seat plays on the team its controller chose; anyone
              * else joins the smaller team (a peer's seats number from 4n) */

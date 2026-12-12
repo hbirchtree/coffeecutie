@@ -1594,8 +1594,11 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         m_fall_grace[respawn.unit] = revive_grace;
         tell(p, respawn.unit, *status, respawn.position, respawn.facing, respawn.arrive,
              !respawn.restore);
-        if(auto const* info = p.template get<PlayerInfo>(respawn.unit))
+        if(auto* info = p.template get<PlayerInfo>(respawn.unit))
         {
+            /* A held bot comes into play where it was put */
+            if(info->bot)
+                info->spawned = true;
             if(!info->is_remote())
                 restart(p, respawn.unit, *info, respawn.position, respawn.facing);
             if(!respawn.restore && (!info->is_remote() || !p.template subsystem<NetworkState>().replica))
