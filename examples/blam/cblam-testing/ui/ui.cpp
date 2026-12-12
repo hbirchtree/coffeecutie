@@ -2519,14 +2519,18 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 if(!is_spinner && layout.told)
                     str_idx = static_cast<i32>(*layout.told);
                 /* A game data input may pick which of its strings shows */
+                UIDataSource::index_text_t const* past = nullptr;
                 if(!is_spinner && m_data)
                     if(auto inputs = el.ui_element->data_inputs.data(bitm_cache.magic); inputs.has_value())
                         for(auto const& input : inputs.value())
                             if(auto const* pick = m_data->index(input.function))
                                 if(auto const picked = (*pick)())
-                                    str_idx = *picked;
+                                    str_idx = *picked, past = m_data->index_text(input.function);
                 std::u16string_view text;
-                if(str_idx >= 0 &&
+                std::u16string      past_text = past && str_idx >= 0 ? (*past)(str_idx) : std::u16string{};
+                if(!past_text.empty())
+                    text = past_text;
+                else if(str_idx >= 0 &&
                    static_cast<size_t>(str_idx) < el.text_strings.size())
                     text = el.text_strings[static_cast<size_t>(str_idx)];
                 else if(auto const* extra = is_spinner && m_data ? m_data->extra_items(el.tag_name) : nullptr;
