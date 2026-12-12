@@ -6,6 +6,7 @@
 #include <GameNetworkingSockets/steam/steamnetworkingcustomsignaling.h>
 
 #include "webrtc_identity.h"
+#include "webrtc_signaling.h"
 
 #include <rtc/rtc.hpp>
 
