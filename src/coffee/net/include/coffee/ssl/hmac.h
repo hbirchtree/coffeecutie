@@ -29,10 +29,13 @@ std::string digest(
         hashing = EVP_sha1();
         break;
     case digest_type::sha256:
-        hashing = EVP_sha1();
+        hashing = EVP_sha256();
         break;
     case digest_type::sha384:
         hashing = EVP_sha384();
+        break;
+    case digest_type::md5:
+        hashing = EVP_md5();
         break;
     case digest_type::sha512:
     default:
