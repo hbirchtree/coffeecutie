@@ -774,6 +774,10 @@ i32 blam_main()
             {
                 auto& network       = e.register_subsystem_inplace<NetworkConfig>();
                 network.gateway_url = arguments.count("gateway") ? arguments["gateway"].as<std::string>() : saved_gateway();
+                /* Its web address works as well; hosting registers over the websocket */
+                for(auto [from, to] : {std::pair{"https://", "wss://"}, std::pair{"http://", "ws://"}})
+                    if(network.gateway_url.starts_with(from))
+                        network.gateway_url = to + network.gateway_url.substr(std::string_view(from).size());
                 /* Without one, the gateway assigns it */
                 if(arguments.count("gateway-server-id"))
                     network.gateway_server_id = arguments["gateway-server-id"].as<std::string>();
