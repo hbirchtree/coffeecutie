@@ -1466,7 +1466,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     element.bright ? Vecf4(1.f) : Vecf4(.157f, .588f, 1.f, 1.f));
                 continue;
             }
-            for(auto const& line : layout_lines(font->second, element.text, size.x))
+            for(auto const& line : layout_lines(font->second, expand_tokens(element.text), size.x))
             {
                 f32 const indent = element.centred ? (size.x - text_width(font->second, line)) * .5f : 0.f;
                 push_text(
