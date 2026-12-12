@@ -36,7 +36,8 @@ struct ParsedWebRtcUrl
 /*! Parse a WebRTC gateway URL of the forms:
  *   ws://host#serverId
  *   ws://host#serverId;auth=ed25519:base64publickey
- * The fragment is never sent to the gateway; it is parsed locally. */
+ * The fragment is parsed locally: the gateway is sent the serverId, never
+ * the key. */
 ParsedWebRtcUrl parse_webrtc_url(std::string const& url);
 
 /*! Parse one "auth=ed25519:<base64>" join parameter.

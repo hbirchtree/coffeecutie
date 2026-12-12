@@ -22,9 +22,9 @@ import (
 // prove it holds that key, and once an ID has been claimed under a key no
 // other key can register it for as long as the binding is remembered.
 //
-// The gateway only ever verifies against this key. It never hands it to a
-// client as something to trust; clients get it out of band, in the join
-// string, and pin it themselves.
+// The key is also what /server-list shows for the server. A client joining
+// from that list pins it on this gateway's word; one holding the server's
+// join string pins the key in that instead.
 
 const registerSignaturePrefix = "coffee-gateway-register-v1\n"
 

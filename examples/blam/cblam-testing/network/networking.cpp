@@ -1349,12 +1349,14 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     static constexpr int k_self_signed_cert_seconds = 60 * 60 * 24 * 365 * 10;
 
     /* Issue ourselves a GNS certificate over our own connection key, signed by
-     * the same Ed25519 key we sign metadata with. A client that was handed the
-     * matching public key out of band pins it for its connection (see
-     * connect_server_webrtc), and GNS then refuses any cert that key did not
-     * sign -- which is what stops a relay on the rendezvous path from
-     * substituting its own cert and reading the session. Without a cert the
-     * peer presents an unsigned one, which the pinning client rejects. */
+     * the same Ed25519 key we sign metadata with. A client that has the
+     * public key pins it for its connection (add_pinned_root_config), and GNS
+     * then refuses any cert that key did not sign -- which is what stops a
+     * relay on the rendezvous path from substituting its own cert and reading
+     * the session. That holds against the gateway only when the key came in
+     * the server's join string; the server list's key is the gateway's word.
+     * Without a cert the peer presents an unsigned one, which the pinning
+     * client rejects. */
     void install_self_signed_cert()
     {
         if(m_server_auth.type != AuthType::Ed25519 ||
@@ -1406,10 +1408,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     }
 
     /* A server always has a keypair, so the join string it hands out
-     * authenticates it by default. The key is held only in memory, so the
-     * join string changes every run. Done at listen time: a client needs no
-     * identity, and the Listen button reaches here without any CLI flags.
-     * A browser-hosted server gets its key here too, so it can be pinned. */
+     * authenticates it by default. Without --gateway-auth-key the key is made
+     * here and held only in memory, so the join string changes every run.
+     * Done at listen time: a client needs no identity, and the Listen button
+     * reaches here without any CLI flags. A browser-hosted server gets its
+     * key here too, so it can be pinned. */
     void ensure_server_identity()
     {
         if(m_server_auth.type != AuthType::None)
@@ -1509,9 +1512,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         /* SetLocalHost() always renders as "ip:::1" -- every peer using it
          * collides on the same value, and GNS's P2P signal handler treats
          * IsLocalHost() as an "identity not learned yet" sentinel, not a
-         * real identity. Give each instance a unique one instead. Scoped to
-         * wasm: native builds go through plain UDP (--listen/--server),
-         * which never hits this identity-matching path at all. */
+         * real identity. Give each instance a unique one instead. Native
+         * builds give GNS no identity unless they have a server key. */
         char randomIdentity[24];
         snprintf(
             randomIdentity,
@@ -1555,10 +1557,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         m_outbox        = &outbox;
         m_outbox->m_gns = m_impl;
 
-        /* No-op unless an Ed25519 key was configured, which is the only mode
-         * that can authenticate a server to a client it shares no secret
-         * with. Not tied to a transport: the cert protects a direct or P2P
-         * UDP session exactly as it protects a relayed one. */
+        /* No-op unless --gateway-auth-key gave a key; a server without one
+         * gets its certificate when it starts listening
+         * (ensure_server_identity). Not tied to a transport: the cert
+         * protects a direct or P2P UDP session exactly as it protects a
+         * relayed one. */
         install_self_signed_cert();
 
 #if defined(USE_WEBRTC_TRANSPORT) && defined(COFFEE_WASM)
@@ -1994,10 +1997,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
 
 #if defined(USE_WEBRTC_TRANSPORT)
-        /* Takes a value of the form:
-         * <ws/wss>://<ip:port>%23<serverId>
-         * In a URL it should look like server=ws://127.0.0.1:XXXX%23test
-         * In order to avoid having the serverId interpreted as a fragment*/
+        /* ws(s)://<gateway>#<serverId>[;auth=ed25519:<key>]: a game on a
+         * gateway. In a page URL's query the '#' has to be written %23. */
         if(remote.starts_with("ws://") || remote.starts_with("wss://"))
         {
             connect_server_webrtc(remote);

@@ -1,22 +1,31 @@
-// webrtc-gateway is a WebRTC-terminating relay: it accepts a browser's
-// RTCDataChannel connection (ICE/DTLS/SCTP, all real WebRTC) and re-emits
-// each DataChannel message as a plain UDP datagram toward a destination
-// server, and vice versa. It never touches whatever protocol rides inside
-// those datagrams (GameNetworkingSockets, in this project's case) — this
-// is a transport bridge, not a game-aware proxy.
+// webrtc-gateway brings players to the game servers registered with it. A
+// player opens a WebRTC DataChannel to the gateway (ICE/DTLS/SCTP), and what
+// it sends reaches the server one of three ways, as the server offers:
 //
-// One topology only (see
-// examples/blam/cblam-testing/network/WEBRTC_TRANSPORT.md):
-// "browser <-> gateway <-> native UDP server", where every destination
-// comes from the fleet registry — a game server registers over
-// /server-signal under an Ed25519 public key, proves it holds that key by
-// signing a challenge nonce (and, for a UDP server, that it is routable, by
-// receiving the nonce through its own punch at this gateway's challenge
-// socket), and browsers reach it via "/signal?server=<id>". A serverId
-// stays bound to the key that claimed it (-server-id-memory), so no other
-// key can register the same name. There is no hardcoded-destination mode:
-// the gateway never sends to an address it hasn't first observed as a
-// packet source.
+//	relay:  re-emitted as plain UDP datagrams to the server's own socket
+//	webrtc: copied to a second DataChannel the server opens for the session
+//	direct: not through here -- only the rendezvous is, and the relay that
+//	        stood in is retired once the two have a route of their own
+//
+// The gateway never looks inside what it carries (GameNetworkingSockets, in
+// this project's case): it is a transport bridge, not a game-aware proxy.
+//
+// A server registers over /server-signal under an Ed25519 public key and
+// proves it holds that key by signing a challenge nonce. A UDP server proves
+// it is routable too: its nonce only reaches it through its own punch at
+// this gateway's challenge socket. A serverId stays bound to the key that
+// claimed it (-server-id-memory), so no other key can register the same
+// name, and the gateway never sends to an address it hasn't first observed
+// as a packet source.
+//
+// /server-list gives each server's id, metadata and key. A player joining
+// from that list pins the key listed here, so for that join this gateway is
+// what vouches for the server; one given the server's own join string pins
+// the key in it, whatever this gateway says.
+//
+// Gateways peer (gateway_peering.go, federation.go): a master lists the
+// servers of its regional gateways, and a join for a server held elsewhere
+// is handed to that gateway or chained through it (route.go, chain.go).
 //
 // What an unauthenticated peer may cost this process is bounded in
 // access.go: browser origins (-allowed-origins), per-address session and
@@ -24,39 +33,33 @@
 // (-trusted-proxy), message size limits and a deadline for the first
 // message on every signaling socket.
 //
-// Each client gets its own relay socket, whose local port is ephemeral by
-// default (-relay-port-min/-relay-port-max bound it to a range for hosting
-// behind a firewall). Nothing ever dials *into* it — the registered server
-// punches it first, and its observed source address becomes the relay
-// destination.
+// Each relayed client gets its own relay socket, whose local port is
+// ephemeral by default (-relay-port-min/-relay-port-max bound it to a range
+// for hosting behind a firewall). Nothing ever dials *into* it: the server
+// punches it first with the session's nonce, and the source of that punch
+// becomes the relay destination.
 //
 // Signaling is a minimal non-trickle-ICE WebSocket protocol: the client
 // posts a complete offer (after its own ICE gathering finishes), the
-// gateway answers once its own (ICE-lite) gathering finishes. No separate
-// candidate messages in this phase.
+// gateway answers once its own (ICE-lite) gathering finishes. There are no
+// separate candidate messages.
 //
 // The gateway also relays GameNetworkingSockets' own rendezvous signaling
-// (the ConnectRequest/ConnectOK handshake GNS always does through its
-// ISteamNetworkingConnectionSignaling, independent of transport state —
-// see WEBRTC_TRANSPORT.md's "GNS-level signaling" section). It never
-// parses that payload, just as it never parses relayed UDP payloads: each
-// registered game server keeps a persistent /server-signal connection,
-// each browser client's /signal connection is assigned an opaque session
-// ID (returned alongside the SDP answer) and targets one registered
-// server via "?server=<id>", and "gns-rendezvous" messages tagged with
-// that session ID are routed client<->server by ID alone.
+// (the ConnectRequest/ConnectOK handshake GNS does through its
+// ISteamNetworkingConnectionSignaling) without parsing it: each server keeps
+// a persistent /server-signal connection, each client's /signal connection
+// is given an opaque session ID with the SDP answer, and "gns-rendezvous"
+// messages tagged with that ID are routed between the two by ID alone.
+//
+// Either side may follow up with "gns-connected" once that handshake lands
+// a direct connection between client and server: the relay was only
+// standing in until then, so the gateway retires it (DataChannel closed,
+// relay socket and port freed) and keeps the session only to show it.
 //
 // With -journal-db set, every lifecycle step above (registration,
 // challenge, session, ICE, DataChannel, relay punch, teardown) is also
 // written to a SQLite file, tagged with the tracking IDs from the logs,
 // and searchable from the admin interface's Search tab. See journal.go.
-//
-// Either side may follow up with a "gns-connected" message (same session
-// ID) once GNS's own rendezvous handshake lands a direct P2P connection
-// between client and server: the WebRTC relay was only standing in until
-// that happened, so the gateway retires it (DataChannel close, relay
-// socket/port freed, signaling websocket closed) rather than keep
-// relaying traffic GNS no longer needs it for.
 package main
 
 import (
@@ -208,7 +211,6 @@ func hasTransport(transports []string, want string) bool {
 	return false
 }
 
-// firstTransport is the preferred entry, for the single-valued legacy field.
 // firstTransport is the preferred entry, for callers that want one value and
 // understand the whole vocabulary.
 func firstTransport(transports []string) string {
@@ -269,8 +271,8 @@ type clientSession struct {
 	// session once GNS's own direct P2P connection has made the relay
 	// redundant.
 	dataChannel *webrtc.DataChannel
-	// protocol is "webrtc" (the default -- traffic still flows through
-	// the relayed DataChannel) or "udp" once closeSessionRelay has
+	// protocol is "WebRTC" (the default -- traffic still flows through
+	// the relayed DataChannel) or "UDP" once closeSessionRelay has
 	// retired the relay in favor of GNS's own direct P2P connection.
 	// Surfaced in the admin panel's Protocol column.
 	protocol string
@@ -1259,16 +1261,16 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 		return
 	}
 
-	// SDP/ICE exchange is done (non-trickle ICE, no candidate messages in
-	// this phase), but the WebSocket stays open and keeps being read:
+	// SDP/ICE exchange is done (non-trickle ICE, no candidate messages),
+	// but the WebSocket stays open and keeps being read:
 	// GNS's own rendezvous signaling (ConnectRequest/ConnectOK, etc.)
 	// still needs to flow over it, tagged with this session's ID, for as
 	// long as the DataChannel relay is alive. Force this loop to end once
 	// the relay does -- unless it ended because closeSessionRelay retired
 	// it in favor of GNS's own direct P2P connection (session.protocol ==
-	// "udp"), in which case the session and its signaling socket stay up:
+	// "UDP"), in which case the session and its signaling socket stay up:
 	// nothing more needs relaying, but the admin panel still wants to
-	// show this session (now tagged "udp") until it actually disconnects.
+	// show this session (now tagged "UDP") until it actually disconnects.
 	go func() {
 		<-relayDone
 		session.mu.Lock()
@@ -1969,7 +1971,7 @@ func relayRendezvousToClient(serverID, sessionID, data string) {
 // Closing the DataChannel cascades through each branch's existing
 // OnClose (socket close, port release, server notification). The
 // session itself (and its signaling websocket) stays registered --
-// tagged protocol "udp" -- so the admin panel keeps showing it rather
+// tagged protocol "UDP" -- so the admin panel keeps showing it rather
 // than the session just vanishing (see handleSignal's relayDone
 // goroutine, which checks this flag before closing the socket).
 func closeSessionRelay(session *clientSession) {
@@ -2003,8 +2005,7 @@ func relayGNSConnected(serverID, sessionID string) {
 // stable, reachable address, so it never needs to gather srflx/relay
 // candidates itself — the browser peer does full ICE against it. This is
 // the standard "media/data server" ICE pattern, and specifically avoids
-// needing any TURN infrastructure for this topology (see
-// WEBRTC_TRANSPORT.md's "NAT traversal simplifies too" note).
+// needing any TURN infrastructure for this topology.
 func newPeerConnection(udpPortMin, udpPortMax int) (*webrtc.PeerConnection, error) {
 	settingEngine := webrtc.SettingEngine{}
 	settingEngine.SetLite(true)
