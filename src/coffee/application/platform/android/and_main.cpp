@@ -1018,11 +1018,29 @@ using namespace android;
 
 /* OpenSSL (libcurl, libdatachannel) has no CA store here. The system's
  * files are named by the old subject hash, which OpenSSL no longer looks
- * up, so they go into one bundle instead */
-static std::optional<std::string> system_ca_bundle(char const* data_dir)
+ * up, so they go into one bundle instead. Our own copy of Mozilla's roots
+ * (cacert.pem in the APK) is added: old systems lack current roots, such as
+ * ISRG Root X1 before Android 7.1 */
+static std::string shipped_ca_bundle(AAssetManager* assets)
+{
+    std::string bundle;
+    if(!assets)
+        return bundle;
+    if(auto* asset = AAssetManager_open(assets, "cacert.pem", AASSET_MODE_BUFFER))
+    {
+        auto const* data = static_cast<char const*>(AAsset_getBuffer(asset));
+        if(data)
+            bundle.assign(data, static_cast<std::size_t>(AAsset_getLength(asset)));
+        AAsset_close(asset);
+    }
+    return bundle;
+}
+
+static std::optional<std::string> system_ca_bundle(char const* data_dir, AAssetManager* assets)
 {
     if(!data_dir)
         return std::nullopt;
+    std::string const shipped = shipped_ca_bundle(assets);
     for(auto const* dir : {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"})
     {
         std::error_code ec;
@@ -1040,13 +1058,19 @@ static std::optional<std::string> system_ca_bundle(char const* data_dir)
         }
         if(bundle.empty())
             continue;
+        bundle += shipped;
         auto const    out = std::string(data_dir) + "/cacerts.pem";
         std::ofstream file(out, std::ios::trunc);
         file << bundle;
         if(file)
             return out;
     }
-    return std::nullopt;
+    if(shipped.empty())
+        return std::nullopt;
+    auto const    out = std::string(data_dir) + "/cacerts.pem";
+    std::ofstream file(out, std::ios::trunc);
+    file << shipped;
+    return file ? std::optional<std::string>(out) : std::nullopt;
 }
 
 STATICINLINE void GetExtras()
@@ -1243,7 +1267,7 @@ STATICINLINE void InitializeState(struct android_app* state)
 
     GetExtras();
     if(!platform::env::var("SSL_CERT_FILE"))
-        if(auto bundle = system_ca_bundle(state->activity->internalDataPath))
+        if(auto bundle = system_ca_bundle(state->activity->internalDataPath, state->activity->assetManager))
             platform::env::set_var("SSL_CERT_FILE", *bundle);
     auto extras = android::intent().extras();
     if(auto it = extras.find("COFFEE_VERBOSITY"); it != extras.end())
