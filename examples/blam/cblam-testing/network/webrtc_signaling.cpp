@@ -364,8 +364,29 @@ std::shared_ptr<rtc::WebSocket> make_websocket()
 #endif
 }
 
+/* The callbacks capture the owner, whose mutex dies before these members do,
+ * and they may still fire from libdatachannel's threads. What GNS took is left
+ * alone: it installs its own callbacks */
+static void reset_owned_callbacks(
+    std::shared_ptr<rtc::WebSocket> const&      ws,
+    std::shared_ptr<rtc::PeerConnection> const& pc,
+    bool                                        pc_taken,
+    std::shared_ptr<rtc::DataChannel> const&    dc,
+    bool                                        dc_taken)
+{
+#if !defined(COFFEE_WASM)
+    if(ws)
+        ws->resetCallbacks();
+    if(dc && !dc_taken)
+        dc->resetCallbacks();
+    if(pc && !pc_taken)
+        pc->resetCallbacks();
+#endif
+}
+
 GatewayConnectBootstrap::~GatewayConnectBootstrap()
 {
+    reset_owned_callbacks(m_ws, m_pc, m_peerConnectionTaken, m_dc, m_dataChannelTaken);
 }
 
 void GatewayConnectBootstrap::Start()
@@ -763,6 +784,7 @@ GatewayAcceptSignaling::GatewayAcceptSignaling(
 
 GatewayAcceptSignaling::~GatewayAcceptSignaling()
 {
+    reset_owned_callbacks(m_ws, m_pc, m_peerConnectionTaken, m_dc, m_dataChannelTaken);
 }
 
 void GatewayAcceptSignaling::Start()
