@@ -145,6 +145,7 @@ void save_settings(compo::EntityContainer& e)
     if(!network.is_object())
         network = json::object();
     network["relayOnly"] = e.subsystem_cast<NetworkConfig>().relay_only;
+    network["gateway"]   = e.subsystem_cast<NetworkConfig>().gateway_url;
 
     auto text = config.dump(2);
     auto out  = "config.json"_config;
@@ -154,6 +155,17 @@ void save_settings(compo::EntityContainer& e)
     std::filesystem::create_directories(std::filesystem::path(out.resource()).parent_path(), ignored);
     if(!Coffee::FileCommit(out))
         cWarning("Failed to save settings to {}", out.resource());
+}
+
+std::string saved_gateway()
+{
+    auto file = "config.json"_config;
+    if(!FilePull(file))
+        return {};
+    auto config = nlohmann::json::parse(file.data(), nullptr, false);
+    if(!config.is_object() || !config.contains("network") || !config["network"].is_object())
+        return {};
+    return config["network"].value("gateway", std::string());
 }
 
 void setup_config(compo::EntityContainer& e, bool map_selected)
@@ -182,15 +194,13 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
 
         auto disk_config = read_config();
         std::string previous_dir = ".";
-        std::string previous_gw = "";
+        std::string previous_gw = e.subsystem_cast<NetworkConfig>().gateway_url;
         if(!disk_config.is_null())
         {
             if(disk_config.contains("userPreferences"))
             {
                 if(disk_config["userPreferences"].contains("directory"))
                     previous_dir = disk_config["userPreferences"]["directory"];
-                if(disk_config["network"].contains("gateway"))
-                    previous_gw = disk_config["network"]["gateway"];
             }
         }
         auto current_dir = updates.directory.value_or(previous_dir);
