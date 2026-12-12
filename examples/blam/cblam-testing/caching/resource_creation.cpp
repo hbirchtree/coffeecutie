@@ -373,12 +373,6 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
         });
         gbus.addEventFunction<PlayerTeleportEvent>(
             1024, [&e, &pbus](GameEvent&, PlayerTeleportEvent* teleport) {
-                cDebug(
-                    "Teleport event: seat={} entity={} position={} rotation={}",
-                    teleport->seat_idx,
-                    teleport->entity_id,
-                    teleport->position,
-                    teleport->rotation);
                 auto player = [&e, teleport] {
                     if(teleport->entity_id != 0)
                         return e.ref(teleport->entity_id);
