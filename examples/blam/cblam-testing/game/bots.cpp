@@ -152,6 +152,13 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             brain.target     = sighted(p, id, info, eye, forward, skill);
             if(brain.target != before)
                 brain.seen_for = 0.f;
+            /* A kill is not a lead to follow up */
+            if(auto const* status = before && brain.target != before ? p.template get<BipedStatus>(before) : nullptr;
+               status && status->dead)
+            {
+                brain.last_seen.reset();
+                brain.memory = 0.f;
+            }
         }
         Vecf3 aim_at{};
         bool  engaged = false;
