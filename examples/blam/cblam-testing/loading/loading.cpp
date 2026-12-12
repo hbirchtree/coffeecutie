@@ -440,12 +440,6 @@ struct ResourceLoader
                         sub->lod_mask |= 1 << lod;
                 aliased = true;
             }
-            cDebug(
-                "LOD {} for {}: {}",
-                lod,
-                index.name_of(*model.tag),
-                aliased ? "shares geometry with a built level"
-                        : "new geometry");
             if(aliased)
                 continue;
 

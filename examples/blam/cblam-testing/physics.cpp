@@ -2649,10 +2649,6 @@ struct PhysicsSystem
      */
     auto create_body(Physics::BodyCreationShape const& body_create)
     {
-        cDebug(
-            "Spawning {} shape at {}",
-            magic_enum::enum_name(body_create.shape),
-            body_create.position);
         entity_body& entity_body = m_bodies[body_create.entity_id];
         /* Placed anew, out of a seat or teleported: where the old one was
          * last in the open says nothing of where this one stands */
@@ -3949,10 +3945,6 @@ struct PhysicsSystem
 
     void translate(Physics::Translate const& translation)
     {
-        cDebug(
-            "Applying translation of {} to {}",
-            translation.position,
-            translation.entity_id);
         auto body_it = m_bodies.find(translation.entity_id);
         if(body_it == m_bodies.end())
             return;
