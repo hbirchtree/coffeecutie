@@ -2,5 +2,4 @@ gateyway
 id_*
 webrtc-gateway
 mockserver/mockserver/
-testing/node_modules/
 announcement.txt
