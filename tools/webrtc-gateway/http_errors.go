@@ -29,6 +29,23 @@ func writeElsewhere(w http.ResponseWriter, gateway string) {
 	w.Write(body)
 }
 
+// publicRead lets pages on any origin read a public, read-only endpoint. No
+// credentials are involved, so * is safe; the websockets keep their own
+// origin check.
+func publicRead(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Metadata-Received-At")
+		if r.Method == http.MethodOptions {
+			w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+			w.Header().Set("Access-Control-Max-Age", "86400")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		h(w, r)
+	}
+}
+
 // upgradeError is the websocket upgrader's refusal, e.g. a plain GET or a
 // disallowed origin.
 func upgradeError(w http.ResponseWriter, _ *http.Request, status int, reason error) {
