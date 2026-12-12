@@ -410,7 +410,6 @@ type serverSettings struct {
 	// punch at -- the challenge socket's bound port unless
 	// -advertise-punch-port overrides it (docker port mappings etc.).
 	punchPortToAdvertise int
-	publicIP             string
 
 	websocketAddr   net.Addr
 	challengeAddr   net.Addr
@@ -533,7 +532,9 @@ func main() {
 	challengeTimeoutFlag := flag.Duration("challenge-timeout", 5*time.Second, "how long a fleet registration waits for its return-routability punch before being dropped")
 	relayPunchTimeoutFlag := flag.Duration("relay-punch-timeout", 5*time.Second, "how long a new per-client relay socket waits for the registered server's NAT punch before giving up on that client")
 	challengeUDPPort := flag.Int("challenge-udp-port", 0, "UDP port to bind the registration challenge socket on (0 = same port number as -listen)")
-	publicIP := flag.String("public-ip", "", "public IP to advertise in ICE candidates (SetNAT1To1IPs). REQUIRED when the gateway runs behind NAT or in a container: ICE-lite gathers host candidates only, so without this it advertises its own private/docker addresses and no outside browser can reach it. Pair with -ice-udp-port-min/-max and publish that range.")
+	publicIPFlag := flag.String("public-ip", "", "public IP to advertise in ICE candidates (SetNAT1To1IPs): an IPv4 address, auto (asked of -stun-servers, refreshed) or dns:<host> (resolved, refreshed). REQUIRED when the gateway runs behind NAT or in a container: ICE-lite gathers host candidates only, so without this it advertises its own private/docker addresses and no outside browser can reach it. Pair with -ice-udp-port-min/-max and publish that range.")
+	stunServers := flag.String("stun-servers", "stun.cloudflare.com:3478,stun.l.google.com:19302", "comma-separated STUN servers -public-ip auto asks; they must agree")
+	publicIPRefresh := flag.Duration("public-ip-refresh", time.Minute, "how often -public-ip auto or dns:<host> is looked up again")
 	advertisePunchPort := flag.Int("advertise-punch-port", 0, "punch port to tell registering servers (register-pending's punchPort) when the externally reachable UDP port differs from the bound one, e.g. behind a docker port mapping (0 = advertise the bound port)")
 
 	journalDB := flag.String("journal-db", "", "SQLite file to journal server registrations and client sessions to, searchable from the admin interface's Search tab (empty = no journaling)")
@@ -606,12 +607,29 @@ func main() {
 	}
 	settings.challengeAddr = probeSock.LocalAddr()
 	challengeSock = probeSock
-	settings.publicIP = *publicIP
-	if settings.publicIP == "" {
+	var stunList []string
+	for _, s := range strings.Split(*stunServers, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			stunList = append(stunList, s)
+		}
+	}
+	ipSource, err := publicIPSourceFor(*publicIPFlag, stunList)
+	if err != nil {
+		log.Fatal(err)
+	}
+	switch {
+	case ipSource != nil:
+		refreshPublicIP(ipSource, publicIPChanged)
+		if publicIP() == "" {
+			log.Printf("WARNING: no public IP yet for -public-ip %s; retrying every %s", *publicIPFlag, *publicIPRefresh)
+		}
+		go keepPublicIPFresh(ipSource, *publicIPRefresh)
+	case *publicIPFlag != "":
+		setPublicIP(*publicIPFlag)
+		log.Printf("advertising %s in ICE candidates", *publicIPFlag)
+	default:
 		log.Printf("WARNING: -public-ip not set; ICE candidates will advertise this host's own addresses only. " +
 			"Browsers outside this machine's network will fail to connect.")
-	} else {
-		log.Printf("advertising %s in ICE candidates", settings.publicIP)
 	}
 	settings.punchPortToAdvertise = *advertisePunchPort
 	if settings.punchPortToAdvertise == 0 {
@@ -1991,8 +2009,8 @@ func newPeerConnection(udpPortMin, udpPortMax int) (*webrtc.PeerConnection, erro
 	settingEngine := webrtc.SettingEngine{}
 	settingEngine.SetLite(true)
 	settingEngine.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	if settings.publicIP != "" {
-		settingEngine.SetNAT1To1IPs([]string{settings.publicIP}, webrtc.ICECandidateTypeHost)
+	if ip := publicIP(); ip != "" {
+		settingEngine.SetNAT1To1IPs([]string{ip}, webrtc.ICECandidateTypeHost)
 	}
 	if udpPortMin != 0 {
 		if err := settingEngine.SetEphemeralUDPPortRange(uint16(udpPortMin), uint16(udpPortMax)); err != nil {
