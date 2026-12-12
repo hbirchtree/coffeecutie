@@ -116,7 +116,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 it->second.rng.seed(static_cast<u32>(info.player_idx));
             auto const* status = p.template get<BipedStatus>(ent.id());
             input.driven       = intent_t{};
-            if(!info.mode.physics || !status || status->dead || p.template subsystem<GameState>().shows_results())
+            if(!info.mode.physics || !info.spawned || !status || status->dead ||
+               p.template subsystem<GameState>().shows_results())
             {
                 it->second.target = 0;
                 it->second.path.clear();
@@ -474,5 +475,7 @@ void ensure_bots(compo::EntityContainer& e)
         info.player_idx = PlayerInfo::bot_idx_base + i;
         info.seat_idx   = 0xFFFE;
         info.name       = fmt::format("Bot {}", i + 1);
+        /* Out of play until the game mode finds it a free start point */
+        info.spawned = false;
     }
 }
