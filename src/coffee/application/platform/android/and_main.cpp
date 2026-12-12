@@ -1230,8 +1230,9 @@ STATICINLINE void InitializeState(struct android_app* state)
             for(auto const& hnd : rev_handlers)
                 hnd();
 
-            libc::signal::exit(libc::signal::sig::abort);
-            window_initialized = false;
+            /* The handlers ran; static destructors would race the render,
+             * audio and worker threads still running */
+            std::_Exit(0);
         }
     };
     state->onInputEvent = [](struct android_app*, struct AInputEvent* event) {
