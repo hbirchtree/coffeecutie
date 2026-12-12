@@ -93,3 +93,27 @@ func TestPublicReadEndpointsAllowAnyOrigin(t *testing.T) {
 		t.Errorf("metadata error: %d %v", rec.Code, rec.Header())
 	}
 }
+
+func TestRefusalReadableByAllowedOrigins(t *testing.T) {
+	saved, savedAll := settings.allowedOrigins, settings.allowAllOrigins
+	t.Cleanup(func() { settings.allowedOrigins, settings.allowAllOrigins = saved, savedAll })
+	var err error
+	if settings.allowedOrigins, settings.allowAllOrigins, err = parseAllowedOrigins("https://game.example"); err != nil {
+		t.Fatal(err)
+	}
+	h := refusalReadable(func(w http.ResponseWriter, r *http.Request) { handleSignal(w, r, 0, 0) })
+	for origin, want := range map[string]string{"https://game.example": "https://game.example", "https://evil.example": "", "": ""} {
+		r := httptest.NewRequest("GET", "/signal?server=nope", nil)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		h(rec, r)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); rec.Code != http.StatusNotFound || got != want {
+			t.Errorf("origin %q: %d, allow-origin %q, want %q", origin, rec.Code, got, want)
+		}
+		if rec.Header().Get("Vary") != "Origin" {
+			t.Errorf("origin %q: no Vary: Origin", origin)
+		}
+	}
+}

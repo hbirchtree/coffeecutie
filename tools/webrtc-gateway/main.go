@@ -694,9 +694,9 @@ func main() {
 		},
 	)
 
-	http.HandleFunc("/signal", func(w http.ResponseWriter, r *http.Request) {
+	http.HandleFunc("/signal", refusalReadable(func(w http.ResponseWriter, r *http.Request) {
 		handleSignal(w, r, *iceUDPPortMin, *iceUDPPortMax)
-	})
+	}))
 	http.HandleFunc("/server-signal", handleServerSignal)
 	http.HandleFunc("/gateway-signal", handleGatewaySignal)
 
