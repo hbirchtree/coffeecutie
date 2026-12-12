@@ -2504,6 +2504,7 @@ static std::vector<clip_t>             g_clips;
 static std::map<std::string, stance_t> g_stances; // by weapon label
 
 static constexpr char const* kUnarmed = "unarmed";
+static i32                   g_death_clip = -1; // the player biped falling dead
 
 /* A clip's bytes into g_clips, to play without paging the map */
 template<typename Magic>
@@ -2564,6 +2565,12 @@ static void load_biped_clips(
             return it->second;
         return copied[index] = copy_clip(c, anims.value()[index]);
     };
+
+    if(auto death = stand->animations.data(c.magic);
+       death.has_value() &&
+       blam::antr::unit::landing_dead < death.value().size())
+        g_death_clip = clip(
+            from_le(death.value()[blam::antr::unit::landing_dead].animation));
 
     std::set<std::string> labels{kUnarmed};
     for(auto const& [_, entry] : g_catalog)
@@ -4343,6 +4350,19 @@ static Matf4 g_view{1.f};       // this frame's world -> eye
 static f32   g_cam_yaw   = 0.f; // around +Z
 static f32   g_cam_pitch = 0.f; // up/down
 
+/* Our own body while we're dead: it falls where we stood, and the view
+ * leaves first person to circle it until the server brings us back */
+struct own_death_t
+{
+    size_t slot; // g_objects
+    Vecf3  feet;
+    f32    facing; // yaw
+    f32    frame{0.f};
+    f32    since{0.f}; // s
+};
+
+static std::optional<own_death_t> g_own_death;
+
 /* Walking: the server moves the camera with its biped, from our controls */
 static bool  g_walking     = false;
 static bool  g_walk_toggle = false;
@@ -4685,6 +4705,17 @@ static Matf4 make_modelview(f32 spin)
 {
     // First-person fly-cam from the player spawn (Halo world space is Z-up;
     // world units feed the fixed 90deg/0.1-100 GX projection directly).
+    if(g_own_death)
+    {
+        // Behind and above the body, circling it slowly (wu, rad/s)
+        constexpr f32 back = 1.2f, up = .6f, spin_rate = .25f;
+        f32 const     a = g_own_death->facing + glm::pi<f32>() +
+                      g_own_death->since * spin_rate;
+        Vecf3 const at = g_own_death->feet + Vecf3{0.f, 0.f, .15f};
+        Vecf3 const from =
+            at + Vecf3{std::cos(a) * back, std::sin(a) * back, up};
+        return glm::lookAt(from, at, Vecf3{0.f, 0.f, 1.f});
+    }
     if(g_have_spawn || g_cam_ready)
     {
         Vecf3 const fwd = cam_forward();
@@ -5619,6 +5650,54 @@ static std::optional<size_t> add_object(object_inst const& obj)
     return g_objects.size() - 1;
 }
 
+/* We died: our body, where we stood, falls; the view leaves us */
+static void start_own_death()
+{
+    auto const model = g_models.find(g_player_model);
+    if(g_own_death || model == g_models.end())
+        return;
+    Vecf3 const feet = g_cam_pos - Vecf3{0.f, 0.f, kEyeHeight};
+    auto const  slot =
+        add_object({g_player_model, Matf4{1.f}, {}, model->second.radius});
+    if(!slot)
+        return;
+    place_instance(
+        g_objects[*slot],
+        glm::rotate(
+            glm::translate(Matf4{1.f}, feet), g_cam_yaw, Vecf3{0.f, 0.f, 1.f}));
+    g_own_death = own_death_t{.slot = *slot, .feet = feet, .facing = g_cam_yaw};
+}
+
+/* Brought back: the body goes */
+static void end_own_death()
+{
+    if(!g_own_death)
+        return;
+    g_objects[g_own_death->slot].hidden = true;
+    g_posed.erase(g_own_death->slot);
+    g_free_slots.push_back(g_own_death->slot);
+    g_own_death.reset();
+}
+
+/* The fall, played once, its last frame held */
+static void step_own_death(f32 dt)
+{
+    if(!g_own_death)
+        return;
+    auto& death = *g_own_death;
+    death.since += dt;
+    auto const model = g_models.find(g_player_model);
+    if(g_death_clip < 0 || model == g_models.end())
+        return;
+    advance_clip(g_clips[g_death_clip], death.frame, dt, false);
+    static std::vector<Quatf> rot;
+    static std::vector<Vecf3> trans;
+    if(sample_clip(
+           g_clips[g_death_clip], static_cast<u32>(death.frame), rot, trans))
+        g_posed[death.slot].skin =
+            gx_skin::skin(model->second.skeleton, rot, trans);
+}
+
 /* In a seat the eye is the seat's: its camera marker, or chasing the
  * vehicle along the view for a driver's or third person seat */
 static void ride_camera()
@@ -5918,6 +5997,10 @@ static void poll_network(u32 frame)
             }
             return;
         }
+        if(v.dead && !v.respawned)
+            start_own_death();
+        else
+            end_own_death();
         g_vitality     = {v.body, v.shield};
         g_shield.decay = v.overcharge_decay;
         if(v.shield < 1.f)
@@ -6526,7 +6609,10 @@ struct game_t
 #if defined(COFFEE_GEKKO)
         place_riders();
         update_poses(dt, fr);
-        held_view = g_walking && !g_ride ? update_first_person(dt) : nullptr;
+        step_own_death(dt);
+        held_view = g_walking && !g_ride && !g_own_death
+                        ? update_first_person(dt)
+                        : nullptr;
 #endif
     }
 
@@ -6938,7 +7024,8 @@ struct game_t
         }
         if(g_show_scores)
             score_pieces(pieces);
-        if(!g_walking)
+        // Dead, the view is on our body, not our gun
+        if(!g_walking || g_own_death)
         {
             g_hud.draw(
                 pieces, g_fx_lib.frames, static_cast<f32>(fb.w), static_cast<f32>(fb.h));
