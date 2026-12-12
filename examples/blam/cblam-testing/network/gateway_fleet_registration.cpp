@@ -200,13 +200,7 @@ void GatewayFleetRegistration::Start()
     });
 
     /* Its handshake failures (e.g. a proxy's HTTP status) only go here */
-    static std::once_flag rtc_logger;
-    std::call_once(rtc_logger, [] {
-        rtc::InitLogger(
-            rtc::LogLevel::Warning, [](rtc::LogLevel, std::string message) {
-                cWarning("libdatachannel: {}", message);
-            });
-    });
+    webrtc_signaling::install_rtc_logger();
 
     m_lastConnectAttempt = std::chrono::steady_clock::now();
     m_ws->open(m_registerUrl + "/server-signal");

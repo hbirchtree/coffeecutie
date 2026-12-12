@@ -340,12 +340,24 @@ GatewayConnectBootstrap::GatewayConnectBootstrap(
 {
 }
 
+void install_rtc_logger()
+{
+    static std::once_flag rtc_logger;
+    std::call_once(rtc_logger, [] {
+        rtc::InitLogger(
+            rtc::LogLevel::Warning, [](rtc::LogLevel, std::string message) {
+                cWarning("libdatachannel: {}", message);
+            });
+    });
+}
+
 GatewayConnectBootstrap::~GatewayConnectBootstrap()
 {
 }
 
 void GatewayConnectBootstrap::Start()
 {
+    install_rtc_logger();
     rtc::Configuration config;
 #if !defined(COFFEE_WASM)
     config.iceServers.emplace_back("stun:stun.l.google.com:19302");
