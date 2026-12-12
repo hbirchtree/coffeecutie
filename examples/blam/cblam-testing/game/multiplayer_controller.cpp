@@ -748,6 +748,14 @@ struct MultiplayerController
 
     /* Players wear their team's colour as change colour C, which cyborg_mp
      * leaves to the game; their first-person arms too */
+    /* Infection's infected wear brown, as the original's limits kept them from */
+    static Vecf3 infected_color()
+    {
+        auto const it = std::find_if(PlayerProfile::colors.begin(), PlayerProfile::colors.end(),
+                                     [](auto const& c) { return std::u16string_view(c.name) == u"Brown"; });
+        return it != PlayerProfile::colors.end() ? it->rgb : Vecf3{.376f, .22f, .078f};
+    }
+
     /* Teams wear theirs; without teams, each player their profile's */
     static void team_colors(Proxy& p, GameState const& state)
     {
@@ -756,7 +764,9 @@ struct MultiplayerController
         {
             auto [info, model] = ent.components();
             auto const* player = state.player(info.player_idx);
-            if(state.teams && player && player->team >= 0)
+            if(state.infected(info.player_idx))
+                model.change_colors[2] = pack_color(infected_color());
+            else if(state.teams && player && player->team >= 0)
                 model.change_colors[2] = pack_color(player->team == 0 ? Vecf3{1.f, 0.f, 0.f} : Vecf3{0.f, 0.f, 1.f});
             else if(!state.teams && info.color < PlayerProfile::colors.size())
                 model.change_colors[2] = pack_color(PlayerProfile::colors[info.color].rgb);
