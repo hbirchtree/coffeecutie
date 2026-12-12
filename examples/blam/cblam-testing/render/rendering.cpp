@@ -4601,7 +4601,8 @@ struct LegacyMeshRenderer
         gfx::draw_command::call_spec_t const&        call,
         std::vector<gfx::draw_command::data_t>       data,
         Passes                                       pass,
-        GeometryList&                                geometry)
+        GeometryList&                                geometry,
+        std::array<u32, 4> const                     own_colors = {})
     {
         using map_t = typename legacy_materials::map_t;
 
@@ -4616,6 +4617,18 @@ struct LegacyMeshRenderer
         Vecf4 const perpendicular = senv ? in[0] : in[1];
         Vecf4 const parallel      = senv ? in[1] : in[2];
         f32 const   brightness    = mat.data.material.inputs1[0];
+        /* Alpha names the change colour's source A..D; the object's own wins */
+        Vecf4 change_color = in[0];
+        {
+            i32 const src  = static_cast<i32>(change_color.a + .5f) - 1;
+            change_color.a = change_color.a > .5f ? 1.f : 0.f;
+            if(src >= 0 && src < 4 && (own_colors[src] >> 24) != 0)
+            {
+                u32 const own = own_colors[src];
+                change_color  = Vecf4(
+                    Vecf3(own & 0xffu, (own >> 8) & 0xffu, (own >> 16) & 0xffu) / 255.f, 1.f);
+            }
+        }
         std::array<Vecf4, legacy_materials::transparent_stages> color0{};
         for(u32 i = 0; i < color0.size(); i++)
             color0[i] = mat.transparent.stages[i].color0;
@@ -4652,7 +4665,7 @@ struct LegacyMeshRenderer
             gfx::uniform_pair{
                 {"self_illum"sv}, semantic::Span<const Vecf4>(&in[3], 3)},
             gfx::uniform_pair{
-                {"change_color"sv}, semantic::SpanOne<const Vecf4>(in[0])},
+                {"change_color"sv}, semantic::SpanOne<const Vecf4>(change_color)},
             gfx::uniform_pair{
                 {"color0"sv},
                 semantic::Span<const Vecf4>(color0.data(), color0.size())},
@@ -4943,7 +4956,8 @@ struct LegacyMeshRenderer
                     model_call,
                     draw.draw->draw.data,
                     draw.pass,
-                    geometry);
+                    geometry,
+                    draw.model->change_colors);
                 return;
             }
             Matf4 const& m = draw.model->transform;
@@ -4967,7 +4981,8 @@ struct LegacyMeshRenderer
                 model_call,
                 {geom},
                 draw.pass,
-                geometry);
+                geometry,
+                draw.model->change_colors);
         };
 
         /* Farthest first, so alpha blending stacks; stable for the sky's
