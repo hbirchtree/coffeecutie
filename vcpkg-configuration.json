@@ -45,7 +45,6 @@
                 "bcdec",
                 "etc2comp",
                 "ktx",
-                "libwma",
                 "nvidia-gdk",
                 "pvrscope",
                 "pvrtc",
@@ -82,6 +81,7 @@
                 "ffmpeg-decoders",
                 "fmt",
                 "gamenetworkingsockets",
+                "libwma",
                 "openal-soft",
                 "sdl3"
             ]
