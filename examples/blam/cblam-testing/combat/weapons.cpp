@@ -1135,6 +1135,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         {
             auto [info, cam, equip] = ent.components();
             equip.aimed             = 0;
+            equip.aimed_unit        = 0;
             /* A gunner's is the vehicle's gun; a passenger aims its own */
             auto const*        held    = equip.held(files.load_generation);
             blam::tag_t const* mounted = info.riding.vehicle ? mounted_weapon(p, info, files) : nullptr;
@@ -1154,7 +1155,9 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                              : 0;
             if(!target)
                 target = autoaimed(p, ent.id(), info, cam.camera.position, forward, *weapon, magnification(p, &equip, *weapon));
-            equip.aimed = side_of(p, info, target);
+            equip.aimed      = side_of(p, info, target);
+            /* The dead take no side, and get no name under the reticle */
+            equip.aimed_unit = equip.aimed ? target : 0;
         }
     }
 

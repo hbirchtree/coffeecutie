@@ -1691,6 +1691,7 @@ struct BipedEquipment
     bool throwing{false};  /*!< A grenade, from wind-up to recovery */
     u8   zoom{0};          /*!< The held weapon's zoom level, 0 = none */
     libc_types::i8 aimed{0}; /*!< What the reticle rests on: 1 an enemy, -1 a friend */
+    u64            aimed_unit{0}; /*!< The unit it rests on */
 
     /*! The weapon in hand, any game's */
     weapon_t const* drawn(u32 generation) const
