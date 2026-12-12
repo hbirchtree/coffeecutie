@@ -683,9 +683,9 @@ func main() {
 	http.HandleFunc("/gateway-signal", handleGatewaySignal)
 
 	// Server browsing functions
-	http.HandleFunc("/server-list", handleServerList)
-	http.HandleFunc("/metadata", handleMetadataQuery)
-	http.HandleFunc("/gateways", handleGateways)
+	http.HandleFunc("/server-list", publicRead(handleServerList))
+	http.HandleFunc("/metadata", publicRead(handleMetadataQuery))
+	http.HandleFunc("/gateways", publicRead(handleGateways))
 	http.HandleFunc("/", handleNotFound)
 
 	log.Printf("webrtc-gateway listening on %s", *listenAddr)

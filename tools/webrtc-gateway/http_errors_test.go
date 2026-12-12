@@ -65,3 +65,31 @@ func TestUnknownServerRefusedBeforeUpgrade(t *testing.T) {
 		t.Fatalf("dial: %v %v", resp, err)
 	}
 }
+
+func TestPublicReadEndpointsAllowAnyOrigin(t *testing.T) {
+	for _, h := range []http.HandlerFunc{publicRead(handleServerList), publicRead(handleGateways)} {
+		get := httptest.NewRequest("GET", "/x", nil)
+		get.Header.Set("Origin", "https://example.org")
+		rec := httptest.NewRecorder()
+		h(rec, get)
+		if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+			t.Errorf("GET: %d, allow-origin %q", rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
+		}
+
+		pre := httptest.NewRequest("OPTIONS", "/x", nil)
+		pre.Header.Set("Origin", "https://example.org")
+		pre.Header.Set("Access-Control-Request-Method", "GET")
+		rec = httptest.NewRecorder()
+		h(rec, pre)
+		if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Methods") != "GET, OPTIONS" {
+			t.Errorf("preflight: %d %v", rec.Code, rec.Header())
+		}
+	}
+
+	// Errors are readable too, so a page can say why.
+	rec := httptest.NewRecorder()
+	publicRead(handleMetadataQuery)(rec, httptest.NewRequest("GET", "/metadata?server=nope", nil))
+	if rec.Code != http.StatusNotFound || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("metadata error: %d %v", rec.Code, rec.Header())
+	}
+}
