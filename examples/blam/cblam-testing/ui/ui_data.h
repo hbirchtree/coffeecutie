@@ -192,6 +192,19 @@ struct UIDataSource : compo::SubsystemBase
         m_indices[input] = std::move(pick);
     }
 
+    /* What an indexed text box shows instead of its string; none if empty */
+    using index_text_t = std::function<std::u16string(libc_types::i32)>;
+    void bind_index_text(data_function_t input, index_text_t&& text)
+    {
+        m_index_texts[input] = std::move(text);
+    }
+
+    index_text_t const* index_text(data_function_t input) const
+    {
+        auto it = m_index_texts.find(input);
+        return it != m_index_texts.end() ? &it->second : nullptr;
+    }
+
     /* The image a widget, by tag name, shows of its background */
     void bind_image(std::string_view widget, index_t&& pick)
     {
@@ -336,6 +349,7 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<std::string, text_t>         m_texts;
     std::unordered_map<std::string, seat_text_t>    m_seat_texts;
     std::unordered_map<data_function_t, index_t>    m_indices;
+    std::unordered_map<data_function_t, index_text_t> m_index_texts;
     std::unordered_map<std::string, index_t>        m_images;
     std::unordered_map<std::string, back_t>         m_backs;
     std::unordered_map<std::string, button_t>       m_buttons;
