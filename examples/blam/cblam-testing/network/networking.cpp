@@ -1198,6 +1198,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         return spawns;
     }
 
+    static bool gns_verbose()
+    {
+        static bool const verbose = platform::env::var("COFFEE_GNS_LOG").has_value();
+        return verbose;
+    }
+
     bool in_menu() const
     {
         return m_map && m_map->map->map_type == blam::maptype_t::ui;
@@ -1935,8 +1941,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             },
         });
 
+        /* Per-connection chatter costs frames with many players;
+         * COFFEE_GNS_LOG brings it all back */
         m_utils->SetDebugOutputFunction(
-            k_ESteamNetworkingSocketsDebugOutputType_Everything,
+            gns_verbose() ? k_ESteamNetworkingSocketsDebugOutputType_Everything
+                          : k_ESteamNetworkingSocketsDebugOutputType_Msg,
             [](ESteamNetworkingSocketsDebugOutputType, const char* message) {
                 cDebug("Networking: {}", message);
             });
@@ -2004,9 +2013,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         m_utils->SetGlobalConfigValueString(
             k_ESteamNetworkingConfig_P2P_STUN_ServerList,
             "stun.l.google.com:19302");
-        m_utils->SetGlobalConfigValueInt32(
-            k_ESteamNetworkingConfig_LogLevel_P2PRendezvous,
-            k_ESteamNetworkingSocketsDebugOutputType_Verbose);
+        if(gns_verbose())
+            m_utils->SetGlobalConfigValueInt32(
+                k_ESteamNetworkingConfig_LogLevel_P2PRendezvous,
+                k_ESteamNetworkingSocketsDebugOutputType_Verbose);
         auto config = create_callbacks();
         config.emplace_back();
         config.back().SetInt32(k_ESteamNetworkingConfig_SymmetricConnect, 1);
@@ -2124,9 +2134,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             gateway,
             server_id,
             m_client_auth.type == AuthType::Ed25519 ? "ed25519" : "none");
-        m_utils->SetGlobalConfigValueInt32(
-            k_ESteamNetworkingConfig_LogLevel_P2PRendezvous,
-            k_ESteamNetworkingSocketsDebugOutputType_Verbose);
+        if(gns_verbose())
+            m_utils->SetGlobalConfigValueInt32(
+                k_ESteamNetworkingConfig_LogLevel_P2PRendezvous,
+                k_ESteamNetworkingSocketsDebugOutputType_Verbose);
         m_route = {.kind = route_t::direct, .gateway = gateway};
         m_webrtcBootstrap = new webrtc_signaling::GatewayConnectBootstrap(
             gateway, server_id, m_client_auth, m_worker);
