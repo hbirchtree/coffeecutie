@@ -73,6 +73,10 @@ uniform vec3 ambient;
 uniform vec4 sky_lights[SKY_LIGHTS * 2]; /* direction, color * power */
 #endif
 
+#if MATERIAL == 8
+uniform float inflate; /* spla: the shell stands off the model */
+#endif
+
 varying vec4 frag_uv01;
 varying vec4 frag_uv23;
 varying vec4 frag_uv4l;    /* map 4, lightmap */
@@ -140,6 +144,9 @@ void main()
     vec3 light_dir = probe[1].xyz;
 #endif
     n = normalize(n);
+#if MATERIAL == 8
+    world += n * inflate;
+#endif
 
     frag_uv01 = vec4(map_coord(0), map_coord(1));
     frag_uv23 = vec4(map_coord(2), map_coord(3));
