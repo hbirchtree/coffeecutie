@@ -2687,9 +2687,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     Vecf4 color = tb.remapped_color();
                     if(color == Vecf4{})
                         color = Vecf4{1, 1, 1, 1};
+                    /* Set in the typeface, so the box's own font sizes it even
+                     * without glyphs of its own (Custom Edition's ticker) */
+                    load_typeface();
+                    auto const  own  = font_cache.find(el.font_id);
+                    auto const& size = m_typeface && own != font_cache.end() && own->second.font ? own->second : font_item;
                     push_marquee(
-                        data, font_item, std::u16string(text), min.x + tb.horizontal_offset, max.x,
-                        min.y + static_cast<f32>(tb.vertical_offset) + static_cast<f32>(font_item.font->ascend_height),
+                        data, size, std::u16string(text), min.x + tb.horizontal_offset, max.x,
+                        min.y + static_cast<f32>(tb.vertical_offset) + static_cast<f32>(size.font->ascend_height),
                         color);
                     return false;
                 }
