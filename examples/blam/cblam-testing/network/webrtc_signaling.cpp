@@ -407,6 +407,9 @@ void GatewayConnectBootstrap::Start()
                 fail("no network route could be set up");
                 return;
             }
+            /* Which of our addresses the server may reach us on */
+            for(auto const& candidate : desc->candidates())
+                cDebug("webrtc_signaling: local candidate {}", std::string(candidate));
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 m_pendingOfferSdp   = std::string(*desc);
