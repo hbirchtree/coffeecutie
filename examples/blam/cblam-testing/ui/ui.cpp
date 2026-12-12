@@ -308,6 +308,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     /* Xbox: the noise its selected items and their descriptions carry */
     generation_idx_t                m_plasma_noise;
     generation_idx_t                m_default_font; /*!< for text with none */
+    std::optional<Vecf2>            m_clip_x; /*!< Glyphs are cut to this span, a marquee's box */
     generation_idx_t                m_hud_font;     /*!< hudg's, for messages */
     VirtualKeyboardData             m_keyboard;
     /* The provider row being drawn in place of the widgets' own text */
@@ -1380,11 +1381,70 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         }
     }
 
+    /* One line within [min_x, max_x] in the typeface (the font's size);
+     * scrolling left round the box when it is wider, with a gap before it
+     * comes round again */
+    void push_marquee(
+        widget_data_t& data, FontItem const& font, std::u16string text, f32 min_x, f32 max_x, f32 baseline, Vecf4 const& color)
+    {
+        std::replace(text.begin(), text.end(), u'\n', u' ');
+        /* In word runs, each a typeset line the atlas can hold; the typeface
+         * drops a run's edge spaces, so they are put back between runs */
+        constexpr size_t            run_length = 24;
+        std::vector<std::u16string> runs;
+        std::vector<bool>           spaced; /* a space follows the run */
+        for(std::u16string_view rest = text; !rest.empty();)
+        {
+            size_t end  = rest.size();
+            size_t skip = 0;
+            if(end > run_length)
+            {
+                auto const space = rest.rfind(u' ', run_length);
+                end              = space == rest.npos || space == 0 ? run_length : space;
+                skip             = space == rest.npos || space == 0 ? 0 : 1;
+            }
+            runs.emplace_back(rest.substr(0, end));
+            spaced.push_back(skip != 0);
+            rest.remove_prefix(end + skip);
+        }
+        f32 const        space = measure_menu(font, u"a a", true) - measure_menu(font, u"aa", true);
+        std::vector<f32> widths;
+        f32              width = 0.f;
+        for(size_t i = 0; i < runs.size(); i++)
+            width += widths.emplace_back(measure_menu(font, runs[i], true) + (spaced[i] ? space : 0.f));
+        auto const draw = [&](f32 x) {
+            for(size_t i = 0; i < runs.size(); x += widths[i++])
+                push_menu_text(data, font, runs[i], x, baseline, color, true);
+        };
+        if(width <= max_x - min_x)
+        {
+            draw(min_x);
+            return;
+        }
+        constexpr f32 speed = 40.f; /* UI units a second */
+        f32 const     loop  = width + (max_x - min_x) * .5f;
+        /* Whole milliseconds into the current loop, so floats stay small */
+        auto const period = std::max<long long>(static_cast<long long>(loop / speed * 1000.f), 1);
+        auto const ms     = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+        f32 const shift = static_cast<f32>(ms % period) * (speed / 1000.f);
+        m_clip_x = Vecf2(min_x, max_x);
+        draw(min_x - shift);
+        draw(min_x - shift + loop);
+        m_clip_x.reset();
+    }
+
     void draw_canvas(widget_data_t data, UIDataSource::canvas_t const& canvas, u16 focus)
+    {
+        draw_elements(data, canvas.elements(), focus);
+    }
+
+    void draw_elements(widget_data_t data, std::vector<UIDataSource::canvas_t::element_t> const& elements, u16 focus)
     {
         auto const font   = m_default_font.valid() ? font_cache.find(m_default_font) : font_cache.end();
         u16        button = 0;
-        for(auto const& element : canvas.elements())
+        for(auto const& element : elements)
         {
             bool const  focused = element.button && button++ == focus;
             Vecf2 const min     = Vecf2(data.box.x, data.box.y) + Vecf2(element.box[0], element.box[1]);
@@ -1399,6 +1459,13 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             if(element.text.empty() || font == font_cache.end() || !font->second.font)
                 continue;
             f32 baseline = min.y + static_cast<f32>(font->second.font->ascend_height);
+            if(element.marquee)
+            {
+                push_marquee(
+                    data, font->second, element.text, min.x, min.x + size.x, baseline,
+                    element.bright ? Vecf4(1.f) : Vecf4(.157f, .588f, 1.f, 1.f));
+                continue;
+            }
             for(auto const& line : layout_lines(font->second, element.text, size.x))
             {
                 f32 const indent = element.centred ? (size.x - text_width(font->second, line)) * .5f : 0.f;
@@ -1767,14 +1834,25 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             text, start_x, baseline_y, [&](GlyphEntry const& g, f32 gx, f32 gy) {
                 f32 gx2 = gx + g.bitmap_width;
                 f32 gy2 = gy + g.bitmap_height;
+                f32 u1 = 0.f, u2 = 1.f;
+                if(m_clip_x)
+                {
+                    if(gx2 <= m_clip_x->x || gx >= m_clip_x->y || gx2 <= gx)
+                        return;
+                    f32 const w = gx2 - gx;
+                    if(gx < m_clip_x->x)
+                        u1 = (m_clip_x->x - gx) / w, gx = m_clip_x->x;
+                    if(gx2 > m_clip_x->y)
+                        u2 = 1.f - (gx2 - m_clip_x->y) / w, gx2 = m_clip_x->y;
+                }
 
                 std::array<vertex_t, 6> glyph_verts = {{
-                    {{gx, gy}, {0, 0}},
-                    {{gx2, gy}, {1, 0}},
-                    {{gx2, gy2}, {1, 1}},
-                    {{gx, gy}, {0, 0}},
-                    {{gx2, gy2}, {1, 1}},
-                    {{gx, gy2}, {0, 1}},
+                    {{gx, gy}, {u1, 0}},
+                    {{gx2, gy}, {u2, 0}},
+                    {{gx2, gy2}, {u2, 1}},
+                    {{gx, gy}, {u1, 0}},
+                    {{gx2, gy2}, {u2, 1}},
+                    {{gx, gy2}, {u1, 1}},
                 }};
                 data.vertex_data.insert(
                     data.vertex_data.end(), glyph_verts.begin(), glyph_verts.end());
@@ -2237,10 +2315,11 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         data.instance_data.push_back(inst);
     }
 
-    /* Menu text the tag font can't draw, set in the typeface instead */
-    typeset_entry_t const* typeset_menu(FontItem const& font, std::u16string_view text)
+    /* Menu text the tag font can't draw, or all of it if `always`, set in
+     * the typeface instead, at the font's size */
+    typeset_entry_t const* typeset_menu(FontItem const& font, std::u16string_view text, bool always = false)
     {
-        bool const whole = std::all_of(text.begin(), text.end(), [&font](char16_t c) {
+        bool const whole = !always && std::all_of(text.begin(), text.end(), [&font](char16_t c) {
             return font.glyph_map.contains(static_cast<u16>(c));
         });
         if(whole || screen_size.y <= 0.f)
@@ -2254,32 +2333,49 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         return screen_size.y / 480.f;
     }
 
-    f32 measure_menu(FontItem const& font, std::u16string_view text)
+    f32 measure_menu(FontItem const& font, std::u16string_view text, bool always = false)
     {
-        if(auto const* set = typeset_menu(font, text))
+        if(auto const* set = typeset_menu(font, text, always))
             return set->advance / menu_px();
         return font.measure(text);
     }
 
     void push_menu_text(
-        widget_data_t& data, FontItem const& font, std::u16string_view text, f32 x, f32 baseline, Vecf4 const& color)
+        widget_data_t&      data,
+        FontItem const&     font,
+        std::u16string_view text,
+        f32                 x,
+        f32                 baseline,
+        Vecf4 const&        color,
+        bool                always = false)
     {
-        auto const* set = typeset_menu(font, text);
+        auto const* set = typeset_menu(font, text, always);
         if(!set)
         {
             push_text(data, font, text, x, baseline, color);
             return;
         }
         constexpr u32 font_source = 15u; /* TEX_FONT */
-        Vecf2 const   min         = Vecf2(x, baseline) - set->origin / menu_px();
-        Vecf2 const   max         = min + set->size / menu_px();
+        Vecf2         min         = Vecf2(x, baseline) - set->origin / menu_px();
+        Vecf2         max         = min + set->size / menu_px();
+        f32           u1 = 0.f, u2 = 1.f;
+        if(m_clip_x)
+        {
+            if(max.x <= m_clip_x->x || min.x >= m_clip_x->y || max.x <= min.x)
+                return;
+            f32 const w = max.x - min.x;
+            if(min.x < m_clip_x->x)
+                u1 = (m_clip_x->x - min.x) / w, min.x = m_clip_x->x;
+            if(max.x > m_clip_x->y)
+                u2 = 1.f - (max.x - m_clip_x->y) / w, max.x = m_clip_x->y;
+        }
         std::array<vertex_t, 6> const verts = {{
-            {{min.x, min.y}, {0, 0}},
-            {{max.x, min.y}, {1, 0}},
-            {{max.x, max.y}, {1, 1}},
-            {{min.x, min.y}, {0, 0}},
-            {{max.x, max.y}, {1, 1}},
-            {{min.x, max.y}, {0, 1}},
+            {{min.x, min.y}, {u1, 0}},
+            {{max.x, min.y}, {u2, 0}},
+            {{max.x, max.y}, {u2, 1}},
+            {{min.x, min.y}, {u1, 0}},
+            {{max.x, max.y}, {u2, 1}},
+            {{min.x, max.y}, {u1, 1}},
         }};
         data.vertex_data.insert(data.vertex_data.end(), verts.begin(), verts.end());
         instance_vertex_t inst{};
@@ -2586,6 +2682,17 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     static_cast<f32>(font_item.font->ascend_height) +
                     font_item.font->descend_height +
                     font_item.font->leadin_height;
+                if(m_data && m_data->marquee(el.tag_name))
+                {
+                    Vecf4 color = tb.remapped_color();
+                    if(color == Vecf4{})
+                        color = Vecf4{1, 1, 1, 1};
+                    push_marquee(
+                        data, font_item, std::u16string(text), min.x + tb.horizontal_offset, max.x,
+                        min.y + static_cast<f32>(tb.vertical_offset) + static_cast<f32>(font_item.font->ascend_height),
+                        color);
+                    return false;
+                }
 
                 using just_t = blam::ui_element::text_box_t::justification_t;
                 auto const lines =
@@ -3231,6 +3338,16 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     &screen);
                 if(leaf)
                     leaf->focused = false;
+                if(auto const* top = find_item(screen.stack.back().widget))
+                    if(auto const* overlay = m_data ? m_data->overlay(top->tag_name) : nullptr)
+                        draw_elements(
+                            widget_data_t{
+                                .vertex_data   = vertex_data,
+                                .instance_data = instance_vertex_data,
+                                .box           = screen.box,
+                            },
+                            (*overlay)(),
+                            0xffff);
             }
             m_click_pending = false;
         }

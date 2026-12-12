@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 /* What a provider's function did with a handler's run_function */
@@ -123,6 +124,7 @@ struct UIDataSource : compo::SubsystemBase
             std::array<libc_types::f32, 2> content{};
             std::u16string                 text{};
             bool                           bright{false}; /*!< White text, else the menu's blue */
+            bool                           marquee{false}; /*!< One line, scrolling when too wide */
             bool                           centred{false};
             bool                           button{false};
         };
@@ -130,6 +132,30 @@ struct UIDataSource : compo::SubsystemBase
         std::function<void(libc_types::u16 button)> press;
         std::function<void()>                      leave; /*!< Back was pressed */
     };
+
+    /* Elements drawn over a screen of the map's, by its tag name */
+    using overlay_t = std::function<std::vector<canvas_t::element_t>()>;
+    void bind_overlay(std::string_view screen, overlay_t&& overlay)
+    {
+        m_overlays[std::string(screen)] = std::move(overlay);
+    }
+
+    overlay_t const* overlay(std::string_view screen) const
+    {
+        auto it = m_overlays.find(std::string(screen));
+        return it != m_overlays.end() ? &it->second : nullptr;
+    }
+
+    /* A text box shown as one line that scrolls when it is too wide */
+    void bind_marquee(std::string_view widget)
+    {
+        m_marquees.insert(std::string(widget));
+    }
+
+    bool marquee(std::string_view widget) const
+    {
+        return m_marquees.contains(std::string(widget));
+    }
 
     /* Opened by its name, as a widget by its path */
     void bind_canvas(std::string name, canvas_t&& canvas)
@@ -360,5 +386,7 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<std::string, std::vector<extra_row_t>> m_extra_rows;
     std::unordered_map<std::string, page_t>         m_pages;
     std::unordered_map<std::string, canvas_t>       m_canvases;
+    std::unordered_map<std::string, overlay_t>      m_overlays;
+    std::unordered_set<std::string>                 m_marquees;
     libc_types::u64                                 m_token{0};
 };
