@@ -449,7 +449,10 @@ std::vector<UIDataSource::canvas_t::element_t> lobby_elements(
                        .text = std::move(text), .bright = true, .centred = true, .button = true});
     };
     if(!joined)
-        button(384, u"START");
+    {
+        button(256, u"START");
+        button(384, u"SETTINGS");
+    }
     button(512, u"BACK");
     return out;
 }
@@ -717,6 +720,13 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                         start_multiplayer({});
                         return;
                     }
+                    if(button == 1 && !joined_lobby())
+                    {
+                        UIEvent      ev{.type = UIEvent::open_widget};
+                        UIOpenWidget open{.widget = "bots"};
+                        e.subsystem_cast<UIEventBus>().inject(ev, &open);
+                        return;
+                    }
                     UIEvent      ev{.type = UIEvent::navigation};
                     UINavigation back{.action = UINavigation::back};
                     e.subsystem_cast<UIEventBus>().inject(ev, &back);
@@ -935,6 +945,16 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
                      UINavigation::option, open_bots);
     data.bind_button("splitscreen_pregame_screen", UINavigation::option, open_bots);
+    /* The host's hint for it, under the screen's own */
+    for(auto const* screen : {"connected_pregame_screen", "splitscreen_pregame_screen"})
+        data.bind_overlay(screen, [joined_lobby]() -> std::vector<UIDataSource::canvas_t::element_t> {
+            if(joined_lobby())
+                return {};
+            return {
+                {.box = {130, 444, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\y_butn"},
+                {.box = {152, 444, 120, 24}, .text = u"=SETTINGS"},
+            };
+        });
     if constexpr(xbox_menus)
     {
         /* The Xbox menus' own look: a page on the advanced controls screen */

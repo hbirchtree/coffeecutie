@@ -561,6 +561,7 @@ struct PlayerController
             input.right |= key(CK_Right);
             input.jump |= key(CK_Space);
             input.swap |= key(CK_HTab);
+            input.option |= key(CK_HTab);
             input.reload |= key(CK_r);
             input.grenade_switch |= key(CK_g);
             input.melee |= key(CK_f);
