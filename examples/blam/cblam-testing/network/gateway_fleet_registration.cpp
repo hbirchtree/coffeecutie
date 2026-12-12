@@ -174,7 +174,7 @@ void GatewayFleetRegistration::Start()
     return;
 #endif
 
-    m_ws = std::make_shared<rtc::WebSocket>();
+    m_ws = webrtc_signaling::make_websocket();
     m_ws->onOpen([this]() { onWebSocketOpen(); });
     m_ws->onMessage([this](rtc::message_variant data) {
         if(!std::holds_alternative<std::string>(data))
