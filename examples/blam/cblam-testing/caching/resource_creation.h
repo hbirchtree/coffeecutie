@@ -92,6 +92,9 @@ void setup_config(compo::EntityContainer& e, bool map_selected);
 /* Writes the menu's settings into config.json, keeping the rest */
 void save_settings(compo::EntityContainer& e);
 
+/* network.gateway from config.json, used when --gateway is not given */
+std::string saved_gateway();
+
 /*! config.json's HDR setting, read before the window is made: whether to ask
  *  for an HDR surface, and how far past SDR white highlights may go */
 struct hdr_setting_t

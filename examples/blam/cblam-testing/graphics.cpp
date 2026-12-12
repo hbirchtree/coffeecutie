@@ -773,7 +773,7 @@ i32 blam_main()
 #endif
             {
                 auto& network       = e.register_subsystem_inplace<NetworkConfig>();
-                network.gateway_url = arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string();
+                network.gateway_url = arguments.count("gateway") ? arguments["gateway"].as<std::string>() : saved_gateway();
                 /* Without one, the gateway assigns it */
                 if(arguments.count("gateway-server-id"))
                     network.gateway_server_id = arguments["gateway-server-id"].as<std::string>();
@@ -784,7 +784,7 @@ i32 blam_main()
             alloc_profile_provider(e);
             alloc_game_setup_provider(e);
 #if defined(FEATURE_ENABLE_Net)
-            alloc_server_browser(e, arguments.count("gateway") ? arguments["gateway"].as<std::string>() : std::string(), background_worker);
+            alloc_server_browser(e, e.subsystem_cast<NetworkConfig>().gateway_url, background_worker);
 #endif
             /* The server decides the game; a client is told it */
             if(arguments.count("game-type") && !arguments.count("server"))
@@ -1081,6 +1081,9 @@ i32 blam_main()
             }
 
             setup_config(e, map_was_selected);
+            /* An explicit --gateway (empty clears it) is remembered */
+            if(arguments.count("gateway"))
+                save_settings(e);
             if(arguments.count("streamer-mode"))
                 e.subsystem_cast<ChatState>().streamer_mode = true;
             if(arguments.count("bots"))
