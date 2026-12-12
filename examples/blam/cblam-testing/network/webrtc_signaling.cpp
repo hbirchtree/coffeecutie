@@ -405,6 +405,19 @@ void install_rtc_logger()
     });
 }
 
+std::shared_ptr<rtc::WebSocket> make_websocket()
+{
+#if defined(COFFEE_WASM)
+    /* The browser checks certificates */
+    return std::make_shared<rtc::WebSocket>();
+#else
+    rtc::WebSocketConfiguration config;
+    if(auto const* bundle = std::getenv("SSL_CERT_FILE"))
+        config.caCertificatePemFile = bundle;
+    return std::make_shared<rtc::WebSocket>(std::move(config));
+#endif
+}
+
 GatewayConnectBootstrap::~GatewayConnectBootstrap()
 {
 }
@@ -461,7 +474,7 @@ void GatewayConnectBootstrap::Start()
             fail("no network route to the server could be found");
     });
 
-    m_ws = std::make_shared<rtc::WebSocket>();
+    m_ws = make_websocket();
     m_ws->onOpen([this]() { onWebSocketOpen(); });
     m_ws->onMessage([this](rtc::message_variant data) {
         if(!std::holds_alternative<std::string>(data))
@@ -862,7 +875,7 @@ void GatewayAcceptSignaling::Start()
         }
     });
 
-    m_ws = std::make_shared<rtc::WebSocket>();
+    m_ws = make_websocket();
     m_ws->onOpen([this]() {
 #if !defined(COFFEE_WASM)
         /* See GatewayConnectBootstrap::onWebSocketOpen's comment -- same
@@ -1032,7 +1045,7 @@ GatewayServerRegistration::~GatewayServerRegistration()
 
 void GatewayServerRegistration::Start()
 {
-    m_ws = std::make_shared<rtc::WebSocket>();
+    m_ws = make_websocket();
     m_ws->onOpen([this] {
         cDebug("webrtc_signaling: connected to gateway /server-signal");
         sendRegister();
