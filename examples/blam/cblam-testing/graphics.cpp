@@ -1091,7 +1091,7 @@ i32 blam_main()
             if(arguments.count("streamer-mode"))
                 e.subsystem_cast<ChatState>().streamer_mode = true;
             if(arguments.count("bots"))
-                e.subsystem_cast<GameSetup>().bots = static_cast<u16>(std::clamp(arguments["bots"].as<int>(), 0, 15));
+                e.subsystem_cast<GameSetup>().bots = static_cast<u16>(std::clamp(arguments["bots"].as<int>(), 0, 255));
             if(arguments.count("bot-skill"))
                 e.subsystem_cast<GameSetup>().bot_skill = static_cast<u16>(std::clamp(arguments["bot-skill"].as<int>(), 0, 3));
             if(arguments["relay-only"].as<bool>())
