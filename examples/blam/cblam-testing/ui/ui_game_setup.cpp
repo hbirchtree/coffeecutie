@@ -58,7 +58,7 @@ constexpr std::array<std::string_view, 19> all_multiplayer_maps = {
     "gephyrophobia",
 };
 constexpr bool xbox_menus       = std::is_same_v<halo_version, blam::xbox_version_t>;
-constexpr libc_types::u16 max_bots = 15;
+constexpr libc_types::u16 max_bots = 255;
 constexpr std::array<char const*, 4> bot_skills = {"EASY", "NORMAL", "HEROIC", "LEGENDARY"};
 constexpr auto multiplayer_maps = std::span(all_multiplayer_maps).first<xbox_menus ? 13 : 19>();
 
@@ -993,8 +993,11 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                 .press =
                     [&e, &setup](u16 button) {
                         if(button == 0)
-                            setup.bots = static_cast<u16>((setup.bots + 1) % (max_bots + 1));
-                        else if(button == 1)
+                        {
+                            /* One at a time to 16, then in bigger steps up to the cap */
+                            u16 const step = setup.bots < 16 ? 1 : setup.bots < 64 ? 8 : 32;
+                            setup.bots     = setup.bots >= max_bots ? 0 : std::min<u16>(setup.bots + step, max_bots);
+                        } else if(button == 1)
                             setup.bot_skill = static_cast<u16>((setup.bot_skill + 1) % 4);
                         else
                         {
