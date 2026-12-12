@@ -586,6 +586,25 @@ void main()
 }
 #endif
 
+#if MATERIAL == 8
+/* shader_plasma, lightly: no 3D noise on ES 2, so a fresnel-tinted shell
+ * shimmering over its UVs, scaled by its intensity function */
+uniform vec4 perpendicular; /* tint, brightness */
+uniform vec4 parallel;
+uniform vec4 plasma; /* intensity exponent, intensity, seconds */
+
+void main()
+{
+    float fresnel = frag_reflect.w;
+    vec3  tint    = mix(parallel.rgb, perpendicular.rgb, fresnel);
+    float str     = mix(parallel.a, perpendicular.a, fresnel);
+    vec2  uv      = frag_uv01.xy * 24.0;
+    float noise   = 0.5 + 0.5 * sin(uv.x + plasma.z * 3.0) * sin(uv.y - plasma.z * 2.0);
+    float glow    = pow(noise, max(plasma.x, 0.01)) * plasma.y;
+    gl_FragColor  = vec4(tint * glow * str, glow);
+}
+#endif
+
 #if MATERIAL == 9
 /* shader_model. Multipurpose map: specular b, self-illumination g, colour
  * change a (Xbox: r, g, b). DETAIL_MASK picks what masks the detail map. */

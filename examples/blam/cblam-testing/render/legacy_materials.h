@@ -74,6 +74,7 @@ struct LegacyMaterials
         constants_t                 constants;
         bool                        ok{false};
         bool                        lit{false}; /* reads the lightmap */
+        f32                         inflate{0.f}; /* spla shell offset, wu */
         generation_idx_t            shader{};
     };
 
@@ -382,6 +383,16 @@ struct LegacyMaterials
             c["REFLECTION"]  = out.cube ? "1" : "0";
             break;
         }
+        case blam::tag_class_t::spla: {
+            /* Its offset function pushes the shell off the model */
+            auto const& offset = item.header->as<blam::shader::shader_plasma>()->offset;
+            auto const  src    = static_cast<u32>(offset.source);
+            out.map_uv[0] = Vecf4(1.f, 1.f, 0.f, 0.f);
+            if(context && offset.amount != 0.f && src >= 1 && src <= 4)
+                out.inflate = offset.amount * std::pow(
+                    std::clamp(context->object_function[src - 1], 0.f, 1.f), std::max(offset.exponent, 0.f));
+            break;
+        }
         default:
             return out;
         }
@@ -389,7 +400,8 @@ struct LegacyMaterials
         for(u32 i = 0; i < out.maps.size(); i++)
             c[fmt::format("FORMAT{}", i)] =
                 std::to_string(out.maps[i] ? out.maps[i].format : 0);
-        out.ok  = out.maps[0] || item.tag_class == blam::tag_class_t::sotr;
+        out.ok  = out.maps[0] || item.tag_class == blam::tag_class_t::sotr ||
+                 item.tag_class == blam::tag_class_t::spla;
         out.lit = item.tag_class == blam::tag_class_t::senv ||
                   item.tag_class == blam::tag_class_t::soso;
         return out;
