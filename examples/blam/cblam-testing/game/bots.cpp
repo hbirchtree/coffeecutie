@@ -4,6 +4,7 @@
 #include "caching/caching.h"
 #include "components.h"
 #include "game/game_mode.h"
+#include "loading/blam_files.h"
 #include "network/networking.h"
 #include "physics.h"
 #include "selected_version.h"
@@ -23,9 +24,11 @@ using BotManifest = compo::SubsystemManifest<
         const PlayerInfo,
         const PlayerCamera,
         const Model,
-        const BipedStatus>,
+        const BipedStatus,
+        const BipedEquipment>,
     type_list_t<
         PhysicsBus,
+        const BlamFiles<halo_version>,
         const BSPCache<halo_version>,
         const GameState,
         const GameSetup,
@@ -152,6 +155,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         }
         Vecf3 aim_at{};
         bool  engaged = false;
+        shot_t const shot = shot_of(p, id);
+        bool  too_close   = false;
         if(brain.target)
             if(auto const* cam_t = p.template get<PlayerCamera>(brain.target))
             {
@@ -160,6 +165,11 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 brain.last_seen = aim_at;
                 brain.memory    = memory_time;
                 engaged         = brain.seen_for >= skill.reaction;
+                /* A rocket at the feet, whose splash a dodge doesn't escape */
+                if(auto const* body = p.template get<Model>(brain.target); body && shot.blast > 0.f && shot.gravity <= 0.f)
+                    aim_at = body->position + Vecf3{0.f, 0.f, .1f};
+                too_close = shot.blast > 0.f && glm::distance(eye, aim_at) < shot.blast * 1.5f;
+                aim_at    = arced(eye, aim_at, shot);
             }
         if(!brain.target)
             brain.memory -= dt;
@@ -207,7 +217,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 brain.strafe    = brain.strafe > 0.f ? -1.f : 1.f;
             }
             f32 const range = glm::distance(eye, aim_at);
-            f32 const close = range > keep_far ? 1.f : range < keep_near ? -.6f : 0.f;
+            f32 const close = range > keep_far ? 1.f : range < keep_near || too_close ? -.6f : 0.f;
             move            = Vecf2{close, brain.strafe};
             /* A blow at arm's length */
             if(range < melee_range)
@@ -230,7 +240,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 brain.burst = skill.burst_on;
             else if(brain.burst > 0.f && (brain.burst -= dt) <= 0.f)
                 brain.burst = -skill.burst_off;
-            intent.fire = brain.burst > 0.f && aim_off < fire_cone;
+            intent.fire = brain.burst > 0.f && aim_off < fire_cone && !too_close;
         } else
             brain.burst = 0.f;
     }
@@ -357,6 +367,63 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         }
     }
 
+    /* The held gun's shot: its speed, the gravity on it and its blast */
+    struct shot_t
+    {
+        f32 speed{0.f};   /* wu/s */
+        f32 gravity{0.f}; /* wu/s^2 */
+        f32 blast{0.f};   /* wu */
+    };
+
+    shot_t shot_of(Proxy& p, u64 id)
+    {
+        auto const& files = p.template subsystem<BlamFiles<halo_version>>();
+        auto const* equip = p.template get<BipedEquipment>(id);
+        auto const* gun   = equip ? equip->held(files.load_generation) : nullptr;
+        if(!gun || !gun->tag)
+            return {};
+        auto const& magic  = files.container.magic;
+        auto        weapon = gun->tag->template data<blam::scn::weapon>(magic);
+        if(!weapon.has_value())
+            return {};
+        auto triggers = weapon.value()[0].triggers.data(magic);
+        if(!triggers.has_value() || triggers.value().empty() || !triggers.value()[0].projectile.valid())
+            return {};
+        blam::tag_index_view<halo_version> index(files.container);
+        auto tag = index.find(triggers.value()[0].projectile.tag_id);
+        if(tag == index.end() || !(*tag).matches(blam::tag_class_t::proj))
+            return {};
+        auto proj = (*tag).template data<blam::scn::projectile>(magic);
+        if(!proj.has_value())
+            return {};
+        auto const& tag_  = proj.value()[0];
+        f32 const   speed = tag_.initial_velocity * 30.f;
+        /* As the actors see it: its danger radius, else a slow explosive's
+         * as a grenade's */
+        bool const slow = tag_.detonation_effect.valid() && speed > 0.f && speed <= slow_shot_speed;
+        return {
+            .speed   = speed,
+            .gravity = 9.81f / 3.048f * std::max(tag_.air_gravity_scale, 0.f),
+            .blast   = tag_.danger_radius > 0.f ? tag_.danger_radius : slow ? grenade_danger : 0.f,
+        };
+    }
+
+    /* Where to look for a dropping shot to land on `at`: above it by the
+     * flat arc's elevation, or as far up as reaches */
+    static Vecf3 arced(Vecf3 const& eye, Vecf3 const& at, shot_t const& shot)
+    {
+        Vecf3 const r = at - eye;
+        f32 const   d = glm::length(Vecf2(r));
+        f32 const   v = shot.speed, g = shot.gravity;
+        if(g <= 0.f || v <= 0.f || d < 1e-3f)
+            return at;
+        f32 const disc  = v * v * v * v - g * (g * d * d + 2.f * r.z * v * v);
+        f32 const angle = disc < 0.f ? glm::quarter_pi<f32>() : std::atan((v * v - std::sqrt(disc)) / (g * d));
+        return eye + Vecf3(Vecf2(r), d * std::tan(angle));
+    }
+
+    static constexpr f32   slow_shot_speed = 20.f; /* wu/s and under, an explosive shot */
+    static constexpr f32   grenade_danger  = 2.5f; /* wu, as the actors keep from */
     static constexpr f32   chest_drop      = .25f; /* wu below the eye */
     static constexpr f32   memory_time     = 4.f;  /* s a lost target is chased */
     static constexpr f32   arrive          = 1.f;
