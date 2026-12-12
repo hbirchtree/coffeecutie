@@ -55,29 +55,6 @@ std::u16string to_u16(std::string_view text)
     return out;
 }
 
-/* As much as the join screen's two lines hold */
-std::array<std::u16string, 2> two_lines(std::u16string_view text)
-{
-    constexpr size_t              width = 48;
-    std::array<std::u16string, 2> out;
-    for(auto& line : out)
-    {
-        auto end = std::min(text.find(u'\n'), text.size());
-        if(end > width)
-        {
-            auto const space = text.rfind(u' ', width);
-            end              = space == text.npos || space == 0 ? width : space;
-        }
-        line = text.substr(0, end);
-        text.remove_prefix(end);
-        if(!text.empty() && (text[0] == u'\n' || text[0] == u' '))
-            text.remove_prefix(1);
-    }
-    if(!text.empty())
-        out[1] += u"...";
-    return out;
-}
-
 /* The gateway's websocket address, as the HTTP one its list is served on */
 std::optional<std::string> list_url(std::string const& gateway)
 {
@@ -179,7 +156,7 @@ struct ServerBrowser : compo::SubsystemBase
 
     std::string           gateway;
     std::vector<server_t> servers;
-    std::array<std::u16string, 2> announcement; /*!< By line */
+    std::u16string announcement; /*!< The gateway's, scrolled where too wide */
     u16                   selected{0};
     bool                  fetching{false};
     std::chrono::steady_clock::time_point fetched{};
@@ -340,7 +317,7 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway, rq::ru
                     auto const id    = browser.selected < browser.servers.size() ? browser.servers[browser.selected].id
                                                                                  : std::string();
                     browser.servers  = std::move(found->servers);
-                    browser.announcement = two_lines(to_u16(found->announcement));
+                    browser.announcement = to_u16(found->announcement);
                     auto const at    = std::find_if(
                         browser.servers.begin(), browser.servers.end(), [&id](server_t const& s) { return s.id == id; });
                     browser.selected = at != browser.servers.end() ? static_cast<u16>(at - browser.servers.begin()) : 0;
@@ -453,11 +430,22 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway, rq::ru
     /* Internet mode only, unsorted */
     data.bind_shown("header_lan", [] { return false; });
     data.bind_shown("header_sort_arrows", [] { return false; });
-    /* The two lines under the list hold the gateway's announcement */
+    /* The first line under the list scrolls the gateway's announcement */
     for(auto const* label : {"ticker_player_info_label", "ticker_rules_info_label"})
         data.bind_text(label, [](std::u16string_view) { return std::u16string(); });
-    data.bind_text("ticker_player_info", [&browser](std::u16string_view) { return browser.announcement[0]; });
-    data.bind_text("ticker_rules_info", [&browser](std::u16string_view) { return browser.announcement[1]; });
+    data.bind_marquee("ticker_player_info");
+    data.bind_text("ticker_player_info", [&browser](std::u16string_view) { return browser.announcement; });
+    data.bind_text("ticker_rules_info", [](std::u16string_view) { return std::u16string(); });
+    /* Xbox: the pregame's message field over the list's title */
+    data.bind_overlay("server_list_screen", [&browser]() -> std::vector<UIDataSource::canvas_t::element_t> {
+        if(browser.announcement.empty())
+            return {};
+        return {
+            {.box    = {64, 6, 512, 31},
+             .bitmap = "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\pregame\\pregame_message_field"},
+            {.box = {76, 10, 488, 24}, .text = browser.announcement, .bright = true, .marquee = true},
+        };
+    });
     data.bind_text("server_count_label", [&browser](std::u16string_view) {
         return to_u16(fmt::format("{}", browser.servers.size()));
     });
