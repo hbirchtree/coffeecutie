@@ -16,6 +16,8 @@
 /* The message layouts take u8 from where BlamGraphics includes them */
 using libc_types::u8;
 #include <network/network_events.h>
+#include <network/password_auth.h>
+#include <peripherals/stl/base64.h>
 
 #include <GameNetworkingSockets/steam/isteamnetworkingsockets.h>
 #include <GameNetworkingSockets/steam/isteamnetworkingutils.h>
@@ -68,6 +70,7 @@ struct options_t
     std::string map;
     std::string version{"pc"};
     std::string password;
+    std::string server_key; /* base64, from --server ip:port#auth=ed25519:<key> */
     u32         bots{8};
     f32         seconds{0.f}; /* 0 = until killed */
     u32         seed{1};
@@ -154,13 +157,21 @@ Quatf view_of(bot_t const& bot)
     return Quatf(q.w, q.x, q.y, q.z);
 }
 
-/* Once connected: the password, which the server answers with its invite */
-void authorize(bot_t& bot)
+/* The server's password challenge, answered as a client does: bound to the
+ * key pinned for it. The server follows a match with its invite */
+void authorize(bot_t& bot, nm::AuthChallenge const& challenge)
 {
-    if(g_opt.password.empty())
-        return;
+    static auto const server_key = b64::decode(g_opt.server_key);
+    static auto const key        = g_opt.password.empty() || server_key.empty()
+                                       ? std::nullopt
+                                       : password_auth::derive_key(g_opt.password, server_key);
     nm::ClientAuth auth{};
-    std::strncpy(auth.password.data(), g_opt.password.c_str(), auth.password.size() - 1);
+    if(auto const proof = key ? password_auth::prove(*key, challenge.nonce, server_key) : std::nullopt)
+    {
+        auth.proof = *proof;
+        auth.given = 1;
+    } else if(!g_opt.password.empty())
+        cWarning("bot{}: no answer for the password without the server's key in --server", bot.index);
     send(bot, std::move(auth), true);
 }
 
@@ -203,7 +214,6 @@ void on_status(SteamNetConnectionStatusChangedCallback_t* info)
     {
     case k_ESteamNetworkingConnectionState_Connected:
         bot.state = bot_t::joined;
-        authorize(bot);
         break;
     case k_ESteamNetworkingConnectionState_ClosedByPeer:
     case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
@@ -226,9 +236,11 @@ void connect(bot_t& bot)
         cWarning("Bad server address {}", g_opt.server);
         std::exit(1);
     }
-    SteamNetworkingConfigValue_t config;
-    config.SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, reinterpret_cast<void*>(&on_status));
-    bot.conn = g_gns->ConnectByIPAddress(addr, 1, &config);
+    std::array<SteamNetworkingConfigValue_t, 2> config;
+    config[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, reinterpret_cast<void*>(&on_status));
+    if(!g_opt.server_key.empty())
+        config[1].SetString(k_ESteamNetworkingConfig_PinnedRootCertPublicKey, g_opt.server_key.c_str());
+    bot.conn = g_gns->ConnectByIPAddress(addr, g_opt.server_key.empty() ? 1 : 2, config.data());
     if(bot.conn == k_HSteamNetConnection_Invalid)
         return;
     g_by_conn[bot.conn] = bot.index;
@@ -256,6 +268,9 @@ void handle(bot_t& bot, u8 const* data, u32 size)
     u32 const vsize = size - sizeof(header);
     switch(header.type)
     {
+    case nm::MessageBase::AuthChallenge:
+        each<nm::AuthChallenge>(v, vsize, 1, [&](auto const& m) { authorize(bot, m); });
+        break;
     case nm::MessageBase::GameJoin:
         join(bot);
         break;
@@ -479,8 +494,15 @@ i32 coffee_main(i32, cstring_w*)
     if(g_opt.map.empty())
     {
         cWarning("Usage: BlamBots --map <the server's map> [--halo-version pc|xbox|custom|mcc] "
-                 "[--server ip:port] [--bots n] [--seconds s] [--seed n] [--password p]");
+                 "[--server ip:port[#auth=ed25519:<key>]] [--bots n] [--seconds s] [--seed n] [--password p]");
         return 1;
+    }
+    /* The join string as the server prints it */
+    if(constexpr std::string_view auth = "#auth=ed25519:"; g_opt.server.find(auth) != std::string::npos)
+    {
+        auto const at    = g_opt.server.find(auth);
+        g_opt.server_key = g_opt.server.substr(at + auth.size());
+        g_opt.server.resize(at);
     }
     bool const read = g_opt.version == "xbox"     ? fingerprint<blam::xbox_version_t>(g_opt.map)
                       : g_opt.version == "custom" ? fingerprint<blam::custom_version_t>(g_opt.map)

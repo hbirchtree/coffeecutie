@@ -426,6 +426,58 @@ def run_pinned_cert(args):
     log(f"PASS  (logs in {out})")
 
 
+def run_password(args):
+    """A server password, proven by answering a challenge and never sent.
+
+    The right one gets in with the server's key pinned, a wrong one and none
+    are refused, and without a pinned key the client gives no answer at all.
+    """
+    engine = eng.engine_from_args(args)
+    map_path = eng.fetch_maps(args, [args.map])
+    out = fresh_dir(args.out)
+    key = out / "server_identity.pem"
+    run_checked(["openssl", "genpkey", "-algorithm", "ed25519", "-out", key],
+                "Ed25519 key generation", capture_output=True)
+    pin = _pubkey(key)
+
+    cases = [
+        ("good", pin, "open sesame", lambda r: r["auth"] == "ok"),
+        ("wrong", pin, "open says me", lambda r: r["auth"] == "refused"),
+        ("none", pin, None, lambda r: r["auth"] == "missing"),
+        ("nokey", None, "open sesame", lambda r: r["auth"] == "unanswered" and r["withheld"]),
+    ]
+    verdicts = []
+    for label, case_pin, given, ok in cases:
+        log(f"\n=== {label} ===")
+        result = _pinned_pair(args, engine, map_path, out / label, key, case_pin,
+                              password="open sesame", given=given)
+        log(" ".join(f"{k}={v}" for k, v in result.items()))
+        verdicts.append((label, ok(result), result))
+
+    log("\n=========== password result ===========")
+    for label, ok, result in verdicts:
+        log(f"  {'PASS' if ok else 'FAIL'}  {label}: {result}")
+    if not all(ok for _, ok, _ in verdicts):
+        for label, _, _ in verdicts:
+            dump(f"{label}/client.log (tail)", out / label / "client.log", 40)
+        raise TestFailure("password checks failed")
+    log(f"PASS  (logs in {out})")
+
+
+def _auth_outcome(journal):
+    # What the server made of the client's answer to its challenge
+    outcome = "unanswered"
+    if journal.is_file():
+        for line in journal.read_text(errors="replace").splitlines():
+            with contextlib.suppress(ValueError):
+                entry = json.loads(line)
+                if entry.get("type") == "net_auth_ok":
+                    outcome = "ok"
+                elif entry.get("type") == "net_auth_refused":
+                    outcome = "refused" if entry["data"].get("given") else "missing"
+    return outcome
+
+
 def _pubkey(pem):
     # Ed25519 SubjectPublicKeyInfo: the raw 32-byte key is the tail
     der = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"],
@@ -433,20 +485,22 @@ def _pubkey(pem):
     return base64.b64encode(der[-32:]).decode()
 
 
-def _pinned_pair(args, engine, map_path, out, key, pin):
+def _pinned_pair(args, engine, map_path, out, key, pin, password=None, given=None):
     out = fresh_dir(out)
     target = f"127.0.0.1:{args.port}"
     result = {"connected": False, "trust": "none", "refused": False}
     try:
         server = start_engine("server", engine, map_path, out,
                               plug_path("dummy_plug_net_server.json"), args.run_timeout,
-                              "--listen", target, "--gateway-auth-key", key)
+                              "--listen", target, "--gateway-auth-key", key,
+                              *(["--password", password] if password else []))
         try:
             wait_server_boot(server, "Started server on", args.boot_timeout)
         except TestFailure as e:
             result["error"] = str(e)
             return result
         client_args = ["--server", target] + (["--server-key", pin] if pin else [])
+        client_args += ["--password", given] if given else []
         client = start_engine("client", engine, map_path, out,
                               plug_path("dummy_plug_net_client.json"), args.run_timeout,
                               *client_args)
@@ -463,4 +517,7 @@ def _pinned_pair(args, engine, map_path, out, key, pin):
             result["trust"] = "unauthenticated"
     # Without this a client that never ran would pass the wrong-key case
     result["refused"] = "does not chain to the pinned root" in log_text
+    if password:
+        result["auth"] = _auth_outcome(out / "server_tmp" / "journal.jsonl")
+        result["withheld"] = "Not answering for the password" in log_text
     return result

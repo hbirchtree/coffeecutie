@@ -41,6 +41,7 @@ using Coffee::Logging::cBasicPrint;
 #include "selected_version.h"
 #include "network/combat_sync.h"
 #include "ticks.h"
+#include "password_auth.h"
 #include "webrtc_identity.h"
 
 #include <url/url.h>
@@ -170,16 +171,8 @@ constexpr int close_removed     = k_ESteamNetConnectionEnd_App_Min + 2;
 constexpr int close_password_required = k_ESteamNetConnectionEnd_App_Min + 3;
 constexpr int close_wrong_password    = k_ESteamNetConnectionEnd_App_Min + 4;
 
-/* How long a connection may take to give the server's password */
+/* How long a connection may take to answer the password challenge */
 constexpr auto password_grace = std::chrono::seconds(10);
-
-/* A password as it goes on the wire, cut to fit */
-std::array<char, net_messages::ClientAuth::max_length> password_bytes(std::string_view password)
-{
-    std::array<char, net_messages::ClientAuth::max_length> out{};
-    std::copy_n(password.begin(), std::min(password.size(), out.size()), out.begin());
-    return out;
-}
 
 const std::map<std::string_view, std::pair<Vecf3, Quatf>> birds_eye_positions =
     {
@@ -406,17 +399,40 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         state.last_seen        = std::nullopt;
     }
 
-    /* A connection's password, compared in constant time; it is invited on a
-     * match and closed on anything else */
+    /* Slow by design, so once per hosted game rather than per connection */
+    void derive_password_key()
+    {
+        m_password_key.reset();
+        if(!m_server_password.empty())
+            m_password_key = password_auth::derive_key(m_server_password, m_server_auth.ed25519_public_key);
+    }
+
+    /* Asks a connection to prove it knows the password */
+    void challenge(HSteamNetConnection connection)
+    {
+        if(!m_password_key)
+            derive_password_key();
+        auto const nonce = password_auth::fresh_nonce();
+        if(!nonce || !m_password_key)
+        {
+            server_close_peer_connection(connection, 0, false, "no password challenge");
+            return;
+        }
+        m_connections[connection].auth_nonce = *nonce;
+        send_single(connection, Message<AuthChallenge>({.nonce = *nonce}));
+    }
+
+    /* A connection's answer to its challenge; it is invited on a match and
+     * closed on anything else */
     void admit(HSteamNetConnection connection, ClientAuth const& auth)
     {
-        auto const want = password_bytes(m_server_password);
-        u8         diff = 0;
-        for(size_t i = 0; i < want.size(); i++)
-            diff |= static_cast<u8>(want[i] ^ auth.password[i]);
-        if(diff != 0)
+        auto const& nonce = m_connections[connection].auth_nonce;
+        auto const  want  = nonce && m_password_key
+                                ? password_auth::prove(*m_password_key, *nonce, m_server_auth.ed25519_public_key)
+                                : std::nullopt;
+        if(!auth.given || !want || !password_auth::same(*want, auth.proof))
         {
-            bool const none = auth.password[0] == 0;
+            bool const none = !auth.given;
             journal("net_auth_refused", {{"peer", client_name(connection)}, {"given", !none}});
             server_close_peer_connection(
                 connection,
@@ -447,7 +463,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
     }
 
-    /* Connections that never gave the password */
+    /* Connections that never answered the password challenge */
     void expire_unauthorized()
     {
         auto const                       now = std::chrono::steady_clock::now();
@@ -1556,11 +1572,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 connect->remote = join_string_from_uri(connect->remote);
                 cDebug("Connection requested to server: {}", connect->remote);
                 m_relay_only = connect->relay_only;
-                if(connect->password.size() > ClientAuth::max_length)
-                    cWarning("Password longer than {} bytes, only those are used", ClientAuth::max_length);
                 if(connect->type == ServerConnectEvent::Listen)
                 {
                     m_server_password = connect->password;
+                    m_password_key.reset();
                     m_max_clients     = connect->max_clients;
                 } else
                     m_join_password = connect->password;
@@ -1579,6 +1594,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                      * carry over to a server that never offered one */
                     m_client_auth = {};
                     m_expected_server_identity.clear();
+                    m_challenge_answered = false;
                     /* A gateway join URL carries the key in its fragment and
                      * parses it later; this is the plain-address route in. */
                     if(!connect->server_public_key.empty())
@@ -2237,6 +2253,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             return;
         }
         ensure_server_identity();
+        derive_password_key();
         m_socket =
             m_impl->CreateListenSocketIP(server, config.size(), config.data());
         if(m_socket == k_HSteamListenSocket_Invalid)
@@ -2339,6 +2356,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 : k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All);
 #endif
         ensure_server_identity();
+        derive_password_key();
         m_webrtcServer =
             std::make_unique<webrtc_signaling::GatewayServerRegistration>(
                 gatewayUrl, serverId, m_server_key, m_impl);
@@ -2456,6 +2474,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
              * miss. */
             if(m_connections[info->m_hConn].authorized)
                 invite(info->m_hConn);
+            else
+                challenge(info->m_hConn);
             break;
         }
 
@@ -2528,17 +2548,6 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     m_expected_server_identity);
             }
 #endif
-            /* A password goes only to a server proven to hold the key the
-             * address names; anyone could be answering an address without */
-            if(!m_join_password.empty() && !(authenticated && m_client_auth.type == AuthType::Ed25519))
-            {
-                m_impl->CloseConnection(info->m_hConn, 0, "unverified server", false);
-                m_connections.erase(info->m_hConn);
-                m_connection = {};
-                join_failed("Not sending the password: the address doesn't name the server's key, so it can't be verified.");
-                return;
-            }
-            send_single(info->m_hConn, Message<ClientAuth>({.password = password_bytes(m_join_password)}));
             break;
         }
         case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
@@ -2659,8 +2668,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         {
             if(!connections.empty() && !connections.contains(connection))
                 continue;
-            /* Nothing reaches a connection before it gave the password */
-            if(!info.authorized)
+            /* Before it has proven the password, only the challenge for it */
+            if(!info.authorized && header->type != MessageBase::AuthChallenge)
                 continue;
             messages.push_back(m_utils->AllocateMessage(0));
             auto& message      = messages.back();
@@ -2822,7 +2831,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 }
                 auto const& payload =
                     *reinterpret_cast<MessageBase const*>(message->GetData());
-                /* Until it has given the password, all it may send is that */
+                /* Until it has proven the password, all it may send is that */
                 auto const peer = m_connections.find(message->m_conn);
                 if(peer == m_connections.end() || !peer->second.authorized ||
                    payload.type == MessageBase::ClientAuth)
@@ -4941,6 +4950,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             VALIDATE(KillFeed, KillFeed)
             VALIDATE(PlayerChat, PlayerChatMessage)
             VALIDATE(ClientAuth, ClientAuth)
+            VALIDATE(AuthChallenge, AuthChallenge)
             VALIDATE(PlayerWarp, PlayerWarp)
             VALIDATE(PlayerPlace, PlayerPlace)
         case MessageBase::GameEvent:
@@ -5499,10 +5509,48 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             {m_connection});
     }
 
+    /* The server wants its password. What goes back is bound to the key
+     * pinned for it, so it is worth nothing to anyone else answering the
+     * address; with no pinned key there is nothing to bind it to. */
+    void answer_challenge(AuthChallenge const& challenge)
+    {
+        if(std::exchange(m_challenge_answered, true))
+            return;
+        ClientAuth answer{};
+        if(!m_join_password.empty())
+        {
+            SteamNetConnectionInfo_t info;
+            bool const pinned = m_client_auth.type == AuthType::Ed25519 &&
+                                m_impl->GetConnectionInfo(m_connection, &info) &&
+                                !(info.m_nFlags & k_nSteamNetworkConnectionInfoFlags_Unauthenticated);
+            auto const& server_key = m_client_auth.ed25519_public_key;
+            auto const  key   = pinned ? password_auth::derive_key(m_join_password, server_key) : std::nullopt;
+            auto const  proof = key ? password_auth::prove(*key, challenge.nonce, server_key) : std::nullopt;
+            if(!proof)
+            {
+                m_outbox->flush();
+                m_impl->CloseConnection(m_connection, 0, "unverified server", false);
+                m_connections.erase(m_connection);
+                m_connection = {};
+                join_failed(
+                    pinned ? "Couldn't answer the server's password challenge."
+                           : "Not answering for the password: the address doesn't name the server's key, so it "
+                             "can't be verified.");
+                return;
+            }
+            answer.proof = *proof;
+            answer.given = 1;
+        }
+        send_single(m_connection, Message<ClientAuth>(std::move(answer)));
+    }
+
     void client_receive_payload(Proxy& p, MessageBase const& payload, size_t packet_length)
     {
         switch(payload.type)
         {
+        case MessageBase::AuthChallenge:
+            answer_challenge(payload.value<AuthChallenge>());
+            break;
         case MessageBase::EquipmentSync: {
             for(auto const& held : payload.values<EquipmentSync>())
                 if(!own_idx(held.player_idx))
@@ -6233,7 +6281,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         std::optional<time_point>         last_seen{};
         bool                              invited{false};
         bool verified{false}; /*!< Map fingerprint matched ours */
-        bool authorized{true}; /*!< Gave the server's password, if it has one */
+        bool authorized{true}; /*!< Proved the server's password, if it has one */
+        std::optional<password_auth::bytes_t> auth_nonce{}; /*!< Its challenge, once sent */
         std::chrono::steady_clock::time_point auth_by{}; /*!< Closed if not by then */
         bool tick_synced{false}; /*!< Has had the server's tick clock */
         /* Its input streams, counted since last journaled */
@@ -6550,9 +6599,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
     /* Client-side auth, from the join URL fragment or --server-key. */
     webrtc_signaling::WebrtcAuth m_client_auth;
-    std::string m_server_password; /*!< Listening: what clients must give */
+    std::string m_server_password; /*!< Listening: what clients must prove they know */
+    std::optional<password_auth::bytes_t> m_password_key; /*!< Listening: derived from it */
     u32         m_max_clients{ServerConnectEvent::default_max_clients}; /*!< Listening: connections taken */
-    std::string m_join_password;   /*!< Joining: what to give the server */
+    std::string m_join_password;   /*!< Joining: what to answer a challenge from */
+    bool        m_challenge_answered{false}; /*!< Joining: one answer per join */
     bool        m_spectate{false}; /*!< Joining: watch, not play */
     bool        m_to_menu{false};  /*!< The map last asked for is the menu's */
     ServerConnectEvent           m_join; /*!< The join last asked for */
