@@ -34,8 +34,9 @@ void ProfilingExport()
 
     cVerbose(10, "Checking for network profiling...");
 
+    /* Web builds set it from an embedded URL, empty when none was given */
     auto server = env::var("COFFEE_REPORT_URL");
-    if(!server.has_value())
+    if(!server.has_value() || server->empty())
     {
         cVerbose(10, "Network export cancelled");
         return;
