@@ -414,8 +414,7 @@ i32 blam_main()
             /* Before anything that binds what it keeps across checkpoints */
             auto& save = alloc_save_state(e);
             film::alloc_film_recorder(e, arguments.count("film-record") > 0);
-            if(arguments.count("film"))
-                film::alloc_film_player(e, arguments["film"].as<std::string>());
+            film::alloc_film_player(e, arguments.count("film") ? arguments["film"].as<std::string>() : std::string());
             {
                 std::optional<libc_types::u64> seed;
                 if(arguments.count("seed"))

@@ -21,6 +21,7 @@
 #include <peripherals/stl/time_types.h>
 
 #include <chrono>
+#include <map>
 #include <set>
 #include <ctime>
 #include <filesystem>
@@ -38,6 +39,9 @@ using libc_types::f32;
 
 /* A film's picture, 4:3 */
 static constexpr u32 thumbnail_w = 160, thumbnail_h = 120;
+
+/* Ticks a film from the menu runs on after its last input */
+static constexpr u64 end_ticks = 90;
 
 /* Free camera: radians per mouse step, wu per second */
 static constexpr f32 look_speed = .003f;
@@ -133,6 +137,34 @@ struct FilmRecorder : compo::SubsystemBase
 
 /* Plays a film's pads into the plug's controllers by the tick, so it holds
  * still with the world */
+/* Pads a film started from the menu plays, over the platform's: the
+ * plug's own pads are only there when one was given at launch */
+struct FilmPads
+    : compo::SubsystemBase
+    , comp_app::interfaces::ControllerInput
+{
+    using type = FilmPads;
+
+    comp_app::interfaces::ControllerInput* platform{nullptr};
+    std::map<u32, controller_map>          pads; /*!< Empty while no film plays */
+
+    u32 count() const override
+    {
+        u32 const own = platform ? platform->count() : 0;
+        return pads.empty() ? own : std::max(own, pads.rbegin()->first + 1);
+    }
+    controller_map state(u32 idx) const override
+    {
+        if(auto it = pads.find(idx); it != pads.end())
+            return it->second;
+        return platform && idx < platform->count() ? platform->state(idx) : controller_map{};
+    }
+    comp_app::text_type_t name(u32 idx) const override
+    {
+        return pads.contains(idx) || !platform ? "Film" : platform->name(idx);
+    }
+};
+
 struct FilmPlayer : compo::SubsystemBase
 {
     using type = FilmPlayer;
@@ -161,6 +193,10 @@ struct FilmPlayer : compo::SubsystemBase
     std::optional<u64>            m_first_tick;
     u32                           m_version{1}; /*!< 2: game ticks and 16-bit axes */
     comp_app::dummy_plug::Config* m_plug{nullptr};
+    bool                          m_armed{false}; /*!< Starts at the next restore */
+    FilmPads*                     m_menu_pads{nullptr}; /*!< Fed instead of the plug */
+    std::function<void()>         m_done;
+    std::vector<PlayerCamera*>    m_keyboards; /*!< Seats whose keyboard the film took */
 
     void load(std::string const& path)
     {
@@ -190,10 +226,16 @@ struct FilmPlayer : compo::SubsystemBase
     /* The pads the next tick plays, put in place before it samples them */
     void step(u64 next_tick)
     {
-        if(!m_first_tick || !m_plug || !m_plug->set_pad)
+        if(!m_first_tick || (!m_menu_pads && (!m_plug || !m_plug->set_pad)))
             return;
         for(; m_next < m_pads.size() && m_pads[m_next].tick + *m_first_tick <= next_tick; m_next++)
-            m_plug->set_pad(m_pads[m_next].index, m_pads[m_next].buttons, m_pads[m_next].axes);
+            if(m_menu_pads)
+            {
+                auto& pad = m_menu_pads->pads[m_pads[m_next].index];
+                pad.buttons.d = m_pads[m_next].buttons;
+                std::copy(m_pads[m_next].axes.begin(), m_pads[m_next].axes.end(), pad.axes.d);
+            } else
+                m_plug->set_pad(m_pads[m_next].index, m_pads[m_next].buttons, m_pads[m_next].axes);
     }
 };
 
@@ -376,14 +418,18 @@ void alloc_film_player(compo::EntityContainer& e, std::string const& path)
 {
     auto& player = e.register_subsystem_inplace<FilmPlayer>();
     s_player     = &player;
-    player.load(plug_of(path));
+    if(!path.empty())
+    {
+        player.load(plug_of(path));
+        player.m_armed = true;
+    }
 #if defined(FEATURE_ENABLE_ComponentBundleSetup_DummyPlug)
     player.m_plug = &e.subsystem_cast<comp_app::AppLoader>().config<comp_app::dummy_plug::Config>();
 #endif
     /* Version 2 plays by the game's tick from when the checkpoint is back */
     e.subsystem_cast<GameEventBus>().addEventFunction<WorldRestoreEvent>(
         0, [&player](GameEvent&, WorldRestoreEvent*) {
-            if(player.m_version >= 2 && !player.m_first_tick)
+            if(player.m_armed && player.m_version >= 2 && !player.m_first_tick)
             {
                 player.m_first_tick = 0;
                 cDebug("Film: playing {} pad states by game tick", player.m_pads.size());
@@ -391,7 +437,7 @@ void alloc_film_player(compo::EntityContainer& e, std::string const& path)
         });
     e.subsystem_cast<GameEventBus>().addEventFunction<SyncPointEvent>(
         0, [&e, &player](GameEvent&, SyncPointEvent* sync) {
-            if(!sync->released || sync->name != "checkpoint" || player.m_first_tick || player.m_version >= 2)
+            if(!sync->released || sync->name != "checkpoint" || !player.m_armed || player.m_first_tick || player.m_version >= 2)
                 return;
             player.m_first_tick = e.subsystem_cast<TickClock>().simulated();
             cDebug("Film: playing {} pad states from tick {}", player.m_pads.size(), *player.m_first_tick);
@@ -404,13 +450,93 @@ void alloc_film_player(compo::EntityContainer& e, std::string const& path)
          * having left and rejoins at a fresh spawn */
         for(auto seat : e.select<PlayerCamera, PlayerInfo>())
             if(auto& cam = seat.template get<PlayerCamera>();
-               !seat.template get<PlayerInfo>().is_remote() && cam.controller.index)
+               !seat.template get<PlayerInfo>().is_remote() && cam.controller.index && cam.keyboard.enabled)
+            {
                 cam.keyboard.enabled = false;
+                player.m_keyboards.push_back(&cam);
+            }
         auto const& clock = e.subsystem_cast<TickClock>();
-        player.step((player.m_version >= 2 ? clock.tick() : clock.simulated()) + 1);
+        auto const  tick  = player.m_version >= 2 ? clock.tick() : clock.simulated();
+        player.step(tick + 1);
         if(player.m_free.on)
             fly(e, player.m_free);
+        /* A film from the menu goes back to it a little after its last input */
+        if(player.m_done && player.m_next >= player.m_pads.size() &&
+           tick > *player.m_first_tick + (player.m_pads.empty() ? 0 : player.m_pads.back().tick) + end_ticks)
+        {
+            for(auto* cam : player.m_keyboards)
+                cam->keyboard.enabled = true;
+            player.m_keyboards.clear();
+            player.m_menu_pads->pads.clear();
+            player.m_first_tick.reset();
+            player.m_armed = false;
+            player.m_free  = {};
+            cDebug("Film: played out");
+            std::exchange(player.m_done, {})();
+        }
     });
+}
+
+std::vector<entry_t> list()
+{
+    std::vector<entry_t> out;
+    std::error_code      ec;
+    for(auto const& dir : std::filesystem::directory_iterator(films_dir(), ec))
+    {
+        std::ifstream in(dir.path() / "film.json");
+        auto const    film = nlohmann::json::parse(in, nullptr, false);
+        if(!film.is_object())
+            continue;
+        auto const name = dir.path().filename().string();
+        entry_t    entry{
+               .dir      = dir.path(),
+               .map      = film.value("map", name.substr(0, name.rfind('-', name.rfind('-') - 1))),
+               .game     = film.value("game", std::string()),
+               .recorded = film.value("recorded", std::string()),
+        };
+        if(film.value("film", 1u) < 2)
+            entry.unplayable = "Recorded before films kept game time";
+        else if(!entry.game.empty() && entry.game != halo_version_name)
+            entry.unplayable = fmt::format("Recorded on the {} version", entry.game == "custom" ? "Custom Edition" : entry.game == "pc" ? "PC" : entry.game == "xbox" ? "Xbox" : entry.game);
+        else if(!std::filesystem::exists(dir.path() / "checkpoint.json"))
+            entry.unplayable = "Its checkpoint is missing";
+        out.push_back(std::move(entry));
+    }
+    /* Newest first: the folder ends in the time */
+    std::sort(out.begin(), out.end(), [](entry_t const& a, entry_t const& b) {
+        return a.dir.filename().string().substr(a.map.size()) > b.dir.filename().string().substr(b.map.size());
+    });
+    return out;
+}
+
+void play(compo::EntityContainer& e, entry_t const& film, std::function<void()> done)
+{
+    auto& player = e.subsystem_cast<FilmPlayer>();
+    if(!player.m_menu_pads)
+    {
+        auto& pads              = e.register_subsystem_inplace<FilmPads>();
+        pads.platform           = e.replace_service<comp_app::ControllerInput>(&pads);
+        player.m_menu_pads      = &pads;
+    }
+    player.m_pads.clear();
+    player.m_next = 0;
+    player.m_first_tick.reset();
+    player.load((film.dir / "film.json").string());
+    player.m_armed = true;
+    player.m_done  = std::move(done);
+    /* The film's controllers are in from the start, idle */
+    for(auto const& pad : player.m_pads)
+        player.m_menu_pads->pads.try_emplace(pad.index);
+    e.subsystem_cast<SaveState>().load_file((film.dir / "checkpoint.json").string(), SaveState::file_settle_frames, film.map);
+    cDebug("Film: {} from the menu, {} pad states", film.dir.string(), player.m_pads.size());
+}
+
+std::vector<u32> controllers(compo::EntityContainer& e)
+{
+    std::set<u32> out;
+    for(auto const& pad : e.subsystem_cast<FilmPlayer>().m_pads)
+        out.insert(pad.index);
+    return {out.begin(), out.end()};
 }
 
 /* Every local player spawned and alive */
