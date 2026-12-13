@@ -1107,25 +1107,37 @@ def emscripten_plan(
     )
 
     def clone_and_install_emsdk(root=toolchain_root, ver=emsdk_version):
-        subprocess.run(
-            [
-                "git", "clone",
-                "https://github.com/emscripten-core/emsdk.git",
-                str(root),
-            ],
-            check=True,
-        )
+        if root.is_dir():
+            subprocess.run(["git", "-C", str(root), "pull", "--ff-only"], check=True)
+        else:
+            subprocess.run(
+                [
+                    "git", "clone",
+                    "https://github.com/emscripten-core/emsdk.git",
+                    str(root),
+                ],
+                check=True,
+            )
         subprocess.run([str(root / "emsdk"), "install", ver], check=True)
         subprocess.run([str(root / "emsdk"), "activate", ver], check=True)
         print("::info::Transplanting patched Emscripten.cmake into EMSDK")
         shutil.copy2(patched_emscripten_cmake, emsdk_cmake_dst)
 
+    def emsdk_up_to_date(root=toolchain_root, ver=emsdk_version):
+        if not root.is_dir():
+            return False
+        # A user-supplied root, or an unpinned version, is used as found
+        if root != default_root or ver == "latest":
+            return True
+        installed = root / "upstream/emscripten/emscripten-version.txt"
+        return installed.is_file() and installed.read_text().strip().strip('"') == ver
+
     plan.add(PythonStep(
         name="emsdk-setup",
         fn=clone_and_install_emsdk,
         description=f"Clone and install emsdk {emsdk_version} into {toolchain_root}",
-        skip_if=lambda: toolchain_root.is_dir(),
-        skip_reason=f"{toolchain_root} already exists, using compiler on disk",
+        skip_if=emsdk_up_to_date,
+        skip_reason=f"emsdk {emsdk_version} already installed in {toolchain_root}",
     ))
 
     plan.add(SourceEnvStep(
