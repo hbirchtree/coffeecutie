@@ -287,7 +287,11 @@ struct MapVerify
     MapFingerprint fingerprint{};
 };
 
-/*! Server -> client as soon as it is connected, if it has a password */
+/*! What a client and server must agree on to talk at all. Bump it on any
+ *  change to a message or network event: layout, type numbering or meaning */
+constexpr libc_types::u32 protocol_version = 1;
+
+/*! Server -> client as soon as it is connected */
 struct AuthChallenge
 {
     static constexpr auto message_type = MessageBase::AuthChallenge;
@@ -296,13 +300,16 @@ struct AuthChallenge
 };
 
 /*! Client -> server, answering AuthChallenge; the server admits nothing else
- *  until the proof matches. See password_auth.h */
+ *  until its protocol, and proof if it has a password, match. See password_auth.h */
 struct ClientAuth
 {
     static constexpr auto message_type = MessageBase::ClientAuth;
+    /*! The body of one sent before protocol, which counts as 0 */
+    static constexpr libc_types::u32 unversioned_size = 36;
 
     std::array<libc_types::u8, 32> proof{};
     libc_types::u32                given{0}; /*!< 0: it has no password to try */
+    libc_types::u32                protocol{protocol_version};
 };
 
 struct GameLoadState
@@ -968,10 +975,10 @@ struct alignas(8) PlayerChatMessage
  */
 static_assert(sizeof(Message<GameJoin>) == 68);
 static_assert(sizeof(Message<MapVerify>) == 32);
-static_assert(sizeof(Message<ClientAuth>) == sizeof(MessageBase) + 36);
+static_assert(sizeof(Message<ClientAuth>) == sizeof(MessageBase) + ClientAuth::unversioned_size + 4);
 static_assert(sizeof(Message<AuthChallenge>) == sizeof(MessageBase) + 32);
 /* BlamGCGateway answers the challenge by these numbers */
-static_assert(MessageBase::ClientAuth == 42 && MessageBase::AuthChallenge == 44);
+static_assert(MessageBase::ClientAuth == 42 && MessageBase::AuthChallenge == 44 && protocol_version == 1);
 static_assert(sizeof(EntityTag) == 12);
 static_assert(sizeof(EntitySpawn) == 96);
 static_assert(sizeof(SpawnRequest) == 64);
