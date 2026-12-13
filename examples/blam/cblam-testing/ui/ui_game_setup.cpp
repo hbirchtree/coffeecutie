@@ -1169,7 +1169,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         return true;
     });
     data.bind_overlay("multiplayer_type_select_screen", [] -> std::vector<UIDataSource::canvas_t::element_t> {
-        return {{.box = {40, 444, 160, 24}, .text = u"X=FILMS"}};
+        /* PC's corner holds the profile's name */
+        return {{.box = {xbox_menus ? 40.f : 200.f, 444, 160, 24}, .text = u"X=FILMS"}};
     });
     data.bind_canvas(
         "films",
