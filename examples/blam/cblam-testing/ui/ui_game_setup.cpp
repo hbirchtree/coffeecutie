@@ -26,10 +26,47 @@
 #include <map>
 #include <span>
 
+#if !defined(COFFEE_WASM) && !defined(_WIN32)
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 using libc_types::u16;
 using platform::url::Path;
 
 namespace {
+
+/* Where a hosted game listens */
+constexpr std::string_view host_endpoint = "0.0.0.0:2302";
+constexpr std::string_view host_port     = "2302";
+
+/* This machine's address on the network it routes out of: a UDP socket
+ * aimed outward picks it, without sending anything */
+std::optional<std::string> lan_address()
+{
+#if !defined(COFFEE_WASM) && !defined(_WIN32)
+    int const fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if(fd < 0)
+        return std::nullopt;
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port   = htons(9);
+    ::inet_pton(AF_INET, "192.0.2.1", &to.sin_addr);
+    sockaddr_in self{};
+    socklen_t   length = sizeof(self);
+    bool const  routed = ::connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0 &&
+                        ::getsockname(fd, reinterpret_cast<sockaddr*>(&self), &length) == 0;
+    ::close(fd);
+    char text[INET_ADDRSTRLEN]{};
+    if(!routed || !::inet_ntop(AF_INET, &self.sin_addr, text, sizeof(text)))
+        return std::nullopt;
+    return std::string(text);
+#else
+    return std::nullopt;
+#endif
+}
 
 /* Same order as ui\shell\main_menu\map_list and the sp_levels pictures */
 constexpr std::array<std::string_view, 10> campaign_maps = {
@@ -651,7 +688,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         GameEvent          ev{GameEvent::ServerConnect};
         ServerConnectEvent connect{
             .type        = ServerConnectEvent::Listen,
-            .remote      = "0.0.0.0:2302",
+            .remote      = std::string(host_endpoint),
             .server_name = setup.server_name,
             .password    = setup.server_password,
         };
@@ -890,6 +927,17 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             return std::u16string(utf8::utf8to16(setup.server_name));
         auto const& profile = e.subsystem_cast<PlayerProfile>();
         return profile.at(profile.selected).name;
+    });
+    /* Where players will find it once it starts */
+    using lan_t = std::pair<std::chrono::steady_clock::time_point, std::optional<std::string>>;
+    data.bind_text("server_ip_value_label", [&e, lan = std::make_shared<lan_t>()](std::u16string_view) {
+        auto const& net = e.subsystem_cast<NetworkConfig>();
+        if(net.relay_only && !net.gateway_url.empty())
+            return std::u16string(u"GATEWAY RELAY");
+        /* Asked again every few seconds, not every frame */
+        if(auto const now = std::chrono::steady_clock::now(); now >= lan->first)
+            *lan = {now + std::chrono::seconds(5), lan_address()};
+        return lan->second ? utf8::utf8to16(*lan->second + ":" + std::string(host_port)) : std::u16string(u"UNKNOWN");
     });
     data.bind_text("server_password_value_label", [&setup](std::u16string_view) {
         return setup.server_password.empty() ? std::u16string(u"NONE")
