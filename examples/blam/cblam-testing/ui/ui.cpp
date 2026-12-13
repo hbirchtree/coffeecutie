@@ -1022,6 +1022,21 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         return static_cast<u16>(host.children.size() - 1);
     }
 
+    /* The row provider rows look like: the last own row with a spinner, so
+     * a value shows as one, else the last row */
+    u16 style_row(UIElementItem const& host)
+    {
+        using widget_type = blam::ui_element::widget_type_t;
+        u16 const last = template_row(host);
+        for(size_t i = last + 1u; i-- > 0;)
+            if(auto const* item = find_item(host.children[i]); item && item->tag_name.starts_with("op_"))
+                for(auto child : item->children)
+                    if(auto const* inner = find_item(child);
+                       inner && inner->ui_element->widget_type == widget_type::spinner_list)
+                        return static_cast<u16>(i);
+        return last;
+    }
+
     /* A provider's binding wins over the screen's own copy */
     u16 spinner_get(UIScreen const* screen, UIElementItem const& el) const
     {
@@ -2829,7 +2844,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     below = std::min(below, top);
             if(f32 const room = below - row_top - spacing; !rows->empty() && room < spacing * static_cast<f32>(rows->size()))
                 spacing = static_cast<i16>(std::max(room / static_cast<f32>(rows->size()), spacing * .75f));
-            UIElementItem* row_item = find_item(host->children[at]);
+            u16 const      look     = style_row(*host);
+            UIElementItem* row_item = find_item(host->children[look]);
             for(auto const& [i, row] : stl_types::const_enumerate(*rows))
             {
                 bool const focused = screen && !screen->stack.empty() && screen->stack.back().extra == i;
@@ -2837,10 +2853,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 if(row_item)
                     row_item->focused = focused;
                 traverse_widget(
-                    host->children[at],
+                    host->children[look],
                     layout_data_t{
                         .origin = root,
-                        .frame  = frame + Vecf2(last.horizontal_offset,
+                        .frame  = frame + Vecf2(children.value()[look].horizontal_offset,
                                                base + spacing * static_cast<i32>(i + 1)),
                     },
                     visit);
