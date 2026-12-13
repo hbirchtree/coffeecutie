@@ -15,6 +15,7 @@
 #include "coffee/graphics/apis/gleam/rhi_texture.h"
 #include "coffee/graphics/apis/gleam/rhi_vertex.h"
 #include "components.h"
+#include "network/networking.h"
 #include "data.h"
 #include "entity_container.h"
 #include "peripherals/concepts/graphics_api.h"
@@ -44,7 +45,7 @@ namespace cursed {
 
 using RS2CacheLoaderManifest = compo::SubsystemManifest<
     compo::type_list_t<PlayerCamera, PlayerInfo>,
-    compo::type_list_t<BlamResources, GameEventBus>,
+    compo::type_list_t<BlamResources, GameEventBus, NetworkState const>,
     compo::empty_list_t>;
 
 struct RS2CacheLoader
@@ -147,9 +148,9 @@ struct RS2CacheLoader
         on_physics_built = rq::runtime_queue::BindToQueue(
             std::function<void(std::shared_ptr<PhysicsRegion>)>(
                 [this](std::shared_ptr<PhysicsRegion> region) {
-                    if(!in_ring(region->coord, wanted_center))
-                        return; // moved on while building — drop it
                     u64 k = region_key(region->coord.x, region->coord.y);
+                    if(!wanted_physics(region->coord) || physics_bodies.contains(k))
+                        return; // moved on while building, or built again for drawing
                     physics_bodies.insert(k);
                     Physics::Event event{
                         .type = Physics::Event::BodyCreationPrebuilt};
@@ -326,16 +327,30 @@ struct RS2CacheLoader
                std::abs(coord.y - center.y) <= 1;
     }
 
-    // Main thread: evict regions outside the new 3×3, request missing ones
-    // from the worker. Already-resident regions are untouched — a border
-    // cross only builds the new row/column.
-    void request_surrounding(i32 rx, i32 ry)
+    static bool in_rings(Veci2 coord, std::vector<Veci2> const& centers)
     {
-        wanted_center = {rx, ry};
+        return std::ranges::any_of(centers, [coord](Veci2 c) { return in_ring(coord, c); });
+    }
 
+    /* Drawn: around the local views. Collided with: around everyone this
+     * peer simulates, so a server holds the ground under remote players */
+    bool wanted_draw(Veci2 coord) const
+    {
+        return in_rings(coord, draw_centers);
+    }
+    bool wanted_physics(Veci2 coord) const
+    {
+        return in_rings(coord, physics_centers);
+    }
+
+    // Main thread: evict regions outside the wanted rings, request missing
+    // ones from the worker. Already-resident regions are untouched — a border
+    // cross only builds the new row/column.
+    void request_wanted()
+    {
         bool dirty = false;
         for(auto it = resident.begin(); it != resident.end();)
-            if(!in_ring(it->second.data->coord, wanted_center))
+            if(!wanted_draw(it->second.data->coord))
             {
                 // free the GPU slots; no data movement
                 vertex_alloc.free(it->second.vrange);
@@ -350,7 +365,7 @@ struct RS2CacheLoader
         for(auto it = physics_bodies.begin(); it != physics_bodies.end();)
         {
             Veci2 coord{i32(*it >> 32), i32(u32(*it))};
-            if(!in_ring(coord, wanted_center))
+            if(!wanted_physics(coord))
             {
                 Physics::Event       event{.type = Physics::Event::BodyRemoval};
                 Physics::BodyRemoval removal{.entity_id = *it};
@@ -363,11 +378,22 @@ struct RS2CacheLoader
         sync_link_bodies();
 #endif
 
-        for(i32 x = rx - 1; x <= rx + 1; ++x)
-            for(i32 y = ry - 1; y <= ry + 1; ++y)
+        std::set<u64> wanted;
+        for(auto const* centers : {&draw_centers, &physics_centers})
+            for(auto c : *centers)
+                for(i32 x = c.x - 1; x <= c.x + 1; ++x)
+                    for(i32 y = c.y - 1; y <= c.y + 1; ++y)
+                        wanted.insert(region_key(x, y));
+        for(u64 const k : wanted)
             {
-                u64 k = region_key(x, y);
-                if(resident.contains(k) || pending.contains(k))
+                i32 const x = i32(k >> 32), y = i32(u32(k));
+                bool const draw_missing = wanted_draw({x, y}) && !resident.contains(k);
+#if defined(FEATURE_ENABLE_BULLET3)
+                bool const physics_missing = wanted_physics({x, y}) && !physics_bodies.contains(k);
+#else
+                bool const physics_missing = false;
+#endif
+                if((!draw_missing && !physics_missing) || pending.contains(k))
                     continue;
                 pending.insert(k);
                 auto queued = rq::runtime_queue::QueueImmediate(
@@ -482,7 +508,7 @@ struct RS2CacheLoader
             Veci2       coord{
                 l.from_x / rs2::REGION_SIZE, l.from_y / rs2::REGION_SIZE};
             u64  id   = link_body_bit | u64(i);
-            bool want = in_ring(coord, wanted_center);
+            bool want = wanted_physics(coord);
             bool have = link_bodies.contains(id);
             if(want == have)
                 continue;
@@ -526,8 +552,8 @@ struct RS2CacheLoader
     {
         u64 k = region_key(data->coord.x, data->coord.y);
         pending.erase(k);
-        if(!in_ring(data->coord, wanted_center))
-            return; // moved on while this was building — drop it
+        if(!wanted_draw(data->coord))
+            return; // moved on while building, or only collided with — drop it
         if(data->meshes.empty())
             return; // not in the map index (ocean)
 
@@ -715,6 +741,7 @@ struct RS2CacheLoader
 
     virtual void start_restricted(Proxy& p, time_point const&) final
     {
+        update_centers(p);
         PlayerCamera* camera{};
         for(auto e : p.select<PlayerCamera, PlayerInfo>())
         {
@@ -818,12 +845,39 @@ struct RS2CacheLoader
         }
 #endif
 
-        current_region = to_rs2_region(camera->camera.position);
-        if(current_region != last_region)
+        last_region = to_rs2_region(camera->camera.position);
+    }
+
+    /* The local views' regions, and the regions of everyone this peer
+     * simulates: its seats and bots, and on a server the remote players */
+    void update_centers(Proxy& p)
+    {
+        std::vector<Veci2> draw, physics;
+        /* A client takes remote bodies from the server, and needs no ground under them */
+        bool const client = p.template subsystem<NetworkState const>().remote_player_idx.has_value();
+        auto const add = [](std::vector<Veci2>& to, Veci2 c) {
+            if(std::ranges::find(to, c) == to.end())
+                to.push_back(c);
+        };
+        for(auto e : p.select<PlayerCamera, PlayerInfo>())
         {
-            request_surrounding(current_region.x, current_region.y);
-            last_region = current_region;
+            auto const& [cam, info] = e.components();
+            if(!info.spawned || seat_unused(info, cam))
+                continue;
+            Veci2 const region = to_rs2_region(cam.camera.position);
+            if(info.is_local_seat() && cam.is_active())
+                add(draw, region);
+            if(info.mode.physics || info.mode.simulated || (info.is_remote() && !client))
+                add(physics, region);
         }
+        auto const by_key = [](Veci2 c) { return region_key(c.x, c.y); };
+        std::ranges::sort(draw, {}, by_key);
+        std::ranges::sort(physics, {}, by_key);
+        if(draw == draw_centers && physics == physics_centers)
+            return;
+        draw_centers    = std::move(draw);
+        physics_centers = std::move(physics);
+        request_wanted();
     }
 
     /* Drawn with the opaque world, so the sky, transparents and effects go over it */
@@ -916,7 +970,7 @@ struct RS2CacheLoader
 
     std::map<u64, ResidentRegion> resident;
     std::set<u64>                 pending;
-    Veci2                         wanted_center{};
+    std::vector<Veci2>            draw_centers, physics_centers;
 
     const f32 world_scale{200.f};
 
