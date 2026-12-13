@@ -708,8 +708,6 @@ std::optional<text_input::event> text_input::next()
     try
     {
         auto units = own_activity()[pollTextInput]();
-        if(!units.arrayRef.instance)
-            return std::nullopt;
         std::u16string utf16;
         for(auto unit : *units)
             utf16.push_back(static_cast<char16_t>(unit));

@@ -147,10 +147,10 @@ class CoffeeNativeActivity : NativeActivity() {
         synchronized(textEvents) { textEvents.clear() }
     }
 
-    /* Called from native code until null: "w" + text written, "e" + the
-     * composition, as UTF-16 */
-    fun pollTextInput(): CharArray? =
-        synchronized(textEvents) { textEvents.poll() }?.toCharArray()
+    /* Called from native code until empty: "w" + text written, "e" + the
+     * composition, as UTF-16. Never null, jnipp throws on a null array */
+    fun pollTextInput(): CharArray =
+        synchronized(textEvents) { textEvents.poll() }?.toCharArray() ?: CharArray(0)
 
     private var hdrView: SurfaceView? = null
 
