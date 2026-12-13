@@ -2737,6 +2737,18 @@ struct PhysicsSystem
                     }
                     continue;
                 }
+                /* Moving and hollow: a thin slab per surface, so a bay or
+                 * cockpit stays open where one hull would fill it in */
+                if(!node.polygons.empty() && !body_create.posed && body_create.group != Physics::BodyCreationShape::Character)
+                {
+                    btTransform identity;
+                    identity.setIdentity();
+                    auto slabs = slabs_of(node, body_create.offset);
+                    for(auto const& slab : *slabs)
+                        compound->addChildShape(identity, slab.get());
+                    entity_body.shared_shapes.push_back(std::move(slabs));
+                    continue;
+                }
                 auto hull = std::make_unique<btConvexHullShape>();
                 for(auto const& pt : node.points)
                 {
@@ -4146,6 +4158,8 @@ struct PhysicsSystem
         /* Children of a compound world_shape */
         std::vector<std::unique_ptr<btTriangleMesh>>   child_meshes; /* under hollow children */
         std::vector<std::unique_ptr<btCollisionShape>> child_shapes;
+        /* Hollow nodes' slabs, shared between bodies of one kind */
+        std::vector<std::shared_ptr<std::vector<std::shared_ptr<btConvexHullShape>> const>> shared_shapes;
         std::unique_ptr<btCollisionShape>              foot; /* past the hull children */
         std::unique_ptr<btCollisionShape>               world_shape;
         std::unique_ptr<btRigidBody>                world_body;
@@ -4557,6 +4571,77 @@ struct PhysicsSystem
         btVector3   velocity{0, 0, 0}; /*!< Over the last step */
     };
     static constexpr f32           hull_margin  = .005f;
+    static constexpr f32           slab_thickness = .08f; /*!< A hollow node's walls, inward from each surface */
+    static constexpr size_t        piece_faces    = 48;   /*!< At most these surfaces in one piece of a hollow node */
+    static constexpr f32           piece_size     = .6f;  /*!< And no wider than this */
+    static constexpr u32           piece_depth    = 6;    /*!< Yet split at most so often: 64 pieces */
+
+    /* A hollow node cut into small convex pieces: its surfaces split in
+     * space until each piece is small, each piece the hull of its surfaces
+     * and their inward slabs. Openings wider than a piece stay open. Built
+     * once per node and offset while any body holds them */
+    using slabs_t = std::vector<std::shared_ptr<btConvexHullShape>>;
+    std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<slabs_t const>> m_slabs;
+
+    std::shared_ptr<slabs_t const> slabs_of(CollisionGeometry::node_t const& node, Vecf3 const& offset)
+    {
+        auto const key = std::tuple{static_cast<void const*>(node.polygons.data()), offset.x, offset.y, offset.z};
+        if(auto cached = m_slabs[key].lock())
+            return cached;
+        struct face_t
+        {
+            Vecf3              centre{0.f};
+            std::vector<Vecf3> points; /* the polygon and its inward copy */
+        };
+        std::vector<face_t> faces;
+        for(auto const& face : node.polygons)
+        {
+            if(face.size() < 3)
+                continue;
+            Vecf3 normal{0.f};
+            for(size_t i = 0; i < face.size(); i++)
+                normal += glm::cross(face[i], face[(i + 1) % face.size()]);
+            if(glm::dot(normal, normal) < 1e-12f)
+                continue;
+            Vecf3 const inward = -glm::normalize(normal) * slab_thickness;
+            auto&       f      = faces.emplace_back();
+            for(auto const& pt : face)
+            {
+                f.centre += pt / static_cast<f32>(face.size());
+                f.points.push_back(pt + offset);
+                f.points.push_back(pt + offset + inward);
+            }
+        }
+        auto built = std::make_shared<slabs_t>();
+        auto piece = [&](auto& self, std::span<face_t> part, u32 depth) -> void {
+            Vecf3 lo(std::numeric_limits<f32>::max()), hi(std::numeric_limits<f32>::lowest());
+            for(auto const& f : part)
+                for(auto const& pt : f.points)
+                    lo = glm::min(lo, pt), hi = glm::max(hi, pt);
+            Vecf3 const extent = hi - lo;
+            i32 const   axis   = extent.x >= extent.y && extent.x >= extent.z ? 0 : extent.y >= extent.z ? 1 : 2;
+            if(part.size() > 1 && depth < piece_depth && (part.size() > piece_faces || extent[axis] > piece_size))
+            {
+                auto const mid = part.begin() + static_cast<std::ptrdiff_t>(part.size() / 2);
+                std::nth_element(part.begin(), mid, part.end(), [axis](face_t const& a, face_t const& b) {
+                    return a.centre[axis] < b.centre[axis];
+                });
+                self(self, std::span<face_t>(part.begin(), mid), depth + 1);
+                self(self, std::span<face_t>(mid, part.end()), depth + 1);
+                return;
+            }
+            auto hull = std::make_shared<btConvexHullShape>();
+            for(auto const& f : part)
+                for(auto const& pt : f.points)
+                    hull->addPoint(btVector3(pt.x, pt.y, pt.z), false);
+            hull->setMargin(hull_margin);
+            hull->recalcLocalAabb();
+            built->push_back(std::move(hull));
+        };
+        piece(piece, std::span<face_t>(faces), 0);
+        m_slabs[key] = built;
+        return built;
+    }
     static constexpr f32           foot_radius  = .02f; /* wu */
     /* Friction of a biped standing still */
     static constexpr f32 standing_friction    = 1.f;
