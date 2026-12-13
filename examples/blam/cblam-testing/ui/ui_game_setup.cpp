@@ -9,6 +9,7 @@
 #include "ui/ui_caching.h"
 #include "ui/ui_data.h"
 #include "ui/ui_profile.h"
+#include "game/film.h"
 #include "game/game_mode.h"
 #include "game/save_state.h"
 #include "game/variants.h"
@@ -1158,6 +1159,87 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     };
     data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
                      UINavigation::option, open_bots);
+    /* X on the multiplayer menu lists the films kept, newest first */
+    auto film_focus = std::make_shared<u16>(0);
+    data.bind_button("multiplayer_type_select_screen", UINavigation::option_2, [&e, film_focus](u32 seat) {
+        *film_focus = 0;
+        UIEvent      ev{.type = UIEvent::open_widget};
+        UIOpenWidget open{.seat_idx = seat, .widget = "films"};
+        e.subsystem_cast<UIEventBus>().inject(ev, &open);
+        return true;
+    });
+    data.bind_overlay("multiplayer_type_select_screen", [] -> std::vector<UIDataSource::canvas_t::element_t> {
+        return {{.box = {40, 444, 160, 24}, .text = u"X=FILMS"}};
+    });
+    data.bind_canvas(
+        "films",
+        {
+            .elements =
+                [film_focus] {
+                    using element_t = UIDataSource::canvas_t::element_t;
+                    auto const text = [](std::string const& line) { return utf8::utf8to16(utf8::replace_invalid(line)); };
+                    std::vector<element_t> out = {
+                        {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\gradient_big"},
+                        {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\join_game_border"},
+                        {.box = {40, 40, 560, 40}, .text = u"FILMS", .bright = true},
+                        {.box = {40, 444, 560, 24}, .text = u"A=PLAY  B=BACK"},
+                    };
+                    auto const films = film::list();
+                    if(films.empty())
+                    {
+                        out.push_back({.box = {40, 120, 560, 60}, .text = u"No films yet. F8 records one in a game."});
+                        return out;
+                    }
+                    /* Rows scroll to keep the focus in view; those out of it
+                     * stay buttons, drawn as nothing */
+                    constexpr size_t shown = 7;
+                    size_t const     focus = std::min<size_t>(*film_focus, films.size() - 1);
+                    size_t const     first = std::min(focus - std::min(focus, shown / 2), films.size() - std::min(films.size(), shown));
+                    for(size_t i = 0; i < films.size(); i++)
+                    {
+                        auto const& film = films[i];
+                        if(i < first || i >= first + shown)
+                        {
+                            out.push_back({.box = {0, 0, 0, 0}, .button = true});
+                            continue;
+                        }
+                        auto const label = film.unplayable && !film.game.empty() ? fmt::format("{} [{}]", film.map, film.game) : film.map;
+                        out.push_back({.box = {40, 100 + f32(i - first) * 40, 260, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm",
+                                       .text = text(label), .bright = i == focus, .marquee = true, .button = true});
+                    }
+                    /* The focused film; the thumbnail goes in the frame above its details */
+                    auto const& film = films[focus];
+                    out.push_back({.box = {322, 96, 290, 300}, .bitmap = "ui\\shell\\bitmaps\\sel_list_desc_bkd", .content = {220, 335}});
+                    out.push_back({.box = {340, 230, 260, 24}, .text = text(film.map), .bright = true, .marquee = true});
+                    out.push_back({.box = {340, 256, 260, 24}, .text = text(film.recorded.empty() ? "Recorded before films kept a date" : film.recorded)});
+                    if(film.unplayable)
+                        out.push_back({.box = {340, 290, 260, 96}, .text = text(*film.unplayable + ", so it cannot be played here.")});
+                    if(first > 0)
+                        out.push_back({.box = {40, 76, 260, 24}, .text = u"...", .centred = true});
+                    if(first + shown < films.size())
+                        out.push_back({.box = {40, 100 + f32(shown) * 40, 260, 24}, .text = u"...", .centred = true});
+                    return out;
+                },
+            .press =
+                [&e, &setup](u16 button) {
+                    auto const films = film::list();
+                    if(button >= films.size() || films[button].unplayable)
+                        return;
+                    film::play(e, films[button], [&setup] {
+                        setup.start("ui");
+                        setup.open_in_menu("films");
+                    });
+                    /* The film's controllers take the seats, in its order */
+                    auto& lobby  = e.subsystem_cast<LocalLobby>();
+                    lobby.joined = {};
+                    lobby.order.clear();
+                    for(auto controller : film::controllers(e))
+                        lobby.join(controller);
+                    setup.start(films[button].map);
+                },
+            .leave = [] {},
+            .focus = [film_focus](u16 button) { *film_focus = button; },
+        });
     data.bind_button("splitscreen_pregame_screen", UINavigation::option, open_bots);
     /* LB (C on a keyboard) in the host's lobby copies the join string to
      * hand out; without a clipboard it is shown instead */

@@ -1437,6 +1437,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         default:
             break;
         }
+        if(canvas.focus && screen.stack.back().extra.value_or(0) != focus)
+            canvas.focus(screen.stack.back().extra.value_or(0));
     }
 
     /* One line within [min_x, max_x] in the typeface (the font's size);

@@ -131,6 +131,7 @@ struct UIDataSource : compo::SubsystemBase
         std::function<std::vector<element_t>()>    elements;
         std::function<void(libc_types::u16 button)> press;
         std::function<void()>                      leave; /*!< Back was pressed */
+        std::function<void(libc_types::u16 button)> focus; /*!< The focus moved, for lists that scroll */
     };
 
     /* Elements drawn over a screen of the map's, by its tag name */
