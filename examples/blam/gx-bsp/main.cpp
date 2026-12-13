@@ -1172,7 +1172,7 @@ struct spinner_t
 };
 
 static std::vector<spinner_t> g_spinners;
-static constexpr f32          kRingSpin = .03f; // rad/s
+static constexpr f32          kRingSpin = .003f; // rad/s, a turn in ~35 min
 
 /* Any object tag (obje and everything deriving from it) -> its model */
 static bool place_object(
