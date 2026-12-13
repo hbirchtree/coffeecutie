@@ -1170,6 +1170,11 @@ def xcode_plan(
 # Plan: Android
 # ---------------------------------------------------------------------------
 
+# Newest NDK, and the last one that still ships an API 19 sysroot
+_NDK_LATEST = "31.0.16996043"
+_NDK_KITKAT_SYSROOT = "25.2.9519653"
+
+
 def android_plan(
     target: TargetSpec,
     host: HostInfo,
@@ -1193,7 +1198,7 @@ def android_plan(
         "https://dl.google.com/android/repository/platform-tools-latest-linux.zip"
     )
 
-    def install_android_sdk(sdk=android_sdk, ndk_ver=ndk_version):
+    def install_android_sdk(sdk=android_sdk):
         parent = sdk.parent
         parent.mkdir(parents=True, exist_ok=True)
 
@@ -1210,19 +1215,29 @@ def android_plan(
         (parent / "cmdline-tools").rename(parent / "latest/cmdline-tools/latest")
         (parent / "platform-tools").rename(parent / "latest/platform-tools")
 
+    plan.add(PythonStep(
+        name="android-sdk-setup",
+        fn=install_android_sdk,
+        description="Download and install Android SDK tools",
+        skip_if=lambda: android_sdk.is_dir(),
+        skip_reason=f"{android_sdk} already present",
+    ))
+
+    # API 19 splices the newest NDK's compiler onto NDK 25's sysroot, so it needs both
+    ndk_versions = [ndk_version] if _is_ci() else [_NDK_KITKAT_SYSROOT, _NDK_LATEST]
+    if target.sysroot == "19":
+        ndk_versions = [_NDK_KITKAT_SYSROOT, _NDK_LATEST]
+
+    def install_android_packages(sdk=android_sdk, ndk_vers=ndk_versions):
         sdkmanager = sdk / "cmdline-tools/latest/bin/sdkmanager"
-        ndk_versions = [ndk_ver] if _is_ci() else ["25.2.9519653", "29.0.14206865"]
-        # Special case: Android API 19 requires both NDKs
-        # We need this to frankenstein the compiler and sysroot
-        if target.sysroot == '19':
-            ndk_versions = ["25.2.9519653", "29.0.14206865"]
         packages = (
             ["build-tools;35.0.0"]
-            + [f"ndk;{v}" for v in ndk_versions]
+            + [f"ndk;{v}" for v in ndk_vers]
             + ["platforms;android-19", "platforms;android-33", "platforms;android-35"]
         )
+        # Channel 1 (beta) is where pre-release NDKs are published
         subprocess.run(
-            [str(sdkmanager), "--install"] + packages,
+            [str(sdkmanager), "--channel=1", "--install"] + packages,
             input="\n".join(["y"] * 14) + "\n",
             text=True,
             cwd=str(sdk),
@@ -1230,11 +1245,11 @@ def android_plan(
         )
 
     plan.add(PythonStep(
-        name="android-sdk-setup",
-        fn=install_android_sdk,
-        description=f"Download and install Android SDK + NDK {ndk_version}",
-        skip_if=lambda: android_sdk.is_dir(),
-        skip_reason=f"{android_sdk} already present",
+        name="android-sdk-packages",
+        fn=install_android_packages,
+        description=f"Install Android NDK {', '.join(ndk_versions)} and platforms",
+        skip_if=lambda: all((android_sdk / "ndk" / v).is_dir() for v in ndk_versions),
+        skip_reason="NDKs already installed",
     ))
 
     # API < 21 is built with a split toolchain: the newest NDK's clang against
@@ -1245,7 +1260,7 @@ def android_plan(
     api_level = target.sysroot.split("-")[0]
     if api_level.isdigit() and int(api_level) < 21:
         kitkat_overlay = (
-            base_dir / "multi_build/compilers/android/kitkat-clang21/kitkat-libcxx.cmake"
+            base_dir / "multi_build/compilers/android/kitkat-clang23/kitkat-libcxx.cmake"
         )
         plan.add(Step(
             name="android-kitkat-libcxx",
@@ -1253,6 +1268,7 @@ def android_plan(
             env={
                 "SDK_ROOT": str(android_sdk),
                 "NDK_SYSROOT_VER": ndk_version,
+                "NDK_CLANG_VER": _NDK_LATEST,
                 "API": api_level,
             },
             cwd=base_dir,

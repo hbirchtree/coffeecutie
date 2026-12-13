@@ -9,7 +9,7 @@
 # only needs a sysroot to target. So we run the newest NDK's clang against the
 # r25 sysroot, and build our own libc++ from upstream LLVM sources on top.
 #
-#   compiler + binutils + compiler-rt + libunwind : NDK 29 (clang 21)
+#   compiler + binutils + compiler-rt + libunwind : NDK 31 (clang 23)
 #   sysroot (bionic headers, API 19 stubs, libandroid_support) : NDK 25
 #   libc++ / libc++abi : built here from upstream LLVM, static, merged
 #
@@ -32,11 +32,11 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 : "${SDK_ROOT:=${REPO_ROOT}/multi_build/compilers/android/latest}"
 : "${NDK_SYSROOT_VER:=25.2.9519653}"   # last NDK shipping API 19 + libandroid_support
-: "${NDK_CLANG_VER:=29.0.14206865}"    # newest NDK; only its clang/binutils are used
+: "${NDK_CLANG_VER:=31.0.16996043}"    # newest NDK; only its clang/binutils are used
 : "${API:=19}"
 : "${ABI:=armeabi-v7a}"                # ARM only, by design
-: "${LLVM_TAG:=llvmorg-21.1.8}"        # must be <= the NDK clang major (21)
-: "${PREFIX_ROOT:=${REPO_ROOT}/multi_build/compilers/android/kitkat-clang21}"
+: "${LLVM_TAG:=llvmorg-23.1.3}"        # must be <= the NDK clang major (23); matches emsdk
+: "${PREFIX_ROOT:=${REPO_ROOT}/multi_build/compilers/android/kitkat-clang23}"
 : "${ABI_NAMESPACE:=__kk1}"            # deliberately NOT __ndk1; see note below
 : "${HERMETIC:=ON}"
 : "${JOBS:=$(nproc)}"
@@ -133,7 +133,7 @@ fetch_llvm() {
 # We reuse the NDK's own toolchain file so ABI flags, --sysroot and the API
 # level stay exactly as the NDK intends them, then swap the compiler and
 # binutils for the newer ones. Binutils must move with the compiler: llvm-ar
-# and friends have to understand whatever bitcode/object format clang 21 emits.
+# and friends have to understand whatever bitcode/object format clang 23 emits.
 write_build_toolchain() {
     mkdir -p "${PREFIX_ROOT}"
     cat > "${BUILD_TC}" <<EOF
@@ -436,6 +436,16 @@ EOF
         fail=1
     else
         log "relocations OK (no IRELATIVE)"
+    fi
+
+    # Packed relocations need API 23 (APS2) or 28 (RELR); newer drivers add them unasked.
+    local packed
+    packed="$("${BIN}/llvm-readelf" -d "${so}" | grep -oE 'ANDROID_REL[A]?|RELR' | sort -u || true)"
+    if [[ -n "${packed}" ]]; then
+        warn "packed relocations the API ${API} linker cannot read: ${packed}"
+        fail=1
+    else
+        log "dynamic section OK (no packed relocations)"
     fi
 
     # Every undefined symbol must exist in the API 19 platform libraries.

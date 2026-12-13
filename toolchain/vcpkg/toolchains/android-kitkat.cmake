@@ -20,7 +20,7 @@ set(ANDROID_STL none CACHE STRING "" FORCE)
 include("${CMAKE_CURRENT_LIST_DIR}/android.cmake")
 
 get_filename_component(_kk_overlay
-    "${CMAKE_CURRENT_LIST_DIR}/../../../multi_build/compilers/android/kitkat-clang21/kitkat-libcxx.cmake"
+    "${CMAKE_CURRENT_LIST_DIR}/../../../multi_build/compilers/android/kitkat-clang23/kitkat-libcxx.cmake"
     ABSOLUTE)
 
 if(NOT EXISTS "${_kk_overlay}")

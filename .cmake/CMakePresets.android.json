@@ -41,7 +41,7 @@
                 "ANDROID_SDK": "${sourceDir}/multi_build/compilers/android/latest",
                 "API": "35",
                 "ARCHITECTURE": "arm64",
-                "NDK_VERSION": "29.0.14206865",
+                "NDK_VERSION": "31.0.16996043",
                 "NINJA": "$penv{NINJA}"
             }
         },
