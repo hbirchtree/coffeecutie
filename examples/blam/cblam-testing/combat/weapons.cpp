@@ -1153,7 +1153,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(!target)
                 target = autoaimed(p, ent.id(), info, cam.camera.position, forward, *weapon, magnification(p, &equip, *weapon));
             equip.aimed      = side_of(p, info, target);
-            equip.aimed_unit = target;
+            /* The dead take no side, and get no name under the reticle */
+            equip.aimed_unit = equip.aimed ? target : 0;
         }
     }
 
