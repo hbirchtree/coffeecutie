@@ -1560,6 +1560,12 @@ inline bool biped_shown(
     return cam.is_active() || info.bot;
 }
 
+/*! A local seat nobody plays: its body is hidden and out of play */
+inline bool seat_unused(PlayerInfo const& info, PlayerCamera const& cam)
+{
+    return info.is_local_seat() && !cam.is_active();
+}
+
 /*! Whether a player's biped also has a collision body */
 inline bool biped_in_play(
     PlayerInfo const& info, PlayerCamera const& cam, NetworkInfo const& net)

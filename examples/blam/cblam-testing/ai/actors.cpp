@@ -1150,7 +1150,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         for(auto player : p.template select<PlayerInfo, Model, BipedStatus>())
         {
             auto [info, target, status] = player.components();
-            if(!info.mode.physics || status.dead)
+            if(!info.mode.physics || status.dead || unused_seat(p, player.id(), info))
                 continue;
             f32 const d = glm::distance(target.position, model.position);
             if(sighted && (info.camouflaged || target.camouflaged) && d > camouflage_sight)
@@ -1309,7 +1309,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         for(auto player : p.template select<PlayerInfo, Model, BipedStatus>())
         {
             auto [info, target, status] = player.components();
-            if(m_cinematic || !info.mode.physics || status.dead || !enemies(actor.team, team_t::player))
+            if(m_cinematic || !info.mode.physics || status.dead || !enemies(actor.team, team_t::player) ||
+               unused_seat(p, player.id(), info))
                 continue;
             consider(player.id(), target, info.riding.vehicle, info.crouched || !moving(player.id()),
                      info.camouflaged || target.camouflaged);
@@ -2574,9 +2575,16 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             return false;
         for(auto player : p.template select<PlayerInfo, Model, BipedStatus>())
             if(auto [info, model, status] = player.components();
-               !status.dead && glm::distance(model.position, at) <= radius)
+               !status.dead && !unused_seat(p, player.id(), info) && glm::distance(model.position, at) <= radius)
                 return true;
         return false;
+    }
+
+    /* A seat nobody plays has a hidden body nobody can fight */
+    static bool unused_seat(Proxy& p, u64 id, PlayerInfo const& info)
+    {
+        auto const* cam = p.template get<PlayerCamera>(id);
+        return cam && seat_unused(info, *cam);
     }
 
     std::optional<arc_t> arc_of(Proxy& p, blam::tag_t const* tag, bool mounted) const
@@ -3289,7 +3297,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if(enemies(actor.team, team_t::player))
             for(auto player : p.template select<PlayerInfo, Model, BipedStatus>())
                 if(auto [info, model, status] = player.components();
-                   !status.dead && glm::distance(model.position, at) <= radius)
+                   !status.dead && !unused_seat(p, player.id(), info) && glm::distance(model.position, at) <= radius)
                     count++;
         return count;
     }
