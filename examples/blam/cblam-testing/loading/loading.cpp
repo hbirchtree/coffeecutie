@@ -2635,6 +2635,10 @@ struct ResourceLoader
                     blam::collision::walk_surface(
                         surfs.value(), es, si, [&](i32 v) { polygon.push_back(v); }, 32);
                     i16 const kind = surfs.value()[si].material;
+                    auto&     face = hull.polygons.emplace_back();
+                    for(i32 corner : polygon)
+                        if(corner >= 0 && static_cast<u32>(corner) < vs.size())
+                            face.push_back(Vecf3(bind * Vecf4(vs[corner].point, 1.f)));
                     u16 const material_type =
                         materials.has_value() && kind >= 0 &&
                                 static_cast<size_t>(kind) < materials.value().size()
@@ -2660,7 +2664,10 @@ struct ResourceLoader
             if(hull.points.empty())
                 continue;
             if(convex(hull.points, hull.concave))
+            {
                 hull.concave.clear();
+                hull.polygons.clear();
+            }
             /* A node is the material most of its surfaces are */
             auto most = std::max_element(
                 uses.begin(), uses.end(), [](auto const& a, auto const& b) {

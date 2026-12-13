@@ -716,6 +716,9 @@ struct CollisionGeometry
         /*! Its surfaces, 3 per triangle, kept only where it isn't convex
          * (an elevator car), as a hull would fill it in */
         std::vector<Vecf3> concave;
+        /*! The same surfaces as convex polygons, where it isn't convex: a
+         *  moving body gets a thin slab per polygon, keeping it hollow */
+        std::vector<std::vector<Vecf3>> polygons;
         i32                bone{-1};
         i16                node{-1}; /*!< Its coll tag node; nodes without a shape have no hull */
         bool               head{false};
