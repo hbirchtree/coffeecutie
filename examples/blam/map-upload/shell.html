@@ -1628,7 +1628,7 @@
         [GC_DOL, GC_APPLOADER, GC_LOADING].map(gcFetch));
 
       transcodeTarget('Gekko', true, true);
-      const files = [{ name: GC_LOADING, data: loading }];
+      const discFiles = [{ name: GC_LOADING, data: loading }];
       let converted = 0;
       for (const [i, { file, info }] of maps.entries()) {
         const which = maps.length > 1 ? ` ${names[i]} (${i + 1} of ${maps.length})` : '';
@@ -1639,22 +1639,22 @@
           if (total)
             gcSet(`Transcoding${which}: ${done} of ${total} images`, 'busy');
         });
-        files.push({ name: names[i], data: new Blob([map.data]) });
+        discFiles.push({ name: names[i], data: new Blob([map.data]) });
         converted += map.converted;
       }
       if (gatewayConfig !== null)
-        files.push({ name: 'gateway.txt', data: new Blob([gatewayConfig]) });
+        discFiles.push({ name: 'gateway.txt', data: new Blob([gatewayConfig]) });
 
       let output, extension;
       if (sd) {
         gcSet('Packing the folder...', 'busy');
         output = await buildZip([
           { name: GC_SD_DIR + GC_DOL, data: dol },
-          ...files.map(f => ({ name: GC_SD_DIR + f.name, data: f.data })),
+          ...discFiles.map(f => ({ name: GC_SD_DIR + f.name, data: f.data })),
         ]);
         extension = 'zip';
       } else {
-        output = buildGcm(dol, apploader, files);
+        output = buildGcm(dol, apploader, discFiles);
         extension = 'gcm';
       }
 
