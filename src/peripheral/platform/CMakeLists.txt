@@ -94,8 +94,6 @@ if(ANDROID)
     PeripheralPlatform
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/android/include>
            $<BUILD_INTERFACE:${ANDROID_SOURCES_DIR}/native_app_glue>
-           $<BUILD_INTERFACE:${ANDROID_SOURCES_DIR}/ndk_helper>
-           $<BUILD_INTERFACE:${ANDROID_SOURCES_DIR}/cpufeatures>
   )
   header_install(
     PeripheralPlatform

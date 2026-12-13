@@ -24,9 +24,8 @@ if(ANDROID)
 
   coffee_library(
     TARGET AndroidNativeAppGlue
-    SOURCES ${APP_GLUE_SRC} ${ANDROID_SOURCES_DIR}/cpufeatures/cpu-features.c
+    SOURCES ${APP_GLUE_SRC}
     HEADER_DIRS $<BUILD_INTERFACE:${ANDROID_SOURCES_DIR}/native_app_glue>
-                $<BUILD_INTERFACE:${ANDROID_SOURCES_DIR}/cpufeatures>
   )
   get_source_file_property(
     PREV_COMPILE_DEFINITIONS ${APP_GLUE_SRC} COMPILE_DEFINITIONS
