@@ -154,7 +154,7 @@ struct FogProperties
 };
 
 const int MAX_WORLD_LIGHTS = 8;
-const int MAX_POINT_LIGHTS = 8;
+const int MAX_POINT_LIGHTS = 32;
 const int MAX_FOG_VOLUMES  = 4;
 const int MAX_FOG_PLANES   = 1;
 
