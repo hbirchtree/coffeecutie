@@ -57,6 +57,7 @@ struct UpdateSoundEvent
     Vecf3           position{};
     libc_types::f32 gain{1.f};
     libc_types::f32 pitch{1.f};
+    libc_types::f32 scale{-1.f}; /*!< For the snd! scale modifiers, <0 = none */
 };
 
 /*! A looping sound's tracks turn to their alternate loops, or back */

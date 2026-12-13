@@ -156,10 +156,16 @@ struct sound
     f32   outer_cone_gain;
     f32   gain_modifier;
     f32   maximum_bend_per_second;
-    u32   padding[9];
-    f32   skip_fraction_modifier;
-    f32   gain_modifier_;
-    f32   pitch_modifier_;
+    u32   padding[3];
+    /* Scale modifiers: a played sound's scale (0..1) moves between the
+     * values at zero and at one; 0 means unmodified */
+    f32   zero_skip_fraction_modifier;
+    f32   zero_gain_modifier;
+    f32   zero_pitch_modifier;
+    u32   padding1[3];
+    f32   one_skip_fraction_modifier;
+    f32   one_gain_modifier;
+    f32   one_pitch_modifier;
     u32   padding2[3];
 
     enum channels_t : u16
@@ -181,6 +187,14 @@ struct sound
     i32                                                    maximum_play_time;
     i32                                                    unknown[4];
     reference<pitch_range_t, grbx_t, atlas_type_t::sounds> pitch_ranges_;
+
+    /*! Its pitch modifier at `scale` */
+    inline f32 scaled_pitch(f32 scale) const
+    {
+        f32 const zero = zero_pitch_modifier == 0.f ? 1.f : zero_pitch_modifier;
+        f32 const one  = one_pitch_modifier == 0.f ? 1.f : one_pitch_modifier;
+        return zero + (one - zero) * scale;
+    }
 
     // inline std::optional<gsl::span<const pitch_range_t>> pitch_ranges(
     //     map_ptr const& map) const

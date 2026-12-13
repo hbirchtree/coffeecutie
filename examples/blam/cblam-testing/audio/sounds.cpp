@@ -1685,12 +1685,20 @@ struct SoundSystem
             auto& unit = it->second;
             if(unit.position)
                 unit.position = update->position;
-            unit.gain_scale = update->gain;
-            for(auto& track : unit.tracks)
-                if(track.source)
-                    track.source->template set_property<
-                        oaf::source_property::pitch>(update->pitch);
-            apply_volume(unit, (*sound_cache.find(unit.index)).second);
+            unit.gain_scale   = update->gain;
+            auto const& item = (*sound_cache.find(unit.index)).second;
+            for(size_t i = 0; i < unit.tracks.size() && i < item.tracks.size(); i++)
+            {
+                auto& track = unit.tracks[i];
+                if(!track.source)
+                    continue;
+                f32 pitch = update->pitch;
+                if(auto snd = item.tracks[i].sounds.find(track.active.role);
+                   update->scale >= 0.f && snd != item.tracks[i].sounds.end() && std::get<1>(snd->second))
+                    pitch *= std::get<1>(snd->second)->scaled_pitch(update->scale);
+                track.source->template set_property<oaf::source_property::pitch>(pitch);
+            }
+            apply_volume(unit, item);
             return;
         }
         if(ev.type == SoundEvent::play_sound)
