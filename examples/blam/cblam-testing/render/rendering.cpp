@@ -3216,7 +3216,9 @@ struct MeshRenderer
             return (l->color.r + l->color.g + l->color.b) * l->radius /
                    (1.f + glm::distance(l->position, eye));
         };
-        size_t const count = std::min(lights.size(), materials::max_point_lights);
+        size_t const cap   = std::get<0>(m_api->api_version()) >= 4 ? materials::max_point_lights
+                                                                    : materials::low_end_point_lights;
+        size_t const count = std::min(lights.size(), cap);
         std::partial_sort(
             lights.begin(), lights.begin() + count, lights.end(),
             [&weight](auto a, auto b) { return weight(a) > weight(b); });
