@@ -90,6 +90,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         Vecf2                aim_error{};
         f32                  reroll_in{0.f};
         f32                  grenade_in{4.f};
+        f32                  melee_in{0.f};    /*!< s before a gunner swings again */
         f32                  swap_wait{0.f};   /*!< s before it swaps again */
         f32                  search_in{0.f};   /*!< s to the next look for a gun */
         std::optional<Vecf3> pickup;           /*!< A gun on the ground, while both of its own are dry */
@@ -192,6 +193,13 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         /* Both guns dry: a loaded one in hand, else the nearest on the ground,
          * else its fists */
         bool const unarmed = rearm(p, id, model, intent, brain, dt);
+        auto const* equip  = p.template get<BipedEquipment>(id);
+        /* Nothing to shoot with: close in for the blow. An objective in hand
+         * (Infection's or Oddball's ball) strikes only; a flag runs home */
+        bool const carries = equip && equip->objective.weapon &&
+                             p.template subsystem<GameState>().game_type != GameSetup::game_type_t::ctf;
+        bool const brawler = carries || (equip && melee_only(equip->weapons[0],
+                                                             p.template subsystem<BlamFiles<halo_version>>().container));
         if(unarmed && brain.pickup)
             engaged = false;
 
@@ -242,11 +250,16 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 brain.strafe    = brain.strafe > 0.f ? -1.f : 1.f;
             }
             f32 const range = glm::distance(eye, aim_at);
-            f32 const close = range > keep_far ? 1.f : range < keep_near || too_close ? -.6f : 0.f;
-            move            = Vecf2{close, brain.strafe};
-            /* A blow at arm's length */
-            if(range < melee_range)
-                intent.melee = true;
+            f32 const close = brawler || range > keep_far ? 1.f : range < keep_near || too_close ? -.6f : 0.f;
+            move            = Vecf2{close, brawler ? brain.strafe * .25f : brain.strafe};
+            /* A blow at arm's length; a gunner only now and then, shooting
+             * between, or scrums never break up */
+            brain.melee_in -= dt;
+            if(range < melee_range && (brawler || brain.melee_in <= 0.f))
+            {
+                intent.melee   = true;
+                brain.melee_in = uniform(1.5f, 3.f);
+            }
             /* A grenade at middle range, not often */
             if((brain.grenade_in -= dt) <= 0.f && range > 6.f && range < 20.f)
             {
@@ -267,7 +280,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 brain.burst = skill.burst_on;
             else if(brain.burst > 0.f && (brain.burst -= dt) <= 0.f)
                 brain.burst = -skill.burst_off;
-            intent.fire = brain.burst > 0.f && aim_off < fire_cone && !too_close && !unarmed;
+            intent.fire = brain.burst > 0.f && aim_off < fire_cone && !too_close && !unarmed && !brawler;
         } else
             brain.burst = 0.f;
     }
@@ -402,10 +415,21 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         f32 blast{0.f};   /* wu */
     };
 
+    /* Fires nothing: a ball, a flag, the infected's */
+    static bool melee_only(BipedEquipment::weapon_t const& w, blam::map_container<halo_version> const& map)
+    {
+        if(!w.weapon)
+            return false;
+        auto triggers = w.weapon->triggers.data(map.magic);
+        if(!triggers.has_value())
+            return false;
+        return std::ranges::none_of(triggers.value(), [](auto const& t) { return t.projectile.valid(); });
+    }
+
     /* Out of rounds, or its battery spent */
     static bool dry(BipedEquipment::weapon_t const& w, blam::map_container<halo_version> const& map)
     {
-        if(!w.weapon)
+        if(!w.weapon || melee_only(w, map))
             return false;
         auto triggers = w.weapon->triggers.data(map.magic);
         if(!triggers.has_value() || triggers.value().empty())
