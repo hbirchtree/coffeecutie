@@ -102,7 +102,10 @@ struct ProjectileSystem
                 if(flight.attached && flight.attached_to)
                     hit(p, flight, model, flight.attached_to, tag.attached_detonation_damage,
                         model.position, {0, 0, 1}, -1, false);
-                return detonate(p, flight, model.position, model.rotation * Vecf3{1.f, 0.f, 0.f}, nullptr);
+                /* Loose, its blast goes up, not whichever way it rolled to;
+                 * stuck, it faces out as it stuck */
+                Vecf3 const facing = flight.attached ? model.rotation * Vecf3{1.f, 0.f, 0.f} : Vecf3{0.f, 0.f, 1.f};
+                return detonate(p, flight, model.position, facing, nullptr);
             }
         }
         /* Gone off on its own, its effect faces the way it does */
