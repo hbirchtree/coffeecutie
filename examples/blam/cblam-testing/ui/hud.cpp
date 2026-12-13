@@ -730,6 +730,48 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         }
     }
 
+    /* A chevron over each teammate, anywhere on the map; faded far off so
+     * a crowd doesn't clutter the view */
+    void team_chevrons(Proxy& p, PlayerInfo const& info, PlayerCamera const& cam)
+    {
+        auto const& game = p.template subsystem<GameState>();
+        auto const* mine = game.player(info.player_idx);
+        if(game.kind != GameState::kind_t::multiplayer || !game.teams || !mine || mine->team < 0 || !m_hudg)
+            return;
+        auto arrows = m_hudg->waypoint_arrows.data(*m_magic);
+        if(!arrows.has_value() || arrows.value().empty())
+            return;
+        auto frame = frame_of(m_hudg->waypoint_arrow_bitmap, arrows.value()[0].on_screen_sequence, 0);
+        if(!frame)
+            return;
+        for(auto ent : p.template select<PlayerInfo, PlayerCamera, BipedStatus>())
+        {
+            auto [other, their_cam, status] = ent.components();
+            auto const* theirs = game.player(other.player_idx);
+            if(other.player_idx == info.player_idx || !theirs || theirs->team != mine->team || status.dead ||
+               !other.spawned)
+                continue;
+            Vecf3 const at   = their_cam.camera.position + Vecf3{0.f, 0.f, chevron_rise};
+            Vecf4 const clip = cam.matrix * Vecf4(at, 1.f);
+            if(clip.w <= 1e-4f)
+                continue;
+            Vecf2 const ndc = Vecf2(clip) / clip.w;
+            if(glm::any(glm::greaterThan(glm::abs(ndc), Vecf2(1.f))))
+                continue;
+            Vecf2 const spot{(ndc.x * .5f + .5f) * m_width, (.5f - ndc.y * .5f) * HudScene::height};
+            f32 const   far  = glm::distance(at, cam.camera.position) > chevron_near ? chevron_far_alpha : 1.f;
+            auto        sprite = frame->sprite;
+            sprite.min         = spot - frame->size * (offset_scale * chevron_scale * .5f);
+            sprite.max         = spot + frame->size * (offset_scale * chevron_scale * .5f);
+            sprite.color       = Vecf4(.2f, 1.f, .2f, far);
+            m_view->sprites.push_back(sprite);
+        }
+    }
+    static constexpr f32 chevron_rise      = .35f; /* wu over the eye */
+    static constexpr f32 chevron_near      = 15.f; /* wu; past it, faded */
+    static constexpr f32 chevron_far_alpha = .4f;
+    static constexpr f32 chevron_scale     = .6f;
+
     /* What a nav point marks: an object, a player's body, or an object
      * the server named that may only now have arrived */
     u64 marked(Proxy& p, GameState::nav_point_t const& nav)
@@ -2128,6 +2170,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             kill_feed(p, *info);
             standing(p, *info);
             nav_points(p, *info, *cam);
+            team_chevrons(p, *info, *cam);
         }
         m_view = nullptr;
     }
