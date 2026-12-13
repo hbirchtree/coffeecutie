@@ -451,7 +451,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         generation_idx_t const& item, layout_data_t const& layout, Fn&& visit)
     {
         UIElementItem& el = ui_cache.find(item)->second;
-        if(!el.visible || (m_data && !m_data->shown(el.tag_name)))
+        if(!el.visible || (m_data && !m_data->shown(el.tag_name)) || hidden_on_page(el.tag_name))
             return;
 
         auto& bounds = el.ui_element->bounds;
@@ -919,6 +919,15 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         return page && page->list == list ? page : nullptr;
     }
 
+    /* Whether the page being drawn hides a widget of its screen */
+    bool hidden_on_page(std::string_view widget) const
+    {
+        if(!m_data || !m_drawn_frame || m_drawn_frame->page.empty())
+            return false;
+        auto const* page = m_data->page(m_drawn_frame->page);
+        return page && page->hidden && page->hidden(widget);
+    }
+
     /* Whether a list's provider rows stand in place of its own */
     bool in_place(UIScreen::frame_t const* frame, std::string_view list) const
     {
@@ -994,6 +1003,11 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 return true;
             }
             case UINavigation::accept: {
+                if((*rows)[at].press)
+                {
+                    (*rows)[at].press();
+                    return true;
+                }
                 auto const* page   = (*rows)[at].page.empty() ? nullptr : m_data->page((*rows)[at].page);
                 auto const  widget = page ? find_widget(page->screen) : generation_idx_t{};
                 /* On a page, the hidden rows under the focus act on nothing */
@@ -1437,6 +1451,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         default:
             break;
         }
+        if(canvas.focus && screen.stack.back().extra.value_or(0) != focus)
+            canvas.focus(screen.stack.back().extra.value_or(0));
     }
 
     /* One line within [min_x, max_x] in the typeface (the font's size);
@@ -2576,9 +2592,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     hosts.emplace_back(&el, layout.frame);
                     /* A page's rows stand where the list's own were */
                     if(in_place(top, el.tag_name))
+                    {
+                        bool const paged = page_on(top, el.tag_name) != nullptr;
                         for(auto child : el.children)
-                            if(auto const* item = find_item(child); item && item->tag_name.starts_with("op_"))
+                            if(auto const* item = find_item(child); item && (paged || item->tag_name.starts_with("op_")))
                                 hidden.insert(item);
+                    }
                 }
                 /* Rows, and what else is in their list, e.g. its headers */
                 auto const* from    = layout.list ? layout.list : layout.rows;
@@ -2831,14 +2850,33 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                                   : i16(30);
             if(spacing <= 0)
                 spacing = 30;
-            /* A page's rows start where the list's first own row is */
-            u16 first = at;
-            for(u16 c = 0; paged && c < at; c++)
+            /* A page's rows start where the list's first own row is, and
+             * look like it in a list of plain items */
+            u16  first = at;
+            bool plain = paged;
+            for(u16 c = 0; paged && c <= at; c++)
                 if(auto const* item = find_item(host->children[c]); item && item->tag_name.starts_with("op_"))
                 {
-                    first = c;
-                    break;
+                    first = std::min(first, c);
+                    plain = false;
                 }
+            if(plain)
+                first = 0;
+            /* Plain items may span the list alike, their text placed apart */
+            auto const item_top = [&](u16 c) {
+                i32         top  = children.value()[c].vertical_offset;
+                auto const* item = find_item(host->children[c]);
+                if(!item)
+                    return top;
+                top += item->ui_element->bounds.x;
+                auto inner = item->ui_element->child_widgets.data(bitm_cache.magic);
+                if(auto const* text = item->children.empty() ? nullptr : find_item(item->children[0]);
+                   text && inner.has_value() && !inner.value().empty())
+                    top += inner.value()[0].vertical_offset + text->ui_element->bounds.x;
+                return top;
+            };
+            if(plain && at >= 1 && item_top(1) > item_top(0))
+                spacing = static_cast<i16>(item_top(1) - item_top(0));
             i32 const base = paged ? children.value()[first].vertical_offset - spacing : last.vertical_offset;
             /* Closer together where they would run into what is below the
              * list, a screen's button bar */
@@ -2847,9 +2885,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             for(f32 top : tops)
                 if(top > row_top + spacing / 2)
                     below = std::min(below, top);
-            if(f32 const room = below - row_top - spacing; !rows->empty() && room < spacing * static_cast<f32>(rows->size()))
+            if(f32 const room = below - row_top - spacing; !plain && !rows->empty() && room < spacing * static_cast<f32>(rows->size()))
                 spacing = static_cast<i16>(std::max(room / static_cast<f32>(rows->size()), spacing * .75f));
-            u16 const      look     = style_row(*host);
+            u16 const      look     = plain ? first : style_row(*host);
             UIElementItem* row_item = find_item(host->children[look]);
             for(auto const& [i, row] : stl_types::const_enumerate(*rows))
             {
@@ -3412,16 +3450,25 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     &screen);
                 if(leaf)
                     leaf->focused = false;
-                if(auto const* top = find_item(screen.stack.back().widget))
-                    if(auto const* overlay = m_data ? m_data->overlay(top->tag_name) : nullptr)
-                        draw_elements(
-                            widget_data_t{
-                                .vertex_data   = vertex_data,
-                                .instance_data = instance_vertex_data,
-                                .box           = screen.box,
-                            },
-                            (*overlay)(),
-                            0xffff);
+                auto const& frame = screen.stack.back();
+                auto const* page  = m_data && !frame.page.empty() ? m_data->page(frame.page) : nullptr;
+                auto const* top   = find_item(frame.widget);
+                if(page && page->focus)
+                    page->focus(frame.extra.value_or(0));
+                /* A page's overlay is its own, not its screen's */
+                auto const* overlay = !m_data ? nullptr
+                                      : page  ? m_data->overlay(frame.page)
+                                      : top   ? m_data->overlay(top->tag_name)
+                                              : nullptr;
+                if(overlay)
+                    draw_elements(
+                        widget_data_t{
+                            .vertex_data   = vertex_data,
+                            .instance_data = instance_vertex_data,
+                            .box           = screen.box,
+                        },
+                        (*overlay)(),
+                        0xffff);
             }
             m_click_pending = false;
         }
