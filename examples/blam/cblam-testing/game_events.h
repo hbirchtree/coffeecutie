@@ -114,6 +114,7 @@ struct GameEvent
         PlayerSuspend,
         WorldReady,
         PlayerHop,
+        LobbyDelay,
     };
 
     EventType type{None};
@@ -1036,6 +1037,14 @@ struct ServerCameraControl
 struct ServerDisconnectEvent
 {
     static constexpr auto event_type = GameEvent::ServerDisconnect;
+};
+
+/*! A joined player's X in a lobby counting down: the host calls it off */
+struct LobbyDelayEvent
+{
+    static constexpr auto event_type = GameEvent::LobbyDelay;
+
+    libc_types::u8 unused{0};
 };
 
 /*! A button pressed on the postgame carnage report */
