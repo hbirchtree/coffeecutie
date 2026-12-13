@@ -52,6 +52,8 @@ constexpr u32 message_auth_challenge = 44;
 /* MessageBase::GameEvent carrying GameEvent::MapLoadByName */
 constexpr u32 message_game_event     = 5;
 constexpr u32 event_map_load_by_name = 1;
+/* network_events.h's protocol_version */
+constexpr u32 protocol_version = 1;
 
 struct session_t
 {
@@ -191,28 +193,30 @@ void pump_reliable(session_t& s)
     }
 }
 
-/* The server's password challenge is answered here, bound to the key pinned
- * for it, so the password never crosses the plain UDP leg to the console */
+/* The server's challenge is answered here: with our protocol, and a password
+ * proof bound to the key pinned for it, so the password never crosses the
+ * plain UDP leg to the console */
 bool answer_challenge(session_t const& s, u8 const* data, u32 size)
 {
     password_auth::bytes_t nonce;
     u32                    type = 0;
-    if(size != message_base_size + nonce.size() || !s.pinned || !g_password_key)
+    if(size != message_base_size + nonce.size())
         return false;
     std::memcpy(&type, data, sizeof(type));
     if(type != message_auth_challenge)
         return false;
     std::memcpy(nonce.data(), data + message_base_size, nonce.size());
-    auto const proof = password_auth::prove(*g_password_key, nonce, g_server_key_raw);
-    if(!proof)
-        return false;
-    /* ClientAuth: the proof, then that one is given */
+    auto const proof = s.pinned && g_password_key
+                           ? password_auth::prove(*g_password_key, nonce, g_server_key_raw)
+                           : std::nullopt;
+    /* ClientAuth: the proof, whether one is given, then the protocol */
     constexpr u32 head[4] = {message_client_auth, 0, 0, 1};
-    constexpr u32 given   = 1;
-    std::array<u8, message_base_size + sizeof(*proof) + sizeof(given)> answer{};
+    u32 const     tail[2] = {proof ? 1u : 0u, protocol_version};
+    std::array<u8, message_base_size + sizeof(password_auth::bytes_t) + sizeof(tail)> answer{};
     std::memcpy(answer.data(), head, sizeof(head));
-    std::memcpy(answer.data() + message_base_size, proof->data(), proof->size());
-    std::memcpy(answer.data() + message_base_size + proof->size(), &given, sizeof(given));
+    if(proof)
+        std::memcpy(answer.data() + message_base_size, proof->data(), proof->size());
+    std::memcpy(answer.data() + message_base_size + sizeof(password_auth::bytes_t), tail, sizeof(tail));
     g_gns->SendMessageToConnection(
         s.conn, answer.data(), answer.size(), k_nSteamNetworkingSend_Reliable, nullptr);
     return true;
