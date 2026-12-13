@@ -797,7 +797,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         case UINavigation::option_2:
             return t::x_btn;
         case UINavigation::copy:
-            return t::left_thumb; /* no tag handles it; bound buttons do */
+        case UINavigation::pick_map:
+            return t::left_thumb; /* no tag handles these; bound buttons do */
         case UINavigation::back:
             return t::b_btn;
         case UINavigation::open:

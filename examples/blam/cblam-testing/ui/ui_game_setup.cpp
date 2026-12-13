@@ -629,11 +629,20 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     auto const joined_lobby = [&e] {
         return e.subsystem_cast<NetworkState>().client_state != NetworkState::ClientState::None;
     };
-    auto const enter_lobby = [&setup, mp_maps, listen, joined_lobby](UIFunctionCall const&) {
+    auto const enter_lobby = [&e, &setup, mp_maps, listen, joined_lobby](UIFunctionCall const&) {
         setup.in_lobby = true;
         if(joined_lobby() || setup.mp_map >= mp_maps->entries.size())
             return ui_result_t::ok;
         setup.lobby_map = mp_maps->map_name(mp_maps->entries[setup.mp_map]);
+        /* Back from a game, or a new map picked: still serving, its players
+         * are only told what the lobby is for now */
+        if(e.subsystem_cast<NetworkState>().server_state == NetworkState::ServerState::Listening)
+        {
+            GameEvent         ev{.type = GameEvent::ServerStateUpdate};
+            ServerStateUpdate count{.type = ServerStateUpdate::PlayerCount};
+            e.subsystem_cast<GameEventBus>().inject(ev, &count);
+            return ui_result_t::ok;
+        }
         listen();
         return ui_result_t::ok;
     };
@@ -749,8 +758,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     };
     data.on_function(func_t::pause_game_return_to_main_menu, leave_game);
     /* The carnage report's buttons: B back to the menu and out of a network
-     * game, A on to the map select. A host keeps its players: they follow it
-     * to the menu's lobby while it picks */
+     * game, A on to another. A host keeps its players: they follow it back
+     * to its lobby, where RB picks the next map */
     e.subsystem_cast<GameEventBus>().addEventFunction<PostgameChoiceEvent>(
         0, [&e, &setup](GameEvent&, PostgameChoiceEvent* choice) {
             auto const& net     = e.subsystem_cast<NetworkState>();
@@ -765,8 +774,9 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             }
             if(choice->pick_game)
                 setup.open_in_menu(
-                    hosting ? "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\connected_map_select_postgame_wrapper"
-                            : "ui\\shell\\main_menu\\multiplayer_type_select\\split_screen\\splitscreen_map_select_postgame_wrapper");
+                    hosting && xbox_menus
+                        ? lobby_screen
+                        : "ui\\shell\\main_menu\\multiplayer_type_select\\split_screen\\splitscreen_map_select_postgame_wrapper");
             setup.start("ui");
         });
     data.on_function(func_t::mp_game_player_quit, leave_game);
@@ -960,6 +970,21 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
                      UINavigation::copy, copy_join);
     data.bind_button("splitscreen_pregame_screen", UINavigation::copy, copy_join);
+    /* RB (M on a keyboard) in the host's lobby picks another map and game */
+    if constexpr(xbox_menus)
+        data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
+                         UINavigation::pick_map, [&e, joined_lobby](u32 seat) {
+                             if(joined_lobby())
+                                 return false;
+                             UIEvent      ev{.type = UIEvent::open_widget};
+                             UIOpenWidget open{
+                                 .seat_idx = seat,
+                                 .widget   = "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\"
+                                             "connected_map_select_wrapper",
+                             };
+                             e.subsystem_cast<UIEventBus>().inject(ev, &open);
+                             return true;
+                         });
     /* The host's hints for these, under the screen's own */
     for(auto const* screen : {"connected_pregame_screen", "splitscreen_pregame_screen"})
         data.bind_overlay(screen, [&e, joined_lobby, copied]() -> std::vector<UIDataSource::canvas_t::element_t> {
@@ -973,7 +998,9 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             if(!join)
                 return out;
             bool const shown = *copied && std::chrono::steady_clock::now() - **copied < std::chrono::seconds(4);
-            out.push_back({.box = {300, 444, 300, 24}, .text = shown ? u"COPIED" : u"LB=COPY JOIN STRING"});
+            out.push_back({.box = {290, 444, 150, 24}, .text = shown ? u"COPIED" : u"LB=COPY JOIN"});
+            if constexpr(xbox_menus)
+                out.push_back({.box = {450, 444, 180, 24}, .text = u"RB=CHANGE MAP"});
             if(shown && !e.service<comp_app::Clipboard>())
                 out.push_back({.box = {20, 386, 600, 24}, .text = utf8::utf8to16(*join), .bright = true});
             return out;
