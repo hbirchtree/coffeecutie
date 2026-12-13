@@ -573,6 +573,7 @@ struct PlayerController
             input.option |= key(CK_HTab);
             input.copy |= key(CK_c);
             input.pick_map |= key(CK_m);
+            input.option_2 |= key(CK_x);
             input.reload |= key(CK_r);
             input.grenade_switch |= key(CK_g);
             input.melee |= key(CK_f);

@@ -9,6 +9,7 @@
 #include "ui/ui_caching.h"
 #include "ui/ui_data.h"
 #include "ui/ui_profile.h"
+#include "game/film.h"
 #include "game/game_mode.h"
 #include "game/save_state.h"
 #include "game/variants.h"
@@ -1158,6 +1159,145 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     };
     data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
                      UINavigation::option, open_bots);
+    /* X on the multiplayer menu lists the films kept, newest first */
+    auto film_focus = std::make_shared<u16>(0);
+    auto play_film  = [&e, &setup](film::entry_t const& film) {
+        if(film.unplayable)
+            return;
+        film::play(e, film, [&setup] {
+            setup.start("ui");
+            setup.open_in_menu("films");
+        });
+        /* The film's controllers take the seats, in its order */
+        auto& lobby  = e.subsystem_cast<LocalLobby>();
+        lobby.joined = {};
+        lobby.order.clear();
+        for(auto controller : film::controllers(e))
+            lobby.join(controller);
+        setup.start(film.map);
+    };
+    auto const film_text = [](std::string const& line) { return utf8::utf8to16(utf8::replace_invalid(line)); };
+    data.bind_button("multiplayer_type_select_screen", UINavigation::option_2, [&e, &data, film_focus, play_film, film_text](u32 seat) {
+        *film_focus = 0;
+        if constexpr(xbox_menus)
+        {
+            /* The Xbox menus' own look: a page on the multiplayer menu, of
+             * the films there are now, as many as its panel holds */
+            constexpr size_t                       shown = 9;
+            std::vector<UIDataSource::extra_row_t> rows;
+            auto                                   films = film::list();
+            films.resize(std::min(films.size(), shown));
+            for(auto const& film : films)
+                rows.push_back({
+                    .label = film_text(film.unplayable && !film.game.empty() ? fmt::format("{} [{}]", film.map, film.game) : film.map),
+                    .get   = [] { return u16(0); },
+                    .set   = [](u16) {},
+                    .press = [film, play_film] { play_film(film); },
+                });
+            data.bind_page("films", {
+                                        .title  = u"FILMS",
+                                        .screen = "ui\\shell\\main_menu\\multiplayer_type_select\\multiplayer_type_select_screen",
+                                        .list   = "multiplayer_type_select_list",
+                                        .rows   = std::move(rows),
+                                        .focus  = [film_focus](u16 row) { *film_focus = row; },
+                                        /* A film it cannot play has nothing to accept */
+                                        .hidden = [film_focus, films](std::string_view widget) {
+                                            return (widget == "a_butn" || widget == "=accept") &&
+                                                   *film_focus < films.size() && films[*film_focus].unplayable;
+                                        },
+                                    });
+        }
+        UIEvent      ev{.type = UIEvent::open_widget};
+        UIOpenWidget open{.seat_idx = seat, .widget = "films"};
+        e.subsystem_cast<UIEventBus>().inject(ev, &open);
+        return true;
+    });
+    data.bind_overlay("multiplayer_type_select_screen", [] -> std::vector<UIDataSource::canvas_t::element_t> {
+        /* PC's corner holds the profile's name */
+        f32 const x = xbox_menus ? 40.f : 200.f;
+        return {
+            {.box = {x, 444, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\x_butn"},
+            {.box = {x + 22, 444, 138, 24}, .text = u"=FILMS"},
+        };
+    });
+    /* Beside the Xbox page's rows, the focused film, on the backdrop of the
+     * screen's own description panel, which a page leaves out */
+    if constexpr(xbox_menus)
+        data.bind_overlay("films", [film_focus, film_text] -> std::vector<UIDataSource::canvas_t::element_t> {
+            UIDataSource::canvas_t::element_t const backdrop{
+                .box = {275, 78, 320, 322}, .bitmap = "ui\\shell\\bitmaps\\list_field"};
+            auto const films = film::list();
+            if(films.empty())
+                return {backdrop, {.box = {290, 110, 280, 60}, .text = u"No films yet. F8 records one in a game."}};
+            auto const& film = films[std::min<size_t>(*film_focus, films.size() - 1)];
+            std::vector<UIDataSource::canvas_t::element_t> out = {
+                backdrop,
+                {.box = {290, 110, 280, 24}, .text = film_text(film.map), .bright = true, .marquee = true},
+                {.box = {290, 136, 280, 24}, .text = film_text(film.recorded.empty() ? "Recorded before films kept a date" : film.recorded)},
+            };
+            if(film.unplayable)
+                out.push_back({.box = {290, 300, 280, 90}, .text = film_text(*film.unplayable + ", so it cannot be played here.")});
+            return out;
+        });
+    else
+    data.bind_canvas(
+        "films",
+        {
+            .elements =
+                [film_focus] {
+                    using element_t = UIDataSource::canvas_t::element_t;
+                    auto const text = [](std::string const& line) { return utf8::utf8to16(utf8::replace_invalid(line)); };
+                    std::vector<element_t> out = {
+                        {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\gradient_big"},
+                        {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\join_game_border"},
+                        {.box = {40, 40, 560, 40}, .text = u"FILMS", .bright = true},
+                        {.box = {40, 444, 560, 24}, .text = u"A=PLAY  B=BACK"},
+                    };
+                    auto const films = film::list();
+                    if(films.empty())
+                    {
+                        out.push_back({.box = {40, 120, 560, 60}, .text = u"No films yet. F8 records one in a game."});
+                        return out;
+                    }
+                    /* Rows scroll to keep the focus in view; those out of it
+                     * stay buttons, drawn as nothing */
+                    constexpr size_t shown = 7;
+                    size_t const     focus = std::min<size_t>(*film_focus, films.size() - 1);
+                    size_t const     first = std::min(focus - std::min(focus, shown / 2), films.size() - std::min(films.size(), shown));
+                    for(size_t i = 0; i < films.size(); i++)
+                    {
+                        auto const& film = films[i];
+                        if(i < first || i >= first + shown)
+                        {
+                            out.push_back({.box = {0, 0, 0, 0}, .button = true});
+                            continue;
+                        }
+                        auto const label = film.unplayable && !film.game.empty() ? fmt::format("{} [{}]", film.map, film.game) : film.map;
+                        out.push_back({.box = {40, 100 + f32(i - first) * 40, 260, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm",
+                                       .text = text(label), .bright = i == focus, .marquee = true, .button = true});
+                    }
+                    /* The focused film; the thumbnail goes in the frame above its details */
+                    auto const& film = films[focus];
+                    out.push_back({.box = {322, 96, 290, 300}, .bitmap = "ui\\shell\\bitmaps\\sel_list_desc_bkd", .content = {220, 335}});
+                    out.push_back({.box = {340, 230, 260, 24}, .text = text(film.map), .bright = true, .marquee = true});
+                    out.push_back({.box = {340, 256, 260, 24}, .text = text(film.recorded.empty() ? "Recorded before films kept a date" : film.recorded)});
+                    if(film.unplayable)
+                        out.push_back({.box = {340, 290, 260, 96}, .text = text(*film.unplayable + ", so it cannot be played here.")});
+                    if(first > 0)
+                        out.push_back({.box = {40, 76, 260, 24}, .text = u"...", .centred = true});
+                    if(first + shown < films.size())
+                        out.push_back({.box = {40, 100 + f32(shown) * 40, 260, 24}, .text = u"...", .centred = true});
+                    return out;
+                },
+            .press =
+                [play_film](u16 button) {
+                    auto const films = film::list();
+                    if(button < films.size())
+                        play_film(films[button]);
+                },
+            .leave = [] {},
+            .focus = [film_focus](u16 button) { *film_focus = button; },
+        });
     data.bind_button("splitscreen_pregame_screen", UINavigation::option, open_bots);
     /* LB (C on a keyboard) in the host's lobby copies the join string to
      * hand out; without a clipboard it is shown instead */

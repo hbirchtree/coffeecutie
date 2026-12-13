@@ -99,6 +99,7 @@ struct UIDataSource : compo::SubsystemBase
         getter_t                    get;
         setter_t                    set;
         std::string                 page{}; /*!< Accepting it opens this page */
+        std::function<void()>       press{}; /*!< Accepting it does this instead */
     };
 
     /* Rows of their own on a screen the map has: its list's own rows give
@@ -109,6 +110,8 @@ struct UIDataSource : compo::SubsystemBase
         std::string              screen; /*!< The screen widget's tag path */
         std::string              list;   /*!< Its column list's tag name */
         std::vector<extra_row_t> rows;
+        std::function<void(libc_types::u16)> focus{}; /*!< Told the focused row while shown */
+        std::function<bool(std::string_view)> hidden{}; /*!< Widgets of the screen it hides, by tag name */
     };
 
     /* A screen the map lacks, put together from its bitmaps and text in the
@@ -131,6 +134,7 @@ struct UIDataSource : compo::SubsystemBase
         std::function<std::vector<element_t>()>    elements;
         std::function<void(libc_types::u16 button)> press;
         std::function<void()>                      leave; /*!< Back was pressed */
+        std::function<void(libc_types::u16 button)> focus; /*!< The focus moved, for lists that scroll */
     };
 
     /* Elements drawn over a screen of the map's, by its tag name */
