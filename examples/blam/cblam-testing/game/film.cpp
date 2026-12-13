@@ -14,6 +14,8 @@
 #include "ticks.h"
 
 #include <coffee/comp_app/dummy_plug.h>
+#include <coffee/comp_app/services.h>
+#include <coffee/image/cimage.h>
 #include <coffee/comp_app/subsystems.h>
 #include <coffee/core/debug/formatting.h>
 #include <peripherals/stl/time_types.h>
@@ -33,6 +35,9 @@ using libc_types::u16;
 using libc_types::u32;
 using libc_types::u64;
 using libc_types::f32;
+
+/* A film's picture, 4:3 */
+static constexpr u32 thumbnail_w = 160, thumbnail_h = 120;
 
 /* Free camera: radians per mouse step, wu per second */
 static constexpr f32 look_speed = .003f;
@@ -62,6 +67,11 @@ struct FilmRecorder : compo::SubsystemBase
     u64                         m_first_tick{0};
     libc_types::i64             m_to_game{0}; /*!< Game tick less plug tick while recording */
     u64                         m_seed{0};
+    std::optional<std::filesystem::path> m_thumbnail; /*!< Taken from a finished frame, once the view is in */
+    u32                         m_thumbnail_wait{0};
+    bool                        m_swap_hooked{false};
+    std::string                 m_map;      /*!< Recorded on, and when */
+    std::string                 m_recorded;
     std::vector<nlohmann::json> m_events; /*!< What the plug plays: pads and the sync point */
     std::vector<nlohmann::json> m_pads;   /*!< Pad states by the tick after the sync point */
     std::vector<std::string>    m_last; /*!< Each pad's state as last written */
@@ -100,6 +110,9 @@ struct FilmRecorder : compo::SubsystemBase
         events.push_back({{"time", sync_at}, {"type", "sync"}, {"name", "checkpoint"}});
         nlohmann::json const film = {
             {"film", 2},
+            {"map", m_map},
+            {"game", std::string(halo_version_name)},
+            {"recorded", m_recorded},
             {"checkpoint", "checkpoint.json"},
             {"seed", m_seed},
             {"events", std::move(events)},
@@ -272,6 +285,41 @@ static std::filesystem::path films_dir()
     return std::filesystem::path(SaveState::checkpoint_path()).parent_path() / "films";
 }
 
+/* A small picture of what the film starts on: the frame's middle at 4:3,
+ * scaled down bilinearly */
+static void write_thumbnail(comp_app::interfaces::ScreenshotProvider& screen, std::filesystem::path const& file)
+{
+    auto const dump = screen.capture_sync();
+    u32 const  w = dump.size.w, h = dump.size.h;
+    if(w == 0 || h == 0 || dump.data.size() < size_t(w) * h * 4)
+        return;
+    u32 const crop_w = std::min(w, h * 4 / 3), crop_h = crop_w * 3 / 4;
+    u32 const x0 = (w - crop_w) / 2, y0 = (h - crop_h) / 2;
+    std::vector<libc_types::u8> out(thumbnail_w * thumbnail_h * 4);
+    for(u32 y = 0; y < thumbnail_h; y++)
+        for(u32 x = 0; x < thumbnail_w; x++)
+        {
+            f32 const sx = x0 + (x + .5f) * crop_w / thumbnail_w - .5f;
+            f32 const sy = y0 + (y + .5f) * crop_h / thumbnail_h - .5f;
+            u32 const ix = std::min(static_cast<u32>(std::max(sx, 0.f)), w - 2);
+            u32 const iy = std::min(static_cast<u32>(std::max(sy, 0.f)), h - 2);
+            f32 const fx = std::clamp(sx - ix, 0.f, 1.f), fy = std::clamp(sy - iy, 0.f, 1.f);
+            for(u32 c = 0; c < 4; c++)
+            {
+                auto at = [&](u32 px, u32 py) { return f32(dump.data[(size_t(py) * w + px) * 4 + c]); };
+                f32 const top = at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx;
+                f32 const bot = at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx;
+                out[(size_t(y) * thumbnail_w + x) * 4 + c] = static_cast<libc_types::u8>(top * (1 - fy) + bot * fy + .5f);
+            }
+        }
+    semantic::Bytes encoded;
+    Coffee::stb::stb_error ec;
+    auto const source = Coffee::stb::image_const::From(gsl::span(out.data(), out.size()), decltype(dump.size){thumbnail_w, thumbnail_h}, 4);
+    if(!Coffee::stb::SaveJPG(encoded, source, ec, 80))
+        return;
+    std::ofstream(file, std::ios::binary).write(reinterpret_cast<char const*>(encoded.data), static_cast<std::streamsize>(encoded.size));
+}
+
 static void start(compo::EntityContainer& e, FilmRecorder& film)
 {
     auto const* map = e.subsystem_cast<BlamFiles<halo_version>>().container.map;
@@ -283,6 +331,21 @@ static void start(compo::EntityContainer& e, FilmRecorder& film)
     film.m_dir = films_dir() / fmt::format("{}-{}", map->name.str(), stamp);
     std::error_code ignored;
     std::filesystem::create_directories(film.m_dir, ignored);
+    char recorded[32];
+    std::strftime(recorded, sizeof(recorded), "%Y-%m-%d %H:%M", std::localtime(&now));
+    film.m_map      = std::string(map->name.str());
+    film.m_recorded = recorded;
+    film.m_thumbnail      = film.m_dir / "thumbnail.jpg";
+    film.m_thumbnail_wait = 150; /* Past the spawn's fade in */
+    auto* screen     = e.service<comp_app::ScreenshotProvider>();
+    if(auto* framebuffer = e.service<comp_app::GraphicsFramebuffer>(); screen && framebuffer && !film.m_swap_hooked)
+    {
+        film.m_swap_hooked = true;
+        framebuffer->add_pre_swap([&film, screen] {
+            if(film.m_thumbnail && film.m_thumbnail_wait-- == 0)
+                write_thumbnail(*screen, *std::exchange(film.m_thumbnail, std::nullopt));
+        });
+    }
     film.m_seed = e.subsystem_cast<GameRandom>().seed;
     /* The film starts from the checkpoint as it is read back, the same
      * restore its playback makes */
