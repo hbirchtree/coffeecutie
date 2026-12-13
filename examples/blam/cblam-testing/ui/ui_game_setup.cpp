@@ -12,6 +12,7 @@
 #include "game/game_mode.h"
 #include "game/save_state.h"
 #include "game/variants.h"
+#include "audio/sounds.h"
 
 #include <utf8cpp/utf8.h>
 
@@ -657,24 +658,98 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     };
     data.on_function(func_t::net_server_accept_conx, enter_lobby);
     data.on_function(func_t::net_game_unjoin_player, leave_lobby);
-    data.on_function(func_t::net_game_speed_start, [start_multiplayer, joined_lobby](UIFunctionCall const& call) {
-        return joined_lobby() ? ui_result_t::failed : start_multiplayer(call);
-    });
-    /* The host's says who it still waits for, as the split screen one does */
-    data.bind_text("choose_teams_text", [&e, joined_lobby](std::u16string_view) {
+    /* A system link start counts down from 10, the host's A again cuts it
+     * to 3, and X calls it off; the menu cursor sound ticks the seconds (the
+     * Xbox shell has no countdown beep), and its players see it too */
+    struct countdown_t
+    {
+        std::optional<std::chrono::steady_clock::time_point> until;
+        i32                                                  shown{-1};
+        blam::tagref_t                                       beep{};
+    };
+    auto countdown = std::make_shared<countdown_t>();
+    auto announce  = [&e](i32 seconds) {
+        GameEvent         ev{.type = GameEvent::ServerStateUpdate};
+        ServerStateUpdate update{.type = ServerStateUpdate::LobbyCountdown};
+        update.num_field = seconds;
+        e.subsystem_cast<GameEventBus>().inject(ev, &update);
+    };
+    auto beep = [&e, countdown] {
+        if(!countdown->beep.valid())
+        {
+            auto& ui = e.subsystem_cast<UIElementCache<halo_version>>();
+            for(blam::tag_t const& tag : ui.index)
+                if(tag.matches(blam::tag_class_t::snd) &&
+                   tag.to_name().to_string(ui.magic) == "sound\\sfx\\ui\\cursor")
+                    countdown->beep = tag.as_ref();
+        }
+        auto* bus = e.service<comp_app::EventBus<SoundEvent>>();
+        if(!bus || !countdown->beep.valid())
+            return;
+        SoundEvent     ev{.type = SoundEvent::play_sound};
+        PlaySoundEvent play{.sound = &countdown->beep, .relative = true};
+        bus->inject(ev, &play);
+    };
+    data.on_function(func_t::net_game_speed_start, [countdown, joined_lobby](UIFunctionCall const&) {
         if(joined_lobby())
-            return std::u16string(u"Waiting for the host to start");
-        auto const words = strings_of(e, "ui\\multiplayer_game_text");
-        auto const at    = static_cast<size_t>(pregame_directions(e));
-        return at < words.size() ? words[at] : std::u16string();
+            return ui_result_t::failed;
+        auto const now  = std::chrono::steady_clock::now();
+        auto const soon = now + std::chrono::seconds(countdown->until ? 3 : 10);
+        countdown->until = countdown->until ? std::min(*countdown->until, soon) : soon;
+        return ui_result_t::ok;
     });
+    data.on_function(func_t::net_game_delay_start, [countdown, announce, joined_lobby](UIFunctionCall const&) {
+        if(joined_lobby() || !countdown->until)
+            return ui_result_t::failed;
+        countdown->until.reset();
+        countdown->shown = -1;
+        announce(-1);
+        return ui_result_t::ok;
+    });
+    /* The host's says who it still waits for, as the split screen one does,
+     * or how long until the start; the clock runs while it is shown */
+    data.bind_text("choose_teams_text",
+                   [&e, &setup, joined_lobby, countdown, announce, beep, start_multiplayer](std::u16string_view) {
+                       auto const seconds = [](i32 left) {
+                           return utf8::utf8to16(fmt::format("Game starts in {}", left));
+                       };
+                       if(joined_lobby())
+                           return setup.lobby_countdown >= 0 ? seconds(setup.lobby_countdown)
+                                                             : std::u16string(u"Waiting for the host to start");
+                       if(countdown->until)
+                       {
+                           auto const left = std::chrono::ceil<std::chrono::seconds>(
+                                                 *countdown->until - std::chrono::steady_clock::now())
+                                                 .count();
+                           if(left <= 0)
+                           {
+                               countdown->until.reset();
+                               countdown->shown = -1;
+                               start_multiplayer({});
+                               return std::u16string();
+                           }
+                           if(left != countdown->shown)
+                           {
+                               countdown->shown = static_cast<i32>(left);
+                               announce(countdown->shown);
+                               beep();
+                           }
+                           return seconds(static_cast<i32>(left));
+                       }
+                       auto const words = strings_of(e, "ui\\multiplayer_game_text");
+                       auto const at    = static_cast<size_t>(pregame_directions(e));
+                       return at < words.size() ? words[at] : std::u16string();
+                   });
     /* Only the host starts or delays the game; a joined player may leave */
     for(auto const* key : {"a_butn", "=start_game", "x_butn", "=delay_game"})
         data.bind_shown(key, [&setup, joined_lobby] { return !(setup.in_lobby && joined_lobby()); });
     /* A server still in its menu has its players wait in the lobby */
     e.subsystem_cast<GameEventBus>().addEventFunction<MapLoadByNameEvent>(
-        0, [&setup](GameEvent&, MapLoadByNameEvent* load) {
-            setup.in_lobby = false;
+        0, [&setup, countdown](GameEvent&, MapLoadByNameEvent* load) {
+            setup.in_lobby        = false;
+            setup.lobby_countdown = -1;
+            countdown->until.reset();
+            countdown->shown = -1;
             if(load->origin != MapLoadEvent::Remote)
                 return;
             setup.lobby_map.clear();
@@ -689,6 +764,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             {
                 if(update->type == ServerStateUpdate::LobbyMap)
                     setup.lobby_map = std::string(update->string_field.str());
+                else if(update->type == ServerStateUpdate::LobbyCountdown)
+                    setup.lobby_countdown = update->num_field;
                 else if(update->type == ServerStateUpdate::LobbyGame && update->num_field >= 0)
                     variants::apply(setup, static_cast<u16>(std::min(update->num_field, 0xFFFF)));
                 else if(update->type == ServerStateUpdate::LobbyGame)
