@@ -740,7 +740,8 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      {
                          auto [cam, info, status] = en.components();
                          f32 const d = glm::distance(cam.camera.position, eye);
-                         if(en.id() == self || status.dead || !info.spawned || d >= best)
+                         if(en.id() == self || status.dead || !info.spawned || seat_unused(info, cam) ||
+                            d >= best)
                              continue;
                          best = d;
                          to   = cam.camera.position - Vecf3{0.f, 0.f, .2f};

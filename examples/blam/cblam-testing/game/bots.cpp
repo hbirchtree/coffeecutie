@@ -283,7 +283,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         for(auto ent : p.template select<PlayerInfo, PlayerCamera>())
         {
             auto [other, cam] = ent.components();
-            if(ent.id() == self || other.permissions.spectator || !other.mode.physics)
+            if(ent.id() == self || other.permissions.spectator || !other.mode.physics || seat_unused(other, cam))
                 continue;
             auto const* status = p.template get<BipedStatus>(ent.id());
             if(!status || status->dead)
