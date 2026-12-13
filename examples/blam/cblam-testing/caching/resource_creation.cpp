@@ -1280,9 +1280,10 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                  }
                  if(ev.event == "enter_vehicle")
                  {
-                     /* {"seat": n, "label": "W-driver"}: nearest vehicle */
+                     /* {"seat": n, "label": "W-driver", "seat_index": i}: nearest
+                      * vehicle; the index picks among seats sharing a label */
                      u32 const seat = ev.data.value("seat", 0u);
-                     UnitEnterVehicleEvent enter{};
+                     UnitEnterVehicleEvent enter{.seat_index = ev.data.value("seat_index", i16(-1))};
                      if(auto label = blam::bl_string::from(
                             ev.data.value("label", std::string{})))
                          enter.seat = *label;
@@ -1293,12 +1294,25 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                              enter.unit = en.id();
                              feet = en.template get<PlayerCamera>().camera.position;
                          }
-                     f32 best = 5.f;
+                     /* "tag": that vehicle anywhere, nearest first */
+                     auto const name = ev.data.value("tag", std::string{});
+                     blam::tag_t const* wanted = nullptr;
+                     if(!name.empty())
+                     {
+                         auto const& files = e.subsystem_cast<BlamFiles<halo_version>>();
+                         blam::tag_index_view<halo_version> index(files.container);
+                         if(auto tag = index.tag_of(name); tag.has_value())
+                             wanted = *tag;
+                     }
+                     f32 best = wanted ? std::numeric_limits<f32>::max() : 5.f;
                      for(auto const& en : e.select<Model, ObjectPhysics>())
                      {
                          auto const& physics = en.template get<ObjectPhysics>();
+                         auto const* origin  = en.template get<Model>().origin_object;
                          f32 const   d       = glm::distance(
                              en.template get<Model>().position, feet);
+                         if(wanted && origin != wanted)
+                             continue;
                          if(physics.drive && d < best)
                          {
                              best          = d;

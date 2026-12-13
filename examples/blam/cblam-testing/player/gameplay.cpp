@@ -229,7 +229,8 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         UnitEnterVehicleEvent enter{
             .unit    = player,
             .vehicle = info.offered.vehicle,
-            .seat    = (*seats)[info.offered.seat].label};
+            .seat       = (*seats)[info.offered.seat].label,
+            .seat_index = info.offered.seat};
         game.process(ev, &enter);
     }
 
@@ -523,7 +524,7 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
             auto const& seat = seats.value()[i];
             bool const  driver =
                 (seat.flags & flags_t::driver) != flags_t::none;
-            if(taken.contains(i) ||
+            if(taken.contains(i) || (enter.seat_index >= 0 && i != enter.seat_index) ||
                (label.empty() ? !driver : !iequals(seat.label.str(), label)))
                 continue;
             info->riding = {
