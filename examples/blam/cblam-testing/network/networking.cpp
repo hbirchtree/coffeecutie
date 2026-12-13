@@ -300,15 +300,14 @@ CameraSync::flags_t camera_flags_of(PlayerInfo const& info, bool light)
 }
 
 
+/* What a client may send the host; the host's own state updates are not
+ * among them */
 bool is_client_network_event(GameEvent const& event)
 {
     switch(event.type)
     {
     case GameEvent::ServerCameraControl:
     case GameEvent::LobbyDelay:
-    case GameEvent::ServerPlayerStateUpdate:
-    case GameEvent::ServerStateUpdate:
-    case GameEvent::ServerJoinInfo:
         return true;
     default:
         return false;
