@@ -68,6 +68,7 @@ struct ProjectileSystem
                 if(!flight.spent && (!flight.tag || !fly(p, flight, model, tick.seconds)))
                     flight.spent = true;
             }
+        hum(p);
         if(spent.empty())
             return;
         std::set<u64> doomed = spent;
@@ -78,6 +79,59 @@ struct ProjectileSystem
         p.remove_entity_if([&doomed](compo::Entity const& e) {
             return doomed.contains(e.id);
         });
+    }
+
+    /* What it carries as it flies, a nuke's whistle: its looping sound
+     * attachments, at it, until it is spent */
+    void hum(Proxy& p)
+    {
+        auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
+        if(!sounds)
+            return;
+        auto const&   magic = files(p).container.magic;
+        std::set<u64> flying;
+        for(auto ent : p.template select<Projectile, Model>())
+        {
+            auto [flight, model] = ent.components();
+            if(flight.spent || !model.origin_object)
+                continue;
+            flying.insert(ent.id());
+            auto [it, fresh] = m_hums.try_emplace(ent.id());
+            if(fresh)
+                if(auto object = model.origin_object->template data<blam::scn::object>(magic); object.has_value())
+                    if(auto attachments = object.value()[0].attachments.data(magic); attachments.has_value())
+                        for(size_t j = 0; j < attachments.value().size() && j < 16; j++)
+                        {
+                            auto const& sound = static_cast<blam::tagref_t const&>(attachments.value()[j].type);
+                            if(!sound.matches(blam::tag_class_t::lsnd))
+                                continue;
+                            u64 const      loop = hum_base | (ent.id() << 4) | j;
+                            SoundEvent     ev{.type = SoundEvent::play_sound, .entity_id = loop};
+                            PlaySoundEvent play{.sound = &sound, .position = model.position, .looping = true};
+                            sounds->inject(ev, &play);
+                            it->second.push_back(loop);
+                        }
+            for(u64 const loop : it->second)
+            {
+                SoundEvent       ev{.type = SoundEvent::update_sound, .entity_id = loop};
+                UpdateSoundEvent update{.position = model.position, .gain = 1.f};
+                sounds->inject(ev, &update);
+            }
+        }
+        for(auto it = m_hums.begin(); it != m_hums.end();)
+        {
+            if(flying.contains(it->first))
+            {
+                ++it;
+                continue;
+            }
+            for(u64 const loop : it->second)
+            {
+                SoundEvent ev{.type = SoundEvent::stop_sound, .entity_id = loop};
+                sounds->inject(ev, nullptr);
+            }
+            it = m_hums.erase(it);
+        }
     }
 
     /* One step of flight; false once it is spent */
@@ -571,6 +625,8 @@ struct ProjectileSystem
     static constexpr size_t super_combine_count = 7; /* stuck in one unit */
     static constexpr f32 rest_speed       = .3f; /* wu/s */
     static constexpr f32 flyby_reach      = 1.5f; /* wu, from the ear */
+    static constexpr u64 hum_base         = 0x50524f4a00000000ULL; /* 'PROJ' */
+    std::map<u64, std::vector<u64>> m_hums; /*!< Its looping sounds, by projectile */
     static constexpr f32 blast_lean       = .7071f; /* sin 45 */
 
     std::minstd_rand           m_rng{std::random_device{}()};
