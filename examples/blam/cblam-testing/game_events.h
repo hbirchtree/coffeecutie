@@ -874,6 +874,8 @@ struct UnitEnterVehicleEvent
     libc_types::u64 unit{0};    /*!< Player entity */
     libc_types::u64 vehicle{0}; /*!< Vehicle entity */
     blam::bl_string seat{};
+    /*! The seat picked, when known; labels repeat on some vehicles */
+    libc_types::i16 seat_index{-1};
 };
 
 /*! The unit_exit_vehicle script function, or a rider pressing use */
