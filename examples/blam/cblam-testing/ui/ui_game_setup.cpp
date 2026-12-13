@@ -385,26 +385,61 @@ namespace {
 constexpr char const* lobby_screen =
     xbox_menus ? "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\pregame\\connected_pregame_screen" : "lobby";
 
-/* PC's lobby, out of its server list's pieces */
-std::vector<UIDataSource::canvas_t::element_t> lobby_elements(
-    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup, bool joined)
+std::vector<std::u16string> const& lobby_words(compo::EntityContainer& e)
+{
+    static std::vector<std::u16string> words;
+    if(words.empty())
+        words = strings_of(e, "ui\\multiplayer_game_text");
+    return words;
+}
+
+/* The game about to start, in a box at `x, y`: map and game type pictures,
+ * then map, game, players and score limit */
+std::vector<UIDataSource::canvas_t::element_t> game_summary(
+    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup, size_t players, f32 x, f32 y)
 {
     using input_t = blam::ui_element::data_function_t;
-    static std::vector<std::u16string> maps, words;
+    static std::vector<std::u16string> maps;
     if(maps.empty())
-    {
-        maps  = strings_of(e, "ui\\shell\\main_menu\\mp_map_list");
-        words = strings_of(e, "ui\\multiplayer_game_text");
-    }
-    auto const number = [](auto value) { return utf8::utf8to16(std::to_string(value)); };
-    auto const word   = [&](i32 at) {
+        maps = strings_of(e, "ui\\shell\\main_menu\\mp_map_list");
+    auto const& words  = lobby_words(e);
+    auto const  number = [](auto value) { return utf8::utf8to16(std::to_string(value)); };
+    auto const  word   = [&](i32 at) {
         return at >= 0 && static_cast<size_t>(at) < words.size() ? words[static_cast<size_t>(at)] : std::u16string();
     };
     auto const picked = [&](input_t input) {
         auto const* pick = data.index(input);
         return pick ? (*pick)().value_or(0) : 0;
     };
+    /* The variant's name where one is bound, else the game type's word */
+    auto const ruleset = [&] {
+        auto const* text = data.index_text(input_t::mp_set_textbox_game_ruleset);
+        auto        name = text ? (*text)(picked(input_t::mp_set_textbox_game_ruleset)) : std::u16string();
+        return name.empty() ? word(picked(input_t::mp_set_textbox_game_ruleset)) : name;
+    };
+    auto const map  = multiplayer_map_index(setup.lobby_map);
+    auto const goal = score_goal(setup);
+    return {
+        {.box = {x, y, 312, 274}, .bitmap = "ui\\shell\\bitmaps\\sel_list_desc_bkd", .content = {220, 335}},
+        {.box    = {x + 12, y + 14, 139, 113},
+         .bitmap = "ui\\shell\\bitmaps\\mp_map_grafix",
+         .image  = map.value_or(static_cast<u16>(multiplayer_maps.size()))},
+        {.box    = {x + 159, y + 14, 139, 113},
+         .bitmap = "ui\\shell\\bitmaps\\game_type_grafix",
+         .image  = static_cast<u16>(picked(input_t::mp_set_bitmap_for_ruleset))},
+        {.box  = {x + 14, y + 140, 145, 130},
+         .text = word(10) + u"\n" + word(9) + u"\n" + word(pregame_text::players) + u"\n" + word(14)},
+        {.box  = {x + 160, y + 140, 150, 130},
+         .text = (map ? maps[*map] : utf8::utf8to16(setup.lobby_map)) + u"\n" + ruleset() + u"\n" +
+                 number(players) + u"\n" +
+                 (goal ? number(goal->limit) + u" " + word(pregame_text::captures + goal->unit) : std::u16string()),
+         .bright = true},
+    };
+}
 
+/* The local seats' profile names, then the remote players' */
+std::vector<std::u16string> lobby_players(compo::EntityContainer& e)
+{
     std::vector<std::u16string> players;
     auto const&                 lobby    = e.subsystem_cast<LocalLobby>();
     auto const&                 profiles = e.subsystem_cast<PlayerProfile>();
@@ -414,31 +449,29 @@ std::vector<UIDataSource::canvas_t::element_t> lobby_elements(
         players.push_back(profiles.at(0).name);
     for(auto const& name : remote_players(e))
         players.push_back(utf8::utf8to16(utf8::replace_invalid(name)));
+    return players;
+}
 
-    auto const map  = multiplayer_map_index(setup.lobby_map);
-    auto const goal = score_goal(setup);
+/* PC's lobby, out of its server list's pieces */
+std::vector<UIDataSource::canvas_t::element_t> lobby_elements(
+    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup, bool joined)
+{
+    auto const& words = lobby_words(e);
+    auto const  word  = [&](i32 at) {
+        return at >= 0 && static_cast<size_t>(at) < words.size() ? words[static_cast<size_t>(at)] : std::u16string();
+    };
+
+    auto const players = lobby_players(e);
     std::vector<UIDataSource::canvas_t::element_t> out = {
         {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\gradient_big"},
         {.box = {35, -10, 363, 59}, .bitmap = "ui\\shell\\main_menu\\multiplayer_type_select\\join_game\\header_internet"},
         {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\join_game_border"},
-        {.box = {306, 98, 312, 274}, .bitmap = "ui\\shell\\bitmaps\\sel_list_desc_bkd", .content = {220, 335}},
-        {.box    = {318, 112, 139, 113},
-         .bitmap = "ui\\shell\\bitmaps\\mp_map_grafix",
-         .image  = map.value_or(static_cast<u16>(multiplayer_maps.size()))},
-        {.box    = {465, 112, 139, 113},
-         .bitmap = "ui\\shell\\bitmaps\\game_type_grafix",
-         .image  = static_cast<u16>(picked(input_t::mp_set_bitmap_for_ruleset))},
-        {.box  = {320, 238, 145, 130},
-         .text = word(10) + u"\n" + word(9) + u"\n" + word(pregame_text::players) + u"\n" + word(14)},
-        {.box  = {466, 238, 150, 130},
-         .text = (map ? maps[*map] : utf8::utf8to16(setup.lobby_map)) + u"\n" +
-                 word(picked(input_t::mp_set_textbox_game_ruleset)) + u"\n" + number(players.size()) + u"\n" +
-                 (goal ? number(goal->limit) + u" " + word(pregame_text::captures + goal->unit) : std::u16string()),
-         .bright = true},
+    };
+    std::ranges::move(game_summary(e, data, setup, players.size(), 306, 98), std::back_inserter(out));
+    out.push_back(
         {.box  = {30, 405, 580, 24},
          .text = joined ? u"Waiting for the host to start"
-                        : word(players.size() < 2 ? pregame_text::waiting_for_player : pregame_text::blank)},
-    };
+                        : word(players.size() < 2 ? pregame_text::waiting_for_player : pregame_text::blank)});
     for(size_t i = 0; i < std::min<size_t>(players.size(), 9); i++)
     {
         libc_types::f32 const y = 96.f + 30.f * static_cast<libc_types::f32>(i);
@@ -1021,6 +1054,10 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         }
         return std::nullopt;
     });
+    /* Rockets, Snipers and the like by their own name, not their type's */
+    data.bind_index_text(input_t::mp_set_textbox_game_ruleset, [&setup, variant_list](i32) {
+        return setup.variant < variants::all.size() ? variant_list.text("", setup.variant) : std::u16string();
+    });
     data.bind_index(input_t::mp_set_textbox_teams_noteams, [&setup]() -> std::optional<i32> {
         return setup.game_type == t::ctf ? pregame_text::team_game : pregame_text::free_for_all;
     });
@@ -1084,13 +1121,16 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                          });
     /* The host's hints for these, under the screen's own */
     for(auto const* screen : {"connected_pregame_screen", "splitscreen_pregame_screen"})
-        data.bind_overlay(screen, [&e, joined_lobby, copied]() -> std::vector<UIDataSource::canvas_t::element_t> {
+        data.bind_overlay(screen, [&e, &data, &setup, joined_lobby, copied, screen]()
+                                      -> std::vector<UIDataSource::canvas_t::element_t> {
+            /* Beside Xbox's player list, the game about to start */
+            std::vector<UIDataSource::canvas_t::element_t> out;
+            if(xbox_menus && std::string_view(screen) == "connected_pregame_screen")
+                out = game_summary(e, data, setup, lobby_players(e).size(), 322, 115);
             if(joined_lobby())
-                return {};
-            std::vector<UIDataSource::canvas_t::element_t> out = {
-                {.box = {130, 444, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\y_butn"},
-                {.box = {152, 444, 120, 24}, .text = u"=SETTINGS"},
-            };
+                return out;
+            out.push_back({.box = {130, 444, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\y_butn"});
+            out.push_back({.box = {152, 444, 120, 24}, .text = u"=SETTINGS"});
             auto const& join = e.subsystem_cast<NetworkState>().join_string;
             if(!join)
                 return out;
