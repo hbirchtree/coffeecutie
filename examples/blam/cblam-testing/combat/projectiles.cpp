@@ -159,7 +159,7 @@ struct ProjectileSystem
                 /* Loose, its blast goes up, not whichever way it rolled to;
                  * stuck, it faces out as it stuck */
                 Vecf3 const facing = flight.attached ? model.rotation * Vecf3{1.f, 0.f, 0.f} : Vecf3{0.f, 0.f, 1.f};
-                return detonate(p, flight, model.position, facing, nullptr);
+                return detonate(p, flight, model.position, facing, ground_effect(p, flight, model.position, -facing));
             }
         }
         /* Gone off on its own, its effect faces the way it does */
@@ -511,6 +511,29 @@ struct ProjectileSystem
         return true;
     }
 
+    /* What the surface it lies on adds to a detonation: dirt kicked up,
+     * sparks off metal; the struck path gets it from its impact */
+    blam::tagref_t const* ground_effect(Proxy& p, Projectile const& flight, Vecf3 const& at, Vecf3 const& down)
+    {
+        Physics::Event   ev{Physics::Event::Raycast};
+        Physics::Raycast ray{
+            .from           = at,
+            .to             = at + down * ground_reach,
+            .ignore         = flight.owner,
+            .structure_only = true,
+        };
+        p.template subsystem<PhysicsBus>().process(ev, &ray);
+        if(!ray.hit)
+            return nullptr;
+        auto const& magic     = files(p).container.magic;
+        auto const  material  = struck_material(p, ray, files(p));
+        auto        responses = flight.tag->material_responses.data(magic);
+        if(!responses.has_value() || static_cast<size_t>(material) >= responses.value().size())
+            return nullptr;
+        auto const& effect = responses.value()[static_cast<size_t>(material)].detonation_effect;
+        return effect.valid() ? &static_cast<blam::tagref_t const&>(effect) : nullptr;
+    }
+
     /* Plays its own detonation, and what the material adds to it */
     bool detonate(
         Proxy&                p,
@@ -621,6 +644,7 @@ struct ProjectileSystem
     static constexpr f32 ticks_per_second = 30.f;
     static constexpr f32 halo_gravity     = 9.81f / 3.048f; /* wu/s^2 */
     static constexpr f32 surface_gap      = .01f;
+    static constexpr f32 ground_reach     = .3f; /* How far below a detonation the ground counts */
     static constexpr f32 seek_height      = .6f; /* wu above a non-biped's origin aimed for */
     static constexpr size_t super_combine_count = 7; /* stuck in one unit */
     static constexpr f32 rest_speed       = .3f; /* wu/s */
