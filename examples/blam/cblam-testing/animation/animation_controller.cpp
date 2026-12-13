@@ -1383,6 +1383,12 @@ struct AnimationController
         return out;
     }
 
+    bool owner_moving(u64 owner) const
+    {
+        auto const walker = m_walkers.find(owner);
+        return walker != m_walkers.end() && glm::length(Vecf2(walker->second.velocity)) > walk_threshold;
+    }
+
     /* First-person models return to idle once a requested clip ends */
     void animate_first_person(Proxy& p, BlamFiles<halo_version> const& files, f32 dt)
     {
@@ -1445,6 +1451,17 @@ struct AnimationController
                     apply(p, {.entity = ent.id(), .animation = once, .fade = blend_time});
                     continue;
                 }
+            }
+            /* Left alone a while, the hands check the weapon over */
+            auto& idle = m_fp_idle[ent.id()];
+            if(custom_playing(ent.id(), anim) || venting || (gun && gun->charging) || owner_moving(owner))
+                idle.waited = 0.f;
+            else if((idle.waited += dt) >= idle.wait && clip(fp_slot::posing) >= 0)
+            {
+                idle.waited = 0.f;
+                idle.wait   = std::uniform_real_distribution<f32>(pose_wait_min, pose_wait_max)(m_pose_rng);
+                apply(p, {.entity = ent.id(), .animation = clip(fp_slot::posing), .fade = blend_time});
+                continue;
             }
             if(custom_playing(ent.id(), anim))
                 continue;
@@ -1955,6 +1972,15 @@ struct AnimationController
     u32              m_reach_generation{0};
     std::vector<PlayModelAnimationEvent>         m_requests;
     std::map<u64, bool>                          m_fp_venting; /*!< By fp model */
+    /*! Seconds the hands wait idle before checking the weapon */
+    static constexpr f32 pose_wait_min = 12.f, pose_wait_max = 24.f;
+    struct fp_idle_t
+    {
+        f32 waited{0.f};
+        f32 wait{pose_wait_min};
+    };
+    std::map<u64, fp_idle_t> m_fp_idle; /*!< By fp model */
+    std::minstd_rand         m_pose_rng;
     struct fp_lag_t
     {
         bool  seen{false};
