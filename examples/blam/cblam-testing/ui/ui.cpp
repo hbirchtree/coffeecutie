@@ -826,11 +826,29 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
     void ask_password(UIScreen& screen, blam::ui_element::function_t function)
     {
+        ask_text(screen, function, {}, true);
+    }
+
+    /* The keyboard over the current widget; its text goes to `function` */
+    void ask_text(UIScreen& screen, blam::ui_element::function_t function, std::u16string title, bool secret)
+    {
         screen.stack.push_back({.widget = screen.stack.back().widget});
         auto& keyboard      = screen.stack.back().keyboard.emplace();
         keyboard.function   = function;
-        keyboard.secret     = true;
-        keyboard.max_length = 64;
+        keyboard.secret     = secret;
+        keyboard.title      = std::move(title);
+        keyboard.max_length = function == blam::ui_element::function_t::ss_edit_server_name ? 32 : 64;
+    }
+
+    /* PC's server settings rows, whose screens never existed */
+    static std::optional<std::pair<std::u16string, bool>> asks_text(blam::ui_element::function_t function)
+    {
+        using func_t = blam::ui_element::function_t;
+        if(function == func_t::ss_edit_server_name)
+            return std::pair{std::u16string(u"Enter a server name"), false};
+        if(function == func_t::ss_edit_server_password)
+            return std::pair{std::u16string(u"Enter a server password"), true};
+        return std::nullopt;
     }
 
     /* Returns true if the widget has a handler for the event */
@@ -855,12 +873,21 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                              eh.event_type == eh_t::type_t::custom_activator));
             if(!matches)
                 continue;
+            /* A click made into an accept; a real one goes on to the row's children */
+            if(type == eh_t::type_t::a_btn && eh.event_type != type &&
+               eh.function == blam::ui_element::function_t::mouse_emit_accept_event)
+                continue;
 
             auto flags = static_cast<u32>(eh.flags);
             if(flags == 0)
                 continue;
             handled = true;
 
+            if(auto const ask = asks_text(eh.function); ask && m_keyboard.valid())
+            {
+                ask_text(screen, eh.function, ask->first, ask->second);
+                continue;
+            }
             auto const result = run_function(el, eh, type);
             if(result == ui_result_t::pending)
                 m_pending.back().slot = slot;
@@ -2419,11 +2446,13 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 m_keyboard.background,
                 Vecf2(layout::background_w, layout::background_h));
 
-        if(keyboard.secret || keyboard.prompt < m_keyboard.labels.size())
+        if(!keyboard.title.empty() || keyboard.secret || keyboard.prompt < m_keyboard.labels.size())
             push_text(
                 data,
                 font,
-                keyboard.secret ? u"Enter a password" : m_keyboard.labels[keyboard.prompt],
+                !keyboard.title.empty() ? keyboard.title
+                : keyboard.secret       ? u"Enter a password"
+                                        : m_keyboard.labels[keyboard.prompt],
                 origin.x + layout::panel_x,
                 origin.y + layout::field_y - 12.f,
                 white);
