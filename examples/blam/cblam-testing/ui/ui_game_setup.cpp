@@ -698,13 +698,28 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         countdown->until = countdown->until ? std::min(*countdown->until, soon) : soon;
         return ui_result_t::ok;
     });
-    data.on_function(func_t::net_game_delay_start, [countdown, announce, joined_lobby](UIFunctionCall const&) {
-        if(joined_lobby() || !countdown->until)
-            return ui_result_t::failed;
+    auto const call_off = [countdown, announce] {
+        if(!countdown->until)
+            return false;
         countdown->until.reset();
         countdown->shown = -1;
         announce(-1);
+        return true;
+    };
+    /* A joined player's X asks the host to call it off */
+    data.on_function(func_t::net_game_delay_start, [&e, &setup, call_off, joined_lobby](UIFunctionCall const&) {
+        if(!joined_lobby())
+            return call_off() ? ui_result_t::ok : ui_result_t::failed;
+        if(setup.lobby_countdown < 0)
+            return ui_result_t::failed;
+        GameEvent       ev{.type = GameEvent::LobbyDelay};
+        LobbyDelayEvent delay{};
+        e.subsystem_cast<GameEventBus>().inject(ev, &delay);
         return ui_result_t::ok;
+    });
+    e.subsystem_cast<GameEventBus>().addEventFunction<LobbyDelayEvent>(0, [call_off, joined_lobby](GameEvent&, LobbyDelayEvent*) {
+        if(!joined_lobby())
+            call_off();
     });
     /* The host's says who it still waits for, as the split screen one does,
      * or how long until the start; the clock runs while it is shown */
@@ -740,9 +755,14 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                        auto const at    = static_cast<size_t>(pregame_directions(e));
                        return at < words.size() ? words[at] : std::u16string();
                    });
-    /* Only the host starts or delays the game; a joined player may leave */
-    for(auto const* key : {"a_butn", "=start_game", "x_butn", "=delay_game"})
+    /* Only the host starts the game; a joined player may leave, and delay a
+     * countdown */
+    for(auto const* key : {"a_butn", "=start_game"})
         data.bind_shown(key, [&setup, joined_lobby] { return !(setup.in_lobby && joined_lobby()); });
+    for(auto const* key : {"x_butn", "=delay_game"})
+        data.bind_shown(key, [&setup, joined_lobby] {
+            return !(setup.in_lobby && joined_lobby()) || setup.lobby_countdown >= 0;
+        });
     /* A server still in its menu has its players wait in the lobby */
     e.subsystem_cast<GameEventBus>().addEventFunction<MapLoadByNameEvent>(
         0, [&setup, countdown](GameEvent&, MapLoadByNameEvent* load) {

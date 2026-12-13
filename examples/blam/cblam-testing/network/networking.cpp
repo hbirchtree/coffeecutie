@@ -312,6 +312,7 @@ bool is_client_network_event(GameEvent const& event)
     switch(event.type)
     {
     case GameEvent::ServerCameraControl:
+    case GameEvent::LobbyDelay:
     case GameEvent::ServerPlayerStateUpdate:
     case GameEvent::ServerStateUpdate:
     case GameEvent::ServerJoinInfo:
@@ -1825,6 +1826,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                  } else if(is_client_network_event(event))
                  {
                      forward_game_event<ServerCameraControl>(event, data);
+                     forward_game_event<LobbyDelayEvent>(event, data);
                  }
              }});
         m_game_bus.addEventFunction<PlayerTeleportEvent>(0, [this](GameEvent&, PlayerTeleportEvent* teleport) {
@@ -5050,6 +5052,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         {
             VALIDATE(MapLoadByNameEvent)
             VALIDATE(ServerCameraControl)
+            VALIDATE(LobbyDelayEvent)
             VALIDATE(ServerJoinInfo)
             VALIDATE(ServerStateUpdate)
             VALIDATE(ServerPlayerStateUpdate)
