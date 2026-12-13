@@ -273,6 +273,12 @@ struct PlayerController
             update_camera(cam);
             if(info.riding.vehicle == 0 && !dead)
                 place_biped(cam, info, model);
+            /* A corpse goes where its body falls or is thrown, facing as it died */
+            else if(info.riding.vehicle == 0)
+            {
+                model.position = cam.camera.position - Vecf3{0, 0, info.eye_height()};
+                model.update_matrix();
+            }
         }
         for(auto ent : p.select<Attachment, Model>())
         {
