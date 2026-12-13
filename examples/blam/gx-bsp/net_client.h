@@ -533,6 +533,15 @@ class client_t
         if(kind == gc_gateway::status && psize >= 4)
         {
             auto const st = le(read<u32>(payload));
+            /* The server admits nothing before our protocol version */
+            if(st == gc_gateway::status_t::connected && !m_authed)
+            {
+                nm::ClientAuth auth{};
+                auth.protocol = le(nm::protocol_version);
+                send_message(std::move(auth), true);
+                m_authed = true;
+            } else if(st != gc_gateway::status_t::connected)
+                m_authed = false;
             // Without a map (no fingerprint) we only learn which one it runs
             if(st == gc_gateway::status_t::connected && !fp.tag_count)
                 m_state = state_t::connecting;
@@ -790,6 +799,7 @@ class client_t
     std::string m_server;
     state_t     m_state{state_t::offline};
     std::string m_server_map;
+    bool        m_authed{false}; /*!< Sent ClientAuth on this connection */
     std::vector<score_t>       m_scores;
     std::map<u32, std::string> m_names;
     static constexpr u32 no_player = nm::CameraSync::self_id;

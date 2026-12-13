@@ -284,14 +284,21 @@ struct MapVerify
     MapFingerprint fingerprint{};
 };
 
-/*! Client -> server as soon as it is connected; a server with a password
- *  admits nothing else until this matches it */
+/*! What a client and server must agree on to talk at all. Bump it on any
+ *  change to a message or network event: layout, type numbering or meaning */
+constexpr libc_types::u32 protocol_version = 1;
+
+/*! Client -> server as soon as it is connected; the server admits nothing
+ *  else until its protocol, and password if it has one, match */
 struct ClientAuth
 {
     static constexpr auto message_type = MessageBase::ClientAuth;
     static constexpr libc_types::u32 max_length = 64;
+    /*! The body of one sent before protocol_version, which counts as 0 */
+    static constexpr libc_types::u32 unversioned_size = max_length;
 
     std::array<char, max_length> password{};
+    u32                          protocol{protocol_version};
 };
 
 struct GameLoadState
@@ -957,7 +964,7 @@ struct alignas(8) PlayerChatMessage
  */
 static_assert(sizeof(Message<GameJoin>) == 68);
 static_assert(sizeof(Message<MapVerify>) == 32);
-static_assert(sizeof(Message<ClientAuth>) == sizeof(MessageBase) + 64);
+static_assert(sizeof(Message<ClientAuth>) == sizeof(MessageBase) + ClientAuth::unversioned_size + 4);
 static_assert(sizeof(EntityTag) == 12);
 static_assert(sizeof(EntitySpawn) == 96);
 static_assert(sizeof(SpawnRequest) == 64);

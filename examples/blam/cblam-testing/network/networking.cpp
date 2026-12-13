@@ -169,8 +169,70 @@ constexpr int close_server_full = k_ESteamNetConnectionEnd_App_Min + 1;
 constexpr int close_removed     = k_ESteamNetConnectionEnd_App_Min + 2;
 constexpr int close_password_required = k_ESteamNetConnectionEnd_App_Min + 3;
 constexpr int close_wrong_password    = k_ESteamNetConnectionEnd_App_Min + 4;
+constexpr int close_protocol_mismatch = k_ESteamNetConnectionEnd_App_Min + 5;
 
-/* How long a connection may take to give the server's password */
+/* Every message's and network event's size, hashed; when this fails, bump
+ * protocol_version, then the expected value */
+constexpr u32 wire_layout_hash(std::initializer_list<size_t> sizes)
+{
+    u32 hash = 2166136261u;
+    for(size_t size : sizes)
+        hash = (hash ^ static_cast<u32>(size)) * 16777619u;
+    return hash;
+}
+static_assert(wire_layout_hash({
+    sizeof(MessageBase),
+    sizeof(GameJoin),
+    sizeof(GameLoadState),
+    sizeof(PlayerJoin),
+    sizeof(PlayerJoinConfirm),
+    sizeof(GameLeave),
+    sizeof(UpdatePermission),
+    sizeof(CameraSync),
+    sizeof(EntitySpawn),
+    sizeof(PlayerSpawn),
+    sizeof(ObjectSync),
+    sizeof(SpawnRequest),
+    sizeof(Screenshot),
+    sizeof(PlayerSyncEntry),
+    sizeof(NegotiateExtension),
+    sizeof(MapVerify),
+    sizeof(ClockSync),
+    sizeof(SeatSync),
+    sizeof(DriveInput),
+    sizeof(WeaponFire),
+    sizeof(ObjectHit),
+    sizeof(GrabInput),
+    sizeof(GrabState),
+    sizeof(TickSync),
+    sizeof(TickInput),
+    sizeof(ObjectImpact),
+    sizeof(EquipmentSync),
+    sizeof(WeaponPickup),
+    sizeof(ObjectDespawn),
+    sizeof(UnitVitality),
+    sizeof(GameStateSync),
+    sizeof(GameScoreSync),
+    sizeof(DeviceSync),
+    sizeof(SyncPoint),
+    sizeof(ObjectCensus),
+    sizeof(ObjectRequest),
+    sizeof(RiderSync),
+    sizeof(NavPointSync),
+    sizeof(KillFeed),
+    sizeof(PlayerChatMessage),
+    sizeof(ClientAuth),
+    sizeof(PlayerWarp),
+    sizeof(PlayerPlace),
+    sizeof(GameEventWrapper<MapLoadByNameEvent>),
+    sizeof(GameEventWrapper<ServerCameraControl>),
+    sizeof(GameEventWrapper<LobbyDelayEvent>),
+    sizeof(GameEventWrapper<ServerJoinInfo>),
+    sizeof(GameEventWrapper<ServerStateUpdate>),
+    sizeof(GameEventWrapper<ServerPlayerStateUpdate>),
+}) == 1774202291u, "a network message changed size: bump protocol_version");
+
+/* How long a connection may take to give its ClientAuth */
 constexpr auto password_grace = std::chrono::seconds(10);
 
 /* A password as it goes on the wire, cut to fit */
@@ -406,10 +468,15 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         state.last_seen        = std::nullopt;
     }
 
-    /* A connection's password, compared in constant time; it is invited on a
-     * match and closed on anything else */
+    /* A connection's protocol, then its password, compared in constant time;
+     * it is invited on a match and closed on anything else */
     void admit(HSteamNetConnection connection, ClientAuth const& auth)
     {
+        if(auth.protocol != protocol_version)
+        {
+            refuse_protocol(connection, auth.protocol);
+            return;
+        }
         auto const want = password_bytes(m_server_password);
         u8         diff = 0;
         for(size_t i = 0; i < want.size(); i++)
@@ -447,7 +514,26 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
     }
 
-    /* Connections that never gave the password */
+    /* A ClientAuth from before protocol_version, too short to validate */
+    static bool is_unversioned_auth(SteamNetworkingMessage_t const* message)
+    {
+        if(message->GetSize() != sizeof(MessageBase) + ClientAuth::unversioned_size)
+            return false;
+        auto const& base = *reinterpret_cast<MessageBase const*>(message->GetData());
+        return base.type == MessageBase::ClientAuth && base.num_values == 1;
+    }
+
+    void refuse_protocol(HSteamNetConnection connection, u32 theirs)
+    {
+        journal("net_protocol_refused", {{"peer", client_name(connection)}, {"protocol", theirs}});
+        server_close_peer_connection(
+            connection,
+            close_protocol_mismatch,
+            false,
+            fmt::format("client protocol {}, server protocol {}", theirs, protocol_version).c_str());
+    }
+
+    /* Connections that never gave their ClientAuth */
     void expire_unauthorized()
     {
         auto const                       now = std::chrono::steady_clock::now();
@@ -455,8 +541,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         for(auto const& [connection, state] : m_connections)
             if(!state.authorized && now > state.auth_by)
                 late.push_back(connection);
+        /* A client from before the protocol version never sends one */
         for(auto connection : late)
-            server_close_peer_connection(connection, close_password_required, false, "password required");
+            if(m_server_password.empty())
+                refuse_protocol(connection, 0);
+            else
+                server_close_peer_connection(connection, close_password_required, false, "password required");
     }
 
     Message<GameJoin> generate_game_join()
@@ -2475,7 +2565,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 configure_weights(info->m_hConn);
                 m_connections[info->m_hConn] = connection_state_t{
                     .idx        = m_next_remote_idx++,
-                    .authorized = m_server_password.empty(),
+                    .authorized = false,
                     .auth_by    = std::chrono::steady_clock::now() + password_grace,
                 };
                 break;
@@ -2502,7 +2592,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             configure_weights(info->m_hConn);
             m_connections[info->m_hConn] = connection_state_t{
                 .idx        = m_next_remote_idx++,
-                .authorized = m_server_password.empty(),
+                .authorized = false,
                 .auth_by    = std::chrono::steady_clock::now() + password_grace,
             };
             break;
@@ -2660,6 +2750,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 server_gone(ServerDisconnectedEvent::join_failed, "The server needs a password.", nullptr, m_join);
             else if(reason == close_wrong_password)
                 server_gone(ServerDisconnectedEvent::join_failed, "Wrong password.");
+            else if(reason == close_protocol_mismatch)
+                server_gone(
+                    ServerDisconnectedEvent::join_failed,
+                    "The server runs an incompatible version of the game.",
+                    info->m_info.m_szEndDebug);
             else if(reason == close_removed || !removed.empty())
                 server_gone(
                     ServerDisconnectedEvent::closed,
@@ -2887,6 +2982,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     m_poll_group, &message, 1);
                 if(num_msgs < 1)
                     break;
+                if(is_unversioned_auth(message))
+                {
+                    refuse_protocol(message->m_conn, 0);
+                    message->Release();
+                    continue;
+                }
                 if(!validate_payload(
                        *reinterpret_cast<MessageBase const*>(message->GetData()), message->GetSize()))
                 {
@@ -6359,7 +6460,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         std::optional<time_point>         last_seen{};
         bool                              invited{false};
         bool verified{false}; /*!< Map fingerprint matched ours */
-        bool authorized{true}; /*!< Gave the server's password, if it has one */
+        bool authorized{true}; /*!< Gave a matching protocol, and the password if there is one */
         std::chrono::steady_clock::time_point auth_by{}; /*!< Closed if not by then */
         bool tick_synced{false}; /*!< Has had the server's tick clock */
         /* Its input streams, counted since last journaled */
