@@ -43,6 +43,9 @@ constexpr std::chrono::seconds kReconnectInterval{5};
  * alive for the life of that client's connection. */
 constexpr std::chrono::seconds kRelayPunchInterval{2};
 
+/* The gateway's registration challenge nonce, in bytes */
+constexpr ssize_t kChallengeNonceSize = 16;
+
 const std::string kRegisterPunchPrefix = "COFFEE-REG-PUNCH:";
 const std::string kRelayPunchPayload   = "COFFEE-NAT-PUNCH";
 
@@ -419,27 +422,46 @@ void GatewayFleetRegistration::pollChallengeSocket()
     if(m_challengeSock < 0)
         return;
 
-    /* Reply to the registration punch above -- see the gateway's
-     * challengeListener, which sends this registration's nonce back to
-     * whatever source address the punch arrived from. */
-    char        buf[64];
-    sockaddr_in from{};
-    socklen_t   fromLen = sizeof(from);
-    auto        n       = ::recvfrom(
-        m_challengeSock,
-        buf,
-        sizeof(buf),
-        0,
-        reinterpret_cast<sockaddr*>(&from),
-        &fromLen);
-    if(n <= 0)
+    sockaddr_in gateway{};
+    bool        pending = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        gateway = m_gatewayAddr;
+        pending = m_havePunchTarget && !m_active;
+    }
+
+    /* The gateway answers the registration punch above with this
+     * registration's nonce (see its challengeListener). Nothing else is
+     * signed: not another sender's datagram, not another size, and nothing
+     * once the registration is active. A few a poll, so a flood neither
+     * holds the tick nor keeps the gateway's answer waiting behind it. */
+    std::string nonce;
+    for(int i = 0; i < 32; i++)
+    {
+        char        buf[64];
+        sockaddr_in from{};
+        socklen_t   fromLen = sizeof(from);
+        auto const  n       = ::recvfrom(
+            m_challengeSock,
+            buf,
+            sizeof(buf),
+            0,
+            reinterpret_cast<sockaddr*>(&from),
+            &fromLen);
+        if(n <= 0)
+            break;
+        if(pending && n == kChallengeNonceSize &&
+           from.sin_addr.s_addr == gateway.sin_addr.s_addr &&
+           from.sin_port == gateway.sin_port)
+            nonce.assign(buf, static_cast<size_t>(n));
+    }
+    if(nonce.empty())
         return;
 
     /* The nonce came back through our own punch, which is the gateway's
      * proof that we are routable; signing it bound to our id proves we hold
      * the key the id is registered under. Active only on the gateway's ack. */
-    std::string nonce(buf, static_cast<size_t>(n));
-    auto        signature =
+    auto signature =
         m_key.sign(gateway_registration_challenge(ServerId(), nonce));
     if(signature.empty())
     {
