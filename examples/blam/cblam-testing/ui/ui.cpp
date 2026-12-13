@@ -469,7 +469,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         /* Its bounds are screen-absolute, and its images follow the list's
          * focused item; a provider row or page focused has none */
         bool const provided = rows_for(m_drawn_frame, el.tag_name) && m_drawn_frame &&
-                              (m_drawn_frame->extra || page_on(m_drawn_frame, el.tag_name));
+                              (m_drawn_frame->extra || in_place(m_drawn_frame, el.tag_name));
         if(el.extended_description.valid() && !provided)
         {
             /* A column list's rows also name the focused item for it */
@@ -919,6 +919,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         return page && page->list == list ? page : nullptr;
     }
 
+    /* Whether a list's provider rows stand in place of its own */
+    bool in_place(UIScreen::frame_t const* frame, std::string_view list) const
+    {
+        return page_on(frame, list) || (m_data && m_data->rows_in_place(list));
+    }
+
     /* A list's provider rows: a page's in place of its own, else below them */
     std::vector<UIDataSource::extra_row_t> const* rows_for(UIScreen::frame_t const* frame, std::string_view list) const
     {
@@ -941,6 +947,13 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             u16 const last = template_row(*path[depth]);
             /* The child after the rows, a PC screen's button bar */
             bool const after = last + 1u < path[depth]->children.size();
+            /* Rows in place of the list's own: its hidden rows hand over */
+            bool const replaced = !paged && in_place(&frame, path[depth]->tag_name);
+            if(!frame.extra && replaced && frame.focus[depth] <= last)
+            {
+                frame.extra = 0;
+                return true;
+            }
             if(!frame.extra && paged)
                 frame.extra = 0;
             else if(!frame.extra)
@@ -959,7 +972,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             case UINavigation::up:
                 if(at > 0)
                     --at;
-                else if(!paged)
+                else if(!paged && !replaced)
                     frame.extra.reset();
                 return true;
             case UINavigation::down:
@@ -2547,7 +2560,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 {
                     hosts.emplace_back(&el, layout.frame);
                     /* A page's rows stand where the list's own were */
-                    if(page_on(top, el.tag_name))
+                    if(in_place(top, el.tag_name))
                         for(auto child : el.children)
                             if(auto const* item = find_item(child); item && item->tag_name.starts_with("op_"))
                                 hidden.insert(item);
@@ -2787,7 +2800,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         for(auto const& [host, frame] : hosts)
         {
             auto const* rows     = rows_for(top, host->tag_name);
-            bool const  paged    = page_on(top, host->tag_name) != nullptr;
+            bool const  paged    = in_place(top, host->tag_name);
             auto        children = host->ui_element->child_widgets.data(bitm_cache.magic);
             if(!children.has_value() || children.value().empty() || host->children.empty())
                 continue;

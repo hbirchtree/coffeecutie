@@ -579,6 +579,16 @@ void alloc_profile_provider(compo::EntityContainer& e)
         });
     };
 
+    auto graphics = [&] {
+        if(legacy)
+            return std::vector<row_t>{enhanced(), resolution(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
+        std::vector<row_t> rows{brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+        if constexpr(compile_info::platform::is_android)
+            rows.push_back(hdr());
+        rows.push_back(legacy_renderer());
+        return rows;
+    };
+
     /* Xbox: pages of them off the profile edit list, each on the advanced
      * controls screen's layout */
     if constexpr(std::is_same_v<halo_version, blam::xbox_version_t>)
@@ -597,17 +607,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
             };
         };
         std::vector<row_t> pages;
-        std::vector<row_t> graphics;
-        if(legacy)
-            graphics = {enhanced(), resolution(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
-        else
-        {
-            graphics = {brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
-            if constexpr(compile_info::platform::is_android)
-                graphics.push_back(hdr());
-            graphics.push_back(legacy_renderer());
-        }
-        pages.push_back(page("graphics", u"GRAPHICS", std::move(graphics)));
+        pages.push_back(page("graphics", u"GRAPHICS", graphics()));
         pages.push_back(page("audio", u"AUDIO", {cut_dialogue()}));
         std::vector<row_t> network{gateway()};
         if constexpr(NetworkConfig::direct_capable)
@@ -616,40 +616,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
         data.bind_extra_rows("profile_edit_select_list", std::move(pages));
     }
 
-    /* PC/CE: its video screen's own shadow and texture spinners, the rest
-     * below the video and audio screens' rows */
-    auto bind_row = [&data](std::string_view widget, row_t row) {
-        data.bind_value(widget, std::move(row.get), std::move(row.set));
-    };
-    bind_row("shadows_spinner", shadows());
-    bind_row("texture_quality_spinner", texture_detail());
-    std::vector<row_t> video;
-    if(legacy)
-    {
-        video.push_back(enhanced());
-        video.push_back(resolution());
-        video.push_back(lightmaps());
-        video.push_back(texture_resolution());
-        video.push_back(particles());
-        video.push_back(legacy_renderer());
-    }
-    else
-    {
-        video.push_back(brightness());
-        video.push_back(gamma());
-        video.push_back(resolution());
-        video.push_back(occlusion());
-        video.push_back(reflections());
-        video.push_back(bump_maps());
-        video.push_back(model_detail());
-        video.push_back(texture_resolution());
-        video.push_back(particles());
-        video.push_back(legs());
-        if constexpr(compile_info::platform::is_android)
-            video.push_back(hdr());
-        video.push_back(legacy_renderer());
-    }
-    data.bind_extra_rows("video_options_menu", std::move(video));
+    /* PC/CE: our own rows in place of its video screen's, most of which
+     * have nothing behind them */
+    data.bind_extra_rows("video_options_menu", graphics(), true);
     /* The edited profile's, like the map's own control rows */
     auto crouch = [&profile] {
         return row_t{
