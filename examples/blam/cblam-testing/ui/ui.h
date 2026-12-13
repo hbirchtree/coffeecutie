@@ -46,6 +46,7 @@ struct UINavigation
         option,   // Y button
         option_2, // X button
         copy,     // LB, or C on a keyboard
+        pick_map, // RB, or M on a keyboard
         accept,
         open,  /*!< show the seat's pause menu */
         close, /*!< hide it, e.g. when the player toggles back to game */
