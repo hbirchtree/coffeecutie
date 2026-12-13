@@ -69,6 +69,7 @@ struct PlayerController
     struct zoom_t
     {
         f32                fov{0.f}; /*!< Unzoomed, while zoomed */
+        f32                shown{1.f}; /*!< Magnification on screen, easing to the scope's */
         blam::tag_t const* weapon{nullptr};
         libc_types::u32    unzooms{0}; /*!< CinematicState::unzooms last acted on */
     };
@@ -243,7 +244,7 @@ struct PlayerController
                     input.intent   = {};
                 }
                 if(!info.is_remote())
-                    zoom(p, player.id(), input, cam, info);
+                    zoom(p, player.id(), input, cam, info, std::chrono::duration<f32>(dt).count());
                 clamp_pitch(input, cam, info);
                 if(!info.is_remote())
                     m_look[player.id()] += input.look_delta;
@@ -1051,7 +1052,7 @@ struct PlayerController
 
     /* Each press steps through the held weapon's zoom levels and back out;
      * another weapon, or the hands doing anything else, drops it */
-    void zoom(Proxy& p, u64 id, PlayerInput& input, PlayerCamera& cam, PlayerInfo const& info)
+    void zoom(Proxy& p, u64 id, PlayerInput& input, PlayerCamera& cam, PlayerInfo const& info, f32 dt)
     {
         auto* equip = p.template get<BipedEquipment>(id);
         if(!equip)
@@ -1071,7 +1072,18 @@ struct PlayerController
             equip->zoom = static_cast<u8>((equip->zoom + 1) % (levels + 1));
         state.weapon = held ? held->tag : nullptr;
         cam.scoped   = equip->zoom > 0;
-        if(equip->zoom == 0)
+        f32 target = 1.f;
+        if(equip->zoom > 0)
+        {
+            Vecf2 const range = held->weapon->zoom_magnification_range;
+            target            = std::max(
+                levels > 1 ? glm::mix(range.x, range.y, (equip->zoom - 1.f) / (levels - 1.f)) : range.x, 1.f);
+        }
+        /* Eased in log steps, so each step in and out feels as quick */
+        state.shown = std::exp(glm::mix(std::log(state.shown), std::log(target), 1.f - std::exp(-dt * zoom_rate)));
+        if(std::abs(state.shown / target - 1.f) < .01f)
+            state.shown = target;
+        if(state.shown <= 1.f)
         {
             if(state.fov > 0.f)
                 cam.camera.fieldOfView = std::exchange(state.fov, 0.f);
@@ -1079,15 +1091,10 @@ struct PlayerController
         }
         if(state.fov <= 0.f)
             state.fov = cam.camera.fieldOfView;
-        Vecf2 const range = held->weapon->zoom_magnification_range;
-        f32 const   magnification = std::max(
-            levels > 1 ? glm::mix(range.x, range.y, (equip->zoom - 1.f) / (levels - 1.f))
-                       : range.x,
-            1.f);
         cam.camera.fieldOfView = glm::degrees(
-            2.f * std::atan(std::tan(glm::radians(state.fov) * .5f) / magnification));
-        input.look_delta /= magnification;
-        m_past_tick_applied[id] /= magnification;
+            2.f * std::atan(std::tan(glm::radians(state.fov) * .5f) / state.shown));
+        input.look_delta /= state.shown;
+        m_past_tick_applied[id] /= state.shown;
     }
 
     /* A driver steers where they look; the chase camera is Gameplay's */
@@ -1245,6 +1252,7 @@ struct PlayerController
     std::map<u64, Vecf2>       m_look; /*!< Device look since the last tick */
     std::map<u64, jump_t>     m_jumps;
     std::map<u64, zoom_t>     m_zooms;
+    static constexpr f32      zoom_rate = 25.f; /*!< Per second; most of the way in ~0.12 s */
     std::array<menu_pad_t, 4> m_pads{};
 };
 
