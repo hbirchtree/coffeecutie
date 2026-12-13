@@ -75,7 +75,7 @@
         {
             "kind": "git",
             "repository": "https://github.com/hbirchtree/vcpkg-ports",
-            "baseline": "f10d564cb5bc2ebb0c87a45b31f02fa880c86f2e",
+            "baseline": "32f9d6bae3e274983b813d53b7c718281c770732",
             "packages": [
                 "datachannel-wasm",
                 "ffmpeg-decoders",
