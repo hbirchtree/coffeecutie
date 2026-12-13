@@ -106,15 +106,17 @@ struct ProjectileSystem
                             if(!sound.matches(blam::tag_class_t::lsnd))
                                 continue;
                             u64 const      loop = hum_base | (ent.id() << 4) | j;
+                            auto const     scale = static_cast<size_t>(attachments.value()[j].primary_scale);
                             SoundEvent     ev{.type = SoundEvent::play_sound, .entity_id = loop};
                             PlaySoundEvent play{.sound = &sound, .position = model.position, .looping = true};
                             sounds->inject(ev, &play);
-                            it->second.push_back(loop);
+                            it->second.push_back({loop, scale});
                         }
-            for(u64 const loop : it->second)
+            for(auto const [loop, scale] : it->second)
             {
                 SoundEvent       ev{.type = SoundEvent::update_sound, .entity_id = loop};
-                UpdateSoundEvent update{.position = model.position, .gain = 1.f};
+                f32 const        value = scale == 0 || scale > 4 ? -1.f : std::clamp(model.object_function[scale - 1], 0.f, 1.f);
+                UpdateSoundEvent update{.position = model.position, .gain = 1.f, .scale = value};
                 sounds->inject(ev, &update);
             }
         }
@@ -125,7 +127,7 @@ struct ProjectileSystem
                 ++it;
                 continue;
             }
-            for(u64 const loop : it->second)
+            for(auto const [loop, scale] : it->second)
             {
                 SoundEvent ev{.type = SoundEvent::stop_sound, .entity_id = loop};
                 sounds->inject(ev, nullptr);
@@ -140,10 +142,24 @@ struct ProjectileSystem
         proj_t const& tag = *flight.tag;
         flight.age += dt;
         flight.end = model.position;
-        /* Its functions drive its animation and change colours, by its age */
-        if(tag.anim_graph.valid() || tag.change_colors.count > 0)
-            if(auto functions = tag.functions.data(files(p).container.magic); functions.has_value())
-                model.object_function = blam_functions::evaluate_all(functions.value(), {}, flight.age);
+        /* Its functions drive its animation, change colours and attachments */
+        if(auto functions = tag.functions.data(files(p).container.magic); functions.has_value() && !functions.value().empty())
+        {
+            std::array<f32, 4> in{};
+            for(size_t i = 0; i < in.size(); i++)
+                switch(tag.function_inputs[i])
+                {
+                case 1: /* range remaining */
+                    in[i] = tag.maximum_range > 0.f ? 1.f - std::min(flight.travelled / tag.maximum_range, 1.f) : 1.f;
+                    break;
+                case 2: /* time remaining */
+                    in[i] = flight.timer < 0.f ? 1.f : tag.timer.y > 0.f ? std::clamp(flight.timer / tag.timer.y, 0.f, 1.f) : 0.f;
+                    break;
+                default:
+                    break;
+                }
+            model.object_function = blam_functions::evaluate_all(functions.value(), in, flight.age);
+        }
         if(flight.combined)
             return false;
 
@@ -650,7 +666,8 @@ struct ProjectileSystem
     static constexpr f32 rest_speed       = .3f; /* wu/s */
     static constexpr f32 flyby_reach      = 1.5f; /* wu, from the ear */
     static constexpr u64 hum_base         = 0x50524f4a00000000ULL; /* 'PROJ' */
-    std::map<u64, std::vector<u64>> m_hums; /*!< Its looping sounds, by projectile */
+    /*! Its looping sounds and their scale sources, by projectile */
+    std::map<u64, std::vector<std::pair<u64, size_t>>> m_hums;
     static constexpr f32 blast_lean       = .7071f; /* sin 45 */
 
     std::minstd_rand           m_rng{std::random_device{}()};
