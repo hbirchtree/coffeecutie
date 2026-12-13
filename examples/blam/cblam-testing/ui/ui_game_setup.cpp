@@ -1212,6 +1212,21 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                 out.push_back({.box = {20, 386, 600, 24}, .text = utf8::utf8to16(*join), .bright = true});
             return out;
         });
+    /* Forge: the free camera and spawning, for clients and the host's own
+     * seats alike; leaving it puts free cameras back in their bodies */
+    auto const set_forge = [&e](bool on) {
+        e.subsystem_cast<NetworkState>().allow_freecam = on;
+        for(auto player : e.select<PlayerInfo>())
+        {
+            auto& info = player.get<PlayerInfo>();
+            if(info.is_remote() || info.bot)
+                continue;
+            info.permissions.freecam = on;
+            info.permissions.spawn   = on && !info.permissions.spectator;
+            if(!on && !info.permissions.spectator)
+                info.mode.physics = true;
+        }
+    };
     if constexpr(xbox_menus)
     {
         /* The Xbox menus' own look: a page on the advanced controls screen */
@@ -1224,7 +1239,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         data.bind_page(
             "bots",
             {
-                .title  = u"BOTS",
+                .title  = u"HOST SETTINGS",
                 .screen = "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\advanced_controls\\"
                           "advanced_controls_screen",
                 .list   = "advanced_controls_menu",
@@ -1241,6 +1256,12 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                         .get    = [&setup] { return setup.bot_skill; },
                         .set    = [&setup](u16 value) { setup.bot_skill = value; },
                     },
+                    row_t{
+                        .label  = u"FORGE",
+                        .values = {u"OFF", u"ON"},
+                        .get    = [&e] { return u16(e.subsystem_cast<NetworkState>().allow_freecam ? 1 : 0); },
+                        .set    = [set_forge](u16 value) { set_forge(value != 0); },
+                    },
                 },
             });
     } else
@@ -1248,14 +1269,14 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             "bots",
             {
                 .elements =
-                    [&setup] {
+                    [&e, &setup] {
                         using element_t = UIDataSource::canvas_t::element_t;
                         auto const text = [](std::string const& line) { return std::u16string(line.begin(), line.end()); };
                         std::vector<element_t> out = {
                             {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\gradient_big"},
                             {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\join_game_border"},
-                            {.box = {40, 40, 560, 40}, .text = u"BOTS", .bright = true},
-                            {.box = {40, 330, 560, 60}, .text = u"Server-side players for the game, played by the AI."},
+                            {.box = {40, 40, 560, 40}, .text = u"HOST SETTINGS", .bright = true},
+                            {.box = {40, 330, 560, 60}, .text = u"Bots are server-side players played by the AI. Forge lets players leave their bodies to place objects."},
                         };
                         auto const row = [&out](libc_types::f32 y, std::u16string label) {
                             out.push_back({.box = {160, y, 320, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm",
@@ -1263,12 +1284,13 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                         };
                         row(160, text(fmt::format("BOTS: {}", setup.bots)));
                         row(200, text(fmt::format("SKILL: {}", bot_skills[std::min<size_t>(setup.bot_skill, 3)])));
+                        row(240, text(fmt::format("FORGE: {}", e.subsystem_cast<NetworkState>().allow_freecam ? "ON" : "OFF")));
                         out.push_back({.box = {256, 450, 128, 24}, .bitmap = "ui\\shell\\bitmaps\\text_button_background",
                                        .text = u"DONE", .bright = true, .centred = true, .button = true});
                         return out;
                     },
                 .press =
-                    [&e, &setup](u16 button) {
+                    [&e, &setup, set_forge](u16 button) {
                         if(button == 0)
                         {
                             /* One at a time to 16, then in bigger steps up to the cap */
@@ -1276,6 +1298,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                             setup.bots     = setup.bots >= max_bots ? 0 : std::min<u16>(setup.bots + step, max_bots);
                         } else if(button == 1)
                             setup.bot_skill = static_cast<u16>((setup.bot_skill + 1) % 4);
+                        else if(button == 2)
+                            set_forge(!e.subsystem_cast<NetworkState>().allow_freecam);
                         else
                         {
                             UIEvent      ev{.type = UIEvent::navigation};
