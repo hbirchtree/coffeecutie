@@ -75,7 +75,7 @@ struct PlayerController
 
     struct menu_pad_t
     {
-        debounced_button_t accept, back, option, option_2;
+        debounced_button_t accept, back, option, option_2, copy;
         debounced_button_t up, down, left, right;
     };
 
@@ -529,6 +529,7 @@ struct PlayerController
             input.accept |= b.a;
             input.option |= b.y;
             input.option_2 |= b.x;
+            input.copy |= b.b_l;
             input.up |= b.p_up && !forge_edit;
             input.down |= b.p_down && !forge_edit;
             input.left |= b.p_left && !forge_edit;
@@ -562,6 +563,7 @@ struct PlayerController
             input.jump |= key(CK_Space);
             input.swap |= key(CK_HTab);
             input.option |= key(CK_HTab);
+            input.copy |= key(CK_c);
             input.reload |= key(CK_r);
             input.grenade_switch |= key(CK_g);
             input.melee |= key(CK_f);
@@ -815,6 +817,7 @@ struct PlayerController
                 {&input.accept, UINavigation::accept},
                 {&input.option, UINavigation::option},
                 {&input.option_2, UINavigation::option_2},
+                {&input.copy, UINavigation::copy},
                 {&input.back, UINavigation::back},
                 {&input.left, UINavigation::left},
                 {&input.right, UINavigation::right},
@@ -1178,6 +1181,7 @@ struct PlayerController
             pad.back |= buttons.b || buttons.back;
             pad.option |= buttons.y;
             pad.option_2 |= buttons.x;
+            pad.copy |= buttons.b_l;
             pad.up |= buttons.p_up;
             pad.down |= buttons.p_down;
             pad.left |= buttons.p_left;
@@ -1189,6 +1193,7 @@ struct PlayerController
                     {&pad.back, UINavigation::back},
                     {&pad.option, UINavigation::option},
                     {&pad.option_2, UINavigation::option_2},
+                    {&pad.copy, UINavigation::copy},
                     {&pad.up, UINavigation::up},
                     {&pad.down, UINavigation::down},
                     {&pad.left, UINavigation::left},

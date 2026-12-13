@@ -945,15 +945,38 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
                      UINavigation::option, open_bots);
     data.bind_button("splitscreen_pregame_screen", UINavigation::option, open_bots);
-    /* The host's hint for it, under the screen's own */
+    /* LB (C on a keyboard) in the host's lobby copies the join string to
+     * hand out; without a clipboard it is shown instead */
+    auto copied    = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
+    auto copy_join = [&e, joined_lobby, copied](u32) {
+        auto const& join = e.subsystem_cast<NetworkState>().join_string;
+        if(joined_lobby() || !join)
+            return false;
+        if(auto* clipboard = e.service<comp_app::Clipboard>())
+            clipboard->push(*join);
+        *copied = std::chrono::steady_clock::now();
+        return true;
+    };
+    data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
+                     UINavigation::copy, copy_join);
+    data.bind_button("splitscreen_pregame_screen", UINavigation::copy, copy_join);
+    /* The host's hints for these, under the screen's own */
     for(auto const* screen : {"connected_pregame_screen", "splitscreen_pregame_screen"})
-        data.bind_overlay(screen, [joined_lobby]() -> std::vector<UIDataSource::canvas_t::element_t> {
+        data.bind_overlay(screen, [&e, joined_lobby, copied]() -> std::vector<UIDataSource::canvas_t::element_t> {
             if(joined_lobby())
                 return {};
-            return {
+            std::vector<UIDataSource::canvas_t::element_t> out = {
                 {.box = {130, 444, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\y_butn"},
                 {.box = {152, 444, 120, 24}, .text = u"=SETTINGS"},
             };
+            auto const& join = e.subsystem_cast<NetworkState>().join_string;
+            if(!join)
+                return out;
+            bool const shown = *copied && std::chrono::steady_clock::now() - **copied < std::chrono::seconds(4);
+            out.push_back({.box = {300, 444, 300, 24}, .text = shown ? u"COPIED" : u"LB=COPY JOIN STRING"});
+            if(shown && !e.service<comp_app::Clipboard>())
+                out.push_back({.box = {20, 386, 600, 24}, .text = utf8::utf8to16(*join), .bright = true});
+            return out;
         });
     if constexpr(xbox_menus)
     {

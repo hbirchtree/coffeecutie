@@ -1352,6 +1352,7 @@ struct PlayerInput
     debounced_button_t back{};
     debounced_button_t option{};
     debounced_button_t option_2{};
+    debounced_button_t copy{};
     debounced_button_t up{};
     debounced_button_t down{};
     debounced_button_t left{};
@@ -1431,6 +1432,7 @@ struct PlayerInput
         option.frame_end();
         option_2.frame_end();
         back.frame_end();
+        copy.frame_end();
         accept.frame_end();
         left.frame_end();
         right.frame_end();
