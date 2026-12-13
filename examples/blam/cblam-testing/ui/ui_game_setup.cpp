@@ -647,11 +647,13 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             return ui_result_t::ok;
         };
     /* On Halo PC's port */
-    auto listen = [&e] {
+    auto listen = [&e, &setup] {
         GameEvent          ev{GameEvent::ServerConnect};
         ServerConnectEvent connect{
-            .type   = ServerConnectEvent::Listen,
-            .remote = "0.0.0.0:2302",
+            .type        = ServerConnectEvent::Listen,
+            .remote      = "0.0.0.0:2302",
+            .server_name = setup.server_name,
+            .password    = setup.server_password,
         };
         connect.relay_only = e.subsystem_cast<NetworkConfig>().relay_only;
         e.subsystem_cast<NetworkConfig>().register_with_gateway(connect);
@@ -873,6 +875,26 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             .leave = [leave_lobby] { leave_lobby({}); },
         });
     data.on_function(func_t::server_settings_init, ok);
+    /* Typed on the keyboard its rows bring up */
+    data.on_function(func_t::ss_edit_server_name, [&setup](UIFunctionCall const& call) {
+        setup.server_name = utf8::utf16to8(call.text);
+        return ui_result_t::ok;
+    });
+    data.on_function(func_t::ss_edit_server_password, [&setup](UIFunctionCall const& call) {
+        setup.server_password = utf8::utf16to8(call.text);
+        return ui_result_t::ok;
+    });
+    /* Unnamed, it lists as the host player's profile */
+    data.bind_text("server_name_value_label", [&e, &setup](std::u16string_view) {
+        if(!setup.server_name.empty())
+            return std::u16string(utf8::utf8to16(setup.server_name));
+        auto const& profile = e.subsystem_cast<PlayerProfile>();
+        return profile.at(profile.selected).name;
+    });
+    data.bind_text("server_password_value_label", [&setup](std::u16string_view) {
+        return setup.server_password.empty() ? std::u16string(u"NONE")
+                                             : std::u16string(utf8::utf8to16(setup.server_password).size(), u'*');
+    });
 
     /* QUIT / LEAVE GAME: disconnect, then load ui.map; a campaign is saved
      * first, where F7 and --checkpoint last find it */

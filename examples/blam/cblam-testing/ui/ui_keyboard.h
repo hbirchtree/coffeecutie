@@ -133,6 +133,7 @@ struct VirtualKeyboard
     size_t          selected{0}; /*!< index into VirtualKeyboardLayout::slots() */
     size_t          max_length{11};
     bool            secret{false}; /*!< A password: asked for as one, and not shown */
+    std::u16string  title;         /*!< Over the field, in place of the prompt label */
     bool            hangul_allowed{false}; /*!< the font has Hangul: the toggle shows */
     bool            hangul{false};
     hangul::composer composing;
