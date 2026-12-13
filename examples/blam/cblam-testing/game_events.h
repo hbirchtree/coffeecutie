@@ -1089,6 +1089,7 @@ struct ServerStateUpdate
         ServerJoinable,
         LobbyMap,  /*!< What the players gathering in a lobby will play */
         LobbyGame, /*!< A built-in variant, or -1 - the game type */
+        LobbyCountdown, /*!< Seconds to the start, -1 when called off */
     } type{None};
 
     union

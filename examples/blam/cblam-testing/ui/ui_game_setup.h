@@ -30,6 +30,7 @@ struct GameSetup : compo::SubsystemBase
     libc_types::u16 bot_skill{1};  /*!< As difficulty: easy to legendary */
     libc_types::u16 mp_map{0};
     std::string     lobby_map{};     /*!< What the players gathering in this host's lobby will play */
+    libc_types::i32 lobby_countdown{-1}; /*!< Seconds to the start a joined lobby was told, -1 for none */
     bool            in_lobby{false}; /*!< The lobby screen is open, a host's or a joined one's */
     game_type_t     game_type{game_type_t::slayer};
     /* Capture the flag's variant, defaults as the first built-in one */
