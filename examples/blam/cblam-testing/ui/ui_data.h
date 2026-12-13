@@ -306,10 +306,18 @@ struct UIDataSource : compo::SubsystemBase
         return it == m_shown.end() || it->second();
     }
 
-    /* Keyed by the column list's tag name */
-    void bind_extra_rows(std::string_view widget, std::vector<extra_row_t>&& rows)
+    /* Keyed by the column list's tag name; `in_place` rows stand where the
+     * list's own were, which are hidden */
+    void bind_extra_rows(std::string_view widget, std::vector<extra_row_t>&& rows, bool in_place = false)
     {
         m_extra_rows[std::string(widget)] = std::move(rows);
+        if(in_place)
+            m_in_place.insert(std::string(widget));
+    }
+
+    bool rows_in_place(std::string_view widget) const
+    {
+        return m_in_place.contains(std::string(widget));
     }
 
     std::vector<extra_row_t> const* extra_rows(std::string_view widget) const
@@ -388,5 +396,6 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<std::string, canvas_t>       m_canvases;
     std::unordered_map<std::string, overlay_t>      m_overlays;
     std::unordered_set<std::string>                 m_marquees;
+    std::unordered_set<std::string>                 m_in_place;
     libc_types::u64                                 m_token{0};
 };
