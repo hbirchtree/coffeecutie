@@ -1802,6 +1802,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(id == player || id == info.riding.vehicle ||
                unit.template get<BipedStatus>().lies_dead() || side_of(p, info, id) < 0)
                 continue;
+            auto const* other = p.template get<PlayerInfo>(id);
+            auto const* cam   = p.template get<PlayerCamera>(id);
+            if(other && cam && seat_unused(*other, *cam))
+                continue;
             /* Off its body's axis, widened by its autoaim width */
             f32         width = 0.f;
             auto const  onto  = body_point(p, unit.template get<Model>(), eye, forward, &width);
