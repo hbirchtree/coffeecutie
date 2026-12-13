@@ -2058,6 +2058,8 @@ struct EffectSystem
         s.spin        = uniform(s.states[0].rotation_rate) *
                  (uniform(0.f, 1.f) < .5f ? -1.f : 1.f);
         s.look.rotation = uniform(0.f, glm::two_pi<f32>());
+        /* Each its own sprite of the sequence, as the drawing wraps it */
+        s.frame = uniform(0.f, 64.f);
         enter_state(s, 0);
         s.life = 0.f;
         for(u32 i = 0; i < s.state_count; i++)
@@ -2081,6 +2083,7 @@ struct EffectSystem
         s.look.sequence = ps.sequence_index;
         s.look.blend    = ps.shader.blend_function;
         s.pixels        = sprite_pixels(*s.look.bitmap, ps.sequence_index);
+        s.frame_rate    = uniform(ps.animation_rate);
     }
 
     animation_t const& animation_of(particle const& part)
