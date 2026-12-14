@@ -155,11 +155,14 @@
         "shaders/legacy_present.frag",
         "sounds/thefunny.ogg",
         "sounds/thefunny2.ogg",
+        "fonts/NotoSansKR-Regular.otf",
+        "fonts/OFL.txt",
         "eggs.json",
         "names.txt"
     ],
     "out_dirs": [
         "data",
+        "fonts",
         "shaders",
         "sounds",
         "textures"
