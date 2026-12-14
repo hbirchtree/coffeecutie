@@ -56,25 +56,20 @@ function(EMSCRIPTEN_PACKAGE)
         ${COFFEE_DESKTOP_DIRECTORY}/emscripten/coi-serviceworker.min.js
         ${BUNDLE_DIR}/coi-serviceworker.min.js
   )
+  # Inkscape rasterizes through INKSCAPE_COMMAND (no DBus); magick only builds the .ico
+  include(InkscapeResize)
+  set(FAVICON_PNG ${CMAKE_CURRENT_BINARY_DIR}/${EM_TARGET}-favicon.png)
   add_custom_command(
     TARGET ${EM_TARGET}
     POST_BUILD
-    COMMAND convert
-        -density 300
-        -define icon:auto-resize=256,128,96,64,48,32,16
-        -background none
-        ${EM_ICON}
-        ${BUNDLE_DIR}/favicon.ico
-  )
-  add_custom_command(
-    TARGET ${EM_TARGET}
-    POST_BUILD
-    COMMAND convert
-        -density 300
-        -define icon:auto-resize=256,128,96,64,48,32,16
-        -background none
-        ${EM_ICON}
-        ${BUNDLE_DIR}/../favicon.ico
+    COMMAND ${INKSCAPE_COMMAND} -w 256 -h 256
+            --export-type=png -o ${FAVICON_PNG} ${EM_ICON}
+    COMMAND "${MAGICK_PROGRAM}" ${FAVICON_PNG}
+            -background none
+            -define icon:auto-resize=256,128,96,64,48,32,16
+            ${BUNDLE_DIR}/favicon.ico
+    COMMAND ${CMAKE_COMMAND} -E copy ${BUNDLE_DIR}/favicon.ico ${BUNDLE_DIR}/../favicon.ico
+    VERBATIM
   )
   foreach(LIB ${EM_BUNDLE_MODULES})
     add_custom_command(
