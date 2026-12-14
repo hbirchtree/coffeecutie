@@ -566,9 +566,9 @@ void alloc_bots(compo::EntityContainer& e)
     e.register_subsystem_inplace<Bots>();
 }
 
-void ensure_bots(compo::EntityContainer& e)
+void ensure_bots(compo::EntityContainer& e, bool multiplayer)
 {
-    u16 const wanted = e.subsystem_cast<GameSetup>().bots;
+    u16 const wanted = multiplayer ? e.subsystem_cast<GameSetup>().bots : u16(0);
     u16       have   = 0;
     e.remove_entity_if([&](compo::Entity const& ent) {
         auto const* info = e.get<PlayerInfo>(ent.id);

@@ -328,9 +328,9 @@ static void load_resources(
             }
         }
     }
-    if(changed.container.map->map_type == blam::maptype_t::multiplayer &&
-       !e.subsystem_cast<NetworkState>().remote_player_idx)
-        ensure_bots(e);
+    /* Bots play multiplayer maps only; leaving one takes them out */
+    if(!e.subsystem_cast<NetworkState>().remote_player_idx)
+        ensure_bots(e, changed.container.map->map_type == blam::maptype_t::multiplayer);
     /* Local seats: menu input on ui.map, game input elsewhere */
     bool const in_menu =
         changed.container.map->map_type == blam::maptype_t::ui;
