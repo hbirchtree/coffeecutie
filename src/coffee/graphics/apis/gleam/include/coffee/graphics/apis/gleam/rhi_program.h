@@ -134,12 +134,14 @@ struct program_t
     program_t(
         features::programs features,
         debug::api&        debug,
-        bool               adreno = false,
-        program_cache_t*   cache  = nullptr)
+        bool               adreno       = false,
+        program_cache_t*   cache        = nullptr,
+        bool               highp_floats = false)
         : m_features(features)
         , m_debug(debug)
         , m_adreno(adreno)
         , m_cache(cache)
+        , m_highp_floats(highp_floats)
     {
     }
 
@@ -429,12 +431,22 @@ struct program_t
         }
     }
 
-    static void start_shader(stage_t stage_type, shader_t& stage_info)
+    void start_shader(stage_t stage_type, shader_t& stage_info) const
     {
         stage_info.m_handle =
             cmd::create_shader(convert::to<group::shader_type>(stage_type));
         std::string      defines;
         auto             sources = stage_info.glsl_sources(defines);
+        std::string      highp_body;
+        constexpr std::string_view mediump = "precision mediump float;";
+        if(auto& body = sources.back();
+           m_highp_floats && body.find(mediump) != std::string_view::npos)
+        {
+            highp_body = std::string(body);
+            highp_body.replace(
+                highp_body.find(mediump), mediump.size(), "precision highp float;");
+            body = highp_body;
+        }
         std::vector<i32> lengths;
         for(auto const& source : sources)
             lengths.push_back(static_cast<i32>(source.size()));
@@ -659,6 +671,7 @@ struct program_t
     hnd                m_handle;
     bool               m_async_waiting{false};
     program_cache_t*   m_cache{nullptr};
+    bool               m_highp_floats{false};
     libc_types::u64    m_cache_key{0};
     bool               m_error_state{false};
     enum class async_compile_state

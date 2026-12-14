@@ -1621,6 +1621,8 @@ optional<error> api::load(load_options_t options)
         {
             m_workarounds.bugs.powervr = true;
         }
+        if(vendor.starts_with("NVIDIA") && m_api_type == api_type_t::es)
+            m_workarounds.bugs.nvidia_es_mediump = true;
     }
 
     if(compile_info::platform::is_emscripten)
