@@ -35,6 +35,7 @@ struct options_t
     std::optional<mode_t> mode;
     std::string           map;
     std::string           server;
+    bool                  fps{false}; // the frame rate on screen
 
     std::vector<std::string> args() const
     {
@@ -48,6 +49,8 @@ struct options_t
             out.insert(out.end(), {"--map", map});
         if(!server.empty())
             out.insert(out.end(), {"--server", server});
+        if(fps)
+            out.push_back("--fps");
         return out;
     }
 };
@@ -76,6 +79,8 @@ inline options_t parse(int argc, char** argv)
             out.map = map_file(argv[++i]);
         else if(a == "--server" && more)
             out.server = argv[++i];
+        else if(a == "--fps")
+            out.fps = true;
     }
     return out;
 }
