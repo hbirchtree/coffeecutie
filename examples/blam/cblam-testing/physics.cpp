@@ -3943,7 +3943,11 @@ struct PhysicsSystem
         body.world_body->setFriction(idle ? standing_friction : 0.f);
         if(idle)
         {
-            if(body.world_body->isActive())
+            if(velocity.rest)
+            {
+                body.world_body->setLinearVelocity(btVector3(0, 0, 0));
+                body.world_body->forceActivationState(ISLAND_SLEEPING);
+            } else if(body.world_body->isActive())
                 body.world_body->setLinearVelocity(
                     btVector3(0, 0, std::min(vel.z(), 0.f)));
             return;
