@@ -720,17 +720,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         listen();
         return ui_result_t::ok;
     };
-    auto const leave_lobby = [&e, &setup](UIFunctionCall const&) {
-        if(!std::exchange(setup.in_lobby, false))
-            return ui_result_t::ok;
-        setup.lobby_map.clear();
-        GameEvent             ev{GameEvent::ServerDisconnect};
-        ServerDisconnectEvent disconnect{};
-        e.subsystem_cast<GameEventBus>().inject(ev, &disconnect);
-        return ui_result_t::ok;
-    };
     data.on_function(func_t::net_server_accept_conx, enter_lobby);
-    data.on_function(func_t::net_game_unjoin_player, leave_lobby);
     /* A system link start counts down from 10, the host's A again cuts it
      * to 3, and X calls it off; the menu cursor sound ticks the seconds (the
      * Xbox shell has no countdown beep), and its players see it too */
@@ -779,6 +769,18 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         announce(-1);
         return true;
     };
+    /* Leaving the lobby calls off its countdown */
+    auto const leave_lobby = [&e, &setup, call_off](UIFunctionCall const&) {
+        call_off();
+        if(!std::exchange(setup.in_lobby, false))
+            return ui_result_t::ok;
+        setup.lobby_map.clear();
+        GameEvent             ev{GameEvent::ServerDisconnect};
+        ServerDisconnectEvent disconnect{};
+        e.subsystem_cast<GameEventBus>().inject(ev, &disconnect);
+        return ui_result_t::ok;
+    };
+    data.on_function(func_t::net_game_unjoin_player, leave_lobby);
     /* A joined player's X asks the host to call it off */
     data.on_function(func_t::net_game_delay_start, [&e, &setup, call_off, joined_lobby](UIFunctionCall const&) {
         if(!joined_lobby())
@@ -1148,10 +1150,12 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             text += fmt::format(" + {} {} BOTS", setup.bots, bot_skills[std::min<size_t>(setup.bot_skill, 3)]);
         return std::u16string(text.begin(), text.end());
     });
-    /* Y in the host's lobby opens the bots' settings, a screen the map lacks */
-    auto const open_bots = [&e, joined_lobby](u32) {
+    /* Y in the host's lobby opens the bots' settings, a screen the map lacks,
+     * calling off a countdown */
+    auto const open_bots = [&e, joined_lobby, call_off](u32) {
         if(joined_lobby())
             return false;
+        call_off();
         UIEvent      ev{.type = UIEvent::open_widget};
         UIOpenWidget open{.widget = "bots"};
         e.subsystem_cast<UIEventBus>().inject(ev, &open);
