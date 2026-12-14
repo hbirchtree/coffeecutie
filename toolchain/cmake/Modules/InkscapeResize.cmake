@@ -1,8 +1,9 @@
 find_program(INKSCAPE_PROGRAM inkscape)
 find_program(MAGICK_PROGRAM NAMES magick convert)
 
-# SELF_CALL skips Inkscape's shared DBus probe, which races between parallel instances
-set(INKSCAPE_COMMAND ${CMAKE_COMMAND} -E env SELF_CALL=1 "${INKSCAPE_PROGRAM}")
+# Parallel instances race on Inkscape's DBus registration; keep it off the bus entirely
+set(INKSCAPE_COMMAND ${CMAKE_COMMAND} -E env SELF_CALL=1 DBUS_SESSION_BUS_ADDRESS=disabled:
+    "${INKSCAPE_PROGRAM}")
 
 macro(INKSCAPE_RESIZE_SVG TARGET SOURCE MIPSIZE OUTPUT)
   add_custom_command(
