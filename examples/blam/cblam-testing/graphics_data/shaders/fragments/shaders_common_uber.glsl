@@ -626,6 +626,32 @@ vec3 cast_shadow(vec3 light, bool interior)
 #endif
 }
 
+/* Experiment: the level lit by the sky's lights and ambient, no lightmaps.
+ * The key light is shadowed by the static scene and casters, not indoors */
+vec3 sun_lighting(vec3 n, bool interior)
+{
+    uint light_mask = interior ? 2u : 1u;
+    vec4 ambient    = interior ? world.fog.indoor_ambient : world.fog.outdoor_ambient;
+    vec3 key        = normalize(world.key_lights[interior ? 1 : 0].xyz);
+    /* Radiosity powers are not intensities: a fixed fill, brighter facing up */
+    vec3 lit = ambient.rgb * 0.45 * (0.8 + 0.2 * n.z);
+    for(int li = 0; li < MAX_WORLD_LIGHTS; li++)
+    {
+        vec4 light_dir = world.lighting[li].light_direction;
+        if(dot(light_dir.xyz, light_dir.xyz) < 1e-6 || (uint(light_dir.w) & light_mask) == 0u)
+            continue;
+        vec3  dir  = normalize(light_dir.xyz);
+        float ndl  = max(0.0, dot(n, dir));
+        float vis  = 1.0;
+#if USE_SHADOWS == 1
+        if(!interior && dot(dir, key) > 0.999 && ndl > 0.0)
+            vis = sun_visibility(frag.position, n, dir, camera_position);
+#endif
+        lit += world.lighting[li].light_color.rgb * min(world.lighting[li].light_color.a, 1.0) * 0.8 * ndl * vis;
+    }
+    return lit;
+}
+
 vec3 object_lighting(in Material mat)
 {
     bool interior   = (uint(mat.material.flags) & MATERIAL_FLAG_INTERIOR) != 0u;
@@ -634,6 +660,9 @@ vec3 object_lighting(in Material mat)
         ? world.fog.indoor_ambient.rgb * world.fog.indoor_ambient.a
         : world.fog.outdoor_ambient.rgb * world.fog.outdoor_ambient.a;
     vec3 under;
+    if((render_flags & RENDER_FLAG_SUN_SHADING) != 0)
+        return sun_lighting(normalize(frag.normal), interior) +
+               point_lighting(frag.position, normalize(frag.normal));
     if(object_lightmap(under))
         lit = under;
     else
@@ -704,7 +733,10 @@ vec4 shader_environment(in Material mat)
         ? get_light(mat, frag.light_tex)
         : vec4(1.0);
     if((render_flags & RENDER_FLAG_ONLY_LIGHTMAP) != 0)
-        return lightmap;
+        return (render_flags & RENDER_FLAG_SUN_SHADING) != 0
+                   ? vec4(sun_lighting(normalize(frag.normal),
+                                       (uint(mat.material.flags) & MATERIAL_FLAG_INTERIOR) != 0u), 1.0)
+                   : lightmap;
 #endif
 
     float factor = type == TYPE_NORMAL ? secondary.a : base.a;
@@ -784,10 +816,13 @@ vec4 shader_environment(in Material mat)
     if(has_micro == 1)
         out_color = apply_detail(out_color, micro.rgb, micro_func);
 #if USE_LIGHTMAPS == 1
-    out_color *= cast_shadow(
-                     lightmap.rgb,
-                     (uint(mat.material.flags) & MATERIAL_FLAG_INTERIOR) != 0u) +
-                 point_lighting(frag.position, normalize(frag.normal));
+    bool env_interior = (uint(mat.material.flags) & MATERIAL_FLAG_INTERIOR) != 0u;
+    if((render_flags & RENDER_FLAG_SUN_SHADING) != 0)
+        out_color *= sun_lighting(normalize(frag.normal), env_interior) +
+                     point_lighting(frag.position, normalize(frag.normal));
+    else
+        out_color *= cast_shadow(lightmap.rgb, env_interior) +
+                     point_lighting(frag.position, normalize(frag.normal));
 #else
     out_color *= object_lighting(mat);
 #endif

@@ -93,6 +93,7 @@ struct BlamBspWidget
                         "Only reflections", &rendering->only_reflections);
                     ImGui::Checkbox(
                         "Only aux channels", &rendering->only_aux_channels);
+                    ImGui::Checkbox("Sun shading (no lightmaps)", &rendering->sun_shading);
                     ImGui::Text("Shadows");
                     ImGui::Checkbox("Cascaded shadows", &rendering->shadows);
                     {

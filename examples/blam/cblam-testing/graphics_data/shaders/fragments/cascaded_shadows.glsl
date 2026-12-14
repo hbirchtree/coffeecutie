@@ -97,6 +97,49 @@ float world_visibility(vec3 world, vec3 n, float slope)
         slope);
 }
 
+/* How much of the light along `to_light` reaches `world`, 1 = all: the
+ * static scene from the occluder, times what the casters leave of it */
+float sun_visibility(vec3 world, vec3 n, vec3 to_light, vec3 eye)
+{
+    float facing = dot(n, to_light);
+    if(facing <= 0.0)
+        return 0.0;
+    int   count = int(csm_params.x);
+    vec2  texel = 1.0 / vec2(textureSize(csm_atlas, 0));
+    float slope = light_slope(facing);
+    float dist  = distance(world, eye);
+    for(int i = 0; i < count && dist < csm_params.z; i++)
+    {
+        vec4 p = csm_matrices[i] * vec4(world + n * csm_texel[i], 1.0);
+        if(any(lessThan(p.xy, csm_tiles[i].xy)) ||
+           any(greaterThan(p.xy, csm_tiles[i].zw)) || p.z >= 1.0)
+            continue;
+        float bias   = csm_bias[i] * (1.0 + slope);
+        float hidden = 0.0;
+        for(int y = -1; y <= 1; y++)
+            for(int x = -1; x <= 1; x++)
+                hidden += step(texture(csm_atlas, p.xy + vec2(x, y) * texel).r, p.z - bias);
+        hidden *= 1.0 / 9.0;
+        /* The level shades itself here: twice the offset keeps it off its own depth */
+        vec4  q         = csm_matrices[i] * vec4(world + n * csm_texel[i] * 2.0, 1.0);
+        float fixed_vis = i < int(csm_params.w + 0.5)
+                              ? soft_visibility(
+                                    csm_occluder_tiles,
+                                    q.xy,
+                                    q.z,
+                                    csm_tiles[i],
+                                    texel / csm_texel[i],
+                                    csm_bias[i] / csm_texel[i],
+                                    bias * 2.0,
+                                    slope)
+                              : 1.0;
+        /* Terrain beyond the tile's depth range still shades: the world map */
+        fixed_vis *= world_visibility(world, n, slope);
+        return fixed_vis * (1.0 - hidden);
+    }
+    return world_visibility(world, n, slope);
+}
+
 /* How much of the light along `to_light` the casters take from `world`:
  * 0 = none. The casters' shadow is sharp; the static scene's visibility
  * that gates it is soft. */

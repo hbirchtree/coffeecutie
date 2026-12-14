@@ -265,6 +265,9 @@ struct RenderingParameters : compo::SubsystemBase
     bool only_lightmaps{false};
     bool only_normalmaps{false};
     bool render_lightmaps{true};
+    /* Experiment: the sun and sky light the level in place of its lightmaps,
+     * shadowed by the static occluder and the cascades */
+    bool sun_shading{platform::env::var("BLAM_SUN_SHADING").has_value()};
 
     std::array<libc_types::f32, 4> object_function{{0.f, 0.f, 0.f, 0.f}};
     libc_types::f32                meter_value{0.f};
@@ -337,7 +340,8 @@ struct RenderingParameters : compo::SubsystemBase
                (only_multipurpose ? 0x100 : 0) |
                (only_multipurpose2 ? 0x200 : 0) | (only_diffuse ? 0x400 : 0) |
                (only_detail ? 0x1000 : 0) | (only_micro ? 0x2000 : 0) |
-               (only_aux_channels ? 0x4000 : 0) | (bump_maps ? 0 : 0x80000);
+               (only_aux_channels ? 0x4000 : 0) | (bump_maps ? 0 : 0x80000) |
+               (sun_shading ? 0x100000 : 0);
     }
 };
 

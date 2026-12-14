@@ -2529,14 +2529,16 @@ struct MeshRenderer
             {
                 u32 const tile = m_shadows.view_tile(v, c);
                 m_shadow_draws.clear();
-                /* Read only where something casts a shadow */
+                /* Read only where something casts a shadow, unless the
+                 * level is lit by the sun alone */
                 auto const& casters = m_shadow_casters[tile];
+                bool const  all     = m_render_params.sun_shading;
                 for(auto const& chunk : m_static_chunks)
                 {
-                    if(casters.empty() || !m_shadows.covers(tile, chunk.center, chunk.radius))
+                    if((casters.empty() && !all) || !m_shadows.covers(tile, chunk.center, chunk.radius))
                         continue;
                     Vecf3 const at = m_shadows.footprint(tile, chunk.center, chunk.radius);
-                    if(std::any_of(casters.begin(), casters.end(), [&at](Vecf3 const& c) {
+                    if(all || std::any_of(casters.begin(), casters.end(), [&at](Vecf3 const& c) {
                            return std::abs(c.x - at.x) <= c.z + at.z && std::abs(c.y - at.y) <= c.z + at.z;
                        }))
                         m_shadow_draws.push_back(chunk.draw);

@@ -615,6 +615,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("only_detail", rp.only_detail);
                      set_val("only_micro", rp.only_micro);
                      set_val("only_aux_channels", rp.only_aux_channels);
+                     set_val("sun_shading", rp.sun_shading);
                      set_val("render_ui", rp.render_ui);
                      set_val("render_hud", rp.render_hud);
                      set_val("debug_clear", rp.debug_clear);
