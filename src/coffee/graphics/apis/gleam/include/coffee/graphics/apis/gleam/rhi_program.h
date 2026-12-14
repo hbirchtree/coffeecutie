@@ -4,6 +4,7 @@
 
 #include "rhi_debug.h"
 #include "rhi_features.h"
+#include "rhi_program_cache.h"
 #include "rhi_translate.h"
 #include "rhi_versioning.h"
 
@@ -131,10 +132,14 @@ struct program_t
     using compile_log_t = std::tuple<std::string /* log text*/, int /* ??? */>;
 
     program_t(
-        features::programs features, debug::api& debug, bool adreno = false)
+        features::programs features,
+        debug::api&        debug,
+        bool               adreno = false,
+        program_cache_t*   cache  = nullptr)
         : m_features(features)
         , m_debug(debug)
         , m_adreno(adreno)
+        , m_cache(cache)
     {
     }
 
@@ -374,6 +379,8 @@ struct program_t
 #endif
         {
             m_handle = cmd::create_program();
+            if(load_cached())
+                return compile_log_t{"Loaded from program cache", 1};
 
             for(auto const& stage : m_stages)
             {
@@ -382,24 +389,12 @@ struct program_t
                 if(stage_info->m_handle != 0)
                     continue;
 
-                stage_info->m_handle = cmd::create_shader(
-                    convert::to<group::shader_type>(stage_type));
-
                 if(stage_info->m_data.empty())
                     return stl_types::failure(
                         compile_error_t{
                             "No data provided for one of the shaders"});
 
-                std::string      defines;
-                auto             sources = stage_info->glsl_sources(defines);
-                std::vector<i32> lengths;
-                for(auto const& source : sources)
-                    lengths.push_back(static_cast<i32>(source.size()));
-                cmd::shader_source(
-                    stage_info->m_handle,
-                    sources,
-                    semantic::Span<const i32>(lengths.data(), lengths.size()));
-                cmd::compile_shader(stage_info->m_handle);
+                start_shader(stage_type, *stage_info);
                 if(!m_features.khr.parallel_shader_compile)
                 {
                     if(auto res = validate_shader(stage_info.get());
@@ -427,8 +422,145 @@ struct program_t
                     "Waiting for KHR_parallel_shader_compile", 1};
             }
             cmd::link_program(m_handle);
-            return validate_program();
+            auto res = validate_program();
+            if(res.has_value())
+                store_cached();
+            return res;
         }
+    }
+
+    static void start_shader(stage_t stage_type, shader_t& stage_info)
+    {
+        stage_info.m_handle =
+            cmd::create_shader(convert::to<group::shader_type>(stage_type));
+        std::string      defines;
+        auto             sources = stage_info.glsl_sources(defines);
+        std::vector<i32> lengths;
+        for(auto const& source : sources)
+            lengths.push_back(static_cast<i32>(source.size()));
+        cmd::shader_source(
+            stage_info.m_handle,
+            sources,
+            semantic::Span<const i32>(lengths.data(), lengths.size()));
+        cmd::compile_shader(stage_info.m_handle);
+    }
+
+    /* Links again with the vertex array's attribute names */
+    void relink(std::vector<std::pair<std::string_view, u32>> const& names)
+    {
+        /* A program from the cache has no shaders to link with yet */
+        for(auto const& [stage_type, stage_info] : m_stages)
+            if(stage_info->m_handle == 0)
+            {
+                start_shader(stage_type, *stage_info);
+                cmd::attach_shader(m_handle, stage_info->m_handle);
+            }
+        for(auto const& attrib : names)
+            cmd::bind_attrib_location(m_handle, attrib.second, attrib.first);
+        cmd::link_program(m_handle);
+        m_uniform_values.clear();
+        m_block_bindings.clear();
+        m_attribute_names = names;
+        if(m_features.khr.parallel_shader_compile && !m_features.separable_programs)
+        {
+            /* Polled like the first link, so the driver's queue isn't waited on */
+            m_async_state   = async_compile_state::program_linking;
+            m_async_waiting = true;
+            return;
+        }
+        if(validate_program().has_value())
+            store_cached();
+    }
+
+    /* Restores a linked program from the cache, keyed by its sources */
+    bool load_cached()
+    {
+#if GLEAM_MAX_VERSION >= 0x410 || GLEAM_MAX_VERSION_ES >= 0x300
+        if(!m_cache)
+            return false;
+        libc_types::u64 key = 0xcbf29ce484222325;
+        auto mix = [&key](std::string_view data) {
+            for(auto c : data)
+                key = (key ^ static_cast<unsigned char>(c)) * 0x100000001b3;
+        };
+        for(auto const& [stage_type, stage_info] : m_stages)
+        {
+            std::string defines;
+            mix(std::to_string(static_cast<u32>(stage_type)));
+            for(auto const& source : stage_info->glsl_sources(defines))
+                mix(source);
+        }
+        m_cache_key = key;
+        cmd::program_parameter(
+            m_handle,
+            group::program_parameter_prop::program_binary_retrievable_hint,
+            1);
+
+        auto binary = m_cache->load(key);
+        if(!binary)
+            return false;
+        cmd::program_binary(
+            m_handle,
+            binary->format,
+            semantic::Span<const char>(binary->data.data(), binary->data.size()),
+            static_cast<i32>(binary->data.size()));
+        i32 link_status{0};
+        cmd::get_programiv(
+            m_handle,
+            gl::group::program_property_arb::link_status,
+            SpanOne(link_status));
+        if(!link_status)
+        {
+            /* Rejected by the driver, compile it the normal way */
+            m_cache->drop(key);
+            cmd::delete_program(m_handle);
+            m_handle = cmd::create_program();
+            cmd::program_parameter(
+                m_handle,
+                group::program_parameter_prop::program_binary_retrievable_hint,
+                1);
+            return false;
+        }
+        m_attribute_storage.clear();
+        m_attribute_names.clear();
+        for(auto& [name, index] : binary->attributes)
+            m_attribute_storage.push_back(std::move(name));
+        for(size_t i = 0; i < m_attribute_storage.size(); i++)
+            m_attribute_names.emplace_back(
+                m_attribute_storage[i], binary->attributes[i].second);
+        m_async_state   = async_compile_state::linked;
+        m_async_waiting = false;
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    void store_cached()
+    {
+#if GLEAM_MAX_VERSION >= 0x410 || GLEAM_MAX_VERSION_ES >= 0x300
+        if(!m_cache)
+            return;
+        i32 length{0};
+        cmd::get_programiv(
+            m_handle,
+            gl::group::program_property_arb::program_binary_length,
+            SpanOne(length));
+        if(length <= 0)
+            return;
+        std::vector<char> data(static_cast<size_t>(length));
+        GLenum            format{0};
+        cmd::get_program_binary(
+            m_handle,
+            length,
+            format,
+            semantic::Span<char>(data.data(), data.size()));
+        m_cache->store(
+            m_cache_key,
+            format,
+            std::span<const char>(data.data(), length),
+            m_attribute_names);
+#endif
     }
 
     stl_types::result<bool, compile_error_t> check_async_ready()
@@ -494,6 +626,7 @@ struct program_t
                 {
                     Coffee::Profiler::DeepProfile(
                         "Async program link finished");
+                    store_cached();
                     m_async_waiting = false;
                     m_async_state   = async_compile_state::linked;
                     return true;
@@ -525,6 +658,8 @@ struct program_t
     stage_map_t        m_stages;
     hnd                m_handle;
     bool               m_async_waiting{false};
+    program_cache_t*   m_cache{nullptr};
+    libc_types::u64    m_cache_key{0};
     bool               m_error_state{false};
     enum class async_compile_state
     {
@@ -535,6 +670,8 @@ struct program_t
     } m_async_state{async_compile_state::none};
 
     std::vector<std::pair<std::string_view, u32>> m_attribute_names;
+    /* Owns the names of a program restored from the cache */
+    std::vector<std::string> m_attribute_storage;
     /*! Buffer location + queried size*/
     struct name_hash
     {

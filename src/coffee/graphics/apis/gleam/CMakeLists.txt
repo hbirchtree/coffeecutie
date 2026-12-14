@@ -106,6 +106,7 @@ function(GEN_GLEAM_TARGET GLVERSION SUFFIX)
       TARGET GLeamRHI_${SUFFIX}
       SOURCES
         private/rhi/rhi.cpp
+        private/rhi/rhi_program_cache.cpp
         private/rhi/rhi_submit.cpp
         private/rhi/rhi_system.cpp
         private/rhi/rhi_texture.cpp
