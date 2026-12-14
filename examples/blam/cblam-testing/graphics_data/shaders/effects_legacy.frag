@@ -69,10 +69,15 @@ vec4 sample_texture()
 
 void main()
 {
-    vec4 c = sample_texture();
-    if(mod(frag_tex.w, 16.0) > 0.5)
+    vec4  c     = sample_texture();
+    float flags = mod(frag_tex.w, 16.0);
+    if(mod(flags, 2.0) > 0.5)
         c.a = 1.0;
-    c *= frag_color;
+    /* A nonlinear tint leaves the texture's brightest parts white */
+    if(flags > 1.5)
+        c = vec4(c.rgb * mix(frag_color.rgb, vec3(1.0), 0.25 * c.rgb * c.rgb), c.a * frag_color.a);
+    else
+        c *= frag_color;
     if(blend_mode > 2.5)
         gl_FragColor = vec4(mix(vec3(1.0), 2.0 * c.rgb, c.a), 1.0);
     else if(blend_mode > 1.5)

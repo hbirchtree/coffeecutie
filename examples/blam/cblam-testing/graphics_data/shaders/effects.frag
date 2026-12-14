@@ -104,10 +104,15 @@ vec4 sample_texture()
 
 void main()
 {
-    vec4 c = sample_texture();
-    if(mod(frag.source.w, 16.0) > 0.5)
+    vec4  c     = sample_texture();
+    float flags = mod(frag.source.w, 16.0);
+    if(mod(flags, 2.0) > 0.5)
         c.a = 1.0;
-    c *= frag.color;
+    /* A nonlinear tint leaves the texture's brightest parts white */
+    if(flags > 1.5)
+        c = vec4(c.rgb * mix(frag.color.rgb, vec3(1.0), 0.25 * c.rgb * c.rgb), c.a * frag.color.a);
+    else
+        c *= frag.color;
     /* A decal multiplies by its colour alone, grey being no change; its
      * texture's alpha isn't a mask, only its fade is */
     float weight = frag.source.z > 2.5 ? frag.color.a : c.a;
