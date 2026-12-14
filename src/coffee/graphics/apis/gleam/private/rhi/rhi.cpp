@@ -15,6 +15,7 @@
 
 #include <peripherals/concepts/graphics_api.h>
 #include <peripherals/constants.h>
+#include <platforms/sysinfo.h>
 #include <peripherals/stl/magic_enum.hpp>
 #include <peripherals/stl/regex.h>
 #include <peripherals/stl/string_casting.h>
@@ -1725,8 +1726,12 @@ optional<error> api::load(load_options_t options)
     if(!compile_info::platform::is_emscripten &&
        m_features.program.khr.parallel_shader_compile)
     {
+        /* Each compiler thread holds hundreds of MB while compiling large
+         * programs, enough to get the process killed under 4 GB */
+        constexpr libc_types::u64 low_memory = 4ull << 30;
+        const auto                ram        = platform::info::memory::total();
         gl::khr::parallel_shader_compile::max_shader_compiler_threads(
-            0xFFFFFFFF);
+            ram > 0 && ram < low_memory ? 2 : 0xFFFFFFFF);
     }
 #endif
 
