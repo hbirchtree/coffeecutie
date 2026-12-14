@@ -50,6 +50,7 @@ struct EffectScene : compo::SubsystemBase
         i16                   sequence{0};
         i16                   frame{0};        /* wraps by the sequence */
         blend_t               blend{blend_t::add};
+        bool                  nonlinear{false}; /* bright texels keep their white under the tint */
         audience_t            audience{};
     };
 

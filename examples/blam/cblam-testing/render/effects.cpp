@@ -1763,6 +1763,8 @@ struct EffectSystem
             s.anim          = &animation_of(*part);
             s.look.sequence = s.anim->first;
             s.look.blend    = part->shader.blend_function;
+            s.look.nonlinear = (part->shader.flags & blam::scn::particle_shader_t::flags_t::nonlinear_tint) !=
+                               blam::scn::particle_shader_t::flags_t::none;
             s.look.rotation =
                 (burst.flags & effect::particle_t::flags_t::random_initial_angle) !=
                         effect::particle_t::flags_t::none
@@ -2112,6 +2114,8 @@ struct EffectSystem
         s.look.bitmap   = &static_cast<blam::tagref_t const&>(ps.bitmaps);
         s.look.sequence = ps.sequence_index;
         s.look.blend    = ps.shader.blend_function;
+        s.look.nonlinear = (ps.shader.flags & blam::scn::particle_shader_t::flags_t::nonlinear_tint) !=
+                           blam::scn::particle_shader_t::flags_t::none;
         s.pixels        = sprite_pixels(*s.look.bitmap, ps.sequence_index);
         s.frame_rate    = uniform(ps.animation_rate);
     }

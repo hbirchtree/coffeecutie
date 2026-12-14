@@ -469,7 +469,7 @@ struct EffectDrawer
                     glm::mix(img.rect.w, img.rect.y, t.y)),
                 .color    = fogged(s.color, s.blend, s.position),
                 .atlas    = img.atlas,
-                .source   = Vecf4(img.format, img.layer, 0.f, img.opaque),
+                .source   = Vecf4(img.format, img.layer, 0.f, img.opaque + (s.nonlinear ? 2.f : 0.f)),
                 .shape    = Vecf4(img.pivot, img.aspect, s.flat ? 1.f : 0.f),
             });
         }
