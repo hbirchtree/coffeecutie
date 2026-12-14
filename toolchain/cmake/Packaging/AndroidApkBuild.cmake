@@ -18,24 +18,12 @@ if(ANDROID)
       CACHE STRING "Android signing key alias"
   )
 
-  # Misc properties
+  # Misc properties; plain variables so a bump reaches existing build directories
 
-  set(ANDROID_BUILD_TOOLS_VER
-      "36.1.0"
-      CACHE STRING ""
-  )
-  set(ANDROID_GRADLE_MODULE_VER
-      "8.13.0"
-      CACHE STRING ""
-  )
-  set(ANDROID_GRADLE_VER
-      "9.1.0"
-      CACHE STRING ""
-  )
-  set(ANDROID_NDK_VER
-      "26.0.10792818"
-      CACHE STRING ""
-  )
+  set(ANDROID_BUILD_TOOLS_VER "36.1.0")
+  set(ANDROID_GRADLE_MODULE_VER "9.5.3")
+  set(ANDROID_GRADLE_VER "9.6.0")
+  set(ANDROID_NDK_VER "26.0.10792818")
 
   set(ANDROID_APK_OUTPUT_DIR
       "${COFFEE_PACKAGE_DIRECTORY}/android-apk"

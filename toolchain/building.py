@@ -1243,9 +1243,9 @@ def android_plan(
     def install_android_packages(sdk=android_sdk, ndk_vers=ndk_versions):
         sdkmanager = sdk / "cmdline-tools/latest/bin/sdkmanager"
         packages = (
-            ["build-tools;35.0.0"]
+            ["build-tools;36.0.0"]
             + [f"ndk;{v}" for v in ndk_vers]
-            + ["platforms;android-19", "platforms;android-33", "platforms;android-35"]
+            + ["platforms;android-19", "platforms;android-33", "platforms;android-37.0"]
         )
         # Channel 1 (beta) is where pre-release NDKs are published
         subprocess.run(

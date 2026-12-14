@@ -102,6 +102,12 @@ function(COFFEE_APPLICATION)
   endif()
 
   if(ANDROID)
+    # Highest compileSdk the Android Gradle plugin (9.5) supports; NDKs may know newer
+    set(ANDROID_APK_MAX_TARGET 37)
+    set(_apk_target ${NDK_MAX_PLATFORM_LEVEL})
+    if(_apk_target GREATER ANDROID_APK_MAX_TARGET)
+      set(_apk_target ${ANDROID_APK_MAX_TARGET})
+    endif()
     androidapk_package(
       TARGET "${APP_TARGET}"
       TITLE "${APP_TITLE}"
@@ -113,7 +119,7 @@ function(COFFEE_APPLICATION)
       RESOURCES ${APP_RESOURCES}
       BUNDLE_LIBRARIES ${APP_BUNDLE_LIBRARIES}
       SCHEMES ${APP_SCHEMES}
-      APK_TARGET ${NDK_MAX_PLATFORM_LEVEL}
+      APK_TARGET ${_apk_target}
       APK_MIN_TARGET ${ANDROID_NATIVE_API_LEVEL}
       ICON_ASSET "${ICON_ASSET}"
     )

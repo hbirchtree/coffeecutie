@@ -28,9 +28,11 @@ set ( ANDROID_FEATURES
     <uses-feature android:glEsVersion=\"0x00030002\" android:required=\"${ANDROID_ES32_REQUIRED}\" />"
     )
 
-if(ANDROID_API_MIN_TARGET GREATER_EQUAL 21)
+# Current AndroidX releases need API 23
+if(ANDROID_API_MIN_TARGET GREATER_EQUAL 23)
     set ( ANDROID_EXTRA_DEPENDENCIES
     "
+    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.material)"
     )
