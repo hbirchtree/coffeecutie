@@ -1,5 +1,6 @@
 {
     "overlay-ports": [
+        "./toolchain/vcpkg/ports/bullet3",
         "./toolchain/vcpkg/ports/discord-rpc",
         "./toolchain/vcpkg/ports/oboe",
         "./toolchain/vcpkg/ports/openal-soft"

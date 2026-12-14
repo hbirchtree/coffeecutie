@@ -1,0 +1,79 @@
+--- a/src/LinearMath/btCpuFeatureUtility.h
++++ b/src/LinearMath/btCpuFeatureUtility.h
+@@ -16,7 +16,9 @@
+ #define ARM_NEON_GCC_COMPATIBILITY 1
+ #include <arm_neon.h>
+ #include <sys/types.h>
++#ifdef __APPLE__
+ #include <sys/sysctl.h>  //for sysctlbyname
++#endif
+ #endif                   //BT_USE_NEON
+ 
+ ///Rudimentary btCpuFeatureUtility for CPU features: only report the features that Bullet actually uses (SSE4/FMA3, NEON_HPFP)
+@@ -42,11 +44,16 @@
+ 
+ #ifdef BT_USE_NEON
+ 		{
++#ifdef __APPLE__
+ 			uint32_t hasFeature = 0;
+ 			size_t featureSize = sizeof(hasFeature);
+ 			int err = sysctlbyname("hw.optional.neon_hpfp", &hasFeature, &featureSize, NULL, 0);
+ 			if (0 == err && hasFeature)
+ 				capabilities |= CPU_FEATURE_NEON_HPFP;
++#else
++			// Built for NEON only where the target has it
++			capabilities |= CPU_FEATURE_NEON_HPFP;
++#endif
+ 		}
+ #endif  //BT_USE_NEON
+ 
+--- a/src/LinearMath/btScalar.h
++++ b/src/LinearMath/btScalar.h
+@@ -213,7 +213,7 @@
+ 		#else//USE_LIBSPE2
+ 	//non-windows systems
+ 
+-			#if (defined (__APPLE__) && (!defined (BT_USE_DOUBLE_PRECISION)))
++			#if ((defined (__APPLE__) || (defined (BT_ENABLE_NEON) && (defined (__ARM_NEON__) || defined (__ARM_NEON)))) && (!defined (BT_USE_DOUBLE_PRECISION)))
+ 				#if defined (__i386__) || defined (__x86_64__)
+ 					#define BT_USE_SIMD_VECTOR3
+ 					#define BT_USE_SSE
+@@ -232,7 +232,7 @@
+ 							#include <emmintrin.h>
+ 						#endif
+ 					#endif //BT_USE_SSE
+-				#elif defined( __ARM_NEON__ )
++				#elif defined( __ARM_NEON__ ) || defined( __ARM_NEON )
+ 					#ifdef __clang__
+ 						#define BT_USE_NEON 1
+ 						#define BT_USE_SIMD_VECTOR3
+--- a/src/LinearMath/btVector3.cpp
++++ b/src/LinearMath/btVector3.cpp
+@@ -833,7 +833,9 @@
+ #define ARM_NEON_GCC_COMPATIBILITY 1
+ #include <arm_neon.h>
+ #include <sys/types.h>
++#ifdef __APPLE__
+ #include <sys/sysctl.h>  //for sysctlbyname
++#endif
+ 
+ static long _maxdot_large_v0(const float *vv, const float *vec, unsigned long count, float *dotResult);
+ static long _maxdot_large_v1(const float *vv, const float *vec, unsigned long count, float *dotResult);
+@@ -852,12 +854,17 @@
+ 
+ 	if (0 == testedCapabilities)
+ 	{
++#ifdef __APPLE__
+ 		uint32_t hasFeature = 0;
+ 		size_t featureSize = sizeof(hasFeature);
+ 		int err = sysctlbyname("hw.optional.neon_hpfp", &hasFeature, &featureSize, NULL, 0);
+ 
+ 		if (0 == err && hasFeature)
+ 			capabilities |= 0x2000;
++#else
++		// Built for NEON only where the target has it
++		capabilities |= 0x2000;
++#endif
+ 
+ 		testedCapabilities = true;
+ 	}

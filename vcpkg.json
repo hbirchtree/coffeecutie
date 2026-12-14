@@ -142,7 +142,8 @@
         "physics": {
             "description": "Physics support",
             "dependencies": [
-                "bullet3"
+                "bullet3",
+                { "name": "bullet3", "features": ["neon"], "platform": "android & (arm | arm64)" }
             ]
         },
         "pressure-cooker": {
