@@ -1823,7 +1823,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                             k_ESteamNetConnectionEnd_App_Generic,
                             true,
                             "Host left the game");
-                    stop_server();
+                    stop_server(true);
                     return;
                 }
                 if(m_connection == k_HSteamNetConnection_Invalid)
@@ -2145,6 +2145,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         auto config = create_callbacks();
         config.emplace_back();
         config.back().SetInt32(k_ESteamNetworkingConfig_SymmetricConnect, 1);
+        close_lingering_socket();
         m_socket =
             m_impl->CreateListenSocketP2P(0, config.size(), config.data());
         m_poll_group = m_impl->CreatePollGroup();
@@ -2428,6 +2429,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
         ensure_server_identity();
         derive_password_key();
+        close_lingering_socket();
         m_socket =
             m_impl->CreateListenSocketIP(server, config.size(), config.data());
         if(m_socket == k_HSteamListenSocket_Invalid)
@@ -2469,10 +2471,26 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     }
 #endif
 
-    void stop_server()
+    /* With linger, the socket stays open a moment so the closes it just
+     * queued are sent; closing it drops its connections at once */
+    void close_lingering_socket()
+    {
+        if(m_lingering_socket == k_HSteamListenSocket_Invalid)
+            return;
+        m_impl->CloseListenSocket(m_lingering_socket);
+        m_lingering_socket = k_HSteamListenSocket_Invalid;
+    }
+
+    void stop_server(bool linger = false)
     {
         m_outbox->flush();
-        m_impl->CloseListenSocket(m_socket);
+        close_lingering_socket();
+        if(linger && m_socket != k_HSteamListenSocket_Invalid)
+        {
+            m_lingering_socket = m_socket;
+            m_lingering_until  = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        } else
+            m_impl->CloseListenSocket(m_socket);
         m_impl->DestroyPollGroup(m_poll_group);
         m_session_start_us = 0;
         m_socket     = k_HSteamListenSocket_Invalid;
@@ -2942,6 +2960,9 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
         poll_gateway_join();
 #endif
+        if(m_lingering_socket != k_HSteamListenSocket_Invalid &&
+           std::chrono::steady_clock::now() > m_lingering_until)
+            close_lingering_socket();
         if(m_spawn_queue)
             m_spawn_queue->poll();
         if(m_despawn_queue)
@@ -6471,6 +6492,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     ISteamNetworkingUtils*            m_utils{nullptr};
     SteamNetworkingIdentity           m_identity;
     HSteamListenSocket                m_socket{};
+    HSteamListenSocket                m_lingering_socket{k_HSteamListenSocket_Invalid};
+    std::chrono::steady_clock::time_point m_lingering_until{};
     HSteamNetPollGroup                m_poll_group{};
     HSteamNetConnection               m_connection{};
     /*! How m_connection was opened, see describe_route() */

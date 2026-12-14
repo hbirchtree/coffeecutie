@@ -1024,6 +1024,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                     message = "Couldn't host the game.";
                     break;
                 case reason_t::host_left:
+                    message = "The host left the game.";
                     break;
                 }
             setup.leave(std::move(message));
