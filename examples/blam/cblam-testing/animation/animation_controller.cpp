@@ -435,7 +435,7 @@ struct AnimationController
     {
         auto& walker = m_walkers[id];
         if(dead)
-            return die(p, id, anim, stance(p, anim.graph, unit, weapon), grounded);
+            return die(p, id, anim, stance(p, anim.graph, unit, weapon), grounded, dt);
         /* Revived: back on its feet, the death clip fading as idle takes over */
         if(walker.state == walker_t::dead)
         {
@@ -601,16 +601,20 @@ struct AnimationController
 
     /* Falls while airborne, lands dead, then lies there. One found dead,
      * such as a body placed by the map, starts out lying down */
-    void die(Proxy& p, u64 id, AnimationPlayback& anim, stance_t const& st, bool grounded)
+    void die(Proxy& p, u64 id, AnimationPlayback& anim, stance_t const& st, bool grounded, f32 dt)
     {
         auto&      walker = m_walkers[id];
         bool const found  = !walker.seen;
-        i32        clip   = grounded || st[UnitSlot::airborne_dead] < 0
-                                ? st[UnitSlot::landing_dead]
-                                : st[UnitSlot::airborne_dead];
+        /* Once down, brief gaps (bumps, seams) are not a fall */
+        walker.air_time     = grounded ? 0.f : walker.air_time + dt;
+        bool const airborne = !grounded && (walker.state != walker_t::dead || walker.air_time > air_delay ||
+                                            walker.land_animation == st[UnitSlot::airborne_dead]);
+        i32        clip     = !airborne || st[UnitSlot::airborne_dead] < 0
+                                  ? st[UnitSlot::landing_dead]
+                                  : st[UnitSlot::airborne_dead];
         /* Killed on its feet: how the blow struck picks the fall, which then
-         * plays out */
-        if(walker.state == walker_t::dead && walker.killed)
+         * plays out unless a blast throws the body */
+        if(walker.state == walker_t::dead && walker.killed && !airborne)
             return;
         if(!found && walker.state != walker_t::dead && clip == st[UnitSlot::landing_dead])
             if(auto const killed = kill_clip(p, id, anim); killed >= 0)
