@@ -159,6 +159,11 @@ i32 blam_main()
              "Most detailed model level allowed, 0 (full) to 4 (lowest)",
              cxxopts::value<int>())
             //
+            ("gfx-depth-prepass",
+             "Opaque geometry into depth first, 0 or 1 (default 1). Also "
+             "COFFEE_DEPTH_PREPASS",
+             cxxopts::value<int>())
+            //
             ;
         options.add_options("Networking (shared)")
             //
@@ -489,6 +494,12 @@ i32 blam_main()
             if(arguments.contains("gfx-lod-cap"))
                 params.lod_cap = static_cast<libc_types::u32>(
                     std::clamp(arguments["gfx-lod-cap"].as<int>(), 0, 4));
+            /* Saves GPU shading at the cost of submitting the opaque BSP
+             * twice; CPU-bound devices may do better without it */
+            if(arguments.contains("gfx-depth-prepass"))
+                params.depth_prepass = arguments["gfx-depth-prepass"].as<int>() != 0;
+            else if(auto prepass = platform::env::var("COFFEE_DEPTH_PREPASS"))
+                params.depth_prepass = prepass.value() != "0";
 
             auto& gfx  = e.register_subsystem_inplace<gfx::system>();
             auto  opts = [&arguments]() -> gleam::api::load_options_t {
