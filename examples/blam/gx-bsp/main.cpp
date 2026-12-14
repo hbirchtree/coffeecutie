@@ -4526,12 +4526,17 @@ extern "C" void __SYS_PreInit()
 static void back_to_menu()
 {
     if(game_file_size("ui.map"))
-        relaunch({.mode = gx_launch::mode_t::menu, .server = g_launch.server});
+        relaunch(
+            {.mode   = gx_launch::mode_t::menu,
+             .server = g_launch.server,
+             .fps    = g_launch.fps});
 }
 
 /* The pad in the menu: up/down picks, A goes, B backs out */
 static void menu_input(u16 down, f32 stick)
 {
+    if(down & PAD_BUTTON_LEFT)
+        g_launch.fps = !g_launch.fps;
     bool const          connect = gateway_config().has_value();
     u32 const           count =
         g_menu.picking_map ? static_cast<u32>(g_menu.maps.size()) : 2u;
@@ -4549,7 +4554,7 @@ static void menu_input(u16 down, f32 stick)
     }
     if(!(down & PAD_BUTTON_A))
         return;
-    gx_launch::options_t next{.server = g_launch.server};
+    gx_launch::options_t next{.server = g_launch.server, .fps = g_launch.fps};
     if(g_menu.picking_map)
     {
         if(g_menu.maps.empty())
@@ -4576,6 +4581,28 @@ static void menu_input(u16 down, f32 stick)
 }
 
 /* A line of text from its top left, canvas pixels */
+static f32 g_fps = 0.f; // frames drawn in the last second
+
+static void text_pieces(
+    std::string_view                text,
+    Vecf2                           at,
+    Vecf3                           color,
+    std::vector<gx_hud::reticle_t>& out);
+
+/* The frame rate, top right, when asked for */
+static void fps_pieces(std::vector<gx_hud::reticle_t>& out)
+{
+    if(!g_launch.fps)
+        return;
+    i32 const tenths = static_cast<i32>(g_fps * 10.f + .5f);
+    // In the very corner, above the shield meter
+    text_pieces(
+        std::to_string(tenths / 10) + "." + std::to_string(tenths % 10),
+        Vecf2(598.f, 2.f),
+        Vecf3(1.f, .9f, .2f),
+        out);
+}
+
 static void text_pieces(
     std::string_view text, Vecf2 at, Vecf3 color, std::vector<gx_hud::reticle_t>& out)
 {
@@ -4668,6 +4695,9 @@ static void update_camera(f32 dt)
         back_to_menu();
     if(down & PAD_TRIGGER_Z)
         g_walk_toggle = true;
+    // Walking, D-pad left switches grenades instead
+    if(!g_walking && (down & PAD_BUTTON_LEFT))
+        g_launch.fps = !g_launch.fps;
     static bool crouched = false; // D-pad down toggles it
     if(down & PAD_BUTTON_DOWN)
         crouched = !crouched;
@@ -7033,6 +7063,7 @@ struct game_t
 #if defined(COFFEE_GEKKO)
         std::vector<gx_hud::reticle_t> pieces;
         auto const                     fb = gexxo::framebufferSize();
+        fps_pieces(pieces);
         if(g_in_menu)
         {
             menu_pieces(pieces);
@@ -7092,6 +7123,17 @@ struct game_t
     void present()
     {
         gexxo::swapBuffers();
+
+        // Shown on screen: frames over the last second or so
+        fps_frames++;
+        if(u64 const now = gettime();
+           ticks_to_millisecs(now - fps_start) >= 1000)
+        {
+            g_fps = fps_frames * 1e6f /
+                    static_cast<f32>(ticks_to_microsecs(now - fps_start));
+            fps_start  = now;
+            fps_frames = 0;
+        }
 
         if((frame % 60) == 59)
         {
@@ -7167,6 +7209,8 @@ struct game_t
     u32                                         frame{0};
     u64                                         last_t{gettime()};
     u64                                         window_start{gettime()};
+    u64                                         fps_start{gettime()};
+    u32                                         fps_frames{0};
     sky_t const*                                sky{nullptr};
     Matf4                                       mv{1.f};
     Matf4                                       mvs[1];
