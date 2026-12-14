@@ -257,13 +257,10 @@ inline optional<tuple<error, std::string_view>> api::submit(
         {
             if(program->m_attribute_names == vao->m_attribute_names)
                 break;
-            for(auto const& attrib : vao->m_attribute_names)
-                cmd::bind_attrib_location(
-                    program->m_handle, attrib.second, attrib.first);
-            cmd::link_program(program->m_handle);
-            program->m_uniform_values.clear();
-            program->m_block_bindings.clear();
-            program->m_attribute_names = vao->m_attribute_names;
+            program->relink(vao->m_attribute_names);
+            /* Linking in the background; drawn once it is done */
+            if(program->m_async_waiting)
+                return std::nullopt;
             break;
         }
         cmd::bind_vertex_array(vao->m_handle);
@@ -277,13 +274,12 @@ inline optional<tuple<error, std::string_view>> api::submit(
         draw_cache.last_vao = vao.get();
         if(program->m_attribute_names != vao->m_attribute_names)
         {
-            for(auto const& attrib : vao->m_attribute_names)
-                cmd::bind_attrib_location(
-                    program->m_handle, attrib.second, attrib.first);
-            cmd::link_program(program->m_handle);
-            program->m_uniform_values.clear();
-            program->m_block_bindings.clear();
-            program->m_attribute_names = vao->m_attribute_names;
+            program->relink(vao->m_attribute_names);
+            if(program->m_async_waiting)
+            {
+                draw_cache.last_vao = nullptr;
+                return std::nullopt;
+            }
         }
         for(auto const& attrib : vao->m_attributes)
         {
@@ -313,13 +309,9 @@ inline optional<tuple<error, std::string_view>> api::submit(
         using buffer_target = group::buffer_target_arb;
         if(program->m_attribute_names != vao->m_attribute_names)
         {
-            for(auto const& attrib : vao->m_attribute_names)
-                cmd::bind_attrib_location(
-                    program->m_handle, attrib.second, attrib.first);
-            cmd::link_program(program->m_handle);
-            program->m_uniform_values.clear();
-            program->m_block_bindings.clear();
-            program->m_attribute_names = vao->m_attribute_names;
+            program->relink(vao->m_attribute_names);
+            if(program->m_async_waiting)
+                return std::nullopt;
         }
         if(!vao->m_element_buffer.expired())
             cmd::bind_buffer(

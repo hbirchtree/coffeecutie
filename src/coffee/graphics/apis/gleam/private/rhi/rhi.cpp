@@ -534,6 +534,7 @@ tuple<features, api_type_t, u32> api::query_native_api_features(
         out.draw.clip_distance = true;
 
         out.draw.indexed = api_version >= 0x410;
+        out.program.binary = api_version >= 0x410;
 
         out.buffer.barrier = api_version >= 0x420;
         // out.draw.indirect                 = api_version >= 0x420;
@@ -636,6 +637,7 @@ tuple<features, api_type_t, u32> api::query_native_api_features(
         out.buffer.ubo                     = api_version >= 0x300;
         out.draw.instancing                = api_version >= 0x300;
         out.program.buffer_binding         = api_version >= 0x300;
+        out.program.binary                 = api_version >= 0x300;
         out.rendertarget.blit              = api_version >= 0x300;
         out.rendertarget.clearbuffer       = api_version >= 0x300;
         out.rendertarget.depth24_stencil8  = api_version >= 0x300;
@@ -1015,6 +1017,21 @@ api::extensions_set api::extensions()
 
 std::vector<std::string> enumerate_compressed_formats(
     features::textures& features);
+
+void api::set_program_cache(std::string dir, u64 max_bytes)
+{
+#if GLEAM_MAX_VERSION >= 0x410 || GLEAM_MAX_VERSION_ES >= 0x300
+    if(!m_features.program.binary)
+        return;
+    i32 num_formats{0};
+    cmd::get_integerv(
+        group::get_prop::num_program_binary_formats, SpanOne(num_formats));
+    if(num_formats <= 0)
+        return;
+    m_program_cache = std::make_unique<program_cache_t>(
+        std::move(dir), cmd::get_string(group::string_name::version), max_bytes);
+#endif
+}
 
 void api::collect_info(comp_app::interfaces::AppInfo& appInfo)
 {

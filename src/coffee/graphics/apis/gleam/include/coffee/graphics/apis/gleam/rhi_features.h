@@ -121,6 +121,7 @@ struct features
         bool spirv{false};
 
         bool buffer_binding{true};
+        bool binary{false};
 
         struct
         {

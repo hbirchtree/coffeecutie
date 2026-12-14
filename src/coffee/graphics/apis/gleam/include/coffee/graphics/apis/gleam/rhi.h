@@ -83,8 +83,25 @@ struct api
     inline auto alloc_program()
     {
         return std::make_shared<program_t>(
-            m_features.program, std::ref(*m_debug), m_workarounds.bugs.adreno);
+            m_features.program,
+            std::ref(*m_debug),
+            m_workarounds.bugs.adreno,
+            m_program_cache.get());
     }
+
+    /* Links the program for vao's attribute names now, not at its first draw */
+    void prepare_program(program_t& program, vertex_array_t const& vao)
+    {
+        if(m_features.vertex.layout_binding &&
+           !m_workarounds.draw.force_vertex_attrib_names &&
+           !vao.m_forced_attribute_names)
+            return;
+        if(program.m_attribute_names != vao.m_attribute_names)
+            program.relink(vao.m_attribute_names);
+    }
+
+    /* Keeps linked program binaries in dir, so later runs skip compiling */
+    void set_program_cache(std::string dir, u64 max_bytes = 64ull << 20);
 
     inline auto alloc_rendertarget()
     {
@@ -463,6 +480,7 @@ struct api
 #endif
     std::shared_ptr<downscaler_t> m_downscaler{};
     std::shared_ptr<blitter_t>    m_blitter{};
+    std::unique_ptr<program_cache_t> m_program_cache{};
 };
 
 inline void test_t2d()
