@@ -262,3 +262,5 @@ struct LoadingScreen
 };
 
 void alloc_renderer(compo::EntityContainer& container);
+/* Before create_shaders(), so its programs compile first */
+void alloc_loading_screen(compo::EntityContainer& container);
