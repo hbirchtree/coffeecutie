@@ -1,0 +1,24 @@
+--- a/alc/alc.cpp
++++ b/alc/alc.cpp
+@@ -1761,7 +1761,8 @@
+          * configuration in aluInitEffectPanning.
+          */
+         std::ranges::for_each(context->mEffectSlotClusters
+-            | std::views::transform(&ContextBase::EffectSlotCluster::operator*)
++            | std::views::transform([](ContextBase::EffectSlotCluster const &cluster) -> auto&
++                { return *cluster; })
+             | std::views::join, [](EffectSlotBase &slot)
+         {
+             slot.mWetBuffer.clear();
+--- a/alc/backends/pipewire.cpp
++++ b/alc/backends/pipewire.cpp
+@@ -1365,7 +1365,8 @@
+     RemoveDevice(id);
+ 
+     auto node_end = std::ranges::remove_if(mNodeList, [id](NodeProxy const &node) noexcept
+-    { return node.mId == id; }, &std::unique_ptr<NodeProxy>::operator*);
++    { return node.mId == id; }, [](std::unique_ptr<NodeProxy> const &node) -> NodeProxy&
++    { return *node; });
+     mNodeList.erase(node_end.begin(), node_end.end());
+ 
+     if(mDefaultMetadata && mDefaultMetadata->mId == id)
