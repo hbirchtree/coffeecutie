@@ -6213,8 +6213,32 @@ void alloc_renderer(EntityContainer& container)
         alloc_gravity_storm(container);
         alloc_monitors(container);
 #endif
-#ifndef DISABLE_LOADING_SCREEN
-        container.register_subsystem_inplace<LoadingScreen>();
-#endif
     }
+}
+
+void alloc_loading_screen(EntityContainer& container)
+{
+#ifndef DISABLE_LOADING_SCREEN
+    auto& api = container.subsystem_cast<gfx::system>();
+    if(api.api_version() == std::make_tuple<u32, u32>(2, 0))
+        return;
+    auto& screen = container.register_subsystem_inplace<LoadingScreen>();
+    screen.load_resources(api);
+    /* Linked, with their vertex arrays' attributes, before the map's programs
+     * are queued, or they wait behind them */
+    auto wait = [](gfx::program_t& program) {
+        while(program.m_async_waiting)
+            if(auto ready = program.check_async_ready(); !ready.has_value())
+                break;
+    };
+    for(auto const& [program, vao] :
+        {std::pair{screen.loading_program, screen.quad_vao},
+         std::pair{screen.zoom_program, screen.quad_vao},
+         std::pair{screen.ring_program, screen.loading_vao}})
+    {
+        wait(*program);
+        api.prepare_program(*program, *vao);
+        wait(*program);
+    }
+#endif
 }

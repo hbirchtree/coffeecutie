@@ -764,6 +764,9 @@ i32 blam_main()
             }
             install_imgui_widgets(e, [](Url const&) {});
             create_resources(e, background_worker);
+            e.subsystem_cast<gfx::system>().set_program_cache(
+                *platform::url::constructors::MkUrl("programs", RSCA::CachedFile));
+            alloc_loading_screen(e);
             create_shaders(e);
             set_resource_labels(e);
             alloc_renderer(e);
