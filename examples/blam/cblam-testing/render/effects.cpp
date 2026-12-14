@@ -108,15 +108,32 @@ struct motion_t
 
     /* The air brakes a sprite by its cross-section over its mass, which
      * along with the air it carries grows with its volume */
-    f32 slowing(f32 radius, f32 dt) const
+    f32 braking(f32 radius) const
     {
-        if(friction <= 0.f)
-            return 0.f;
         /* A sprite still too small to see (a jet's first, invisible state)
          * would otherwise stop dead where it was made */
-        return std::min(friction * dt / std::max(radius, least_drag_radius), 1.f);
+        return friction > 0.f ? friction / std::max(radius, least_drag_radius) : 0.f;
     }
     static constexpr f32 least_drag_radius = .1f; /* wu */
+
+    /* How far a sprite goes in a step, braked toward its fall speed;
+     * solved exactly, as a fast sprite stops within one */
+    Vecf3 advance(Vecf3& velocity, f32 radius, f32 dt) const
+    {
+        Vecf3 const fall{0.f, 0.f, gravity};
+        f32 const   k = braking(radius);
+        if(k * dt < 1e-4f)
+        {
+            Vecf3 const step = velocity * dt + fall * (.5f * dt * dt);
+            velocity += fall * dt;
+            return step;
+        }
+        Vecf3 const terminal = fall / k;
+        f32 const   kept     = std::exp(-k * dt);
+        Vecf3 const step     = terminal * dt + (velocity - terminal) * ((1.f - kept) / k);
+        velocity             = terminal + (velocity - terminal) * kept;
+        return step;
+    }
 
     static motion_t from(point_physics const* pphy)
     {
@@ -2035,8 +2052,21 @@ struct EffectSystem
         switch(type.particle_creation_physics)
         {
         case particle_system::creation_physics_t::explosion:
-            s.velocity = offset * explosion_speed;
+        {
+            /* Thrown from the centre, out of the side it faces: the first two
+             * constants weigh the throw across and along it, the third scales both */
+            auto k = type.physics_constants.data(*m_magic);
+            if(!k.has_value() || k.value().size() < 3)
+            {
+                s.velocity = offset * explosion_speed;
+                break;
+            }
+            Vecf3 const along = sys.place.forward * std::abs(glm::dot(offset, sys.place.forward));
+            s.look.position   = sys.place.position;
+            s.velocity        = (along * k.value()[1].k + (offset - along) * k.value()[0].k) *
+                         k.value()[2].k;
             break;
+        }
         case particle_system::creation_physics_t::jet:
         {
             /* The first constant is the jet's speed, in feet per second */
@@ -2279,9 +2309,8 @@ struct EffectSystem
                                   x * s.local.y + y * s.local.z;
             } else if(!s.resting)
             {
-                s.velocity.z += s.motion.gravity * dt;
-                s.velocity -= s.velocity * s.motion.slowing(s.look.radius, dt);
-                Vecf3 const to = s.look.position + s.velocity * dt;
+                Vecf3 const to =
+                    s.look.position + s.motion.advance(s.velocity, s.look.radius, dt);
                 if(s.motion.collides || s.dies_on_contact)
                 {
                     Physics::Event   ev{Physics::Event::Raycast};
