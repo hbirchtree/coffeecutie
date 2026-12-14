@@ -419,6 +419,12 @@ void LoadingScreen::render_ring_texture(gfx::system& api)
 {
     if(m_ring_rendered)
         return;
+    /* Its draw is skipped while it compiles, and deleting it then waits on
+     * the driver's whole compile queue */
+    if(ring_program->m_async_waiting)
+        if(auto ready = ring_program->check_async_ready();
+           !ready.has_value() || !ready.value())
+            return;
 
     // Blender is Z-up while the exported mesh is Y-up, so a Blender position
     // (x, y, z) belongs here as (x, z, -y): (5.3, 14.6, 18.4) becomes the
