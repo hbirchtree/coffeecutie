@@ -14,8 +14,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr std::string_view stamp_name = "gl_version";
-/* Bumped when the file layout changes */
-constexpr std::string_view layout_version = "2 ";
+/* Bumped when the file layout or the source rewriting changes */
+constexpr std::string_view layout_version = "3 ";
 
 fs::path entry_path(std::string const& dir, libc_types::u64 key)
 {
