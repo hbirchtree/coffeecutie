@@ -45,7 +45,8 @@ using ActorManifest = compo::SubsystemManifest<
         const PlayerInfo,
         const PlayerCamera,
         const Projectile,
-        const NetworkInfo>,
+        const NetworkInfo,
+        const Visibility>,
     type_list_t<const GameRandom, 
         GameEventBus,
         PhysicsBus,
@@ -99,6 +100,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         blam::scn::ai::encounter const* encounter{nullptr};
         blam::scn::ai::squad const*     squad{nullptr};
     };
+
+    std::vector<Vecf3> m_player_spots; /*!< This tick's players, for dormancy */
 
     /* ---- Checkpoints on disk ---- */
 
@@ -223,6 +226,25 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         m_tick_no = 0;
     }
 
+    /* Left to itself, unseen and far from every player: it waits where it
+     * is until one nears or sees it, it is hurt or a script takes it up. A
+     * fight between AIs out there waits too */
+    bool dormant(Proxy& p, Actor const& actor, Model const& model, Visibility const* seen) const
+    {
+        if(actor.scripted || actor.board || actor.dodge_in > 0.f ||
+           (actor.target && p.template get<PlayerInfo>(actor.target)))
+            return false;
+        if(seen)
+            for(auto const& [_, visible] : seen->visible)
+                if(visible)
+                    return false;
+        f32 const reach = actor.dormant ? wake_within : dormant_beyond;
+        for(auto const& spot : m_player_spots)
+            if(glm::distance(spot, model.position) < reach)
+                return false;
+        return !m_player_spots.empty();
+    }
+
     void advance(Proxy& p, f32 dt)
     {
         m_allegiance->advance(dt);
@@ -238,6 +260,9 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             m_platoon_in = 1.f;
             muster(p);
         }
+        m_player_spots.clear();
+        for(auto player : p.template select<PlayerInfo, Model>())
+            m_player_spots.push_back(player.template get<Model>().position);
         for(auto ent : p.template select<Actor, Model, AnimationPlayback, BipedStatus, ObjectPhysics>())
         {
             auto [actor, model, anim, status, physics] = ent.components();
@@ -270,6 +295,18 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 actor.board = 0;
                 continue;
             }
+            if(dormant(p, actor, model, p.template get<Visibility>(ent.id())))
+            {
+                /* Put to sleep again now and then: a blast or a mate's
+                 * bump wakes the body */
+                if(!std::exchange(actor.dormant, true) || (actor.look_in -= dt) <= 0.f)
+                {
+                    actor.look_in = rest_period;
+                    rest(p, ent.id(), actor);
+                }
+                continue;
+            }
+            actor.dormant    = false;
             auto const* kind = kind_of(p, actor);
             taunt(p, ent.id(), actor, model, dt);
             if(!kind || !kind->variant || !kind->actor)
@@ -406,6 +443,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
 
   private:
     static constexpr f32 look_period     = .25f; /* s between looks around */
+    /* wu from the nearest player an idle actor sleeps past and wakes within;
+     * apart so one on the edge doesn't flicker */
+    static constexpr f32 dormant_beyond = 24.f;
+    static constexpr f32 wake_within    = 20.f;
+    static constexpr f32 rest_period    = 1.f; /* s between putting a dormant body back to sleep */
     static constexpr f32 drive_turn_rate = 1.2f; /* rad/s an AI driver swings its heading */
     static constexpr f32 drive_lookahead = 12.f; /* wu it looks ahead for what it would hit */
     static constexpr f32 drive_pull_up   = 12.f; /* wu out a flyer pulls up over its target */
@@ -2148,6 +2190,16 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
               glm::distance(Vecf2(model.position), Vecf2(position_of(kind, actor.route.front()))) < arrive_radius * 2.f)
             actor.route.erase(actor.route.begin());
         return actor.route.empty() ? goal : position_of(kind, actor.route.front());
+    }
+
+    /* Standing still and asleep, so Bullet works out no contacts for it */
+    void rest(Proxy& p, u64 id, Actor& actor)
+    {
+        actor.moving = false;
+        Physics::Event    ev{Physics::Event::Velocity};
+        Physics::Velocity still{
+            .entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no, .rest = true};
+        p.template subsystem<PhysicsBus>().process(ev, &still);
     }
 
     void stop(Proxy& p, u64 id, Actor& actor)

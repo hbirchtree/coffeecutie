@@ -1291,6 +1291,7 @@ struct Actor
     bool            keeps_items{false}; /*!< unit_doesnt_drop_items: dies with them */
     libc_types::u64 stocked{0};        /*!< The held weapon given its drop ammunition */
     libc_types::f32 melee_in{0.f};
+    bool            dormant{false};     /*!< Far from every player, idle until one nears */
     libc_types::u64 board{0};           /*!< ai_go_to_vehicle: the vehicle it runs to */
     libc_types::f32 board_radius{1.5f}; /*!< Near enough to be seated */
     blam::bl_string board_seat{};       /*!< The seat it takes there */
