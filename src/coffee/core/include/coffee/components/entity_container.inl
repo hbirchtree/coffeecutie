@@ -247,13 +247,21 @@ void EntityContainer::exec()
         set_worker_count(sched::configured_worker_count());
     }
 
-    if(auto target = sched::report_frame();
-       measure_frames && frames_elapsed == std::max<u64>(target, 1))
+    /* Every target frames, a line at a time: Android's log cuts long
+     * messages off */
+    if(auto target = std::max<u64>(sched::report_frame(), 1);
+       measure_frames && frames_elapsed % target == 0)
     {
-        log(libc::io::io_handles::err,
-            "Coffee::Components",
-            "frame schedule:\n" + schedule_report(),
-            semantic::debug::Severity::Information);
+        auto const report = "frame schedule:\n" + schedule_report();
+        for(size_t start = 0; start < report.size();)
+        {
+            auto end = std::min(report.find('\n', start), report.size());
+            log(libc::io::io_handles::err,
+                "Coffee::Components",
+                report.substr(start, end - start),
+                semantic::debug::Severity::Information);
+            start = end + 1;
+        }
     }
 
     /* This timestamp is relative to the starting time, so that it becomes
