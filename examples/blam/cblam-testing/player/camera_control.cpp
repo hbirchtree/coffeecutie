@@ -72,7 +72,7 @@ struct CameraControl
     {
         /* Before the physics step is handed off: its rays need the world
          * still, and the renderer follows */
-        this->priority = 3068;
+        this->priority = 3067;
     }
 
     /* The cinematic view in its own space, and the transform out of it: the

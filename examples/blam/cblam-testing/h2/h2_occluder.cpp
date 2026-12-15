@@ -34,8 +34,9 @@ struct H2Occluder : compo::RestrictedSubsystem<H2Occluder, H2OccluderManifest>
     H2Occluder(compo::EntityContainer& e)
         : m_container(e)
     {
-        /* Before H2Renderer */
-        priority = 3070;
+        /* After the camera and before the physics step: a section change
+         * swaps the static collision the step runs against */
+        priority = 3068;
     }
 
     bool main_thread_only() const override
