@@ -1,4 +1,5 @@
 #include "ui/hud.h"
+#include "game/coop.h"
 #include "game/game_mode.h"
 #include "ui/chat_input.h"
 #include "ui/ui_profile.h"
@@ -1318,6 +1319,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                     .color = flashing(m_hudg->help_text_colors, cinematic.help.flash, cinematic.help.elapsed),
                 });
         checkpoint_notice(at);
+        stray_notice(p, info, cam, at);
         /* A seat in reach is what use boards, so its prompt comes first */
         if(auto runs = seat_prompt(p, info); !runs.empty())
         {
@@ -1383,6 +1385,25 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             .runs  = {std::move(*run)},
             .at    = at,
             .color = Vecf4(text.y, text.z, text.w, fade),
+            .below = !m_view->texts.empty(),
+        });
+    }
+
+    /* Co-op: too far from the leader, who it is brought back to before long */
+    void stray_notice(Proxy& p, PlayerInfo const& info, PlayerCamera const& cam, Vecf2 const& at)
+    {
+        if(p.template subsystem<GameState>().kind != GameState::kind_t::campaign)
+            return;
+        auto const lead = coop::leader(p);
+        auto const* own = lead ? p.template get<PlayerInfo>(lead->id) : nullptr;
+        if(!own || own->player_idx == info.player_idx ||
+           !coop::strays(*lead, 0, info, cam, coop::stray_warn))
+            return;
+        Vecf4 const text = m_hudg->text_color;
+        m_view->texts.push_back({
+            .runs  = {{.text = u"Return to your partner"}},
+            .at    = at,
+            .color = Vecf4(text.y, text.z, text.w, 1.f),
             .below = !m_view->texts.empty(),
         });
     }
