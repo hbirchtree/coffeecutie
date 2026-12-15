@@ -238,6 +238,9 @@ struct PtrNativeWindowInfo : NativeWindowInfo
     void* display{nullptr};
     void* window{nullptr};
     void* surface{nullptr};
+
+    /* X11: the window's visual, which an EGL config has to match */
+    unsigned long visual{0};
 };
 
 template<typename EventType>
