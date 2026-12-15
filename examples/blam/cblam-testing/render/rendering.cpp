@@ -4271,6 +4271,12 @@ struct LegacyMeshRenderer
     using type  = LegacyMeshRenderer<Ver>;
     using Proxy = compo::proxy_of<LegacyMeshRendererManifest<Ver>>;
 
+    LegacyMeshRenderer()
+    {
+        /* Where MeshRenderer runs, so it overlaps the physics step */
+        this->priority = 3072;
+    }
+
     struct LegacyBatch
     {
         gfx::draw_command::call_spec_t         call;
