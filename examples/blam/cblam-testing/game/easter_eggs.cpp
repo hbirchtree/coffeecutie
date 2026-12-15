@@ -45,7 +45,8 @@ struct EasterEggs
     EasterEggs(gfx::api* api)
         : m_api(api)
     {
-        priority = 3070;
+        /* Its rays would otherwise fence off the physics step (3070) */
+        priority = 3066;
     }
 
     bool main_thread_only() const override
