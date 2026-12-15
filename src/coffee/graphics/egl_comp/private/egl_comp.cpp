@@ -1,6 +1,8 @@
 #include <coffee/egl/egl_comp.h>
 
 #include <algorithm>
+#include <array>
+#include <span>
 #include <dlfcn.h>
 
 #include <coffee/comp_app/gl_config.h>
@@ -18,7 +20,9 @@
 #include <glad/egl.h>
 #elif defined(EGL_USE_LINKED) || defined(EGL_USE_STATIC)
 #include <EGL/egl.h>
+#if __has_include(<EGL/eglext.h>)
 #include <EGL/eglext.h>
+#endif
 #endif
 
 #if defined(EGL_USE_ANGLE)
@@ -202,7 +206,11 @@ void DisplayHandle::load(entity_container& e, comp_app::app_error& ec)
         m_data->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     }
 #else
-    m_data->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    /* The window's connection, if there is one */
+    auto windowInfo = e.service<comp_app::PtrNativeWindowInfo>();
+    m_data->display = eglGetDisplay(
+        windowInfo && windowInfo->display ? native_display(windowInfo->display)
+                                          : EGL_DEFAULT_DISPLAY);
 #endif
     if(auto vendor = eglQueryString(EGL_NO_DISPLAY, EGL_VENDOR))
     {
@@ -312,7 +320,8 @@ static stl_types::result<EGLConfig, std::string> eglTryConfig(
     gl::tex::texture_format_t::bit_layout_t const&     color,
     gl::tex::texture_format_t::bit_layout_t const&     depth,
     [[maybe_unused]] std::set<std::string_view> const& extensions,
-    bool                                               surfaceless)
+    bool                                               surfaceless,
+    unsigned long                                      visual = 0)
 {
     using Profile = comp_app::GLConfig::Profile;
     using namespace typing::pixels;
@@ -397,6 +406,25 @@ static stl_types::result<EGLConfig, std::string> eglTryConfig(
     {
         return stl_types::failure(
             "eglChooseConfig:no config selected:" + egl_to_error());
+    }
+
+    /* EGL_WINDOW_BIT only promises windows of the config's own visual, and
+     * the deepest configs come first */
+    if(visual)
+    {
+        std::array<EGLConfig, 64> candidates{};
+        eglChooseConfig(
+            display, configPtr, candidates.data(), candidates.size(), &numConfig);
+        for(auto const& candidate : std::span(candidates).first(numConfig))
+        {
+            EGLint id{};
+            eglGetConfigAttrib(display, candidate, EGL_NATIVE_VISUAL_ID, &id);
+            if(static_cast<unsigned long>(id) == visual)
+            {
+                outConfig = candidate;
+                break;
+            }
+        }
     }
 
     return stl_types::success(outConfig);
@@ -586,7 +614,7 @@ void GraphicsContext::load(entity_container& e, comp_app::app_error& ec)
     }
 
     if(auto res =
-           eglTryConfig(display, config, color, depth, extensions, surfaceless);
+           eglTryConfig(display, config, color, depth, extensions, surfaceless, window_info->visual);
        res.has_error())
     {
         std::vector<EGLConfig> configs(100);

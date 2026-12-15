@@ -197,6 +197,7 @@ void Windowing::load(entity_container& e, comp_app::app_error& ec)
     info->window_system = comp_app::interfaces::PtrNativeWindowInfo::x11;
     info->display       = m_display;
     info->window        = reinterpret_cast<void*>(m_window);
+    info->visual        = XVisualIDFromVisual(DefaultVisual(display, screen));
 }
 
 void Windowing::unload(entity_container&, comp_app::app_error&)
