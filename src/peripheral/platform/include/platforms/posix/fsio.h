@@ -333,8 +333,9 @@ FORCEDINLINE result<Url, posix_error> current_dir()
 
 FORCEDINLINE result<mode_t, posix_error> exists(Url const& path)
 {
-#if defined(COFFEE_LINUX)
-    /* O_PATH is only on Linux */
+    /* O_PATH is only on Linux, since 2.6.39 and glibc 2.14. Maemo 5 has 2.6.28
+     * and 2.5 */
+#if defined(COFFEE_LINUX) && defined(O_PATH)
     if(auto dir = open(path.internUrl.c_str(), O_DIRECTORY | O_PATH); dir != -1)
     {
         close(dir);

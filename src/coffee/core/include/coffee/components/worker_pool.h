@@ -197,7 +197,8 @@ struct worker_pool
     {
         /* For the profiler and debuggers */
         stl_types::CurrentThread::SetName("ECS Worker-" + std::to_string(index));
-#if defined(__linux__)
+        /* In Linux since 2.6.23, but in glibc only since 2.12. Maemo 5 has 2.5 */
+#if defined(__linux__) && defined(SCHED_IDLE)
         sched_param sched{};
         pthread_setschedparam(pthread_self(), SCHED_IDLE, &sched);
 #endif

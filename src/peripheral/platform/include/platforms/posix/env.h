@@ -18,9 +18,10 @@ using posix_error = int;
 
 FORCEDINLINE std::optional<std::string> var(std::string const& var)
 {
+    /* secure_getenv() is in glibc since 2.17. Maemo 5 has 2.5 */
 #if defined(COFFEE_EMSCRIPTEN) || defined(COFFEE_APPLE) || \
     defined(COFFEE_ANDROID) || defined(COFFEE_MINGW64) ||  \
-    defined(COFFEE_MINGW32)
+    defined(COFFEE_MINGW32) || defined(COFFEE_MAEMO)
     if(auto out = ::getenv(var.c_str()))
 #else
     if(auto out = ::secure_getenv(var.c_str()))
