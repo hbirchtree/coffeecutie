@@ -3057,6 +3057,9 @@ struct PhysicsSystem
         corpse.mass   = 1.f / m_bodies.at(id).world_body->getInvMass();
         corpse.frozen = true;
         set_carried(id, true, 0.f);
+        /* Nothing moves it until it is thawed, so its contacts need no
+         * stepping; rays still find it */
+        m_bodies.at(id).world_body->forceActivationState(ISLAND_SLEEPING);
     }
 
     /* Thrown, it flies in the bind shape: posed, it meets the ground badly */
@@ -4353,6 +4356,10 @@ struct PhysicsSystem
                 compound->updateChildTransform(static_cast<int>(i), posed[i], false);
             }
             compound->recalculateLocalAabb();
+            /* The step only refits bodies that are awake; a sleeping corpse
+             * still gets posed, and rays must find its new extent */
+            if(!body.world_body->isActive())
+                m_world->updateSingleAabb(body.world_body.get());
         }
     }
 
