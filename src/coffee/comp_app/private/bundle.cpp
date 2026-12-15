@@ -470,6 +470,8 @@ void configureDefaults(AppLoader& loader)
 #if defined(FEATURE_ENABLE_X11Component)
     loader.addConfigs<detail::TypeList<x11::X11Config>>();
 #if defined(COFFEE_MAEMO)
+    /* The N900's screen; its GPU has no config with alpha that can be shown */
+    glConfig.framebufferFmt = pix_fmt::RGB565;
     auto& x11Config  = loader.config<x11::X11Config>();
     x11Config.hildon = true;
 #endif
@@ -510,8 +512,8 @@ void addDefaults(
         Windower_SDL3,    // The standard
         Windower_UIKit,   // iOS
         Windower_ANative, // Android Native
-        Windower_EGL,     // EGL-based platforms, eg. NullWS on BeagleBone
         Windower_X11,     // Simplified X11 client, aimed at Maemo
+        Windower_EGL,     // EGL-based platforms, eg. NullWS on BeagleBone
         Windower_COG,     // GameCube/DevkitPro
         Windower_DispManX,
     } selected_windowing{Windower_Default};
@@ -633,7 +635,7 @@ void addDefaults(
 #endif
 #if defined(FEATURE_ENABLE_X11Component)
                 {Windower_X11,
-                 [&] -> {
+                 [&] -> void {
                      loader.registerAll<x11::Services>(container, ec);
                      C_ERROR_CHECK(ec);
                      appInfo.add("window:library", "X11");
