@@ -1910,7 +1910,12 @@ struct PhysicsSystem
             auto* body = const_cast<btRigidBody*>(rb);
             btTransform at = body->getWorldTransform();
             btVector3 const to = at.getOrigin();
-            if((to - from).length2() < 1e-6f)
+            btVector3 lo, hi;
+            body->getAabb(lo, hi);
+            btVector3 const half = (hi - lo) * .5f;
+            /* Moving less than half its size it can't pass through; contacts
+             * keep it out, and a lift here would bounce it awake forever */
+            if((to - from).length() < half[half.minAxis()])
                 continue;
             btCollisionWorld::ClosestRayResultCallback floor(from, to);
             floor.m_collisionFilterMask = btBroadphaseProxy::StaticFilter;
@@ -1918,9 +1923,6 @@ struct PhysicsSystem
             if(!floor.hasHit() || floor.m_hitNormalWorld.dot(to - from) >= 0.f)
                 continue;
             btVector3 const n = floor.m_hitNormalWorld;
-            btVector3 lo, hi;
-            body->getAabb(lo, hi);
-            btVector3 const half = (hi - lo) * .5f;
             f32 const lift = f32(std::abs(n.x()) * half.x() + std::abs(n.y()) * half.y() +
                                  std::abs(n.z()) * half.z());
             at.setOrigin(floor.m_hitPointWorld + n * (lift + .01f));
