@@ -32,6 +32,7 @@ Run a native target with `./cb run <platform>:<arch>:<sysroot>/<Binary>`; the bi
 | `console:powerpc-eabi:cube` | Gamecube |
 | `console:powerpc-eabi:wii` | Wii |
 | `beaglebone:arm-buildroot-linux-gnueabihf:ti-sgx` | BeagleBone ARMv7A + TI-SGX GL ES 2.0 |
+| `maemo:arm-maemo-linux-gnueabi:ti-sgx` | Nokia N900 (Maemo 5) ARMv7A + TI-SGX GL ES 2.0 |
 | `desktop:x86_64-w64-mingw32:posix` | `Windows x86_64 (SDL2/MinGW)` |
 | `web:wasm32-emscripten:webgl2` | Wasm32 for Web + WebGL2 (SDL2) |
 

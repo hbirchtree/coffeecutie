@@ -969,7 +969,7 @@ def _base_env(target: TargetSpec, host: HostInfo, base_dir: Path) -> dict[str, s
 
 
 # ---------------------------------------------------------------------------
-# Plan: native  (desktop, beaglebone, raspberry, console, generic, …)
+# Plan: native  (desktop, beaglebone, maemo, raspberry, console, generic, …)
 # ---------------------------------------------------------------------------
 
 def native_plan(
@@ -1360,7 +1360,7 @@ def mingw_plan(
 # ---------------------------------------------------------------------------
 
 _NATIVE_PLATFORMS = frozenset(
-    {"desktop", "beaglebone", "generic", "native", "raspberry", "console", "linux"}
+    {"desktop", "beaglebone", "maemo", "generic", "native", "raspberry", "console", "linux"}
 )
 
 
