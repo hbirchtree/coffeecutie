@@ -4831,11 +4831,14 @@ struct PhysicsSystem
 };
 
 template<typename V>
-using PhysicsStepManifest = compo::
-    SubsystemManifest<empty_list_t, type_list_t<PhysicsSystem<V>>, empty_list_t>;
+using PhysicsStepManifest = compo::SubsystemManifest<
+    empty_list_t,
+    type_list_t<PhysicsSystem<V>, PhysicsBus>,
+    empty_list_t>;
 
-/* The frame's Bullet steps, on a worker while the frame is drawn: between
- * PhysicsSystem and PhysicsApply, which are all it conflicts with */
+/* The frame's Bullet steps, on a worker while the frame is drawn. Bus
+ * queries (raycasts, ground probes) read the world it steps, so it waits
+ * for every PhysicsBus user */
 template<typename V>
 struct PhysicsStep
     : compo::RestrictedSubsystem<PhysicsStep<V>, PhysicsStepManifest<V>>
