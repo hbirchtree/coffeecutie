@@ -967,6 +967,7 @@ struct PhysicsSystem
             m_config.get());
         /* Halo's gravity: 9.81 m/s^2 with a world unit of 10 ft */
         m_world->setGravity(btVector3(0, 0, -halo_gravity));
+        m_world->getPairCache()->setOverlapFilterCallback(&m_pair_filter);
         gContactAddedCallback = deck_contact;
         m_world_basis.setIdentity();
         m_world_basis.setRotation(
@@ -1284,6 +1285,7 @@ struct PhysicsSystem
         auto broadphase = std::make_unique<btDbvtBroadphase>();
         m_world->setBroadphase(broadphase.get());
         m_broadphase = std::move(broadphase);
+        m_world->getPairCache()->setOverlapFilterCallback(&m_pair_filter);
         m_solver->reset();
         for(auto const& entry : objects)
             if(auto* rigid = btRigidBody::upcast(entry.object))
@@ -4132,6 +4134,21 @@ struct PhysicsSystem
     }
 
     std::unique_ptr<btDefaultCollisionConfiguration>     m_config;
+    /* Neither side of a static or kinematic pair moves in response, yet
+     * Bullet runs its narrowphase every step, e.g. a scripted unit against
+     * the level mesh. Flag changes re-add the body, so pairs are rebuilt */
+    struct pair_filter_t : btOverlapFilterCallback
+    {
+        bool needBroadphaseCollision(btBroadphaseProxy* a, btBroadphaseProxy* b) const override
+        {
+            if(!(a->m_collisionFilterGroup & b->m_collisionFilterMask) ||
+               !(b->m_collisionFilterGroup & a->m_collisionFilterMask))
+                return false;
+            auto const* oa = static_cast<btCollisionObject const*>(a->m_clientObject);
+            auto const* ob = static_cast<btCollisionObject const*>(b->m_clientObject);
+            return !oa || !ob || !oa->isStaticOrKinematicObject() || !ob->isStaticOrKinematicObject();
+        }
+    } m_pair_filter;
     std::unique_ptr<btCollisionDispatcher>               m_dispatcher;
     std::unique_ptr<btDbvtBroadphase>                    m_broadphase;
     std::unique_ptr<btSequentialImpulseConstraintSolver> m_solver;
