@@ -29,8 +29,7 @@
  * #define COFFEE_XCODE_NO_TLS
  */
 
-#if defined(COFFEE_EMSCRIPTEN) || defined(COFFEE_RASPBERRYPI) || \
-    defined(COFFEE_MAEMO)
+#if defined(COFFEE_EMSCRIPTEN) || defined(COFFEE_RASPBERRYPI)
 /* In this case, it doesn't exist at all, with no fallback */
 #define thread_local
 #elif (defined(COFFEE_APPLE) && defined(COFFEE_XCODE_NO_TLS))
