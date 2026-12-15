@@ -14,6 +14,10 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 
+#if defined(COFFEE_MAEMO)
+#include <dbus/dbus.h>
+#endif
+
 /* Xlib's macros collide with ours */
 #undef None
 #undef Bool
@@ -200,6 +204,43 @@ void Windowing::load(entity_container& e, comp_app::app_error& ec)
     info->visual        = XVisualIDFromVisual(DefaultVisual(display, screen));
 }
 
+/* Maemo blanks the screen after a while without input, and X has no say in
+ * it: the daemon in charge, MCE, takes requests that hold for a minute */
+void Windowing::keep_display_on()
+{
+#if defined(COFFEE_MAEMO)
+    using namespace std::chrono_literals;
+
+    auto const now = std::chrono::steady_clock::now();
+    if(now < m_next_wake ||
+       !enum_helpers::feval(m_state, window_flags_t::focused))
+        return;
+    m_next_wake = now + 30s;
+
+    if(!m_dbus)
+    {
+        auto bus = dbus_bus_get(DBUS_BUS_SYSTEM, nullptr);
+        if(!bus)
+            return;
+        dbus_connection_set_exit_on_disconnect(bus, false);
+        m_dbus = bus;
+    }
+
+    auto bus     = static_cast<DBusConnection*>(m_dbus);
+    auto message = dbus_message_new_method_call(
+        "com.nokia.mce",
+        "/com/nokia/mce/request",
+        "com.nokia.mce.request",
+        "req_display_blanking_pause");
+    if(!message)
+        return;
+    dbus_message_set_no_reply(message, true);
+    dbus_connection_send(bus, message, nullptr);
+    dbus_connection_flush(bus);
+    dbus_message_unref(message);
+#endif
+}
+
 void Windowing::unload(entity_container&, comp_app::app_error&)
 {
     if(!m_display)
@@ -212,6 +253,8 @@ void Windowing::unload(entity_container&, comp_app::app_error&)
 void Windowing::start_restricted(proxy_type& p, time_point const&)
 {
     using namespace Coffee::Display;
+
+    keep_display_on();
 
     auto bus  = p.service<comp_app::BasicEventBus<Event>>();
     auto send = [&bus](auto data) {
