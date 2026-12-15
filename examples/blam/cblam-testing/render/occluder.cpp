@@ -53,6 +53,17 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
     };
 
     std::map<Visibility::viewport_id, viewport_pvs_t> viewport_pvs;
+
+    /* A model that hasn't moved keeps its cluster: looked up once, not each
+     * frame. Dropped when the section changes */
+    struct placed_t
+    {
+        Vecf3              centre{};
+        std::optional<u32> cluster{};
+        bool               in_section{false};
+    };
+    std::unordered_map<u64, placed_t> m_placed;
+    BSPItem const*                    m_placed_bsp{nullptr};
     BSPItem::portal_scratch
         portal_scratch{}; /* reused walk buffers, see caching_item.h */
 
@@ -542,6 +553,11 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
 
         /* Counters describe the primary viewport, as they did when culling was
          * single-view. */
+        if(m_placed_bsp != cull_bsp)
+        {
+            m_placed.clear();
+            m_placed_bsp = cull_bsp;
+        }
         const auto cull_models = [&](auto&& entities) {
             for(auto ent : entities)
             {
@@ -582,9 +598,11 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
 
                 /* A posed model (an elevator, a door) reaches as far as its
                  * nodes have moved from its origin */
-                Vecf3 centre = model.position;
-                f32   radius = radius_of(model);
-                if(auto const* anim = p.template get<AnimationPlayback>(ent.id()); anim && !anim->pose.empty())
+                Vecf3      centre = model.position;
+                f32        radius = radius_of(model);
+                auto const* anim  = p.template get<AnimationPlayback>(ent.id());
+                bool const posed  = anim && !anim->pose.empty();
+                if(posed)
                 {
                     Vecf3 lo = model.position, hi = model.position;
                     for(auto const& node : anim->pose)
@@ -597,14 +615,24 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
                     radius += glm::length(hi - lo) * .5f;
                 }
 
-                auto cidx = resolve_cluster(cull_bsp, centre);
+                std::optional<u32> cidx;
+                bool               in_section{false};
+                if(auto placed = m_placed.find(ent.id());
+                   !posed && placed != m_placed.end() && placed->second.centre == centre)
+                {
+                    cidx       = placed->second.cluster;
+                    in_section = placed->second.in_section;
+                } else
+                {
+                    cidx       = resolve_cluster(cull_bsp, centre);
+                    in_section = cidx.has_value() || within_section(cull_bsp, centre);
+                    if(!posed)
+                        m_placed[ent.id()] = {centre, cidx, in_section};
+                }
                 if(cidx)
                 {
                     vis.interior = cull_bsp->clusters.at(*cidx).cluster->sky < 0;
                 }
-                const bool in_section =
-                    cidx.has_value() ||
-                    within_section(cull_bsp, centre);
 
                 for(auto const& [idx, view] : cull_targets)
                 {
