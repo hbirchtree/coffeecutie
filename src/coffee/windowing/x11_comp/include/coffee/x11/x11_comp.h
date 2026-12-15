@@ -4,6 +4,8 @@
 #include <coffee/comp_app/services.h>
 #include <coffee/core/types/display/event.h>
 
+#include <chrono>
+
 namespace x11 {
 
 using comp_app::position_t;
@@ -54,6 +56,12 @@ struct Windowing
     bool          m_shouldClose  = false;
 
     comp_app::window_flags_t m_state{comp_app::window_flags_t::none};
+
+  private:
+    void keep_display_on();
+
+    void* m_dbus = nullptr; /*!< System bus, Maemo only */
+    std::chrono::steady_clock::time_point m_next_wake{};
 };
 
 struct WindowInfo
