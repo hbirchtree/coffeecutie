@@ -1063,7 +1063,8 @@ struct PhysicsSystem
                 m_before_step.clear();
                 m_item_from.clear();
                 for(auto const& [_, body] : m_bodies)
-                    if(body.world_body && body.world_body->getInvMass() > 0.f)
+                    if(body.world_body && body.world_body->getInvMass() > 0.f &&
+                       body.world_body->isActive())
                     {
                         m_before_step[body.world_body.get()] =
                             body.world_body->getLinearVelocity();
@@ -1937,7 +1938,8 @@ struct PhysicsSystem
         for(auto& [id, body] : m_bodies)
         {
             if(body.group != Physics::BodyCreationShape::Character || !body.world_body ||
-               body.world_body->getInvMass() <= 0.f || m_corpses.contains(id))
+               body.world_body->getInvMass() <= 0.f || !body.world_body->isActive() ||
+               m_corpses.contains(id))
                 continue;
             btVector3 lo, hi;
             body.world_body->getAabb(lo, hi);
@@ -3548,7 +3550,8 @@ struct PhysicsSystem
                 dispatcher->getManifoldByIndexInternal(i);
             auto const* a = btRigidBody::upcast(manifold->getBody0());
             auto const* b = btRigidBody::upcast(manifold->getBody1());
-            if(!a || !b)
+            /* A pair asleep was not stepped, so nothing hit */
+            if(!a || !b || (!a->isActive() && !b->isActive()))
                 continue;
             f32 const inv_mass = a->getInvMass() + b->getInvMass();
             /* Velocity lost along the normal, toward each body */
