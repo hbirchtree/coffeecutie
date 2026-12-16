@@ -5419,6 +5419,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                             continue;
                         }
                         apply_seat(p, info, *allowed);
+                    } else if(!(seat.flags & SeatSync::asking))
+                    {
+                        /* It is in it on its own screen already */
+                        SeatSync refusal = seat;
+                        refusal.flags    = SeatSync::refused;
+                        send_single(connection, Message<SeatSync>(std::move(refusal)));
+                        journal("net_seat_refused", {{"player_idx", player->idx}, {"seat", seat.seat}});
                     }
             break;
         }
@@ -5895,11 +5902,23 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         case MessageBase::SeatSync: {
             for(auto const& seat : payload.values<SeatSync>())
             {
-                if(own_idx(seat.player_idx))
+                bool const own = own_idx(seat.player_idx);
+                if(own && !(seat.flags & SeatSync::refused))
                     continue;
                 for(auto entity : p.select<PlayerInfo>())
                 {
                     auto& info = entity.get<PlayerInfo>();
+                    /* Out of the seat it claimed, unless it left that since */
+                    if(own && info.is_local_seat() && info.player_idx == seat.player_idx)
+                    {
+                        if(auto const now = seat_of(p, info); now.vehicle == seat.vehicle && now.seat == seat.seat)
+                        {
+                            GameEvent            ev{.type = GameEvent::UnitExitVehicle};
+                            UnitExitVehicleEvent exit{.unit = entity.id()};
+                            m_game_bus.inject(ev, &exit);
+                        }
+                        break;
+                    }
                     if(info.is_remote() && info.player_idx == seat.player_idx)
                     {
                         apply_seat(p, info, seat);
