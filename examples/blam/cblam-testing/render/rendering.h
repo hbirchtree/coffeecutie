@@ -108,6 +108,16 @@ struct RenderHook
         AfterTransparent, /*!< Before effects */
     };
 
+    /* The last frame's opaque world, for screen-space reflections: bind the
+     * samplers when set, x of params is 0 without them */
+    struct reflections_t
+    {
+        Matf4                           camera{1.f};
+        Vecf4                           params{0.f};
+        std::shared_ptr<gfx::sampler_t> color;
+        std::shared_ptr<gfx::sampler_t> depth;
+    };
+
     struct view_t
     {
         libc_types::u32                      seat; /*!< Local seat it is for */
@@ -116,6 +126,7 @@ struct RenderHook
         std::shared_ptr<gfx::rendertarget_t> target;
         gfx::view_state                      state;
         gfx::stencil_state                   stencil; /*!< The stage's own */
+        reflections_t                        reflections;
     };
 
     virtual ~RenderHook() = default;

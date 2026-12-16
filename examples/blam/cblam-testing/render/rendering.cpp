@@ -3472,6 +3472,9 @@ struct MeshRenderer
     void run_hooks(
         Proxy& p, RenderHook::stage_t stage, gfx::stencil_state const& stencil = {})
     {
+        RenderHook::reflections_t reflections;
+        if(m_ssr_params.x > 0.f)
+            reflections = {m_ssr_prev_camera, m_ssr_params, m_ssr_color_sampler, m_ssr_depth_sampler};
         for(auto const& [at, hook] : p.template subsystem<RenderHooks>().hooks)
         {
             if(at != stage)
@@ -3487,6 +3490,7 @@ struct MeshRenderer
                             .target   = m_resources.offscreen,
                             .state    = get_view_state(i),
                             .stencil  = stencil,
+                            .reflections = reflections,
                         });
         }
     }
