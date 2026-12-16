@@ -62,8 +62,6 @@ struct CameraMonitors
     static constexpr f32 monitor_bounds = 0.85f * monitor_scale + 0.1f;
     /* GLSL 100 has no layout(binding), so the sampler is told its unit */
     static constexpr i32 depth_unit = 1;
-    /* Some maps have black fog */
-    static constexpr f32 min_horizon = 0.3f;
 
     gfx::api*                            m_api;
     std::vector<monitor_t>               m_monitors;
@@ -73,17 +71,12 @@ struct CameraMonitors
     std::shared_ptr<gfx::vertex_array_t> monitor_vao;
     std::shared_ptr<gfx::program_t>      monitor_program;
     bool                                 monitor_failed{false};
-    /* The map's surroundings, reflected where the screen has nothing */
-    Vecf3                                m_horizon{0.f};
-    Vecf3                                m_sun{0.f, 0.f, 1.f};
+    surroundings_t                       m_surroundings;
 
     void start_restricted(Proxy& p, time_point const&)
     {
         m_monitors.clear();
-        auto const& world  = p.template subsystem<BlamResources>().world;
-        bool const  inside = p.template subsystem<RenderingParameters>().interior;
-        m_horizon          = glm::max(Vecf3(inside ? world.fog.indoor_color : world.fog.outdoor_color), Vecf3(min_horizon));
-        m_sun              = Vecf3(world.key_lights[inside]);
+        m_surroundings = surroundings_of(p);
         for(auto const entity : p.template select<PlayerCamera, PlayerInfo>())
         {
             auto const& [cam, info] = entity.components();
@@ -194,9 +187,13 @@ struct CameraMonitors
         monitor_vao->add(gfx::vertex_attribute::from_member(
                              &crunch::vertex::normal, gfx::vertex_float_type)
                              .at(1));
+        monitor_vao->add(gfx::vertex_attribute::from_member(
+                             &crunch::vertex::color, gfx::vertex_float_type)
+                             .at(2));
         monitor_vao->set_attribute_names({
             {"pos", 0},
             {"normal", 1},
+            {"color", 2},
         });
         monitor_vao->force_attribute_names();
         monitor_vao->set_buffer(gfx::buffers::element, monitor_ebo);
@@ -278,10 +275,10 @@ struct CameraMonitors
                     gfx::make_uniform_list(
                         typing::graphics::ShaderStage::Fragment,
                         gfx::uniform_pair{
-                            {"color"sv},
+                            {"material"sv},
                             semantic::SpanOne<const Vecf4>(part.color)},
-                        gfx::uniform_pair{{"horizon"sv}, semantic::SpanOne(m_horizon)},
-                        gfx::uniform_pair{{"sun_dir"sv}, semantic::SpanOne(m_sun)},
+                        gfx::uniform_pair{{"horizon"sv}, semantic::SpanOne(m_surroundings.horizon)},
+                        gfx::uniform_pair{{"sun_dir"sv}, semantic::SpanOne(m_surroundings.sun)},
                         gfx::uniform_pair{{"bounds"sv}, semantic::SpanOne<const Vecf4>(bounds)},
                         gfx::uniform_pair{{"ssr_prev_camera"sv}, semantic::SpanOne(last.camera)},
                         gfx::uniform_pair{{"ssr_params"sv}, semantic::SpanOne(last.params)},

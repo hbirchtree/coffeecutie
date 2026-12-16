@@ -8,6 +8,7 @@
 #include "network/networking.h"
 #include "physics.h"
 #include "render/effects.h"
+#include "render/monitors.h"
 #include "render/rendering.h"
 #include "selected_version.h"
 
@@ -53,7 +54,9 @@ using GravityStormManifest = compo::SubsystemManifest<
         const NetworkState,
         PhysicsBus,
         GameEventBus,
-        EffectScene>,
+        EffectScene,
+        const BlamResources,
+        const RenderingParameters>,
     empty_list_t>;
 
 /* A gravity rifle on the ground or in a player's hand calls down a storm: a
@@ -157,13 +160,20 @@ struct GravityStorm
         "weapons\\rocket launcher\\rocket launcher";
     /* The stick points along z, its pommel at z = -6.62 */
     static constexpr f32 stick_tail  = -6.62f;
+    static constexpr f32 stick_mid   = .37f;
     static constexpr f32 stick_scale = .065f; /* ~.9 wu long */
+    /* Over its vertex colours; a = how metallic */
+    static inline const Vecf4 stick_material{1.2f, 1.15f, 1.1f, .9f};
+    static constexpr f32 stick_sky    = 1.6f;
+    static constexpr f32 stick_bounds = .6f; /* wu, kept out of its own reflections */
+    static constexpr i32 ssr_depth_unit = 1;
 
     /* Rings round a wielder holding the trigger */
     struct ring_charge_t
     {
         Vecf3 centre;    /*!< The wielder's chest */
         Vecf3 forward{1, 0, 0}; /*!< Where they face, level */
+        Vecf3 look{1, 0, 0};    /*!< Where they aim */
         f32   held{0.f}; /*!< s the trigger has been held */
         f32   released{0.f}; /*!< s since it was let go */
         u32   volley{0};     /*!< Gates to fire, 0 when it was cut short */
@@ -187,6 +197,18 @@ struct GravityStorm
         {
             return firing ? 1.f : std::clamp(1.f - (released - leaves(i)) / ring_fade, 0.f, 1.f);
         }
+
+        /*! s since gate `i` opened */
+        f32 age(u32 i) const
+        {
+            return held + released - static_cast<f32>(i) * ring_interval;
+        }
+
+        /*! 0 to 1, opening and closing */
+        f32 size(u32 i) const
+        {
+            return ring_open(age(i) / ring_grow) * ring_open(shown(i));
+        }
     };
 
     gfx::api*                            m_api;
@@ -194,6 +216,7 @@ struct GravityStorm
     std::map<u64, ring_charge_t>         m_charges;
     std::vector<Matf4>                   m_sticks; /*!< Gates' shots in flight */
     blam::tag_t const*                   m_gate_weapon{nullptr};
+    surroundings_t                       m_surroundings;
     f32                                  m_ring_clock{0.f}; /*!< s, wraps hourly */
     time_point                           m_storm_time{};
     blam::tag_t const*                   m_gravity_rifle{nullptr};
@@ -259,9 +282,9 @@ struct GravityStorm
             "storm ring",
             blam::loading::gravity_ring_vert);
         stick_program = storm_program(
-            blam::loading::gravity_stick_frag,
+            blam::loading::monitor_frag,
             "storm stick",
-            blam::loading::gravity_stick_vert);
+            blam::loading::monitor_vert);
         if(!storm_cloud_program || !storm_wind_program || !lightning_program ||
            !ring_program || !stick_program)
         {
@@ -498,17 +521,35 @@ struct GravityStorm
         }
     }
 
-    /* Tip first along their flight, the pommel at the shot's exhaust */
+    /* The mesh at +X for its own +Z, `z` along it at the origin */
+    static Matf4 stick_at(f32 z, f32 size = 1.f)
+    {
+        return glm::rotate(Matf4(1), glm::half_pi<f32>(), Vecf3{0, 1, 0}) *
+               glm::scale(Matf4(1), Vecf3(stick_scale * size)) *
+               glm::translate(Matf4(1), Vecf3{0, 0, -z});
+    }
+
+    /* Those in flight, tip first with the pommel at the shot's exhaust, and
+     * one in each gate that has yet to fire */
     void find_sticks(Proxy& p)
     {
-        static Matf4 const along =
-            glm::rotate(Matf4(1), glm::half_pi<f32>(), Vecf3{0, 1, 0}) *
-            glm::scale(Matf4(1), Vecf3(stick_scale)) *
-            glm::translate(Matf4(1), Vecf3{0, 0, -stick_tail});
         m_sticks.clear();
+        /* The storm dims the fog; polished blades still catch a bright sky */
+        m_surroundings         = surroundings_of(p);
+        m_surroundings.horizon = glm::mix(m_surroundings.horizon, Vecf3(1.f), .5f) * stick_sky;
         for(auto const& entity : p.template select<Projectile, Model>())
             if(auto const& flight = entity.template get<Projectile>(); flight.gate && !flight.spent)
-                m_sticks.push_back(entity.template get<Model>().transform * along);
+                m_sticks.push_back(entity.template get<Model>().transform * stick_at(stick_tail));
+        for(auto const& [id, charge] : m_charges)
+        {
+            Matf4 const aim =
+                glm::rotate(Matf4(1), std::atan2(charge.look.y, charge.look.x), Vecf3{0, 0, 1}) *
+                glm::rotate(Matf4(1), -std::asin(std::clamp(charge.look.z, -1.f, 1.f)), Vecf3{0, 1, 0});
+            for(u32 i = charge.launched; i < charge.gates(); i++)
+                if(f32 const size = charge.size(i); size > 0.f)
+                    m_sticks.push_back(
+                        glm::translate(Matf4(1), gate_at(charge, i)) * aim * stick_at(stick_mid, size));
+        }
     }
 
     /* Where gate `i` of a charge hangs */
@@ -626,6 +667,8 @@ struct GravityStorm
                 charge.centre = centre;
                 if(Vecf2 const level{forward}; glm::length(level) > 1e-3f)
                     charge.forward = Vecf3(glm::normalize(level), 0.f);
+                charge.look = cam ? glm::transpose(Matf3(cam->rotation)) * Vecf3{0, 0, -1}
+                                  : charge.forward;
                 charge.found = true;
                 /* Run on smoothly between the server's counts */
                 if(told && charge.firing)
@@ -779,11 +822,23 @@ struct GravityStorm
         draw_rings(view);
     }
 
+    /* Metal, with the monitors' reflections */
     void draw_sticks(view_t const& view)
     {
         using namespace std::string_view_literals;
+        if(m_sticks.empty())
+            return;
+        auto const&       last = view.reflections;
+        gfx::sampler_list samplers;
+        if(last.color && last.depth)
+            samplers = gfx::make_sampler_list(
+                gfx::sampler_definition_t{
+                    typing::graphics::ShaderStage::Fragment, {"ssr_color"sv, 0}, last.color},
+                gfx::sampler_definition_t{
+                    typing::graphics::ShaderStage::Fragment, {"ssr_depth"sv, ssr_depth_unit}, last.depth});
         for(Matf4 const& model : m_sticks)
         {
+            Vecf4 const        bounds{Vecf3(model[3]), stick_bounds};
             gfx::view_state    state   = view.state;
             gfx::stencil_state stencil = view.stencil;
             auto               res     = m_api->submit(
@@ -798,7 +853,17 @@ struct GravityStorm
                     typing::graphics::ShaderStage::Vertex,
                     gfx::uniform_pair{{"camera"sv}, semantic::SpanOne(view.camera)},
                     gfx::uniform_pair{{"model"sv}, semantic::SpanOne(model)},
-                    gfx::uniform_pair{{"eye"sv}, semantic::SpanOne(view.position)}),
+                    gfx::uniform_pair{{"camera_position"sv}, semantic::SpanOne(view.position)}),
+                gfx::make_uniform_list(
+                    typing::graphics::ShaderStage::Fragment,
+                    gfx::uniform_pair{{"material"sv}, semantic::SpanOne(stick_material)},
+                    gfx::uniform_pair{{"horizon"sv}, semantic::SpanOne(m_surroundings.horizon)},
+                    gfx::uniform_pair{{"sun_dir"sv}, semantic::SpanOne(m_surroundings.sun)},
+                    gfx::uniform_pair{{"bounds"sv}, semantic::SpanOne(bounds)},
+                    gfx::uniform_pair{{"ssr_prev_camera"sv}, semantic::SpanOne(last.camera)},
+                    gfx::uniform_pair{{"ssr_params"sv}, semantic::SpanOne(last.params)},
+                    gfx::uniform_pair{{"ssr_depth"sv}, semantic::SpanOne<const i32>(ssr_depth_unit)}),
+                samplers,
                 state,
                 stencil);
             if(res)
@@ -839,9 +904,7 @@ struct GravityStorm
         {
             for(u32 i = 0; i < charge.gates(); i++)
             {
-                f32 const shown = charge.shown(i);
-                f32 const age   = charge.held + charge.released - static_cast<f32>(i) * ring_interval;
-                f32 const size  = ring_radius * ring_open(age / ring_grow) * ring_open(shown);
+                f32 const size = ring_radius * charge.size(i);
                 if(size <= 0.f)
                     continue;
                 Vecf3 const out = charge.forward;
@@ -855,8 +918,8 @@ struct GravityStorm
                         Vecf4(at, 1.f)),
                     .across   = across,
                     .out      = out,
-                    .age      = age,
-                    .strength = shown,
+                    .age      = charge.age(i),
+                    .strength = charge.shown(i),
                     .distance = glm::distance(at, view.position),
                 });
             }
