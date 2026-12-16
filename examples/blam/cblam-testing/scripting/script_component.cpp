@@ -232,7 +232,9 @@ struct BlamScript
             plug_call(p, call);
         for(auto const& recruit : std::exchange(m_recruits, {}))
             recruit_spawned(recruit);
-        if(std::exchange(m_save_now, false))
+        /* Both wait while a host's players load: a save now would put the
+         * scripts' start over the checkpoint to go back to */
+        if(std::exchange(m_save_now, false) && !(m_restore_now && m_saved))
             save(p);
         if(std::exchange(m_restore_now, false))
             m_restore_wait = restore_frames;
