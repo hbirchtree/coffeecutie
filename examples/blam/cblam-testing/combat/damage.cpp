@@ -1108,14 +1108,14 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         killed(p, vitality.unit, vitality.player);
     }
 
-    /* A living unit that fell out of the level dies there; one just brought
-     * back is left a moment to be moved to its spawn */
+    /* A living unit that fell out of the level dies there; one just made or
+     * brought back is left a moment to be moved to its spawn */
     void fallen_out(Proxy& p, f32 dt)
     {
         for(auto ent : p.template select<BipedStatus, Model>())
         {
             auto [status, model] = ent.components();
-            f32& grace           = m_fall_grace[ent.id()];
+            f32& grace           = m_fall_grace.try_emplace(ent.id(), revive_grace).first->second;
             if(status.dead)
             {
                 grace = revive_grace;
