@@ -1,0 +1,29 @@
+{
+  "name": "openal-soft",
+  "version": "1.25.1",
+  "port-version": 9,
+  "description": "OpenAL Soft for Maemo 5, which plays through the phone's ALSA library",
+  "homepage": "https://github.com/kcat/openal-soft",
+  "license": "LGPL-2.0-or-later",
+  "supports": "linux & arm",
+  "dependencies": [
+    "alsa",
+    "fmt",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ],
+  "features": {
+    "alsa": {
+      "description": "Always on here"
+    },
+    "wave": {
+      "description": "Enable Wave Writer backend, for writing output to a file"
+    }
+  }
+}

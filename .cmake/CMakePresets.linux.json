@@ -114,7 +114,6 @@
                 "BUILD_GLSCREENSHOT": "OFF",
                 "BUILD_GNS": "OFF",
                 "BUILD_IMGUI": "OFF",
-                "BUILD_OPENAL": "OFF",
                 "BUILD_UTILITIES": "OFF",
                 "BUILD_X11": "ON",
                 "VCPKG_DEP_INFO_OVERRIDE_VARS": "maemo;sgx;arm;arm32;linux",

@@ -1,0 +1,6 @@
+{
+  "name": "alsa",
+  "version": "1.0.20",
+  "description": "The phone's own ALSA library, from the toolchain's sysroot",
+  "license": "LGPL-2.1-or-later"
+}

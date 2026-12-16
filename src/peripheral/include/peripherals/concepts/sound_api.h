@@ -1,5 +1,6 @@
 #pragma once
 
+#include <peripherals/constants.h>
 #include <chrono>
 #include <gsl/span>
 #include <optional>
@@ -148,7 +149,8 @@ struct DummyInfo
 struct DeviceHandle
 {
     std::optional<std::string> name;
-    bool                       enable_hrtf{true};
+    /* Too much for the N900's single core */
+    bool                       enable_hrtf{!compile_info::platform::is_maemo};
     std::optional<DummyInfo>   dummy{};
 };
 
