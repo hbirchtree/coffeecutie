@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <peripherals/stl/tuple_foreach.h>
@@ -367,7 +368,7 @@ inline void apply_texture_filtering_opts(
         static_cast<i32>(convert::to<group::sampler_parameter_i>(mag_filter)));
 }
 
-inline void apply_sampler_uniform(
+inline void set_sampler_unit(
     program_t&                    program,
     typing::graphics::ShaderStage stage,
     uniform_key const&            key,
@@ -379,6 +380,39 @@ inline void apply_sampler_uniform(
     i32 uindex = static_cast<i32>(index);
     apply_single_uniform<i32>(
         program, stage, {{uname, ulocation}, SpanOne<const i32>(uindex)});
+}
+
+inline void apply_sampler_uniform(
+    program_t&                    program,
+    typing::graphics::ShaderStage stage,
+    uniform_key const&            key,
+    u32                           index)
+{
+    /* One this draw leaves out keeps its unit, and a draw with two sampler
+     * types on a unit is refused: they trade places */
+    auto& units = program.m_sampler_units;
+    auto  own   = std::find_if(units.begin(), units.end(), [&key](auto const& u) { return u.first == key.name; });
+    if(own == units.end() || own->second != index)
+    {
+        auto const holder = std::find_if(
+            units.begin(), units.end(), [index](auto const& u) { return u.second == index; });
+        if(holder != units.end())
+        {
+            u32 spare = 0;
+            if(own != units.end())
+                spare = own->second;
+            else
+                while(std::any_of(units.begin(), units.end(), [spare](auto const& u) { return u.second == spare; }))
+                    spare++;
+            holder->second = spare;
+            set_sampler_unit(program, stage, uniform_key{.name = holder->first}, spare);
+        }
+        if(own != units.end())
+            own->second = index;
+        else
+            units.emplace_back(std::string(key.name), index);
+    }
+    set_sampler_unit(program, stage, key, index);
 }
 
 inline bool apply_command_modifier(
