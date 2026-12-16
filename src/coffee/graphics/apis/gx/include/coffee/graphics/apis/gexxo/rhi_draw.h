@@ -548,7 +548,13 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
      * re-applied each submit). */
     u64 const dl_key = detail::hash_draw(cmd.call, data, vao);
     auto      dl_it  = m_display_lists.find(dl_key);
-    if(!cmd.call.streamed && dl_it == m_display_lists.end())
+    auto const room   = [this] {
+        return static_cast<u32>(
+                   reinterpret_cast<uintptr_t>(SYS_GetArena1Hi()) -
+                   reinterpret_cast<uintptr_t>(SYS_GetArena1Lo())) >=
+               m_list_reserve;
+    };
+    if(!cmd.call.streamed && dl_it == m_display_lists.end() && room())
     {
         u32 per_vert = 0;
         if(cmd.call.indexed)
@@ -584,7 +590,10 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
         dl_it =
             m_display_lists.emplace(dl_key, display_list_t{buf, used}).first;
     }
-    display_list_t const* dl = cmd.call.streamed ? nullptr : &dl_it->second;
+    // None: streamed, or there's no memory to spare for recording it
+    display_list_t const* dl =
+        cmd.call.streamed || dl_it == m_display_lists.end() ? nullptr
+                                                            : &dl_it->second;
 
     static const u8 debug_colors[4][3] = {
         {0x40, 0xE0, 0x40}, /* green */
