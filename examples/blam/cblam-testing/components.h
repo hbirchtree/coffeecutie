@@ -1710,6 +1710,7 @@ struct BipedEquipment
     u16  shots{0};         /*!< Shots fired, counting up; a view model fires on a change */
     bool throwing{false};  /*!< A grenade, from wind-up to recovery */
     u8   zoom{0};          /*!< The held weapon's zoom level, 0 = none */
+    u8   gates{0};         /*!< A gravity rifle's open gates, as everyone sees them */
     libc_types::i8 aimed{0}; /*!< What the reticle rests on: 1 an enemy, -1 a friend */
     u64            aimed_unit{0}; /*!< The unit it rests on */
 

@@ -465,7 +465,8 @@ struct alignas(8) EquipmentSync
     std::array<libc_types::u16, 2> reserve{}; /*!< Rounds in reserve, held then slung */
     std::array<libc_types::u16, 2> loaded{}; /*!< Rounds in the magazine, held then slung */
     libc_types::u8                 grenade_type{0}; /*!< The kind thrown next */
-    std::array<libc_types::u8, 3>  padding{};
+    libc_types::u8                 gates{0}; /*!< BipedEquipment::gates, the server's to say */
+    std::array<libc_types::u8, 2>  padding{};
 
     bool operator==(EquipmentSync const&) const = default;
 };
