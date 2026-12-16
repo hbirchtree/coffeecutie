@@ -226,6 +226,8 @@ struct BlamMapBrowser
                 net.server_clock_rtt.count() / 1000.0));
             if(net.route)
                 stat_list.push_back(fmt::format("Route: {}", *net.route));
+            if(net.relay_legs)
+                stat_list.push_back(*net.relay_legs);
             stat_list.push_back(fmt::format(
                 "Offset {:+.3f} ms",
                 duration_cast<microseconds>(*net.server_clock_offset).count() /

@@ -930,6 +930,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         m_net_state.server_clock_rtt      = std::chrono::microseconds(best.rtt);
         m_net_state.server_clock_rtt_last = std::chrono::microseconds(rtt);
         m_net_state.route                 = describe_route();
+        m_net_state.relay_legs            = describe_relay_legs(best.rtt / 1000.0);
 
         if(!m_clock.applied ||
            std::abs(best.offset - *m_clock.applied) > clock_snap)
@@ -2350,6 +2351,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
         /* Which of the routes the server offers we can actually take */
         auto transports     = m_webrtcBootstrap->ServerTransports();
+        m_route.server_leg_ms = m_webrtcBootstrap->ServerLegMs();
         bool serverIsWebrtc = m_webrtcBootstrap->ServerSupports("webrtc");
         bool canTryDirect   = false;
 #if !defined(COFFEE_WASM)
@@ -6487,6 +6489,16 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
     /* A rendezvous stays on the gateway's DataChannel until ICE finds a way
      * through; the transport names itself in the description */
+    /* Through the gateway: the client's leg is what the server's leaves of the whole */
+    std::optional<std::string> describe_relay_legs(double rtt_ms) const
+    {
+        if(!m_route.server_leg_ms || !m_net_state.route || !m_net_state.route->starts_with("gateway relay"))
+            return std::nullopt;
+        double const server = *m_route.server_leg_ms;
+        return fmt::format(
+            "You to gateway ~{:.1f} ms, gateway to server {:.1f} ms", std::max(rtt_ms - server, 0.0), server);
+    }
+
     std::string describe_route() const
     {
         SteamNetConnectionInfo_t info{};
@@ -6564,6 +6576,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             rendezvous,    /*!< Gateway DataChannel until ICE finds a direct route */
         } kind{direct};
         std::string gateway;
+        std::optional<double> server_leg_ms; /*!< Gateway to server, as the gateway answered */
     } m_route;
     std::optional<time_point>         m_connection_last_seen{};
     bool                              m_join_confirmed{false};

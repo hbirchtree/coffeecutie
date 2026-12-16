@@ -628,6 +628,8 @@ void GatewayConnectBootstrap::onWebSocketMessage(std::string const& text)
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessionId        = std::move(sessionId);
         m_serverTransports = std::move(transports);
+        if(auto leg = msg.value("serverRttMs", 0.0); leg > 0.0)
+            m_serverLegMs = leg;
         if(!metadata.empty())
         {
             try
@@ -689,6 +691,12 @@ nlohmann::json GatewayConnectBootstrap::Metadata() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_metadata;
+}
+
+std::optional<double> GatewayConnectBootstrap::ServerLegMs() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_serverLegMs;
 }
 
 void GatewayConnectBootstrap::sendJSON(std::string const& json)

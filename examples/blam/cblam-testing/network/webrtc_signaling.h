@@ -82,6 +82,8 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
     /*! Signed server metadata from the gateway's answer message, if any.
      * Valid once Ready(). */
     nlohmann::json Metadata() const;
+    /*! The gateway's round trip to the server as it answered, if measured */
+    std::optional<double> ServerLegMs() const;
 
     /*! Valid only once Ready(); each may only be taken once. */
     std::shared_ptr<rtc::PeerConnection> TakePeerConnection();
@@ -139,6 +141,7 @@ class GatewayConnectBootstrap final : public ISteamNetworkingConnectionSignaling
     std::string              m_pendingOfferSdp;
     std::vector<std::string> m_serverTransports;
     nlohmann::json           m_metadata;
+    std::optional<double>    m_serverLegMs;
 
     struct RefusalQuery;
     std::unique_ptr<RefusalQuery> m_refusal;

@@ -34,6 +34,8 @@ struct NetworkState : compo::SubsystemBase
     std::optional<std::string> remote_address;
     /*! A client's way to the server: direct, or through which relay */
     std::optional<std::string> route;
+    /*! Through a gateway relay: each leg's round trip */
+    std::optional<std::string> relay_legs;
     /*! What a client passes to --server to join this server, carrying the
      *  server's public key so the join is authenticated */
     std::optional<std::string> join_string;

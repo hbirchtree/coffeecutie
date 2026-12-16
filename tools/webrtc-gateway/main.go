@@ -138,6 +138,9 @@ type signalMessage struct {
 	// (/signal?role=host&session=<id>&token=<hostToken>). The client never
 	// sees it, so it cannot occupy its own session's host slot.
 	HostToken string `json:"hostToken,omitempty"`
+	// ServerRTTMs comes with a client's "answer": this gateway's round trip
+	// to the server, over its signaling socket, when one has been measured.
+	ServerRTTMs float64 `json:"serverRttMs,omitempty"`
 }
 
 const registerPunchPrefix = "COFFEE-REG-PUNCH:"
@@ -1239,6 +1242,10 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 	srv.mu.Lock()
 	meta := srv.metadata
 	srv.mu.Unlock()
+	var serverRTT float64
+	if srv.signalRTT != nil {
+		serverRTT = float64(srv.signalRTT.stats().Avg) / float64(time.Millisecond)
+	}
 	metadataPayload := ""
 	if meta != nil && len(meta.raw) > 0 {
 		metadataPayload = string(meta.raw)
@@ -1254,6 +1261,7 @@ func handleSignal(w http.ResponseWriter, r *http.Request, iceUDPPortMin, iceUDPP
 		// What this client may choose between.
 		ServerTransports: transports,
 		MetadataPayload:  metadataPayload,
+		ServerRTTMs:      serverRTT,
 	})
 	session.writeMu.Unlock()
 	if err != nil {
