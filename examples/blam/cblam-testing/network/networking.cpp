@@ -652,7 +652,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         {
             if(!m_listed_game->lobby_map.empty())
                 meta["map"] = m_listed_game->lobby_map;
-            meta["game_type"] = magic_enum::enum_name(m_listed_game->type);
+            meta["game_type"] = m_listed_game->coop ? "coop" : magic_enum::enum_name(m_listed_game->type);
             meta["teams"]     = m_listed_game->teams;
             if(auto const& goal = m_listed_game->goal)
             {
@@ -3001,6 +3001,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             auto const& setup = p.subsystem<GameSetup>();
             if(auto const& game = p.subsystem<GameState>(); game.kind == GameState::kind_t::multiplayer)
                 m_listed_game = {game.game_type, game.teams, score_goal(setup), {}};
+            else if(setup.coop || game.kind == GameState::kind_t::campaign)
+                m_listed_game = {.lobby_map = setup.lobby_map, .coop = true};
             else if(!setup.lobby_map.empty())
                 m_listed_game = {setup.game_type, variants::team_play(setup), score_goal(setup), setup.lobby_map};
             publish_server_metadata();
@@ -6879,7 +6881,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         GameSetup::game_type_t      type;
         bool                        teams;
         std::optional<score_goal_t> goal;
-        std::string                 lobby_map; /*!< Players gather for it in the menu */
+        std::string                 lobby_map;   /*!< Players gather for it in the menu */
+        bool                        coop{false}; /*!< The campaign instead */
     };
     std::optional<listed_game_t> m_listed_game;
 #endif
