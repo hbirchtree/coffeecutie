@@ -633,6 +633,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
         meta["map_type"]     = map_type;
         meta["game_version"] = halo_version_name;
+        meta["protocol"]     = protocol_version;
         if(auto name = listed_server_name(); !name.empty())
             meta["server_name"] = std::move(name);
 

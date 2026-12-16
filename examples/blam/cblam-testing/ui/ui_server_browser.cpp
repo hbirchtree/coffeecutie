@@ -2,6 +2,7 @@
 #include "data.h"
 
 #include "game_events.h"
+#include "network/network_events.h"
 #include "selected_version.h"
 #include "ui/ui_data.h"
 #include "ui/ui_game_setup.h"
@@ -40,6 +41,12 @@ struct server_t
     u32         players_max{0};
     bool        locked{false};
     bool        relayed{false}; /*!< Only reached through the gateway */
+    u32         protocol{0};    /*!< Its network protocol; 0 from servers older than the field */
+
+    bool incompatible() const
+    {
+        return protocol != 0 && protocol != net_messages::protocol_version;
+    }
 };
 
 struct server_list_t
@@ -141,6 +148,7 @@ server_list_t parse(std::string_view body)
             server.relayed     = field(*meta, "relayed", false);
             server.players     = field(*meta, "player_count", 0u);
             server.players_max = field(*meta, "player_count_max", 0u);
+            server.protocol    = field(*meta, "protocol", 0u);
         }
         out.servers.push_back(std::move(server));
     }
@@ -181,9 +189,12 @@ struct ServerBrowser : compo::SubsystemBase
         auto const& server = servers[row];
         if(widget.starts_with("server_list_item"))
             return (server.locked ? std::u16string(1, UIDataSource::padlock_char) : std::u16string()) +
+                   (server.incompatible() ? u"(other version) " : u"") +
                    to_u16(server.name.empty() ? server.id : server.name);
         if(widget == "mp_game_description_labels")
             return {};
+        if(widget == "var_game_status" && server.incompatible())
+            return u"Other game version";
         if(widget == "var_game_status")
             return string_at(game_text, server.players < server.players_max ? 20 : 19); /* Accepting players, closed */
         if(widget == "var_number_of_players")
@@ -279,6 +290,14 @@ struct ServerBrowser : compo::SubsystemBase
         if(row >= servers.size())
             return ui_result_t::failed;
         auto const& server = servers[row];
+        /* The server would refuse it once connected */
+        if(server.incompatible())
+        {
+            e.subsystem_cast<GameSetup>().leave(fmt::format(
+                "This server runs another version of the game (network protocol {}, yours {}).", server.protocol,
+                net_messages::protocol_version));
+            return ui_result_t::failed;
+        }
         if(server.locked && password.empty())
             return ui_result_t::password;
         std::string remote = gateway + "#" + server.id;
@@ -400,7 +419,8 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway, rq::ru
                     return {};
                 auto const& server = browser.servers[row];
                 if(widget == "server_item_server_name")
-                    return to_u16(server.name.empty() ? server.id : server.name);
+                    return (server.incompatible() ? u"(other version) " : u"") +
+                           to_u16(server.name.empty() ? server.id : server.name);
                 if(widget == "server_item_map")
                     return to_u16(server.map);
                 if(widget == "server_item_type")

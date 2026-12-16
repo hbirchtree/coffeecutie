@@ -24,6 +24,7 @@ concept has_trailing_data = requires(T v) { T::has_trailing_data; };
 
 using libc_types::i16;
 using libc_types::i64;
+using libc_types::u8;
 using libc_types::u16;
 using libc_types::u32;
 using libc_types::u64;
