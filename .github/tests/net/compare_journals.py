@@ -47,7 +47,7 @@ import os
 import sys
 from collections import defaultdict
 
-DEFAULT_TOLERANCE = {"position": 1.0, "object_position": 0.05, "clock_us": 2000}
+DEFAULT_TOLERANCE = {"position": 1.0, "object_position": 0.05, "clock_us": 2000, "pause_ticks": 1}
 
 MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "scenarios.json")
@@ -398,7 +398,7 @@ def compare_ticks(a_label, a_dump, b_label, b_dump):
     a, b = a_dump.get("ticks"), b_dump.get("ticks")
     if not a or not b or not a.get("paused"):
         return 0
-    if not b.get("paused") or abs(a["tick"] - b["tick"]) > 1:
+    if not b.get("paused") or abs(a["tick"] - b["tick"]) > tolerance("pause_ticks"):
         print(f"FAIL: {a_label} paused at tick {a['tick']}, {b_label} "
               f"{'paused' if b.get('paused') else 'running'} at {b['tick']}")
         return 1
