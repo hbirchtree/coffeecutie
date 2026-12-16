@@ -49,6 +49,9 @@ constexpr u32 message_multiple  = 0x2;
 /* MessageBase::ClientAuth and ::AuthChallenge, the two answered here */
 constexpr u32 message_client_auth    = 42;
 constexpr u32 message_auth_challenge = 44;
+/* MessageBase::GameEvent carrying GameEvent::MapLoadByName */
+constexpr u32 message_game_event     = 5;
+constexpr u32 event_map_load_by_name = 1;
 
 struct session_t
 {
@@ -71,7 +74,17 @@ struct session_t
     std::deque<pending_t> out;
     u32                   next_out{0}; // sequence the next one gets
     u32                   next_in{0};  // sequence expected from the console
+
+    std::string server; /* asked for, as the console named it */
+    /* Loading a map: its place is kept until then */
+    std::optional<clock_type::time_point> held_until;
+    /* Back from it: a hello repeated before this is the same one */
+    clock_type::time_point back_until{};
 };
+
+constexpr auto   hold_time  = std::chrono::minutes(3);
+constexpr auto   back_time  = std::chrono::seconds(5);
+constexpr size_t hold_queue = 4096; /* messages; past it the place goes */
 
 #if defined(COFFEE_WINDOWS)
 using socket_t                    = SOCKET;
@@ -134,7 +147,11 @@ void send_status(session_t const& s)
 void emit(session_t& s, u8 const* data, u32 size, bool reliable)
 {
     if(!reliable)
-        return send_datagram(s, gw::message, gw::none, data, size);
+    {
+        if(!s.held_until)
+            send_datagram(s, gw::message, gw::none, data, size);
+        return;
+    }
     std::vector<u8> datagram(
         sizeof(gw::header_t) + sizeof(gw::reliable_t) + size);
     gw::header_t const   hdr{gw::magic, gw::reliable_message, gw::none};
@@ -148,6 +165,8 @@ void emit(session_t& s, u8 const* data, u32 size, bool reliable)
 /* Send what the window allows, resend what went unacknowledged too long */
 void pump_reliable(session_t& s)
 {
+    if(s.held_until)
+        return; // nobody is listening
     // A few a pump: a whole window at once overruns the console's buffers
     constexpr u32 per_pump = 8;
     auto const    now      = clock_type::now();
@@ -248,6 +267,8 @@ void close_session(session_t& s)
     }
     s.conn  = k_HSteamNetConnection_Invalid;
     s.state = gw::status_t::closed;
+    s.held_until.reset();
+    s.back_until = {};
 }
 
 void on_status_changed(SteamNetConnectionStatusChangedCallback_t* info)
@@ -285,6 +306,7 @@ void connect_session(session_t& s, std::string const& server)
     close_session(s);
     s.out.clear();
     s.next_out = s.next_in = 0;
+    s.server               = server;
     SteamNetworkingIPAddr addr;
     if(!addr.ParseString(server.c_str()))
     {
@@ -309,6 +331,85 @@ void connect_session(session_t& s, std::string const& server)
     send_status(s);
 }
 
+/* Whether a queued datagram is the server's order to load a map */
+bool is_map_order(std::vector<u8> const& datagram)
+{
+    constexpr size_t head = sizeof(gw::header_t) + sizeof(gw::reliable_t);
+    u32              type = 0, event = 0;
+    if(datagram.size() < head + message_base_size + sizeof(event))
+        return false;
+    std::memcpy(&type, datagram.data() + head, sizeof(type));
+    std::memcpy(
+        &event, datagram.data() + head + message_base_size, sizeof(event));
+    return type == message_game_event && event == event_map_load_by_name;
+}
+
+/* The console restarts to load a map. What came before the order is about
+ * the old one; with the order already acknowledged, all that's left is new */
+void hold_session(session_t& s)
+{
+    if(s.held_until || s.conn == k_HSteamNetConnection_Invalid)
+        return;
+    cDebug("{} loads a map, keeping its place", name_of(s.addr));
+    s.held_until = clock_type::now() + hold_time;
+    for(size_t i = s.out.size(); i-- > 0;)
+        if(is_map_order(s.out[i].datagram))
+        {
+            s.out.erase(s.out.begin(), s.out.begin() + i + 1);
+            break;
+        }
+}
+
+/* A console back from loading gets its kept place, and what it missed from
+ * the first sequence on; false without one */
+bool resume_session(session_t& s, std::string const& server)
+{
+    bool const again = clock_type::now() < s.back_until && s.next_in == 0;
+    if((!s.held_until && !again) || s.server != server ||
+       s.conn == k_HSteamNetConnection_Invalid)
+        return false;
+    if(s.held_until)
+    {
+        cDebug(
+            "{} is back, with {} messages waiting",
+            name_of(s.addr),
+            s.out.size());
+        s.back_until = clock_type::now() + back_time;
+    } else if(s.next_out && (s.out.empty() || s.out.front().seq != 0))
+        return false; // it had some already
+    s.held_until.reset();
+    s.next_out = s.next_in = 0;
+    for(auto& p : s.out)
+    {
+        gw::reliable_t const rel{s.next_out};
+        std::memcpy(
+            p.datagram.data() + sizeof(gw::header_t), &rel, sizeof(rel));
+        p.seq  = s.next_out++;
+        p.sent = {};
+    }
+    send_status(s);
+    return true;
+}
+
+/* Behind NAT a restarted console may come back from another port: its held
+ * session moves there */
+void adopt_held_session(sockaddr_in const& from)
+{
+    u64 const key = key_of(from);
+    if(g_sessions.contains(key))
+        return;
+    for(auto it = g_sessions.begin(); it != g_sessions.end(); ++it)
+        if(it->second.held_until &&
+           it->second.addr.sin_addr.s_addr == from.sin_addr.s_addr)
+        {
+            auto node                     = g_sessions.extract(it);
+            node.key()                    = key;
+            g_by_conn[node.mapped().conn] = key;
+            g_sessions.insert(std::move(node));
+            return;
+        }
+}
+
 void handle_datagram(sockaddr_in const& from, u8 const* data, u32 size)
 {
     gw::header_t hdr;
@@ -320,6 +421,8 @@ void handle_datagram(sockaddr_in const& from, u8 const* data, u32 size)
     u8 const* payload      = data + sizeof(hdr);
     u32 const payload_size = size - sizeof(hdr);
 
+    if(hdr.kind == gw::hello)
+        adopt_held_session(from);
     session_t& s = g_sessions[key_of(from)];
     s.addr       = from;
     s.last_seen  = clock_type::now();
@@ -332,9 +435,20 @@ void handle_datagram(sockaddr_in const& from, u8 const* data, u32 size)
         std::memcpy(
             &hello, payload, std::min<u32>(payload_size, sizeof(hello)));
         hello.server[sizeof(hello.server) - 1] = 0;
-        connect_session(s, hello.server[0] ? hello.server : g_default_server);
+        std::string const server =
+            hello.server[0] ? hello.server : g_default_server;
+        if(!resume_session(s, server))
+            connect_session(s, server);
         break;
     }
+    case gw::loading:
+        hold_session(s);
+        break;
+    case gw::goodbye:
+        if(s.conn != k_HSteamNetConnection_Invalid)
+            cDebug("{} left", name_of(s.addr));
+        close_session(s);
+        break;
     case gw::keepalive:
         send_status(s);
         break;
@@ -504,7 +618,10 @@ i32 coffee_main(i32, cstring_w*)
         for(auto it = g_sessions.begin(); it != g_sessions.end();)
         {
             session_t& s = it->second;
-            if(now - s.last_seen > std::chrono::seconds(15))
+            if(s.held_until && s.out.size() > hold_queue)
+                s.held_until = now;
+            if(s.held_until ? now >= *s.held_until
+                            : now - s.last_seen > std::chrono::seconds(15))
             {
                 cDebug(
                     "{} timed out (rx={} tx={})", name_of(s.addr), s.rx, s.tx);

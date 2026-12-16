@@ -89,6 +89,7 @@ static std::string g_map_name = "bloodgulch.map";
 
 static gx_launch::options_t g_launch;
 static bool                 g_in_menu = false; // ui.map, the start menu
+static bool                 g_lobby = false; // ui.map too, in a server's lobby
 
 using map_version = blam::xbox_version_t;
 
@@ -4522,9 +4523,13 @@ extern "C" void __SYS_PreInit()
 }
 #endif
 
+static void leave_server();
+
 /* Start in play: back to the menu, when there is one */
 static void back_to_menu()
 {
+    if(game_file_size("ui.map"))
+        leave_server();
     if(game_file_size("ui.map"))
         relaunch(
             {.mode   = gx_launch::mode_t::menu,
@@ -4537,6 +4542,12 @@ static void menu_input(u16 down, f32 stick)
 {
     if(down & PAD_BUTTON_LEFT)
         g_launch.fps = !g_launch.fps;
+    if(g_lobby)
+    {
+        if(down & PAD_BUTTON_B)
+            back_to_menu();
+        return;
+    }
     bool const          connect = gateway_config().has_value();
     u32 const           count =
         g_menu.picking_map ? static_cast<u32>(g_menu.maps.size()) : 2u;
@@ -4587,7 +4598,8 @@ static void text_pieces(
     std::string_view                text,
     Vecf2                           at,
     Vecf3                           color,
-    std::vector<gx_hud::reticle_t>& out);
+    std::vector<gx_hud::reticle_t>& out,
+    f32                             scale = 1.f);
 
 /* The frame rate, top right, when asked for */
 static void fps_pieces(std::vector<gx_hud::reticle_t>& out)
@@ -4604,9 +4616,13 @@ static void fps_pieces(std::vector<gx_hud::reticle_t>& out)
 }
 
 static void text_pieces(
-    std::string_view text, Vecf2 at, Vecf3 color, std::vector<gx_hud::reticle_t>& out)
+    std::string_view                text,
+    Vecf2                           at,
+    Vecf3                           color,
+    std::vector<gx_hud::reticle_t>& out,
+    f32                             scale)
 {
-    Vecf2 pen = at + Vecf2(0.f, g_font.ascend);
+    Vecf2 pen = at + Vecf2(0.f, g_font.ascend * scale);
     for(char const ch : text)
         if(auto const* g = g_font.glyph(static_cast<char16_t>(ch)))
         {
@@ -4614,16 +4630,21 @@ static void text_pieces(
                f != g_glyph_frames.end() && g->size.x > 0)
                 out.push_back({
                     .frame  = f->second,
-                    .size   = g->size,
-                    .offset = pen - g->origin + g->size * .5f - Vecf2(320.f, 240.f),
-                    .color  = color,
+                    .size   = g->size * scale,
+                    .offset = pen + (g->size * .5f - g->origin) * scale -
+                              Vecf2(320.f, 240.f),
+                    .color = color,
                 });
-            pen.x += g->advance;
+            pen.x += g->advance * scale;
         }
 }
 
+static void lobby_pieces(std::vector<gx_hud::reticle_t>& out);
+
 static void menu_pieces(std::vector<gx_hud::reticle_t>& out)
 {
+    if(g_lobby)
+        return lobby_pieces(out);
     Vecf3 const   picked{1.f, .85f, .35f}, other{.7f, .75f, .8f};
     f32 const     line = g_font.line;
     Vecf2         at{72.f, 300.f};
@@ -5030,6 +5051,176 @@ static std::optional<std::pair<std::string, std::string>> gateway_config()
                                      : cfg.substr(space + 1));
 }
 
+static std::string g_net_note; // why we aren't playing with the server
+static std::string g_orders;   // the map it wants us on, acted on after a poll
+
+static void leave_server()
+{
+#if defined(COFFEE_GEKKO)
+    g_net.leave();
+    usleep(50 * 1000); // for it to get out of the adapter
+#endif
+}
+
+/* The server went to another map, or to its lobby: there isn't room to load
+ * one over another, so we start again on it */
+static void take_orders()
+{
+    if(g_orders.empty())
+        return;
+    auto const name  = std::exchange(g_orders, {});
+    bool const lobby = name == "ui";
+    LOG("net: the server wants %s", name.c_str());
+    if(!lobby && !game_file_size((name + ".map").c_str()))
+    {
+        leave_server(); // it would wait for us to load it
+        g_net_note = "The server plays " + name + ", which isn't here";
+        return;
+    }
+#if defined(COFFEE_GEKKO)
+    g_net.hold_seat();
+    usleep(50 * 1000);
+#endif
+    g_net_note = relaunch(
+        {.mode   = gx_launch::mode_t::connect,
+         .map    = name + ".map",
+         .server = g_launch.server,
+         .fps    = g_launch.fps});
+    leave_server(); // still here: nobody is coming back for that place
+}
+
+/* A variant as the server numbers the built-in ones, or -1 - a game type */
+static std::string_view game_name(s32 game)
+{
+    static constexpr std::string_view variants[] = {
+        "Slayer",      "Slayer Pro", "Elimination", "Phantoms",    "Endurance",
+        "Rockets",     "Snipers",    "Oddball",     "Reverse Tag", "Accumulate",
+        "Juggernaut",  "Stalker",    "King",        "King Pro",    "Crazy King",
+        "Race",        "Rally",      "CTF",         "Invasion",    "Iron CTF",
+        "CTF Pro",     "Team Race",  "Team Rally",  "Team Ball",   "Team King",
+        "Team Slayer", "Infection"};
+    static constexpr std::string_view types[] = {
+        "CTF", "King", "Slayer", "Oddball", "Race", "Infection"};
+    if(game >= 0)
+        return static_cast<u32>(game) < std::size(variants) ? variants[game]
+                                                            : "";
+    u32 const type = static_cast<u32>(-1 - game);
+    return type < std::size(types) ? types[type] : "";
+}
+
+static f32 text_width(std::string_view text)
+{
+    f32 width = 0.f;
+    for(char const ch : text)
+        if(auto const* g = g_font.glyph(static_cast<char16_t>(ch)))
+            width += g->advance;
+    return width;
+}
+
+/* Who waits in the server's lobby, and for what: laid out as Halo's own
+ * setup screens are */
+static void lobby_pieces(std::vector<gx_hud::reticle_t>& out)
+{
+    constexpr Vecf3 blue{.2f, .58f, 1.f}, picked{.85f, .85f, .85f};
+    constexpr Vecf4 edge{.2f, .58f, 1.f, .9f};
+    constexpr f32   head = 70.f, foot = 411.f, end = 446.f;
+    constexpr f32   left = 64.f, middle = 372.f, right = 576.f, pad = 12.f;
+    constexpr f32   top = head + 10.f, bottom = foot - 10.f;
+    f32 const       line = g_font.line;
+    auto const      panel =
+        [&](Vecf2 lo, Vecf2 hi, Vecf4 const& from, Vecf4 const& to) {
+            out.push_back({
+                .size   = hi - lo,
+                .offset = (lo + hi) * .5f - Vecf2(320.f, 240.f),
+                .color  = Vecf3(from),
+                .panel  = from.a,
+                .bottom = to,
+            });
+        };
+    auto const box = [&](Vecf2 lo, Vecf2 hi) {
+        constexpr f32 w = 2.f;
+        panel(lo, hi, {.01f, .1f, .28f, .8f}, {0.f, .02f, .1f, .8f});
+        panel(lo, {hi.x, lo.y + w}, edge, edge);
+        panel({lo.x, hi.y - w}, hi, edge, edge);
+        panel({lo.x, lo.y + w}, {lo.x + w, hi.y - w}, edge, edge);
+        panel({hi.x - w, lo.y + w}, {hi.x, hi.y - w}, edge, edge);
+    };
+    auto const put =
+        [&](std::string_view text, f32 x, f32 y, Vecf3 const& color) {
+            text_pieces(text, {x, y}, color, out);
+        };
+    // Across the whole screen, past its edges where it's wider than 4:3
+    constexpr f32 from = -120.f, to = 760.f;
+    panel({from, 0.f}, {to, head}, {0.f, 0.f, 0.f, .2f}, {0.f, 0.f, 0.f, .9f});
+    panel(
+        {from, head},
+        {to, foot},
+        {.03f, .16f, .38f, .6f},
+        {0.f, .03f, .1f, .6f});
+    panel(
+        {from, foot}, {to, end}, {0.f, 0.f, 0.f, .85f}, {0.f, 0.f, 0.f, .85f});
+    panel({from, head - 1.f}, {to, head + 1.f}, edge, edge);
+    panel({from, foot - 1.f}, {to, foot + 1.f}, edge, edge);
+    box({left, top}, {middle, bottom});
+    box({middle + 10.f, top}, {right, bottom});
+
+    constexpr f32 title = 1.6f;
+    text_pieces("LOBBY", {left, head - line * title - 2.f}, blue, out, title);
+
+    auto const& players = g_net.players();
+    f32         y       = top + 8.f;
+    put("PLAYERS: " + std::to_string(players.size()), left + pad, y, blue);
+    y += line * 1.4f;
+    u32 const room = static_cast<u32>((bottom - 4.f - y) / line);
+    u32       n    = 0;
+    for(auto const& [index, name] : players)
+    {
+        // The last row says how many more there are
+        if(n + 1 == room && players.size() > room)
+        {
+            put("and " + std::to_string(players.size() - n) + " more",
+                left + pad,
+                y,
+                blue);
+            break;
+        }
+        put(std::string_view(name).substr(0, 20),
+            left + pad,
+            y,
+            index == g_net.player_idx() ? picked : blue);
+        y += line;
+        n++;
+    }
+
+    auto const&       lobby = g_net.lobby();
+    std::string const game(game_name(lobby.game));
+    y = top + 8.f;
+    for(auto const& [label, value] :
+        {std::pair<std::string_view, std::string const&>{"MAP", lobby.map},
+         {"GAME", game}})
+    {
+        f32 const column = middle + 10.f + pad;
+        put(label, column, y, blue);
+        put(value.empty() ? "Not picked yet" : value, column, y + line, picked);
+        y += line * 2.5f;
+    }
+
+    f32 const                  hint = foot + (end - foot - line) * .5f;
+    constexpr std::string_view key = "B", leave = "=LEAVE";
+    f32 const hint_x = right - text_width(leave) - text_width(key);
+    put(key, hint_x, hint, {1.f, .2f, .2f});
+    put(leave, hint_x + text_width(key), hint, blue);
+    if(!g_net_note.empty())
+        put(g_net_note, left, hint, {1.f, .4f, .3f});
+    else
+        put(g_net.state() == gx_net::client_t::state_t::joined
+                ? "Waiting for the host to start"
+                : "Connecting...",
+            left,
+            hint,
+            blue);
+}
+
 /* Before loading: ask the server which map it runs, and load that one if the
  * disc has it */
 static void follow_server_map()
@@ -5045,12 +5236,15 @@ static void follow_server_map()
         usleep(20 * 1000);
     }
     std::string name = g_net.server_map();
+    leave_server(); // while we load, it would wait for us
     if(name.empty())
     {
         LOG("no word from the server, loading %s", g_map_name.c_str());
         return;
     }
-    name = name.substr(name.find_last_of("\\/") + 1) + ".map";
+    if(name == "ui")
+        g_lobby = true;
+    name += ".map";
     if(!game_file_size(name.c_str()))
     {
         LOG("server runs %s, not on the disc", name.c_str());
@@ -5069,6 +5263,9 @@ static void start_network()
     for(size_t i = 0; i < g_objects.size(); i++)
         if(g_objects[i].net_id)
             g_net_objects[g_objects[i].net_id] = i;
+    g_net.loaded_map(
+        g_lobby ? "ui" : g_map_name.substr(0, g_map_name.rfind('.')),
+        !g_launch.map.empty());
     if(!g_net.start(cfg->first, cfg->second))
         LOG("network play unavailable");
 }
@@ -5970,6 +6167,10 @@ static void poll_network(u32 frame)
         g_fingerprint.tag_count,
         g_fingerprint.base_tag};
     gx_net::handlers_t on;
+    on.change_map = [](std::string const& map) { g_orders = map; };
+    on.dismissed  = [](std::string const& why) {
+        g_net_note = "The server says: " + why;
+    };
     /* Joined, the server places what is networked; scenery, lights and
      * devices stay as the map has them. Its spawns show them again */
     on.game_join = [] {
@@ -6245,6 +6446,9 @@ static void poll_network(u32 frame)
     }
     g_walking &= joined;
     g_net.poll(fp, on, frame);
+    take_orders();
+    if(g_lobby)
+        return; // nobody to move there
     // Again now and then: a late flying one would put us back in free flight
     if(g_walking && frame % 25 == 0)
         g_net.send_camera(g_cam_pos, cam_forward(), true);
@@ -6453,7 +6657,7 @@ struct game_t
         GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
         g_sprites.begin(gfx);
         g_fp_sprites.begin(gfx, 64);
-        g_hud.begin(gfx, 64);
+        g_hud.begin(gfx, 384);
         g_flare_hud.begin(gfx, kFlareQuads);
     }
 
@@ -7073,6 +7277,8 @@ struct game_t
         }
         if(g_show_scores)
             score_pieces(pieces);
+        if(!g_net_note.empty())
+            text_pieces(g_net_note, {72.f, 400.f}, {1.f, .4f, .3f}, pieces);
         // Dead, the view is on our body, not our gun
         if(!g_walking || g_own_death)
         {
@@ -7305,7 +7511,15 @@ i32 coffee_main(i32 argc, cstring_w* argv)
     start_loading_screen(gfx);
 #endif
     if(*g_launch.mode == gx_launch::mode_t::connect)
-        follow_server_map();
+    {
+        // Sent to a map by the server, there's no need to ask for it
+        if(g_launch.map.empty())
+            follow_server_map();
+        else
+            g_lobby = g_launch.map == "ui.map";
+        // The lobby is the menu with the server behind it
+        g_in_menu |= g_lobby;
+    }
     int stage = 6;
     try
     {
@@ -7558,6 +7772,8 @@ i32 coffee_main(i32 argc, cstring_w* argv)
     LOG("load took %u ms",
         static_cast<unsigned>(ticks_to_millisecs(gettime() - load_start)));
 
+    // What joining takes: the server's objects, and messages to catch up on
+    gfx.reserve_memory(256 * 1024);
     game_t game(gfx, rt);
 #if defined(COFFEE_GEKKO)
     PAD_Init();

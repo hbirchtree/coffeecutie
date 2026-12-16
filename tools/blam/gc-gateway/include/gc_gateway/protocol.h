@@ -34,6 +34,13 @@ enum kind_t : std::uint16_t
     reliable_message = 5,
     /* both ways: ack_t, the next sequence number the sender of it expects */
     ack = 6,
+    /* console -> gateway: no payload, leaves the server at once rather than
+     * by falling silent */
+    goodbye = 7,
+    /* console -> gateway: no payload, it restarts to load the map the server
+     * asked for. Its place on the server is kept, and what the server sends
+     * reliably, until its next hello; that one gets both */
+    loading = 8,
 };
 
 enum flags_t : std::uint16_t

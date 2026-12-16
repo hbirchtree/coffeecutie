@@ -26,6 +26,7 @@
 #include <deque>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -52,6 +53,8 @@ struct fingerprint_t
     u32 tag_hash[2]{};
     u32 tag_count{0};
     u32 base_tag{0};
+
+    bool operator==(fingerprint_t const&) const = default;
 };
 
 struct object_sync_t
@@ -129,6 +132,10 @@ struct handlers_t
     std::function<void(u32 player_idx)>          joined;
     /* A server is there: its spawns are about to follow */
     std::function<void()>                        game_join;
+    /* The server plays this map, not the one we loaded; "ui" is its lobby */
+    std::function<void(std::string const& map)> change_map;
+    /* Put out, and why */
+    std::function<void(std::string const& why)>  dismissed;
     std::function<void(object_sync_t const&)>    object;
     std::function<void(camera_sync_t const&)>    camera;
     std::function<void(entity_spawn_t const&)>   spawn;
@@ -225,6 +232,46 @@ class client_t
         return m_state;
     }
 
+    /* The map we have loaded, "ui" in a lobby; none yet, and we only learn
+     * which one the server runs. ordered: the server asked for it, so it may
+     * still be loading it itself */
+    void loaded_map(std::string const& map, bool ordered)
+    {
+        m_map     = map;
+        m_ordered = ordered;
+    }
+
+    /* Off the server right away, not once the gateway misses us */
+    void leave()
+    {
+        part(gc_gateway::goodbye);
+    }
+
+    /* Gone to load a map: the gateway keeps our place until we're back. Not
+     * one we were invited to another map with: that comes only once */
+    void hold_seat()
+    {
+        part(m_invited_elsewhere ? gc_gateway::goodbye : gc_gateway::loading);
+    }
+
+    /* What the players in the lobby are waiting to play, as last told */
+    struct lobby_t
+    {
+        std::string map;
+        s32         game{no_game}; // a built-in variant, or -1 - the game type
+        static constexpr s32 no_game = 0x7FFFFFFF;
+    };
+
+    lobby_t const& lobby() const
+    {
+        return m_lobby;
+    }
+
+    std::map<u32, std::string> const& players() const
+    {
+        return m_names;
+    }
+
     /* The server's score table, as last sent */
     struct score_t
     {
@@ -262,6 +309,7 @@ class client_t
         if(m_state == state_t::offline)
             return;
         m_frame = frame;
+        m_fp    = fingerprint;
         u8 buf[gc_gateway::max_datagram + 64];
         for(;;)
         {
@@ -278,7 +326,15 @@ class client_t
                 break;
             m_rx++;
             m_last_rx = frame;
-            handle(buf, static_cast<u32>(got), fingerprint, on);
+            handle(buf, static_cast<u32>(got), on);
+        }
+        // It had its time to load what it asked of us
+        if(m_elsewhere && (!m_ordered || frame - *m_elsewhere > load_frames))
+        {
+            m_elsewhere.reset();
+            m_invited_elsewhere = true;
+            if(on.change_map)
+                on.change_map(m_server_map);
         }
         if(m_ack_due)
         {
@@ -293,6 +349,13 @@ class client_t
                     0,
                     p.payload.data(),
                     static_cast<u32>(p.payload.size()));
+        // Our place was kept, but not what the server had to say
+        if(m_state == state_t::connecting && !m_map.empty() && !m_elsewhere &&
+           frame - m_hello_at > invite_frames)
+        {
+            cDebug("net: no invitation, joining anew");
+            send_hello();
+        }
         if(m_state != state_t::waiting_gateway &&
            frame - m_last_rx > silence_frames)
         {
@@ -489,20 +552,50 @@ class client_t
 
     void send_hello()
     {
-        m_last_rx = m_frame; // give the gateway time to answer
+        m_last_rx = m_hello_at = m_frame; // give the gateway time to answer
         // A hello starts the gateway's sequences over, and ours with it
         m_rx_seq = m_tx_seq = 0;
         m_pending.clear();
         m_held.clear();
         m_player_idx = no_player;
+        m_elsewhere.reset();
         gc_gateway::hello_t hello{};
         std::strncpy(hello.server, m_server.c_str(), sizeof(hello.server) - 1);
         send_frame(gc_gateway::hello, 0, &hello, sizeof(hello));
     }
 
-    /* The same handshake BlamGraphics clients do once their map is loaded */
-    void join(fingerprint_t const& fp)
+    void part(gc_gateway::kind_t how)
     {
+        if(m_socket < 0)
+            return;
+        // Nothing acknowledges it, so it goes out a few times
+        for(u32 i = 0; i < 3; i++)
+            send_frame(how, 0, nullptr, 0);
+        m_state = state_t::offline;
+    }
+
+    /* The server names its map: join it there, or say that it's another */
+    void invited(handlers_t const& on)
+    {
+        if(m_map.empty())
+            return;
+        // The lobby's world isn't shared, so any ui.map will do
+        bool const same = m_server_map == m_map ||
+                          (m_server_map != "ui" && m_server_fp == m_fp);
+        if(same)
+            join(on);
+        else
+            m_elsewhere = m_frame;
+    }
+
+    /* The same handshake BlamGraphics clients do once their map is loaded */
+    void join(handlers_t const& on)
+    {
+        cDebug("net: joining the server on {}", m_map);
+        m_state = state_t::joined;
+        m_elsewhere.reset();
+        if(on.game_join)
+            on.game_join();
         nm::PlayerJoin join{};
         std::strncpy(
             join.player_name.data.data(),
@@ -510,20 +603,30 @@ class client_t
             sizeof(join.player_name) - 1);
         send_message(std::move(join), true);
 
-        send_message(
-            nm::MapVerify{
-                .fingerprint =
-                    {.tag_hash  = {le(fp.tag_hash[0]), le(fp.tag_hash[1])},
-                     .tag_count = le(fp.tag_count),
-                     .base_tag  = le(fp.base_tag)},
-            },
-            true);
+        // A fingerprint that differs gets us put out, and lobbies differ
+        if(m_map != "ui")
+            send_message(
+                nm::MapVerify{
+                    .fingerprint =
+                        {.tag_hash =
+                             {le(m_fp.tag_hash[0]), le(m_fp.tag_hash[1])},
+                         .tag_count = le(m_fp.tag_count),
+                         .base_tag  = le(m_fp.base_tag)},
+                },
+                true);
 
         send_message(nm::GameLoadState{.progress = le(100u)}, true);
     }
 
-    void handle(
-        u8 const* data, u32 size, fingerprint_t const& fp, handlers_t const& on)
+    static fingerprint_t fingerprint_of(nm::MapFingerprint const& fp)
+    {
+        return {
+            {le(fp.tag_hash[0]), le(fp.tag_hash[1])},
+            le(fp.tag_count),
+            le(fp.base_tag)};
+    }
+
+    void handle(u8 const* data, u32 size, handlers_t const& on)
     {
         if(size < sizeof(gc_gateway::header_t) ||
            le(read<u32>(data)) != gc_gateway::magic)
@@ -537,16 +640,10 @@ class client_t
         if(kind == gc_gateway::status && psize >= 4)
         {
             auto const st = le(read<u32>(payload));
-            // Without a map (no fingerprint) we only learn which one it runs
-            if(st == gc_gateway::status_t::connected && !fp.tag_count)
-                m_state = state_t::connecting;
-            else if(st == gc_gateway::status_t::connected &&
-               m_state != state_t::joined)
-            {
-                cDebug("net: joined the server");
-                m_state = state_t::joined;
-                join(fp);
-            } else if(st == gc_gateway::status_t::connecting)
+            // Connected, its GameJoin comes next: that says what to join
+            if(st == gc_gateway::status_t::connecting ||
+               (st == gc_gateway::status_t::connected &&
+                m_state != state_t::joined))
                 m_state = state_t::connecting;
             else if(st == gc_gateway::status_t::closed)
             {
@@ -598,6 +695,49 @@ class client_t
             handle_message(payload, psize, on);
     }
 
+    /* A map's name without the folders a server may give it */
+    static std::string map_name(blam::bl_string const& name)
+    {
+        std::string out(text(name.data.data(), sizeof(name)));
+        out.erase(0, out.find_last_of("\\/") + 1);
+        return out;
+    }
+
+    /* The server's own events, as it forwards them */
+    void handle_event(u8 const* v, u32 size, handlers_t const& on)
+    {
+        if(size < sizeof(GameEvent))
+            return;
+        auto const type = le(read<GameEvent>(v).type);
+        v += sizeof(GameEvent);
+        size -= sizeof(GameEvent);
+        if(type == GameEvent::MapLoadByName &&
+           size >= sizeof(MapLoadByNameEvent))
+        {
+            m_server_map = map_name(read<MapLoadByNameEvent>(v).map_name);
+            cDebug("net: server loads {}", m_server_map);
+            // Back from loading what it asked: it is only now getting to it
+            if(m_map.empty() ||
+               (m_map == m_server_map && m_state != state_t::joined))
+                return;
+            m_elsewhere.reset();
+            m_invited_elsewhere = false;
+            if(on.change_map)
+                on.change_map(m_server_map);
+        } else if(
+            type == GameEvent::ServerStateUpdate &&
+            size >= sizeof(ServerStateUpdate))
+        {
+            using update_t   = ServerStateUpdate;
+            auto const field = le(read<update_t::StateField>(v));
+            v += offsetof(update_t, num_field);
+            if(field == update_t::LobbyMap)
+                m_lobby.map = map_name(read<blam::bl_string>(v));
+            else if(field == update_t::LobbyGame)
+                m_lobby.game = le(read<s32>(v));
+        }
+    }
+
     void handle_message(u8 const* payload, u32 psize, handlers_t const& on)
     {
         if(psize < message_base_size)
@@ -614,12 +754,25 @@ class client_t
         {
         case msg::GameJoin: {
             auto const m = read<nm::GameJoin>(v);
-            m_server_map = text(m.map_name.data.data(), sizeof(m.map_name));
+            m_server_map = map_name(m.map_name);
+            m_server_fp  = fingerprint_of(m.fingerprint);
             cDebug("net: server runs {}", m_server_map);
-            if(on.game_join)
-                on.game_join();
+            invited(on);
             break;
         }
+        case msg::MapVerify:
+            // What it loads after inviting us comes without another GameJoin
+            if(m_state == state_t::joined || m_map.empty())
+                break;
+            if(fingerprint_of(read<nm::MapVerify>(v).fingerprint) == m_fp ||
+               (m_map == "ui" && m_ordered))
+                join(on);
+            else
+                send_hello(); // and have it tell us anew
+            break;
+        case msg::GameEvent:
+            handle_event(v, vsize, on);
+            break;
         case msg::GameLeave: {
             auto const m = read<nm::GameLeave>(v);
             cDebug(
@@ -627,6 +780,9 @@ class client_t
                 text(m.reason.data.data(), sizeof(m.reason)));
             // Kicked: joining again would only be kicked again
             m_state = state_t::offline;
+            if(on.dismissed)
+                on.dismissed(
+                    std::string(text(m.reason.data.data(), sizeof(m.reason))));
             break;
         }
         case msg::GameScoreSync:
@@ -642,6 +798,7 @@ class client_t
                 });
             break;
         case msg::PlayerSync:
+            m_names.clear(); // it lists everyone
             values.template operator()<nm::PlayerSyncEntry>(
                 [&](nm::PlayerSyncEntry const& p) {
                     m_names[le(p.player_idx)] =
@@ -802,7 +959,12 @@ class client_t
     sockaddr_in m_gateway{};
     std::string m_server;
     state_t     m_state{state_t::offline};
-    std::string m_server_map;
+    std::string        m_server_map, m_map; // what it runs, what we have
+    fingerprint_t      m_fp{}, m_server_fp{};
+    bool               m_ordered{false};
+    std::optional<u32> m_elsewhere; // since this frame, it names another map
+    bool               m_invited_elsewhere{false};
+    lobby_t            m_lobby;
     std::vector<score_t>       m_scores;
     std::map<u32, std::string> m_names;
     static constexpr u32 no_player = nm::CameraSync::self_id;
@@ -811,6 +973,8 @@ class client_t
 
     /* At 50 FPS: 5s without hearing from the gateway, stats every minute */
     static constexpr u32 silence_frames = 250;
+    static constexpr u32 load_frames    = 1000;
+    static constexpr u32 invite_frames  = 1000;
     static constexpr u32 stats_frames   = 3000;
     static constexpr u32 resend_frames  = gc_gateway::resend_ms / 20;
 
@@ -824,7 +988,7 @@ class client_t
     u32                   m_tx_seq{0}, m_rx_seq{0};
     bool                  m_ack_due{false};
 
-    u32 m_frame{0}, m_last_rx{0};
+    u32 m_frame{0}, m_last_rx{0}, m_hello_at{0};
     u32 m_rx{0}, m_tx{0}, m_tx_failed{0};
     u32 m_rx_skipped{0}; // reliable ones out of order, held for the gap
     static constexpr u32 held_window = 64;
