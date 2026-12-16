@@ -2,11 +2,13 @@
 
 #include "components.h"
 #include "crunched/loading_screen.h"
+#include "game/wasp.h"
 #include "game_events.h"
 #include "graphics_api.h"
 #include "physics.h"
 #include "render/rendering.h"
 #include "selected_version.h"
+#include "ticks.h"
 
 #include <coffee/components/proxy.h>
 #include <coffee/components/restricted_subsystem.h>
@@ -32,7 +34,7 @@
 
 using EasterEggsManifest = compo::SubsystemManifest<
     type_list_t<const PlayerCamera, const PlayerInfo, const PlayerInput>,
-    type_list_t<PhysicsBus>,
+    type_list_t<PhysicsBus, const TickClock>,
     empty_list_t>;
 
 struct EasterEggs
@@ -158,6 +160,7 @@ struct EasterEggs
         m_map = map;
         m_placed.clear();
         m_using.clear();
+        m_wasp = {};
         for(auto const& egg : m_eggs)
         {
             auto spots = egg.maps.find(map);
@@ -234,10 +237,36 @@ struct EasterEggs
         return !ray.hit;
     }
 
-    void start_restricted(Proxy& p, time_point const&)
+    wasp_t     m_wasp;
+    time_point m_last{};
+
+    void bother(Proxy& p, f32 dt, std::vector<WeaponFireEvent> const& shots)
+    {
+        bool const paused = p.template subsystem<TickClock>().paused();
+        for(auto player : p.template select<PlayerCamera, PlayerInfo, PlayerInput>())
+        {
+            auto [cam, info, input] = player.components();
+            if(info.seat_idx != 0 || info.is_remote() || paused || m_map == "ui")
+                continue;
+            auto const& view = cam.camera_.cached;
+            for(auto const& shot : shots)
+                if(shot.melee && shot.shooter == player.id() && m_wasp.swat(cam.camera.position, view.forward))
+                    cDebug("Easter eggs: wasp swatted");
+            auto const was = m_wasp.phase;
+            m_wasp.update(dt, cam.camera.position, view.right, view.up,
+                          info.mode.physics && info.spawned && !info.suspended && !info.riding.vehicle && !cam.cinematic);
+            if(was == wasp_t::away && m_wasp.visible())
+                cDebug("Easter eggs: a wasp comes by");
+        }
+        buzz(m_wasp.buzzes() && !paused);
+    }
+
+    void start_restricted(Proxy& p, time_point const& t)
     {
         m_shot_queue->poll();
         auto shots = std::exchange(m_shots, {});
+        bother(p, m_last == time_point{} ? 0.f : std::clamp(std::chrono::duration<f32>(t - m_last).count(), 0.f, .1f), shots);
+        m_last = t;
         for(auto& egg : m_placed)
         {
             place(p, egg);
@@ -268,6 +297,8 @@ struct EasterEggs
     oaf::system*                     m_audio{nullptr};
     std::map<std::string, std::shared_ptr<oaf::buffer_t>> m_sounds;
     std::shared_ptr<oaf::source_t>   m_source;
+    std::shared_ptr<oaf::buffer_t>   m_buzz;
+    std::shared_ptr<oaf::source_t>   m_buzz_source;
 
     std::shared_ptr<oaf::buffer_t> sound(std::string const& name)
     {
@@ -291,6 +322,40 @@ struct EasterEggs
         return out;
     }
 #endif
+
+    /* Follows the wasp while `on`: lower as it nears, as a passing one is */
+    void buzz([[maybe_unused]] bool on)
+    {
+#if defined(FEATURE_ENABLE_OAF)
+        if(!on || !m_audio)
+        {
+            m_buzz_source.reset();
+            return;
+        }
+        if(!m_buzz)
+        {
+            oaf::format_t format;
+            format.frequency   = wasp_t::buzz_rate;
+            format.bits        = 16;
+            auto const samples = wasp_t::buzz();
+            m_buzz             = m_audio->alloc_buffer();
+            m_buzz->upload(gsl::span<const i16>(samples), format);
+        }
+        bool const fresh = !m_buzz_source;
+        if(fresh)
+        {
+            m_buzz_source = m_audio->alloc_source();
+            m_buzz_source->set_property<oaf::source_property::reference_distance>(.2f);
+            m_buzz_source->set_property<oaf::source_property::gain>(.35f);
+            m_buzz_source->set_property<oaf::source_property::looping>(true);
+        }
+        m_buzz_source->set_property<oaf::source_property::position>(m_wasp.at);
+        m_buzz_source->set_property<oaf::source_property::pitch>(
+            1.f + std::min(glm::length(m_wasp.velocity) * .12f, .35f));
+        if(fresh)
+            m_buzz_source->queue(*m_buzz);
+#endif
+    }
 
     void play(placed_t const& egg)
     {
@@ -417,7 +482,7 @@ struct EasterEggs
     {
         using namespace std::string_view_literals;
         bool const any = std::any_of(m_placed.begin(), m_placed.end(), [](auto const& egg) { return egg.model.has_value(); });
-        if(!any || !load_graphics())
+        if(!(any || m_wasp.visible()) || !load_graphics())
             return;
         for(auto const& egg : m_placed)
         {
@@ -426,32 +491,76 @@ struct EasterEggs
             auto const* pic = picture(egg.egg->picture);
             if(!pic)
                 continue;
-            gfx::view_state    state   = view.state;
-            gfx::stencil_state stencil = view.stencil;
-            if(auto res = m_api->submit(
-                   {
-                       .program       = m_program,
-                       .vertices      = m_vao,
-                       .render_target = view.target,
-                       .call          = {.indexed = true, .mode = gfx::drawing::primitive::triangle},
-                       .data          = {{.elements = {.count = 6, .type = semantic::type_t::u16}}},
-                   },
-                   gfx::make_uniform_list(
-                       typing::graphics::ShaderStage::Vertex,
-                       gfx::uniform_pair{{"camera"sv}, semantic::SpanOne(view.camera)},
-                       gfx::uniform_pair{{"model"sv}, semantic::SpanOne(*egg.model)}),
-                   gfx::make_sampler_list(gfx::sampler_definition_t{
-                       typing::graphics::ShaderStage::Fragment, {"picture", 0}, pic->sampler}),
-                   gfx::cull_state{.front_face = false},
-                   gfx::blend_state{},
-                   state,
-                   stencil))
-            {
-                auto [err, msg] = *res;
-                cWarning("Easter eggs: draw failed: {}: {}", gleam::detail::draw_error_to_string(err), msg);
+            if(!draw_picture(view, *pic, *egg.model))
                 return;
-            }
         }
+        if(m_wasp.visible())
+            draw_wasp(view);
+    }
+
+    std::array<std::optional<picture_t>, 4> m_wasp_pictures; /*!< Wings down, up; the same facing left */
+    u32                                     m_wasp_frame{0};
+
+    void draw_wasp(view_t const& view)
+    {
+        /* Faces the view, its head the way it flies */
+        Vecf3 const to = view.position - m_wasp.at;
+        if(glm::length(to) < 1e-3f)
+            return;
+        Vecf3 const n    = glm::normalize(to);
+        Vecf3 const r    = glm::normalize(glm::cross(std::abs(n.z) < .99f ? Vecf3{0, 0, 1} : Vecf3{1, 0, 0}, n));
+        Vecf3 const u    = glm::cross(n, r);
+        bool const  left = glm::dot(m_wasp.velocity, r) < 0.f;
+        bool const  high = m_wasp_frame++ / 2 % 2;
+        auto&       pic  = m_wasp_pictures[(high ? 1 : 0) + (left ? 2 : 0)];
+        if(!pic)
+        {
+            constexpr auto size   = wasp_t::picture_size;
+            auto const     pixels = wasp_t::picture(high, left);
+            pic.emplace(picture_t{.texture = m_api->alloc_texture(gfx::textures::d2, typing::pixels::pix_fmt::RGBA8, 1)});
+            pic->texture->alloc(size_3d<u32>(size, size, 1));
+            pic->texture->upload(gsl::span(pixels), Veci2{0, 0}, size_2d<i32>(size, size));
+            pic->sampler = pic->texture->sampler();
+            pic->sampler->alloc();
+        }
+        f32 const   c = std::cos(m_wasp.roll), s = std::sin(m_wasp.roll);
+        Matf4       model(1.f);
+        model[0] = Vecf4((r * c + u * s) * m_wasp.size, 0.f);
+        model[1] = Vecf4((u * c - r * s) * m_wasp.size, 0.f);
+        model[2] = Vecf4(n, 0.f);
+        model[3] = Vecf4(m_wasp.at, 1.f);
+        draw_picture(view, *pic, model);
+    }
+
+    bool draw_picture(view_t const& view, picture_t const& pic, Matf4 const& model)
+    {
+        using namespace std::string_view_literals;
+        gfx::view_state    state   = view.state;
+        gfx::stencil_state stencil = view.stencil;
+        if(auto res = m_api->submit(
+               {
+                   .program       = m_program,
+                   .vertices      = m_vao,
+                   .render_target = view.target,
+                   .call          = {.indexed = true, .mode = gfx::drawing::primitive::triangle},
+                   .data          = {{.elements = {.count = 6, .type = semantic::type_t::u16}}},
+               },
+               gfx::make_uniform_list(
+                   typing::graphics::ShaderStage::Vertex,
+                   gfx::uniform_pair{{"camera"sv}, semantic::SpanOne(view.camera)},
+                   gfx::uniform_pair{{"model"sv}, semantic::SpanOne(model)}),
+               gfx::make_sampler_list(gfx::sampler_definition_t{
+                   typing::graphics::ShaderStage::Fragment, {"picture", 0}, pic.sampler}),
+               gfx::cull_state{.front_face = false},
+               gfx::blend_state{},
+               state,
+               stencil))
+        {
+            auto [err, msg] = *res;
+            cWarning("Easter eggs: draw failed: {}: {}", gleam::detail::draw_error_to_string(err), msg);
+            return false;
+        }
+        return true;
     }
 };
 
