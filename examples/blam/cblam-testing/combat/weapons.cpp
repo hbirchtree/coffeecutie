@@ -881,6 +881,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     .shooter    = shot.shooter,
                     .power      = shot.power,
                     .target     = shot.target,
+                    .gate       = shot.gate,
                 };
                 GameEvent ev{.type = GameEvent::SpawnObject};
                 game.inject(ev, &spawn);
@@ -889,8 +890,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
 
         /* Its own seat sees the first-person weapon fire, every other the one
          * in its hand; one of them makes the sound and light */
-        u64 const first = shot.vehicle ? shot.vehicle : first_person(p, shot.shooter, true);
-        u64 const third = shot.vehicle ? 0 : in_hand(p, shot.shooter, files);
+        u64 const first = shot.gate      ? 0
+                          : shot.vehicle ? shot.vehicle
+                                         : first_person(p, shot.shooter, true);
+        u64 const third = shot.vehicle || shot.gate ? 0 : in_hand(p, shot.shooter, files);
         if(auto effects = trigger.firing_effects.data(magic);
            effects.has_value() && !effects.value().empty())
         {
@@ -924,7 +927,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         /* The first-person hands and weapon kick together */
         for(auto ent : p.template select<Attachment, AnimationPlayback>())
         {
-            if(shot.vehicle)
+            if(shot.vehicle || shot.gate)
                 break;
             if(ent.template get<Attachment>().parent != shot.shooter)
                 continue;

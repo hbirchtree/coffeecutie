@@ -5,6 +5,8 @@
 #include "crunched/loading_screen.h"
 #include "graphics_api.h"
 #include "loading/loading.h"
+#include "network/networking.h"
+#include "physics.h"
 #include "render/rendering.h"
 #include "selected_version.h"
 
@@ -41,14 +43,22 @@ using GravityStormManifest = compo::SubsystemManifest<
         const BipedEquipment,
         const PlayerInfo,
         const PlayerCamera,
-        const PlayerInput>,
-    type_list_t<const BlamFiles<V>, const LoadingStatus>,
+        const PlayerInput,
+        const BipedStatus,
+        const Projectile>,
+    type_list_t<
+        const BlamFiles<V>,
+        const LoadingStatus,
+        const NetworkState,
+        PhysicsBus,
+        GameEventBus>,
     empty_list_t>;
 
 /* A gravity rifle on the ground or in a player's hand calls down a storm: a
  * funnel of cloud in the sky over it and red wind around it, crunched meshes.
  * Holstered, it calms. Holding its trigger charges it: gold circles fan out
- * on a plane behind its wielder, one more the longer it is held. */
+ * on a plane behind its wielder, one more the longer it is held. They are
+ * gates: let go, each fires a rocket, drawn as the stick mesh. */
 template<typename V>
 struct GravityStorm
     : compo::RestrictedSubsystem<GravityStorm<V>, GravityStormManifest<V>>
@@ -118,17 +128,6 @@ struct GravityStorm
     /* The mesh is quads A..D, triangulated as tris k and k + 4; A strikes */
     static constexpr u32 lightning_quads = 4;
 
-    /* Rings round a wielder holding the trigger */
-    struct ring_charge_t
-    {
-        Vecf3 centre;    /*!< The wielder's chest */
-        Vecf3 forward{1, 0, 0}; /*!< Where they face, level */
-        f32   held{0.f}; /*!< s the trigger has been held */
-        f32   shown{1.f}; /*!< Falls to 0 once let go */
-        bool  firing{false};
-        bool  found{false};
-    };
-
     /* Rows fill out to either side of the wielder, then stack up */
     static constexpr u32 ring_per_row  = 8;
     static constexpr u32 ring_most     = 8 * ring_per_row;
@@ -140,10 +139,52 @@ struct GravityStorm
     static constexpr f32 ring_behind   = .3f;  /* wu behind the wielder */
     static constexpr f32 ring_clear    = .45f; /* wu out to the first, clear of the body */
     static constexpr f32 ring_chest    = .4f;  /* wu over the wielder's feet */
+    /* Gates fire in the order they opened, a big volley faster */
+    static constexpr f32 volley_gap  = .06f; /* s from one to the next */
+    static constexpr f32 volley_time = 1.f;  /* s at most, first to last */
+    static constexpr f32 gate_aim    = 100.f; /* wu, a reticle on nothing */
+    static constexpr f32 gate_near   = 3.f;  /* wu, the closest they converge */
+    static constexpr std::string_view gate_weapon =
+        "weapons\\rocket launcher\\rocket launcher";
+    /* The stick points along z, its pommel at z = -6.62 */
+    static constexpr f32 stick_tail  = -6.62f;
+    static constexpr f32 stick_scale = .065f; /* ~.9 wu long */
+
+    /* Rings round a wielder holding the trigger */
+    struct ring_charge_t
+    {
+        Vecf3 centre;    /*!< The wielder's chest */
+        Vecf3 forward{1, 0, 0}; /*!< Where they face, level */
+        f32   held{0.f}; /*!< s the trigger has been held */
+        f32   released{0.f}; /*!< s since it was let go */
+        u32   volley{0};     /*!< Gates to fire, 0 when it was cut short */
+        u32   launched{0};   /*!< Of those, fired so far */
+        bool  firing{false};
+        bool  found{false};
+
+        u32 gates() const
+        {
+            return std::min(ring_most, 1 + static_cast<u32>(held / ring_interval));
+        }
+
+        /*! s after release gate `i` fires and starts to close */
+        f32 leaves(u32 i) const
+        {
+            return volley ? static_cast<f32>(i) * std::min(volley_gap, volley_time / static_cast<f32>(volley)) : 0.f;
+        }
+
+        /*! 1 while gate `i` is open, falling to 0 as it closes */
+        f32 shown(u32 i) const
+        {
+            return firing ? 1.f : std::clamp(1.f - (released - leaves(i)) / ring_fade, 0.f, 1.f);
+        }
+    };
 
     gfx::api*                            m_api;
     std::vector<gravity_storm_t>         m_storms;
     std::map<u64, ring_charge_t>         m_charges;
+    std::vector<Matf4>                   m_sticks; /*!< Gates' shots in flight */
+    blam::tag_t const*                   m_gate_weapon{nullptr};
     f32                                  m_ring_clock{0.f}; /*!< s, wraps hourly */
     time_point                           m_storm_time{};
     blam::tag_t const*                   m_gravity_rifle{nullptr};
@@ -162,6 +203,8 @@ struct GravityStorm
     std::shared_ptr<gfx::sampler_t>      lightning_sampler;
     gfx::draw_command::data_t            ring_draw;
     std::shared_ptr<gfx::program_t>      ring_program;
+    gfx::draw_command::data_t            stick_draw;
+    std::shared_ptr<gfx::program_t>      stick_program;
     bool                                 storm_failed{false};
     time_point                           m_now{};
 
@@ -206,8 +249,12 @@ struct GravityStorm
             blam::loading::gravity_ring_frag,
             "storm ring",
             blam::loading::gravity_ring_vert);
+        stick_program = storm_program(
+            blam::loading::gravity_stick_frag,
+            "storm stick",
+            blam::loading::gravity_stick_vert);
         if(!storm_cloud_program || !storm_wind_program || !lightning_program ||
-           !ring_program)
+           !ring_program || !stick_program)
         {
             storm_failed = true;
             return false;
@@ -232,8 +279,12 @@ struct GravityStorm
         size_t const ring_v_at = gsl::span(cloud_v).size_bytes() +
                                  gsl::span(wind_v).size_bytes() +
                                  gsl::span(lightning_v).size_bytes();
-        storm_ebo->commit(ring_i_at + gsl::span(ring_i).size_bytes());
-        storm_vbo->commit(ring_v_at + gsl::span(ring_v).size_bytes());
+        auto const& stick_i = blam::loading::stick_cube_indices;
+        auto const& stick_v = blam::loading::stick_cube_vertices;
+        size_t const stick_i_at = ring_i_at + gsl::span(ring_i).size_bytes();
+        size_t const stick_v_at = ring_v_at + gsl::span(ring_v).size_bytes();
+        storm_ebo->commit(stick_i_at + gsl::span(stick_i).size_bytes());
+        storm_vbo->commit(stick_v_at + gsl::span(stick_v).size_bytes());
         storm_ebo->update(0, gsl::span(cloud_i));
         storm_ebo->update(gsl::span(cloud_i).size_bytes(), gsl::span(wind_i));
         storm_ebo->update(gsl::span(cloud_i).size_bytes() + gsl::span(wind_i).size_bytes(), gsl::span(lightning_i));
@@ -242,6 +293,8 @@ struct GravityStorm
         storm_vbo->update(gsl::span(cloud_v).size_bytes() + gsl::span(wind_v).size_bytes(), gsl::span(lightning_v));
         storm_ebo->update(ring_i_at, gsl::span(ring_i));
         storm_vbo->update(ring_v_at, gsl::span(ring_v));
+        storm_ebo->update(stick_i_at, gsl::span(stick_i));
+        storm_vbo->update(stick_v_at, gsl::span(stick_v));
 
         storm_cloud_draw.elements = {
             .count = static_cast<u32>(cloud_i.size()),
@@ -265,6 +318,12 @@ struct GravityStorm
             .vertex_offset = static_cast<u32>(
                 cloud_v.size() + wind_v.size() + lightning_v.size()),
             .type = semantic::type_t::u16,
+        };
+        stick_draw.elements = {
+            .count         = static_cast<u32>(stick_i.size()),
+            .offset        = stick_i_at,
+            .vertex_offset = stick_v_at / sizeof(crunch::vertex),
+            .type          = semantic::type_t::u16,
         };
         for(u32 tri : {0u, lightning_quads})
         {
@@ -294,10 +353,14 @@ struct GravityStorm
         storm_vao->add(gfx::vertex_attribute::from_member(
                            &crunch::vertex::color, gfx::vertex_float_type)
                            .at(2));
+        storm_vao->add(gfx::vertex_attribute::from_member(
+                           &crunch::vertex::normal, gfx::vertex_float_type)
+                           .at(3));
         storm_vao->set_attribute_names({
             {"pos", 0},
             {"tex", 1},
             {"color", 2},
+            {"normal", 3},
         });
         storm_vao->force_attribute_names();
         storm_vao->set_buffer(gfx::buffers::element, storm_ebo);
@@ -350,16 +413,19 @@ struct GravityStorm
             m_gravity_rifle            = nullptr;
             m_storms.clear();
             m_charges.clear();
+            m_gate_weapon = nullptr;
             if(files.container.map && files.container.tags)
                 for(blam::tag_t const& tag :
                     blam::tag_index_view(files.container))
-                    if(tag.matches(blam::tag_class_t::weap) &&
-                       tag.to_name().to_string(files.container.magic) ==
-                           gravity_rifle_tag)
-                    {
+                {
+                    if(!tag.matches(blam::tag_class_t::weap))
+                        continue;
+                    auto const name = tag.to_name().to_string(files.container.magic);
+                    if(name == gravity_rifle_tag)
                         m_gravity_rifle = &tag;
-                        break;
-                    }
+                    else if(name == gate_weapon)
+                        m_gate_weapon = &tag;
+                }
         }
 
         f32 const dt = std::clamp(
@@ -401,9 +467,81 @@ struct GravityStorm
         });
 
         update_charges(p, files.load_generation, dt);
+        find_sticks(p);
     }
 
-    /* Each wielder holding the trigger charges; let go, the rings close */
+    /* Tip first along their flight, the pommel at the shot's exhaust */
+    void find_sticks(Proxy& p)
+    {
+        static Matf4 const along =
+            glm::rotate(Matf4(1), glm::half_pi<f32>(), Vecf3{0, 1, 0}) *
+            glm::scale(Matf4(1), Vecf3(stick_scale)) *
+            glm::translate(Matf4(1), Vecf3{0, 0, -stick_tail});
+        m_sticks.clear();
+        for(auto const& entity : p.template select<Projectile, Model>())
+            if(auto const& flight = entity.template get<Projectile>(); flight.gate && !flight.spent)
+                m_sticks.push_back(entity.template get<Model>().transform * along);
+    }
+
+    /* Where gate `i` of a charge hangs */
+    Vecf3 gate_at(ring_charge_t const& charge, u32 i) const
+    {
+        u32 const row  = i / ring_per_row;
+        u32 const k    = i % ring_per_row;
+        f32 const side = k % 2 ? -1.f : 1.f;
+        f32 const x    = side * (ring_clear + static_cast<f32>(k / 2) * ring_spacing +
+                              (row % 2 ? ring_spacing * .5f : 0.f));
+        f32 const y = static_cast<f32>(row) * ring_spacing * .87f +
+                      std::sin(m_ring_clock * 1.7f + static_cast<f32>(i)) * .03f;
+        Vecf3 const across{charge.forward.y, -charge.forward.x, 0.f};
+        return charge.centre - charge.forward * ring_behind + across * x + Vecf3{0, 0, y};
+    }
+
+    /* The gates whose turn has come, each at what the reticle rests on. The
+     * authority's alone: its shots reach every peer */
+    void launch(Proxy& p, u64 id, ring_charge_t& charge)
+    {
+        u32 due = charge.launched;
+        while(due < charge.volley && charge.leaves(due) <= charge.released)
+            due++;
+        u32 const  from = std::exchange(charge.launched, due);
+        auto const* cam  = p.template get<PlayerCamera>(id);
+        auto const* info = p.template get<PlayerInfo>(id);
+        if(from == due || !charge.found || !m_gate_weapon || !cam || !info ||
+           p.template subsystem<NetworkState>().replica)
+            return;
+        auto&          physics = p.template subsystem<PhysicsBus>();
+        Physics::Event ray_ev{Physics::Event::Raycast};
+        Vecf3 const    eye  = cam->camera.position;
+        Vecf3 const    look = glm::transpose(Matf3(cam->rotation)) * Vecf3{0, 0, -1};
+        Physics::Raycast sight{.from = eye, .to = eye + look * gate_aim, .ignore = id};
+        physics.process(ray_ev, &sight);
+        Vecf3 const target =
+            eye + look * (sight.hit ? std::max(glm::distance(eye, sight.point), gate_near) : gate_aim);
+        for(u32 i = from; i < due; i++)
+        {
+            Vecf3 at = gate_at(charge, i);
+            /* A gate past a wall fires from this side of it */
+            Physics::Raycast reach{.from = charge.centre, .to = at, .ignore = id, .structure_only = true};
+            physics.process(ray_ev, &reach);
+            if(reach.hit)
+                at = reach.point + glm::normalize(charge.centre - at) * .1f;
+            WeaponFireEvent shot{
+                .weapon     = m_gate_weapon->as_ref(),
+                .shooter    = id,
+                .player_idx = info->player_idx,
+                .seed       = i,
+                .gate       = true,
+                .position   = at,
+                .direction  = glm::normalize(target - at),
+            };
+            GameEvent ev{.type = GameEvent::WeaponFire};
+            p.template subsystem<GameEventBus>().inject(ev, &shot);
+        }
+    }
+
+    /* Each wielder holding the trigger charges; let go, the gates fire and
+     * close. Dropping the rifle or dying only closes them */
     void update_charges(Proxy& p, u32 generation, f32 dt)
     {
         m_ring_clock = std::fmod(m_ring_clock + dt, 3600.f);
@@ -415,7 +553,8 @@ struct GravityStorm
             {
                 auto const* held =
                     entity.template get<BipedEquipment>().held(generation);
-                if(!held || held->tag != m_gravity_rifle)
+                auto const* status = p.template get<BipedStatus>(entity.id());
+                if(!held || held->tag != m_gravity_rifle || (status && status->dead))
                     continue;
                 auto const* model = p.template get<Model>(entity.id());
                 auto const* cam   = p.template get<PlayerCamera>(entity.id());
@@ -441,14 +580,18 @@ struct GravityStorm
                     it = m_charges.emplace(entity.id(), ring_charge_t{}).first;
                 }
                 auto& charge = it->second;
-                /* Pulled again while the last rings close: start over */
-                if(firing && !charge.firing)
-                    charge = ring_charge_t{};
+                /* Pulled again: start over, once every gate has fired */
+                if(firing && !charge.firing && charge.launched >= charge.volley)
+                    charge = ring_charge_t{.firing = true};
+                else if(!firing && charge.firing)
+                {
+                    charge.volley = charge.gates();
+                    charge.firing = false;
+                }
                 charge.centre = centre;
                 if(Vecf2 const level{forward}; glm::length(level) > 1e-3f)
                     charge.forward = Vecf3(glm::normalize(level), 0.f);
-                charge.firing = firing;
-                charge.found  = true;
+                charge.found = true;
             }
         for(auto& [id, charge] : m_charges)
         {
@@ -457,10 +600,15 @@ struct GravityStorm
             if(charge.firing)
                 charge.held += dt;
             else
-                charge.shown -= dt / ring_fade;
+            {
+                launch(p, id, charge);
+                charge.released += dt;
+            }
         }
         std::erase_if(m_charges, [](auto const& entry) {
-            return entry.second.shown <= 0.f;
+            auto const& charge = entry.second;
+            return !charge.firing && charge.launched >= charge.volley &&
+                   charge.shown(charge.gates() - 1) <= 0.f;
         });
     }
 
@@ -530,11 +678,13 @@ struct GravityStorm
     void draw(stage_t, view_t const& view) override
     {
         using namespace std::string_view_literals;
-        if((m_storms.empty() && m_charges.empty()) || !load_storm())
+        if((m_storms.empty() && m_charges.empty() && m_sticks.empty()) || !load_storm())
             return;
 
         auto _ = m_api->debug().scope("Gravity storms");
         Coffee::ProfContext __("GravityStorm::draw");
+
+        draw_sticks(view);
 
         /* The OBJs are Y-up */
         Matf4 const z_up =
@@ -586,6 +736,39 @@ struct GravityStorm
         draw_rings(view);
     }
 
+    void draw_sticks(view_t const& view)
+    {
+        using namespace std::string_view_literals;
+        for(Matf4 const& model : m_sticks)
+        {
+            gfx::view_state    state   = view.state;
+            gfx::stencil_state stencil = view.stencil;
+            auto               res     = m_api->submit(
+                {
+                    .program       = stick_program,
+                    .vertices      = storm_vao,
+                    .render_target = view.target,
+                    .call          = {.indexed = true},
+                    .data          = {stick_draw},
+                },
+                gfx::make_uniform_list(
+                    typing::graphics::ShaderStage::Vertex,
+                    gfx::uniform_pair{{"camera"sv}, semantic::SpanOne(view.camera)},
+                    gfx::uniform_pair{{"model"sv}, semantic::SpanOne(model)},
+                    gfx::uniform_pair{{"eye"sv}, semantic::SpanOne(view.position)}),
+                state,
+                stencil);
+            if(res)
+            {
+                auto [err, msg] = *res;
+                cWarning(
+                    "Failed to draw stick: {}: {}",
+                    gleam::detail::draw_error_to_string(err),
+                    msg);
+            }
+        }
+    }
+
     struct ring_t
     {
         Matf4 model;
@@ -608,32 +791,19 @@ struct GravityStorm
     void draw_rings(view_t const& view)
     {
         using namespace std::string_view_literals;
-        f32 const now = m_ring_clock;
         std::vector<ring_t> rings;
         for(auto const& [id, charge] : m_charges)
         {
-            u32 const count = std::min(
-                ring_most, 1 + static_cast<u32>(charge.held / ring_interval));
-            f32 const close = ring_open(charge.shown);
-            for(u32 i = 0; i < count; i++)
+            for(u32 i = 0; i < charge.gates(); i++)
             {
-                f32 const fi  = static_cast<f32>(i);
-                f32 const age = charge.held - fi * ring_interval;
-                f32 const size =
-                    ring_radius * ring_open(age / ring_grow) * close;
+                f32 const shown = charge.shown(i);
+                f32 const age   = charge.held + charge.released - static_cast<f32>(i) * ring_interval;
+                f32 const size  = ring_radius * ring_open(age / ring_grow) * ring_open(shown);
                 if(size <= 0.f)
                     continue;
-                u32 const row  = i / ring_per_row;
-                u32 const k    = i % ring_per_row;
-                f32 const side = k % 2 ? -1.f : 1.f;
-                f32 const x    = side * (ring_clear + static_cast<f32>(k / 2) * ring_spacing +
-                                      (row % 2 ? ring_spacing * .5f : 0.f));
-                f32 const y = static_cast<f32>(row) * ring_spacing * .87f +
-                              std::sin(now * 1.7f + fi) * .03f;
                 Vecf3 const out = charge.forward;
                 Vecf3 const across{charge.forward.y, -charge.forward.x, 0.f};
-                Vecf3 const at = charge.centre - charge.forward * ring_behind +
-                                 across * x + Vecf3{0, 0, y};
+                Vecf3 const at = gate_at(charge, i);
                 rings.push_back(ring_t{
                     .model = Matf4(
                         Vecf4(across * size, 0.f),
@@ -643,7 +813,7 @@ struct GravityStorm
                     .across   = across,
                     .out      = out,
                     .age      = age,
-                    .strength = std::clamp(charge.shown, 0.f, 1.f),
+                    .strength = shown,
                     .distance = glm::distance(at, view.position),
                 });
             }

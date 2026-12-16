@@ -1723,7 +1723,7 @@ struct AnimationController
     {
         auto const* info = p.template get<PlayerInfo>(shot.shooter);
         auto const* anim = p.template get<AnimationPlayback>(shot.shooter);
-        if(shot.vehicle || shot.thrown || (info && info->riding.vehicle) || !anim || !anim->graph)
+        if(shot.vehicle || shot.thrown || shot.gate || (info && info->riding.vehicle) || !anim || !anim->graph)
             return;
         /* Others' strikes swing as they wind up; the blow itself and their
          * shots leave the body as it is */

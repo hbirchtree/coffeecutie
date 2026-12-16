@@ -187,7 +187,8 @@ class CombatSync
                              : shot.melee ? WeaponFire::melee
                                           : WeaponFire::none) |
                             (shot.windup ? WeaponFire::windup : WeaponFire::none) |
-                            (shot.zoomed ? WeaponFire::zoomed : WeaponFire::none)),
+                            (shot.zoomed ? WeaponFire::zoomed : WeaponFire::none) |
+                            (shot.gate ? WeaponFire::gate : WeaponFire::none)),
                         .target        = target,
                         .target_player = target_player,
                         .shooter       = shooter,
@@ -232,6 +233,7 @@ class CombatSync
     void server_receive(Proxy& p, sender_t const& from, WeaponFire wire)
     {
         wire.player_idx  = from.player_idx;
+        wire.flags       = static_cast<WeaponFire::flags_t>(wire.flags & ~WeaponFire::gate);
         auto const* info = p.template get<PlayerInfo>(from.player);
         auto const* cam  = p.template get<PlayerCamera>(from.player);
         if(!info || !cam)
@@ -271,7 +273,9 @@ class CombatSync
     void client_receive(
         Proxy& p, WeaponFire const& wire, std::optional<u32> self_idx)
     {
-        if(wire.player_idx == self_idx)
+        /* Its own gates are the server's to fire */
+        bool const gate = wire.flags & WeaponFire::gate;
+        if(wire.player_idx == self_idx && !gate)
             return;
         /* An actor's: whichever unit the server named */
         if(wire.player_idx == ObjectHitEvent::no_player)
@@ -289,7 +293,7 @@ class CombatSync
         for(auto entity : p.template select<PlayerInfo>())
         {
             auto const& info = entity.template get<PlayerInfo>();
-            if(!info.is_remote() || info.player_idx != wire.player_idx)
+            if((!info.is_remote() && !gate) || info.player_idx != wire.player_idx)
                 continue;
             if(fire(p, entity.id(), wire))
                 m_journal(
@@ -594,6 +598,7 @@ class CombatSync
             .thrown     = thrown,
             .melee      = (wire.flags & WeaponFire::melee) != 0,
             .windup     = (wire.flags & WeaponFire::windup) != 0,
+            .gate       = (wire.flags & WeaponFire::gate) != 0,
             .zoomed     = (wire.flags & WeaponFire::zoomed) != 0,
             .error      = std::clamp(wire.error, 0.f, 1.f),
             .position   = Vecf3(wire.position),
