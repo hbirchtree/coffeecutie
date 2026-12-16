@@ -130,11 +130,14 @@ struct UIDataSource : compo::SubsystemBase
             bool                           marquee{false}; /*!< One line, scrolling when too wide */
             bool                           centred{false};
             bool                           button{false};
+            /* A solid colour under the rest, drawn when its alpha is above 0 */
+            std::array<libc_types::f32, 4> fill{};
         };
         std::function<std::vector<element_t>()>    elements;
         std::function<void(libc_types::u16 button)> press;
         std::function<void()>                      leave; /*!< Back was pressed */
         std::function<void(libc_types::u16 button)> focus; /*!< The focus moved, for lists that scroll */
+        std::function<libc_types::u16()>            start{}; /*!< The button focused on opening */
     };
 
     /* Elements drawn over a screen of the map's, by its tag name */

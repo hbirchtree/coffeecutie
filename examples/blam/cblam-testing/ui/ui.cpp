@@ -1523,6 +1523,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             bool const  focused = element.button && button++ == focus;
             Vecf2 const min     = Vecf2(data.box.x, data.box.y) + Vecf2(element.box[0], element.box[1]);
             Vecf2 const size(element.box[2], element.box[3]);
+            if(element.fill[3] > 0.f)
+                push_solid(data, min, min + size, Vecf4(element.fill[0], element.fill[1], element.fill[2], element.fill[3]));
             if(auto const& images = images_of(element.bitmap); !images.empty())
             {
                 auto const& image = images[std::min<size_t>(element.image + focused, images.size() - 1)];
@@ -3365,7 +3367,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                         screen.stack.back().extra = 0;
                     }
                 } else if(!screen.stack.empty())
-                    screen.stack.push_back({.widget = screen.stack.back().widget, .canvas = open.widget});
+                {
+                    auto const& opened = *m_data->canvas(open.widget);
+                    screen.stack.push_back({.widget = screen.stack.back().widget,
+                                            .extra  = opened.start ? std::optional(opened.start()) : std::nullopt,
+                                            .canvas = open.widget});
+                }
             }
         }
         m_open_events.clear();

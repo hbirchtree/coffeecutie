@@ -18,9 +18,11 @@
 #include "physics.h"
 #include "caching/shader_compiler.h"
 #include "ticks.h"
+#include "ui/ui_game_setup.h"
 
 #include <coffee/comp_app/file_mapper.h>
 #include <filesystem>
+#include <fstream>
 #include <coffee/comp_app/services.h>
 #include <coffee/comp_app/subsystems.h>
 #include <coffee/core/files/cfiles.h>
@@ -259,7 +261,19 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
     do{
         auto config = read_config();
         if(config.is_null())
+        {
+            /* A first start asks for brightness; a dummy plug's run only if it says first_start */
+            bool check = true;
+            if(auto plug = platform::env::var("DUMMY_PLUG_CONFIG"))
+            {
+                std::ifstream in(*plug);
+                auto const    plug_config = json::parse(in, nullptr, false);
+                check = plug_config.is_object() && plug_config.value("first_start", false);
+            }
+            if(check)
+                e.subsystem_cast<GameSetup>().open_in_menu("brightness");
             break;
+        }
         if(config.contains("graphics") && !config["graphics"].is_null())
         {
             auto& render_params = e.subsystem_cast<RenderingParameters>();

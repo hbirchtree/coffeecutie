@@ -2,6 +2,7 @@
 
 #include "ui/ui_data.h"
 #include "ui/ui_game_setup.h"
+#include "ui/ui.h"
 #include "audio/sounds.h"
 #include "caching/resource_creation.h"
 #include "data.h"
@@ -38,6 +39,34 @@ std::array<PlayerProfile::color_t, 18> const PlayerProfile::colors{{
 }};
 
 namespace {
+
+/* The first start's brightness test image ("colour master"): boxes in the
+ * UI's 640x480, drawn in order, each a scene brightness that goes through
+ * the game's exposure and gamma as the world does. Replace it here. */
+struct master_box_t
+{
+    std::array<libc_types::f32, 4> box; /* x, y, width, height */
+    libc_types::f32                scene;
+};
+constexpr std::array<master_box_t, 14> brightness_master{{
+    /* A mark barely visible on black at the default brightness */
+    {{60, 100, 250, 200}, 0.f},
+    {{145, 190, 80, 20}, .075f},
+    {{175, 160, 20, 80}, .075f},
+    /* A mark just short of white, gone once it is too bright */
+    {{330, 100, 250, 200}, 8.f},
+    {{415, 190, 80, 20}, .9f},
+    {{445, 160, 20, 80}, .9f},
+    /* A ramp, doubling */
+    {{60, 316, 60, 30}, .01f},
+    {{125, 316, 60, 30}, .02f},
+    {{190, 316, 60, 30}, .04f},
+    {{255, 316, 60, 30}, .08f},
+    {{320, 316, 60, 30}, .16f},
+    {{385, 316, 60, 30}, .32f},
+    {{450, 316, 60, 30}, .64f},
+    {{515, 316, 60, 30}, 1.28f},
+}};
 
 std::string to_utf8(std::u16string const& text)
 {
@@ -555,6 +584,68 @@ void alloc_profile_provider(compo::EntityContainer& e)
         return levels(u"BRIGHTNESS", around_one(.3f, 2.f),
                       [post](compo::EntityContainer& e) -> float& { return post(e).user_exposure; });
     };
+    /* The first start's check, opened by setup_config: left and right step
+     * the brightness, A keeps it, B goes back to the default */
+    {
+        auto const steps     = around_one(.3f, 2.f);
+        auto const nearest   = [&e, steps, post] {
+            u16 best = 0;
+            for(u16 i = 1; i < steps.size(); i++)
+                if(std::abs(steps[i] - post(e).user_exposure) < std::abs(steps[best] - post(e).user_exposure))
+                    best = i;
+            return best;
+        };
+        auto const confirmed = std::make_shared<bool>(false);
+        data.bind_canvas(
+            "brightness",
+            {
+                .elements =
+                    [&e, steps, nearest, post] {
+                        using element_t = UIDataSource::canvas_t::element_t;
+                        auto const& pp    = post(e);
+                        /* As screen_clear.frag draws the world */
+                        auto const shown = [&pp](f32 scene) {
+                            f32 const x = pp.tonemap ? scene / (scene + 1.f) : scene;
+                            return std::min(
+                                std::pow(std::max(pp.exposure * pp.user_exposure * x, 0.f), 1.f / (pp.gamma * pp.user_gamma)),
+                                1.f);
+                        };
+                        std::vector<element_t> out = {
+                            {.box = {0, 0, 640, 480}, .fill = {0, 0, 0, 1}},
+                            {.box = {40, 40, 560, 40}, .text = u"BRIGHTNESS", .bright = true},
+                        };
+                        for(auto const& part : brightness_master)
+                        {
+                            f32 const v = shown(part.scene);
+                            out.push_back({.box = part.box, .fill = {v, v, v, 1}});
+                        }
+                        auto const level = std::to_string(nearest() + 1) + " OF " + std::to_string(steps.size());
+                        out.push_back({.box  = {40, 360, 560, 48},
+                                       .text = u"Adjust until the mark on the dark side is barely visible, and the one on the light side still shows."});
+                        out.push_back({.box = {40, 412, 560, 24}, .text = from_utf8(level), .bright = true, .centred = true});
+                        out.push_back({.box = {40, 444, 560, 24}, .text = u"LEFT/RIGHT=ADJUST  A=ACCEPT  B=DEFAULT"});
+                        /* A button per step, so moving the focus is the adjustment */
+                        for(size_t i = 0; i < steps.size(); i++)
+                            out.push_back({.box = {0, 0, 0, 0}, .button = true});
+                        return out;
+                    },
+                .press =
+                    [&e, confirmed](u16) {
+                        *confirmed = true;
+                        UIEvent      ev{.type = UIEvent::navigation};
+                        UINavigation back{.action = UINavigation::back};
+                        e.subsystem_cast<UIEventBus>().inject(ev, &back);
+                    },
+                .leave =
+                    [&e, confirmed, post] {
+                        if(!std::exchange(*confirmed, false))
+                            post(e).user_exposure = 1.f;
+                        save_settings(e);
+                    },
+                .focus = [&e, steps, post](u16 button) { post(e).user_exposure = steps.at(std::min<size_t>(button, steps.size() - 1)); },
+                .start = nearest,
+            });
+    }
     auto gamma = [&] {
         return levels(u"GAMMA", around_one(.5f, 1.6f),
                       [post](compo::EntityContainer& e) -> float& { return post(e).user_gamma; });
