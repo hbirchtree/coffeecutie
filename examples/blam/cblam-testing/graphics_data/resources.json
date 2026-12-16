@@ -250,8 +250,6 @@
             {"source":"shaders/gravity_wind.frag", "name": "gravity_wind_frag"},
             {"source":"shaders/gravity_lightning.frag", "name": "gravity_lightning_frag"},
             {"source":"shaders/gravity_ring.vert", "name": "gravity_ring_vert"},
-            {"source":"shaders/gravity_stick.vert", "name": "gravity_stick_vert"},
-            {"source":"shaders/gravity_stick.frag", "name": "gravity_stick_frag"},
             {"source":"shaders/gravity_ring.frag", "name": "gravity_ring_frag"},
             {"source":"shaders/egg.vert", "name": "egg_vert"},
             {"source":"shaders/egg.frag", "name": "egg_frag"}

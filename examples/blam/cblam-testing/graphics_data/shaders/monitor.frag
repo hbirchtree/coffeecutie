@@ -9,7 +9,9 @@ precision mediump float;
 varying vec3 in_normal;
 varying vec3 in_view_dir;
 
-uniform vec4 color; /* a = how metallic */
+varying vec3 in_color;
+
+uniform vec4 material; /* Over the vertex colour; a = how metallic */
 /* What surrounds it where the screen has nothing to reflect */
 uniform vec3 horizon;
 uniform vec3 sun_dir;
@@ -87,6 +89,8 @@ vec4 screen_reflection(vec3 dir)
 
 void main()
 {
+    /* Painted colours are paler as metal; white stays as it is */
+    vec3  albedo  = min(material.rgb * mix(in_color, vec3(1.0), 0.45), 1.0);
     vec3  normal  = normalize(in_normal);
     vec3  view    = normalize(in_view_dir);
     float facing  = max(dot(normal, view), 0.0);
@@ -98,8 +102,8 @@ void main()
 #endif
     float sun     = pow(max(dot(dir, sun_dir), 0.0), 40.0);
     float rim     = pow(1.0 - facing, 5.0);
-    vec3  fresnel = mix(color.rgb, vec3(1.0), rim);
+    vec3  fresnel = mix(albedo, vec3(1.0), rim);
     /* Headlight: lit from the viewer, so it reads the same in any space */
-    vec3 base    = color.rgb * (0.25 + 0.75 * facing);
-    gl_FragColor = vec4(mix(base, around * fresnel, color.a) + sun * color.a * 0.8, 1.0);
+    vec3 base    = albedo * (0.25 + 0.75 * facing);
+    gl_FragColor = vec4(mix(base, around * fresnel, material.a) + sun * material.a * 0.8, 1.0);
 }
