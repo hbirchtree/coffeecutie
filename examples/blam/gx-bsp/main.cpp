@@ -4548,7 +4548,6 @@ static void menu_input(u16 down, f32 stick)
             back_to_menu();
         return;
     }
-    bool const          connect = gateway_config().has_value();
     u32 const           count =
         g_menu.picking_map ? static_cast<u32>(g_menu.maps.size()) : 2u;
     bool const          up_edge = stick > .5f && g_menu.last_stick <= .5f;
@@ -4574,7 +4573,8 @@ static void menu_input(u16 down, f32 stick)
         next.map  = g_menu.maps[g_menu.sel];
     } else if(g_menu.sel == 0)
     {
-        if(!connect)
+        // Read when asked for: from an SD card it takes a frame's time
+        if(!gateway_config())
         {
             g_menu.note = "No gateway.txt to connect with";
             return;
