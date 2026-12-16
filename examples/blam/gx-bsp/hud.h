@@ -36,6 +36,10 @@ struct reticle_t
      * `empty`; negative draws the bitmap whole */
     f32       fill{-1.f};
     glm::vec3 empty{0.f};
+    /* A plain rectangle of `color`, this opaque, under what comes after it;
+     * negative for a bitmap. It fades down to `bottom` */
+    f32       panel{-1.f};
+    glm::vec4 bottom{0.f};
 };
 
 class hud_t
@@ -93,6 +97,11 @@ class hud_t
               .texcoord = stage_t::texcoord0,
               .texmap   = stage_t::texmap0}};
 
+        m_panel           = gfx.alloc_program();
+        m_panel->channels = m_program->channels;
+        m_panel->stages   = {
+            stage_t{.stage = stage_t::stage0, .op = stage_t::pass}};
+
         /* Meters: a mask of the texels under the fill (konst 0), the empty
          * colour (konst 1) or the vertex colour by it, then the bitmap's */
         stage_t mask{
@@ -131,32 +140,51 @@ class hud_t
             return;
         f32 const       scale = height / 480.f;
         glm::vec2 const centre{width * .5f, height * .5f};
-        std::vector<std::shared_ptr<gexxo::texture_t>> textures(m_max);
-        m_fill.assign(m_max, -1.f);
-        m_empty.assign(m_max, glm::vec3(0.f));
-        u16                                                      q = 0;
+        m_drawn.clear();
         for(auto const& r : reticles)
         {
-            if(q >= m_max || r.frame >= frames.size() ||
-               !frames[r.frame].texture)
+            bool const panel = r.panel >= 0.f;
+            if(m_drawn.size() >= m_max ||
+               (!panel &&
+                (r.frame >= frames.size() || !frames[r.frame].texture)))
                 continue;
-            auto const&     f  = frames[r.frame];
+            auto const      f = panel ? gx_sprites::frame_t{} : frames[r.frame];
             glm::vec2 const at = centre + r.offset * scale;
             glm::vec2 const lo = at - r.size * scale * .5f;
             glm::vec2 const hi = at + r.size * scale * .5f;
-            quad(q, lo, hi, f.uv, r.color, width, height);
-            m_fill[q] = r.fill;
-            m_empty[q] = r.empty;
-            textures[q++] = f.texture;
+            quad(
+                static_cast<u16>(m_drawn.size()),
+                lo,
+                hi,
+                f.uv,
+                glm::vec4(r.color, panel ? r.panel : 1.f),
+                panel ? r.bottom : glm::vec4(r.color, 1.f),
+                width,
+                height);
+            m_drawn.push_back({f.texture, r.fill, r.empty});
         }
-        if(!q)
+        if(m_drawn.empty())
             return;
         m_vbo->unmap();
-        for(u16 i = 0; i < q; i++)
-            submit(i, textures[i]);
+        // Neighbours alike go in one draw, as a line of text does
+        for(u32 i = 0, n = 0; i < m_drawn.size(); i += n)
+        {
+            for(n = 1; i + n < m_drawn.size() && m_drawn[i].fill < 0.f &&
+                       m_drawn[i + n].fill < 0.f &&
+                       m_drawn[i + n].texture == m_drawn[i].texture;)
+                n++;
+            submit(i, n);
+        }
     }
 
   private:
+    struct drawn_t
+    {
+        std::shared_ptr<gexxo::texture_t> texture; // none: a panel
+        f32                               fill;
+        glm::vec3                         empty;
+    };
+
     struct vertex
     {
         f32 x, y;
@@ -169,44 +197,50 @@ class hud_t
         glm::vec2        lo,
         glm::vec2        hi,
         glm::vec4 const& uv,
-        glm::vec3 const& color,
+        glm::vec4 const& top,
+        glm::vec4 const& bottom,
         f32              w,
         f32              h)
     {
         auto v = m_vbo->map<vertex>(q * 4 * sizeof(vertex), 4 * sizeof(vertex));
         auto const nx = [w](f32 x) { return x / w * 2.f - 1.f; };
         auto const ny = [h](f32 y) { return 1.f - y / h * 2.f; };
-        auto const c  = [](f32 x) {
-            return static_cast<u8>(std::clamp(x, 0.f, 1.f) * 255.f);
+        auto const at = [](f32 x, f32 y, glm::vec4 const& c, f32 u, f32 v) {
+            auto const b = glm::u8vec4(glm::clamp(c, 0.f, 1.f) * 255.f);
+            return vertex{x, y, b.r, b.g, b.b, b.a, u, v};
         };
-        u8 const r = c(color.r), g = c(color.g), b = c(color.b);
-        v[0] = {nx(lo.x), ny(lo.y), r, g, b, 255, uv.x, uv.y};
-        v[1] = {nx(hi.x), ny(lo.y), r, g, b, 255, uv.z, uv.y};
-        v[2] = {nx(hi.x), ny(hi.y), r, g, b, 255, uv.z, uv.w};
-        v[3] = {nx(lo.x), ny(hi.y), r, g, b, 255, uv.x, uv.w};
+        v[0] = at(nx(lo.x), ny(lo.y), top, uv.x, uv.y);
+        v[1] = at(nx(hi.x), ny(lo.y), top, uv.z, uv.y);
+        v[2] = at(nx(hi.x), ny(hi.y), bottom, uv.z, uv.w);
+        v[3] = at(nx(lo.x), ny(hi.y), bottom, uv.x, uv.w);
     }
 
-    void submit(u16 q, std::shared_ptr<gexxo::texture_t> texture)
+    void submit(u32 first, u32 count)
     {
-        bool const          meter = m_fill[q] >= 0.f;
+        auto const&         q     = m_drawn[first];
+        bool const          meter = q.fill >= 0.f;
+        bool const          panel = !q.texture;
         gexxo::draw_command cmd{
-            .call     = {.indexed = true, .instanced = true},
-            .data     = {.elements = {.count = 6, .offset = q * 6u}},
-            .program  = meter ? m_meter : m_program,
+            .call     = {.indexed = true, .instanced = true, .streamed = true},
+            .data     = {.elements = {.count = count * 6, .offset = first * 6}},
+            .program  = panel   ? m_panel
+                        : meter ? m_meter
+                                : m_program,
             .vertices = m_vao,
-            .textures = {{.texture = std::move(texture)}},
         };
+        if(!panel)
+            cmd.textures = {{.texture = q.texture}};
         cmd.data.instances.count = 1;
         if(meter)
         {
             // Strictly greater than the texel's alpha: lit up to and at it
-            f32 const fill = std::min(m_fill[q] + 1.f / 255.f, 1.f);
+            f32 const fill      = std::min(q.fill + 1.f / 255.f, 1.f);
             cmd.konst_colors[0] = glm::vec4(fill);
-            cmd.konst_colors[1] = glm::vec4(m_empty[q], 1.f);
+            cmd.konst_colors[1] = glm::vec4(q.empty, 1.f);
         }
         m_gfx->submit(
             cmd,
-            gexxo::blend_state{.additive = true},
+            gexxo::blend_state{.additive = !panel},
             gexxo::depth_state{.test = false, .write = false});
     }
 
@@ -214,9 +248,8 @@ class hud_t
     u16                                    m_max{0};
     std::shared_ptr<gexxo::buffer_t>       m_vbo, m_ebo;
     std::shared_ptr<gexxo::vertex_array_t> m_vao;
-    std::shared_ptr<gexxo::program_t>      m_program, m_meter;
-    std::vector<f32>                       m_fill;
-    std::vector<glm::vec3>                 m_empty;
+    std::shared_ptr<gexxo::program_t>      m_program, m_meter, m_panel;
+    std::vector<drawn_t>                   m_drawn;
 };
 
 } // namespace gx_hud
