@@ -525,11 +525,11 @@ void alloc_profile_provider(compo::EntityContainer& e)
             },
         };
     };
-    /* Lowers the resolution while frames run long of a frame rate */
-    auto auto_resolution = [&e, params] {
+    /* Eases resolution and particles while frames run long of a frame rate */
+    auto auto_quality = [&e, params] {
         static constexpr std::array<u32, 3> rates{0, 30, 60};
         return row_t{
-            .label  = u"AUTO RESOLUTION",
+            .label  = u"AUTO QUALITY",
             .values = {u"OFF", u"30 FPS", u"60 FPS"},
             .get    = [&e, params] {
                 return static_cast<u16>(std::find(rates.begin(), rates.end(), params(e).auto_quality_fps) - rates.begin()) % rates.size();
@@ -606,8 +606,8 @@ void alloc_profile_provider(compo::EntityContainer& e)
 
     auto graphics = [&] {
         if(legacy)
-            return std::vector<row_t>{enhanced(), resolution(), auto_resolution(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
-        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+            return std::vector<row_t>{enhanced(), resolution(), auto_quality(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
+        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
         if constexpr(compile_info::platform::is_android)
             rows.push_back(hdr());
         rows.push_back(legacy_renderer());
