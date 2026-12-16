@@ -5704,6 +5704,58 @@ struct LegacyMeshRenderer
     bool m_shader_failed{false};
 };
 
+f32 ScreenClear::world_scale(Proxy& e)
+{
+    f32 const   chosen = std::clamp(e.subsystem<RenderingParameters>().render_scale, .3f, 1.f);
+    auto const& frames = e.subsystem<FramePressure>();
+    auto&       a      = m_auto;
+    auto const  now    = std::chrono::steady_clock::now();
+    f32 const   s      = a.last == decltype(a.last){} ? 0.f : std::chrono::duration<f32>(now - a.last).count();
+    a.last             = now;
+    if(frames.target_ms <= 0.f)
+    {
+        a = {.last = now};
+        return chosen;
+    }
+    if(s <= 0.f || s > .25f)
+        return std::clamp(chosen * a.factor, .3f, 1.f);
+    a.hold = std::max(a.hold - s, 0.f);
+    a.calm = frames.level == pressure::nominal ? a.calm + s : 0.f;
+    if((a.since += s) < 1.f)
+        return std::clamp(chosen * a.factor, .3f, 1.f);
+    a.since       = 0.f;
+    f32 const was = a.factor;
+    auto      tell = [&e](pressure::cause_t cause) {
+        GameEvent       ev{.type = GameEvent::FrameCause};
+        FrameCauseEvent learned{.cause = cause};
+        e.subsystem<GameEventBus>().inject(ev, &learned);
+    };
+    /* A smaller world that ran no faster: drawing is not what costs */
+    if(std::exchange(a.tried, false))
+    {
+        bool const faster = frames.frame_ms < a.before_ms * .95f;
+        tell(faster ? pressure::gpu : pressure::cpu);
+        if(!faster)
+        {
+            a.factor = std::min(a.factor + .1f, 1.f);
+            a.hold   = 20.f;
+        }
+    } else if(frames.level >= pressure::fair && frames.cause != pressure::cpu && a.hold <= 0.f && a.factor > .55f)
+    {
+        a.before_ms = frames.frame_ms;
+        a.factor -= .1f;
+        a.tried = true;
+    } else if(a.calm >= 5.f && a.factor < 1.f)
+    {
+        /* At the rate asked for, as under vsync: back up, slowly */
+        a.factor = std::min(a.factor + .05f, 1.f);
+        a.calm   = 0.f;
+    }
+    if(a.factor != was)
+        cDebug("Auto quality: resolution {}%", std::lround(std::clamp(chosen * a.factor, .3f, 1.f) * 100.f));
+    return std::clamp(chosen * a.factor, .3f, 1.f);
+}
+
 void ScreenClear::start_restricted(Proxy& e, const time_point&)
 {
     auto& api = e.subsystem<gfx::system>();
@@ -5713,7 +5765,7 @@ void ScreenClear::start_restricted(Proxy& e, const time_point&)
     if(auto* window = e.service<comp_app::GraphicsFramebuffer>();
        window && resources.color && api.default_rendertarget() != resources.offscreen)
     {
-        f32 const   scale = std::clamp(e.subsystem<RenderingParameters>().render_scale, .3f, 1.f);
+        f32 const   scale = world_scale(e);
         auto const  full  = window->size();
         Veci2 const size(
             std::max(1, static_cast<i32>(std::lround(static_cast<f32>(full.w) * scale))),
@@ -5741,7 +5793,7 @@ void ScreenClear::start_restricted(Proxy& e, const time_point&)
 bool ScreenClear::scaled_es2(Proxy& e, gfx::system& api, BlamResources&)
 {
     auto*     window = e.service<comp_app::GraphicsFramebuffer>();
-    f32 const scale  = std::clamp(e.subsystem<RenderingParameters>().render_scale, .3f, 1.f);
+    f32 const scale  = world_scale(e);
     if(!window || scale > .999f || es2_failed)
         return false;
     auto const full = window->size();
@@ -6200,6 +6252,7 @@ void alloc_renderer(EntityContainer& container)
     ProfContext _;
     auto&       api = container.subsystem_cast<gfx::system>();
 
+    alloc_frame_pressure(container);
     container.register_subsystem_inplace<ScreenClear>();
     /* Others hook in either way; the ES 2.0 renderer just never calls them */
     container.register_subsystem_inplace<RenderHooks>();

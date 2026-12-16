@@ -124,6 +124,7 @@ void save_settings(compo::EntityContainer& e)
     graphics["ssao"]          = rp.ssao;
     graphics["ssr"]           = rp.ssr;
     graphics["renderScale"]   = rp.render_scale;
+    graphics["autoQualityFps"]  = rp.auto_quality_fps;
     graphics["legacyEnhanced"] = rp.legacy_enhanced;
     graphics["legacyRenderer"] = rp.legacy_renderer;
     graphics["lightmaps"]     = rp.render_lightmaps;
@@ -219,6 +220,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"ssao", render_params.ssao},
             {"ssr", render_params.ssr},
             {"renderScale", render_params.render_scale},
+            {"autoQualityFps", render_params.auto_quality_fps},
             {"legacyEnhanced", render_params.legacy_enhanced},
             {"legacyRenderer", render_params.legacy_renderer},
             {"lightmaps", render_params.render_lightmaps},
@@ -268,6 +270,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.ssao      = graphics.value("ssao", render_params.ssao);
             render_params.ssr       = graphics.value("ssr", render_params.ssr);
             render_params.render_scale = std::clamp(graphics.value("renderScale", render_params.render_scale), .3f, 1.f);
+            render_params.auto_quality_fps = std::min<u32>(graphics.value("autoQualityFps", render_params.auto_quality_fps), 240);
             render_params.legacy_enhanced = graphics.value("legacyEnhanced", render_params.legacy_enhanced);
             render_params.legacy_renderer = graphics.value("legacyRenderer", render_params.legacy_renderer);
             render_params.render_lightmaps = graphics.value("lightmaps", render_params.render_lightmaps);
@@ -596,6 +599,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("ssao", rp.ssao);
                      set_val("ssr", rp.ssr);
                      set_val("render_scale", rp.render_scale);
+                     set_val("auto_quality_fps", rp.auto_quality_fps);
                      set_val("depth_prepass", rp.depth_prepass);
                      set_val("shadows", rp.shadows);
                      set_val("bump_maps", rp.bump_maps);
@@ -635,6 +639,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("ssao", rp.ssao);
                      set_val("ssr", rp.ssr);
                      set_val("render_scale", rp.render_scale);
+                     set_val("auto_quality_fps", rp.auto_quality_fps);
                      set_val("bump_maps", rp.bump_maps);
                      set_val("ssao_radius", rp.ssao_radius);
                      set_val("ssao_strength", rp.ssao_strength);
