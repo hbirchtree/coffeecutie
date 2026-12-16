@@ -16,11 +16,13 @@
 /* Every local player spawned and alive */
 static bool players_in_play(compo::EntityContainer& e)
 {
-    bool any = false;
-    for(auto ent : e.select<PlayerInfo, BipedStatus>())
+    bool const hosting = e.subsystem_cast<NetworkState>().server_state != NetworkState::ServerState::None;
+    bool       any     = false;
+    for(auto ent : e.select<PlayerInfo, PlayerCamera, BipedStatus>())
     {
         auto const& info = ent.template get<PlayerInfo>();
-        if(info.is_remote())
+        /* A host's unused seats never spawn: they are kept for who joins */
+        if(info.is_remote() || (hosting && seat_unused(info, ent.template get<PlayerCamera>())))
             continue;
         if(!info.spawned || ent.template get<BipedStatus>().dead)
             return false;

@@ -1416,9 +1416,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 auto [info, cam] = player.components();
                 if(info.player_idx != held.player_idx)
                     continue;
-                auto const spawn = start_spot(p.subsystem<GameState>(), held.player_idx).or_else([&held] {
+                auto spawn = start_spot(p.subsystem<GameState>(), held.player_idx).or_else([&held] {
                     return held.spawn;
                 });
+                if(auto const back = m_restored_spots.find(player.id()); back != m_restored_spots.end())
+                    spawn = back->second;
                 if(spawn)
                 {
                     std::tie(cam.camera.position, cam.camera.rotation) = spawn_view(*spawn, info);
@@ -1437,6 +1439,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 break;
             }
         }
+        m_restored_spots.clear();
         journal("net_spawn_release", {{"players", std::move(released)}});
         m_held_players.clear();
         m_release_at.reset();
@@ -1947,6 +1950,15 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
              }});
         m_game_bus.addEventFunction<PlayerTeleportEvent>(0, [this](GameEvent&, PlayerTeleportEvent* teleport) {
             m_warped.push_back(teleport->entity_id);
+        });
+        /* A checkpoint put back while players are held is where they go */
+        m_game_bus.addEventFunction<RespawnUnitEvent>(0, [this](GameEvent&, RespawnUnitEvent* respawn) {
+            if(!respawn->restore || m_held_players.empty())
+                return;
+            auto& spot = m_restored_spots[respawn->unit];
+            spot       = {};
+            spot.pos   = respawn->position;
+            spot.rot   = respawn->facing;
         });
         /* The server's kill messages are seen everywhere */
         m_game_bus.addEventFunction<KillFeedEvent>(0, [this](GameEvent&, KillFeedEvent* feed) {
@@ -6790,6 +6802,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         std::optional<blam::scn::player_starting_location> spawn{};
     };
     std::vector<held_player_t> m_held_players;
+    std::map<u64, blam::scn::player_starting_location> m_restored_spots; /*!< By unit, while players are held */
     std::optional<time_point>  m_release_at{};
     blam::map_container<halo_version>* m_map{nullptr};
     MapFingerprint                     m_fingerprint{};
