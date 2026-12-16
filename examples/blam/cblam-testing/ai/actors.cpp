@@ -1715,6 +1715,9 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             return false;
         auto const& all = moves.value();
         i32 const   n   = static_cast<i32>(all.size());
+        /* From another squad's list, before it was moved to this one */
+        if(actor.move_at >= n)
+            actor.move_at = -1;
         /* Mates of its squad already stand at some; it keeps off those */
         std::set<i32> used;
         for(auto other : p.template select<Actor>())
