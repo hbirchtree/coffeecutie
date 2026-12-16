@@ -876,12 +876,13 @@ struct UnitEnterVehicleEvent
     libc_types::i16 seat_index{-1};
 };
 
-/*! The unit_exit_vehicle script function, or a rider pressing use */
+/*! The unit_exit_vehicle script function, a rider pressing use, or a player
+ *  asking an NPC out of its seat */
 struct UnitExitVehicleEvent
 {
     static constexpr auto event_type = GameEvent::UnitExitVehicle;
 
-    libc_types::u64 unit{0};
+    libc_types::u64 unit{0}; /*!< Player entity, or an NPC that yields its seat */
 };
 
 /*! Plays an animation from an entity's own graph, as custom_animation does

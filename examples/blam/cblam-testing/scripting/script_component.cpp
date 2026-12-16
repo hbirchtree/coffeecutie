@@ -152,6 +152,8 @@ struct BlamScript
         m_impulses.clear();
         m_speakers.clear();
         m_riders.clear();
+        m_gave_up.clear();
+        m_player_claims.clear();
         m_seat_markers.clear();
         m_attached.clear();
         m_hovering.clear();
@@ -227,11 +229,14 @@ struct BlamScript
         m_save_queue->poll();
         m_restore_queue->poll();
         m_enlist_queue->poll();
+        m_exit_queue->poll();
         m_call_queue->poll();
         for(auto const& call : std::exchange(m_calls, {}))
             plug_call(p, call);
         for(auto const& recruit : std::exchange(m_recruits, {}))
             recruit_spawned(recruit);
+        for(auto const& exit : std::exchange(m_exits, {}))
+            give_up_seat(p, exit.unit);
         /* Both wait while a host's players load: a save now would put the
          * scripts' start over the checkpoint to go back to */
         if(std::exchange(m_save_now, false) && !(m_restore_now && m_saved))
@@ -279,6 +284,7 @@ struct BlamScript
             enter_enterable(p);
             board_vehicles(p);
             drop_dead_riders(p);
+            judge_riders(p);
             run_conversations(p);
             scale_objects(p);
             send_walks(p);
@@ -431,7 +437,8 @@ struct BlamScript
             grudges.push_back({{"team", static_cast<int>(g.team)}, {"strain", g.strain}, {"left", g.left}});
         json riders = json::array();
         for(auto const& r : m_saved->riders)
-            riders.push_back({{"unit", object_of(r.unit)}, {"vehicle", object_of(r.vehicle)}, {"seat", r.seat}});
+            riders.push_back({{"unit", object_of(r.unit)}, {"vehicle", object_of(r.vehicle)}, {"seat", r.seat},
+                              {"willing", r.willing}});
         auto const& timer = m_saved->timer;
         auto const& scene = m_saved->scene;
         return {
@@ -632,7 +639,8 @@ struct BlamScript
         for(auto const& r : j.value("riders", json::array()))
             if(u64 const unit = object_at(r.value("unit", json())), vehicle = object_at(r.value("vehicle", json()));
                unit && vehicle)
-                out.riders.push_back({.unit = unit, .vehicle = vehicle, .seat = r.value("seat", std::string())});
+                out.riders.push_back({.unit = unit, .vehicle = vehicle, .seat = r.value("seat", std::string()),
+                                      .willing = r.value("willing", false)});
         m_saved = std::move(out);
     }
 
@@ -741,6 +749,8 @@ struct BlamScript
         hold();
         for(auto const& r : std::vector(m_riders))
             unseat(p, r.unit);
+        m_gave_up.clear();
+        m_player_claims.clear();
 
         m_vm         = std::move(saved.vm);
         p.template subsystem<CinematicState>().objective = saved.objective;
@@ -775,7 +785,7 @@ struct BlamScript
         std::erase_if(m_recordings, [&](recording_t const& r) { return !there(r.entity); });
         for(auto const& r : saved.riders)
             if(there(r.unit) && there(r.vehicle))
-                seat_unit(p, r.unit, r.vehicle, r.seat, true);
+                seat_unit(p, r.unit, r.vehicle, r.seat, true, r.willing);
         std::erase_if(m_attached, [&](attached_t const& a) { return !there(a.parent) || !there(a.child); });
         std::erase_if(m_hovering, [&](u64 id) { return !there(id); });
         std::erase_if(m_custom, [&](auto const& c) { return !there(c.first); });
@@ -3167,6 +3177,8 @@ struct BlamScript
         i32         node{-1}; /*!< The vehicle node the marker hangs off */
         std::string stance;   /*!< Its own, before it sat */
         Vecf3       base{};   /*!< The vehicle's origin, as last placed */
+        bool        willing{false}; /*!< Walked to a seat players use, not put in it */
+        std::optional<Matf4> entry{}; /*!< Where the seat is got out to, on the vehicle */
     };
 
     /* ---- Health ---- */
@@ -3196,7 +3208,7 @@ struct BlamScript
 
     /* Into the seat labelled `seat`, or the first free one whose label holds
      * it when not `exact` */
-    void seat_unit(Proxy& p, u64 unit, u64 vehicle, std::string const& seat, bool exact)
+    void seat_unit(Proxy& p, u64 unit, u64 vehicle, std::string const& seat, bool exact, bool willing = false)
     {
         if(p.template get<PlayerInfo>(unit))
         {
@@ -3239,14 +3251,15 @@ struct BlamScript
                     taken = true;
             if(!fits || taken)
                 continue;
-            sit(p, unit, vehicle, *model, candidate, static_cast<i16>(seat_idx));
+            sit(p, unit, vehicle, *model, candidate, static_cast<i16>(seat_idx), willing);
             return;
         }
         log(fmt::format("seat: no free {} seat for {} in {}", seat, unit, vehicle));
     }
 
     /* Into one seat by its index: seats may share a label */
-    void sit(Proxy& p, u64 unit, u64 vehicle, Model const& model, blam::scn::unit::seat_t const& candidate, i16 seat_idx)
+    void sit(Proxy& p, u64 unit, u64 vehicle, Model const& model, blam::scn::unit::seat_t const& candidate, i16 seat_idx,
+             bool willing = false)
     {
         {
             std::string label(candidate.label.str());
@@ -3269,6 +3282,8 @@ struct BlamScript
                 .marker   = marker ? marker->transform : Matf4(1),
                 .node     = marker ? marker->node : -1,
                 .stance   = std::move(own),
+                .willing  = willing && candidate.hud_text_message_index != 0,
+                .entry    = bind_marker(*model.tag, std::string(candidate.marker_name.str()) + " enter", m_magic),
             });
             carry(p, unit, true);
             seated(p, unit, vehicle, seat_idx);
@@ -3345,6 +3360,84 @@ struct BlamScript
         }
     }
 
+    /* Who gets out for a player who asks: friends who walked to their seat,
+     * in a vehicle no script moves or forbids. Never out of a dropship */
+    void judge_riders(Proxy& p)
+    {
+        using team_t           = AllegianceState::team_t;
+        auto const& allegiance = p.template subsystem<AllegianceState>();
+        for(auto const& r : m_riders)
+        {
+            auto*       body  = p.template get<ObjectPhysics>(r.unit);
+            auto const* hull  = p.template get<ObjectPhysics>(r.vehicle);
+            auto const* actor = p.template get<Actor>(r.unit);
+            if(body)
+                body->yields = r.willing && hull && hull->drive && hull->drive->type != VehicleDrive::human_plane &&
+                               hull->player_enterable && !hull->scripted && !hull->recorded && actor &&
+                               actor->active() && !actor->scripted &&
+                               !allegiance.hostile(static_cast<team_t>(actor->team), team_t::player);
+        }
+    }
+
+    /* A spot along the vehicle from `at`, where the player who asked likely
+     * stands: on open floor, and off every player */
+    Vecf3 beside_players(Proxy& p, Model const& vehicle, Vecf3 const& at)
+    {
+        Vecf3 along = vehicle.rotation * Vecf3{1.f, 0.f, 0.f};
+        along.z     = 0.f;
+        if(glm::dot(along, along) < 1e-6f)
+            return at;
+        along = glm::normalize(along) * exit_aside;
+        Vecf3 out = at - vehicle.position;
+        out       = Vecf3(along.y, -along.x, 0.f) * (out.x * along.y - out.y * along.x < 0.f ? -1.f : 1.f);
+
+        auto&          bsps  = p.template subsystem<BSPCache<halo_version>>();
+        BSPItem const* world = nullptr;
+        for(auto const& [id, section] : bsps.m_cache)
+            if(section.valid() && section.section_idx == bsps.active_section)
+                world = &section;
+        Vecf3 const chest{0.f, 0.f, .4f};
+        for(Vecf3 const& step : {along, -along, out, Vecf3(0.f)})
+        {
+            Vecf3 const spot = at + step;
+            bool        free = true;
+            for(auto player : p.template select<PlayerInfo, PlayerCamera>())
+                if(player.template get<PlayerInfo>().riding.vehicle == 0 &&
+                   glm::distance(Vecf2(player.template get<PlayerCamera>().camera.position), Vecf2(spot)) < exit_clear)
+                    free = false;
+            if(free && world)
+                free = !world->raycast(at + chest, spot + chest + step * .4f) &&
+                       world->raycast(spot + chest, spot - chest);
+            if(free)
+                return spot;
+        }
+        return at;
+    }
+
+    /* Out beside its seat, which it leaves to the player who asked for it */
+    void give_up_seat(Proxy& p, u64 unit)
+    {
+        auto const it = std::find_if(m_riders.begin(), m_riders.end(), [unit](rider_t const& r) { return r.unit == unit; });
+        auto const* body = p.template get<ObjectPhysics>(unit);
+        if(it == m_riders.end() || !body || !body->yields)
+            return;
+        rider_t const rider = *it;
+        m_gave_up[unit]     = {rider.vehicle, rider.seat, m_vm.now() + gave_up_ticks};
+        /* Kept from the others while the player gets in */
+        m_player_claims[{rider.vehicle, rider.seat}] = m_vm.now() + gave_up_hold;
+        unseat(p, unit);
+        auto const* vehicle = p.template get<Model>(rider.vehicle);
+        auto*       model   = p.template get<Model>(unit);
+        if(!vehicle || !model)
+            return;
+        if(rider.entry)
+            model->position = beside_players(p, *vehicle, Vecf3((vehicle->placed() * *rider.entry)[3])) +
+                              Vecf3{0.f, 0.f, exit_lift};
+        Vecf3 const forward = model->rotation * Vecf3{1, 0, 0};
+        model->rotation     = glm::angleAxis(std::atan2(forward.y, forward.x), Vecf3{0, 0, 1});
+        model->update_matrix();
+    }
+
     /* In a vehicle's seat, or out of it with no vehicle */
     static void seated(Proxy& p, u64 unit, u64 vehicle, i16 seat)
     {
@@ -3353,6 +3446,7 @@ struct BlamScript
             physics->seated    = vehicle != 0;
             physics->seated_in = vehicle;
             physics->seat      = seat;
+            physics->yields    = false;
         }
     }
 
@@ -4069,7 +4163,12 @@ struct BlamScript
                 });
             if(taken)
                 continue;
-            auto next = std::find_if(idle.begin(), idle.end(), [&](auto const& w) { return sits(std::get<1>(w), label); });
+            auto next = std::find_if(idle.begin(), idle.end(), [&](auto const& w) {
+                auto const gave = m_gave_up.find(std::get<1>(w));
+                return sits(std::get<1>(w), label) &&
+                       (gave == m_gave_up.end() || gave->second.vehicle != vehicle || gave->second.seat != label ||
+                        gave->second.until <= m_vm.now());
+            });
             if(next == idle.end())
                 continue;
             Actor& boarding       = *std::get<2>(*next);
@@ -4190,7 +4289,7 @@ struct BlamScript
                glm::distance(Vecf2(model.position), Vecf2(vehicle->position)) > actor.board_radius)
                 continue;
             if(vehicle && !riding)
-                seat_unit(p, id, actor.board, std::string(actor.board_seat.str()), true);
+                seat_unit(p, id, actor.board, std::string(actor.board_seat.str()), true, true);
             actor.board = 0;
         }
     }
@@ -5978,6 +6077,19 @@ struct BlamScript
     u32                  m_offer_ticks{0};
     static constexpr libc_types::i64 player_claim_ticks = 60;
     std::map<std::pair<u64, std::string>, libc_types::i64> m_player_claims; /* vehicle, seat: tick asked */
+    /* Riders who left their seat to a player, and stay out of it a while */
+    struct gave_up_t
+    {
+        u64             vehicle{0};
+        std::string     seat;
+        libc_types::i64 until{0};
+    };
+    static constexpr libc_types::i64 gave_up_ticks = 300;
+    static constexpr libc_types::i64 gave_up_hold  = 90; /* past player_claim_ticks */
+    static constexpr f32             exit_lift     = .1f; /* wu above the seat's entry point */
+    static constexpr f32             exit_aside    = .8f; /* wu from there, when a player stands on it */
+    static constexpr f32             exit_clear    = .5f; /* wu between it and a player */
+    std::map<u64, gave_up_t>         m_gave_up;
     std::minstd_rand              m_spawn_random{4321};
     libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
     libc_types::u32 m_vm_random_seen{0};
@@ -6082,6 +6194,8 @@ struct BlamScript
     std::vector<ScriptCallEvent>                                 m_calls;
     std::shared_ptr<GameEventBus::queue_type<EnlistActorEvent>>  m_enlist_queue;
     std::vector<EnlistActorEvent>                                m_recruits;
+    std::shared_ptr<GameEventBus::queue_type<UnitExitVehicleEvent>> m_exit_queue;
+    std::vector<UnitExitVehicleEvent>                            m_exits;
     Proxy*                                  m_proxy{nullptr};
 
     std::vector<std::string>   m_log;
@@ -6114,6 +6228,8 @@ void alloc_scripting(compo::EntityContainer& e)
         0, [&script](GameEvent&, ScriptCallEvent* call) { script.m_calls.push_back(*call); });
     script.m_enlist_queue = gbus.addQueuedEventFunction<EnlistActorEvent>(
         0, [&script](GameEvent&, EnlistActorEvent* recruit) { script.m_recruits.push_back(*recruit); });
+    script.m_exit_queue = gbus.addQueuedEventFunction<UnitExitVehicleEvent>(
+        0, [&script](GameEvent&, UnitExitVehicleEvent* exit) { script.m_exits.push_back(*exit); });
     gbus.addEventFunction<MapChangedEvent<halo_version>>(
         0, [&script](auto&, MapChangedEvent<halo_version>* changed) {
             script.load_from(changed->container, changed->scenario);

@@ -1546,7 +1546,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     }
 
     /* "Press X to enter <seat> seat of <vehicle>": the seat's and the
-     * vehicle's words are indices into the hudg's icon text */
+     * vehicle's words are indices into the hudg's icon text. "ask for" one
+     * someone gives up */
     std::vector<run_t> seat_prompt(Proxy& p, PlayerInfo const& info)
     {
         auto const* vehicle = info.offered.vehicle ? p.template get<Model>(info.offered.vehicle) : nullptr;
@@ -1562,6 +1563,11 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         auto const name = icon_text(unit.value()[0].export_.hud_msg.index);
         if(!role || !name)
             return {};
+        if(info.offered.occupant)
+        {
+            run_t const take{.text = u"ask for " + role->text + u" seat of " + name->text};
+            return message_of(m_global_messages, m_global_magic, "custom_device", std::span(&take, 1));
+        }
         std::array<run_t, 2> const values{*role, *name};
         return message_of(m_global_messages, m_global_magic, "enter_vehicle", values);
     }

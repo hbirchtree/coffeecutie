@@ -112,8 +112,9 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
             offer(p, player.id(), info, cam, playing);
             bool& was_using = m_using[player.id()];
             if(playing && input.intent.use && !was_using)
-                use(p, game, player.id(), info, cam);
+                use(p, game, player.id(), info);
             was_using = input.intent.use;
+            settle_asked(p, info);
 
             if(info.riding.vehicle != 0)
                 ride(p, player.id(), info, cam, net);
@@ -204,13 +205,8 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         return out;
     }
 
-    /* A rider gets out; anyone else boards the seat on offer */
-    void use(
-        Proxy&              p,
-        GameEventBus&       game,
-        u64                 player,
-        PlayerInfo const&   info,
-        PlayerCamera const& cam)
+    /* A rider gets out; anyone else boards the seat on offer, or asks for it */
+    void use(Proxy& p, GameEventBus& game, u64 player, PlayerInfo& info)
     {
         if(info.riding.vehicle != 0)
         {
@@ -221,17 +217,46 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         }
         if(info.offered.vehicle == 0 || info.offered.seat < 0)
             return;
-        auto const* vehicle = p.template get<Model>(info.offered.vehicle);
+        if(info.offered.occupant == 0)
+        {
+            board(p, game, player, info.offered.vehicle, info.offered.seat);
+            return;
+        }
+        info.asked = {
+            .vehicle = info.offered.vehicle,
+            .seat    = info.offered.seat,
+            .until   = m_tick + ask_ticks,
+        };
+        /* A client's server hears of it with its seat, and decides */
+        if(p.template subsystem<NetworkState>().replica)
+            return;
+        GameEvent            ev{.type = GameEvent::UnitExitVehicle};
+        UnitExitVehicleEvent exit{.unit = info.offered.occupant};
+        game.process(ev, &exit);
+    }
+
+    void board(Proxy& p, GameEventBus& game, u64 player, u64 vehicle_id, i16 seat)
+    {
+        auto const* vehicle = p.template get<Model>(vehicle_id);
         auto const  seats   = vehicle ? seats_of(p, *vehicle) : std::nullopt;
-        if(!seats || static_cast<size_t>(info.offered.seat) >= seats->size())
+        if(!seats || static_cast<size_t>(seat) >= seats->size())
             return;
         GameEvent             ev{.type = GameEvent::UnitEnterVehicle};
         UnitEnterVehicleEvent enter{
-            .unit    = player,
-            .vehicle = info.offered.vehicle,
-            .seat       = (*seats)[info.offered.seat].label,
-            .seat_index = info.offered.seat};
+            .unit       = player,
+            .vehicle    = vehicle_id,
+            .seat       = (*seats)[seat].label,
+            .seat_index = seat};
         game.process(ev, &enter);
+    }
+
+    /* Asked until the seat is free, which another press then boards */
+    void settle_asked(Proxy& p, PlayerInfo& info)
+    {
+        auto const& asked = info.asked;
+        if(asked.vehicle != 0 && (info.riding.vehicle != 0 || m_tick >= asked.until ||
+                                  !taken_seats(p, asked.vehicle).contains(asked.seat)))
+            info.asked = {};
     }
 
     /* How squarely the view looks at a point: the cosine to it */
@@ -252,15 +277,16 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         auto const seat   = nearest_seat(p, info, cam);
         auto const weapon = nearest_weapon(p, player, info, cam);
         f32 const  seat_facing =
-            seat ? facing(cam, entry_point(p, *p.template get<Model>(seat->first), seat->second)
+            seat ? facing(cam, entry_point(p, *p.template get<Model>(seat->vehicle), seat->seat)
                                    .value_or(cam.camera.position))
                  : -2.f;
         if(weapon && weapon->second > seat_facing)
             info.offered.weapon = weapon->first;
         else if(seat)
         {
-            info.offered.vehicle = seat->first;
-            info.offered.seat    = seat->second;
+            info.offered.vehicle  = seat->vehicle;
+            info.offered.seat     = seat->seat;
+            info.offered.occupant = seat->occupant;
         }
     }
 
@@ -296,16 +322,23 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         return best;
     }
 
+    struct seat_offer_t
+    {
+        u64 vehicle;
+        i16 seat;
+        u64 occupant{0}; /*!< Who would have to get out of it */
+    };
+
     /* The free seat whose entry point is nearest the feet, within arm's
-     * reach of it */
-    std::optional<std::pair<u64, i16>> nearest_seat(
+     * reach of it; with none, the one looked at whose rider would yield it */
+    std::optional<seat_offer_t> nearest_seat(
         Proxy& p, PlayerInfo const& info, PlayerCamera const& cam)
     {
         Vecf3 const feet =
             cam.camera.position - Vecf3{0, 0, info.eye_height()};
         using seat_flags = blam::scn::unit::seat_t::seat_flags_t;
-        f32 closest = seat_reach;
-        std::optional<std::pair<u64, i16>> chosen;
+        f32 closest = seat_reach, closest_yielded = seat_reach;
+        std::optional<seat_offer_t> chosen, yielded;
         for(auto object : p.template select<Model, ObjectPhysics>())
         {
             auto [vehicle, physics] = object.components();
@@ -325,7 +358,10 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
             {
                 /* Seats without a HUD name (text 0, a placeholder) are for
                  * AI and cutscenes: dropship slots, the cryotube */
-                if(taken.contains(i) || (*seats)[i].hud_text_message_index == 0)
+                if((*seats)[i].hud_text_message_index == 0)
+                    continue;
+                u64 const occupant = taken.contains(i) ? seated_npc(p, object.id(), i) : 0;
+                if(taken.contains(i) && !yields(p, occupant, cam))
                     continue;
                 /* A tank's side seats wait for its driver */
                 if(!driven && ((*seats)[i].flags & seat_flags::not_valid_without_driver) !=
@@ -334,14 +370,22 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
                 auto const& at = entry_point(p, vehicle, i);
                 if(!at || std::abs(at->z - feet.z) > seat_rise)
                     continue;
-                if(f32 d = glm::distance(Vecf2(*at), Vecf2(feet)); d < closest)
+                if(f32 d = glm::distance(Vecf2(*at), Vecf2(feet)); d < (occupant ? closest_yielded : closest))
                 {
-                    closest = d;
-                    chosen  = std::pair{object.id(), i};
+                    (occupant ? closest_yielded : closest) = d;
+                    (occupant ? yielded : chosen)          = seat_offer_t{object.id(), i, occupant};
                 }
             }
         }
-        return chosen;
+        return chosen ? chosen : yielded;
+    }
+
+    /* A rider who gets out when asked, and is looked at */
+    bool yields(Proxy& p, u64 rider, PlayerCamera const& cam)
+    {
+        auto const* body  = rider ? p.template get<ObjectPhysics>(rider) : nullptr;
+        auto const* model = rider ? p.template get<Model>(rider) : nullptr;
+        return body && body->yields && model && facing(cam, model->position) > ask_facing;
     }
 
     using seats_t = semantic::Span<blam::scn::unit::seat_t const>;
@@ -660,6 +704,8 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     static constexpr f32 vehicle_reach  = 6.f;  /* wu, from its origin: worth looking at its seats */
     static constexpr f32 seat_reach     = .9f;  /* wu, from the feet to a seat's entry point */
     static constexpr f32 seat_rise      = 1.2f; /* wu, how far above or below the feet an entry point may sit */
+    static constexpr f32 ask_facing     = .7f;  /* cosine to a rider it is looked at within */
+    static constexpr u64 ask_ticks      = 45;   /* how long a seat asked for is waited on */
     static constexpr f32 chase_height   = 1.2f;
     static constexpr f32 chase_distance = 3.5f;
     static constexpr f32 exit_distance  = 1.6f;
