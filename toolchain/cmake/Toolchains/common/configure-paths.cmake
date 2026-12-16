@@ -32,6 +32,8 @@ set(CMAKE_IGNORE_PATH /usr /usr/local)
 set(ENV{PKG_CONFIG_PATH} ${CMAKE_SYSROOT}/usr/lib/pkgconfig)
 set(ENV{PKG_CONFIG_LIBDIR} ${CMAKE_SYSROOT}/usr/lib/pkgconfig)
 set(ENV{PKG_CONFIG_SYSROOT_DIR} ${CMAKE_SYSROOT})
+# Keeps the sysroot prefix off vcpkg_installed's .pc paths
+set(ENV{PKG_CONFIG} ${CMAKE_CURRENT_LIST_DIR}/pkg-config-sysroot.sh)
 set(CMAKE_LIBRARY_ARCHITECTURE
     "${TOOLCHAIN_PREFIX}"
     CACHE STRING ""

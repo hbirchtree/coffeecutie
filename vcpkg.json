@@ -37,6 +37,7 @@
             "dependencies": [
                 { "name": "openal-soft", "platform": "osx | ios | windows | emscripten" },
                 { "name": "openal-soft", "features": ["alsa", "wave"], "platform": "linux" },
+                { "name": "openal-soft", "features": ["pipewire"], "platform": "linux & x64" },
                 { "name": "openal-soft", "features": ["oboe"], "platform": "android" },
                 { "name": "libvorbis" }
             ]

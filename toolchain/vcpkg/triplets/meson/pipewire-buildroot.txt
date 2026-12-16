@@ -1,0 +1,3 @@
+[project options]
+# Needs SO_TXTIME, newer than the sysroot's kernel headers
+avb = 'disabled'
