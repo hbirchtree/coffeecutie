@@ -2078,6 +2078,7 @@ struct ResourceLoader
             flight.shooter            = spawn.shooter;
             flight.power              = spawn.power;
             flight.target             = spawn.target;
+            flight.gate               = spawn.gate;
             flight.origin             = spawn.position;
             flight.end                = spawn.position;
             flight.velocity =
@@ -2116,9 +2117,10 @@ struct ResourceLoader
         netinfo.object       = object_tag.as_ref();
         netinfo.instance_id  = spawn.net_id;
 
-        for(auto const& model_id : mesh_data.models)
-            build_submodels(
-                p, ent, model, model_id, submodel, render_layer::world, 1, &object);
+        if(!spawn.gate)
+            for(auto const& model_id : mesh_data.models)
+                build_submodels(
+                    p, ent, model, model_id, submodel, render_layer::world, 1, &object);
 
         if(held)
             arm(p, ent.id(), *held, model, files);

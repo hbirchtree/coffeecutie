@@ -552,6 +552,7 @@ struct alignas(8) WeaponFire
         melee  = 0x2, /*!< A strike with `weapon` */
         windup = 0x4, /*!< Its swing only, the blow follows */
         zoomed = 0x8, /*!< Through a scope */
+        gate   = 0x10, /*!< Out of a gravity rifle's gate; the server's alone to send */
     } flags{none};
     u32 target{0};                 /*!< Net id of the unit aimed at, when not a player */
     u32 target_player{0xFFFFFFFF}; /*!< Its player index when it is */

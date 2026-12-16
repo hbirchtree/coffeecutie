@@ -297,7 +297,10 @@ void alloc_view_kick(compo::EntityContainer& e)
 {
     auto& kick        = e.register_subsystem_inplace<ViewKick>();
     kick.m_shot_queue = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<WeaponFireEvent>(
-        0, [&kick](GameEvent&, WeaponFireEvent* shot) { kick.m_shots.push_back(*shot); });
+        0, [&kick](GameEvent&, WeaponFireEvent* shot) {
+            if(!shot->gate)
+                kick.m_shots.push_back(*shot);
+        });
     kick.m_effect_queue = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<PlayerEffectEvent>(
         0, [&kick](GameEvent&, PlayerEffectEvent* ev) { kick.effect(*ev); });
 }

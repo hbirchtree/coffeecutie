@@ -920,9 +920,12 @@ struct PlayerController
         input.intent.crouch = held(InputIntent::crouch);
     }
 
-    /* A body its peer moves still switches weapons here */
+    /* A body its peer moves still switches weapons here, and charges a
+     * gravity rifle */
     void take_remote_swap(u64 id, PlayerInput& input)
     {
+        if(auto it = m_remote_inputs.find(id); it != m_remote_inputs.end())
+            input.intent.fire = (it->second.intents & InputIntent::fire) != InputIntent::none;
         auto& pressed = m_remote_presses[id];
         if((pressed & InputIntent::swap) != InputIntent::none)
             input.intent.swap = true;

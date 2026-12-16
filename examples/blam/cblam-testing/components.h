@@ -844,6 +844,7 @@ struct Projectile
     bool                         resting{false};  /* settled where it fell */
     bool                         flew_by{false};  /* past a local ear, heard */
     bool                         combined{false}; /* gone into a super detonation */
+    bool                         gate{false};     /* out of a gravity rifle's gate */
     /* Where it was fired and where it ended: a shot spent in its first tick
      * stays one frame more for its contrail to span the two */
     Vecf3 origin{};

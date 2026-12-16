@@ -420,6 +420,7 @@ struct SpawnObjectEvent
     libc_types::u64 shooter{0}; /*!< Projectiles: the player who fired them */
     libc_types::f32 power{1.f}; /*!< And how much of their damage they do */
     libc_types::u64 target{0};  /*!< Projectiles: the unit guided ones seek */
+    bool            gate{false}; /*!< Projectiles: out of a gate, GravityStorm draws it */
     Vecf3           velocity{};         /*!< wu/s, bodies with mass */
     Vecf3           angular_velocity{}; /*!< rad/s */
     libc_types::f32 lifetime{0.f};      /*!< seconds, 0 = until despawned */
@@ -570,6 +571,7 @@ struct WeaponFireEvent
     bool                 thrown{false}; /*!< By hand: `weapon` is the grenade's proj */
     bool                 melee{false};  /*!< A strike with `weapon`, nothing fired */
     bool                 windup{false}; /*!< A strike begun: its swing plays, nothing lands yet */
+    bool                 gate{false};   /*!< Out of a gravity rifle's gate: no gun's, so nothing kicks */
     bool                 zoomed{false}; /*!< Through a scope: a trigger with error only unzoomed has none */
     libc_types::f32      error{0.f};    /*!< How far held fire has spread it, 0 to 1 of the error angles */
     libc_types::f32      power{1.f};    /*!< How much of its damage it does: AI weapons do less */
