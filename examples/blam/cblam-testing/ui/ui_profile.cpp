@@ -415,7 +415,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto levels = [&e](std::u16string label, std::vector<float> steps, auto field) {
         std::vector<std::u16string> shown;
         for(size_t i = 0; i < steps.size(); i++)
-            shown.push_back(std::u16string(1, static_cast<char16_t>(u'1' + i)));
+        {
+            auto const number = std::to_string(i + 1);
+            shown.push_back(std::u16string(number.begin(), number.end()));
+        }
         return row_t{
             .label  = std::move(label),
             .values = std::move(shown),
@@ -526,12 +529,19 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto post = [](compo::EntityContainer& e) -> PostProcessParameters& {
         return e.subsystem_cast<PostProcessParameters>();
     };
+    /* Ten steps each side of 1, evenly spaced in log terms */
+    auto around_one = [](f32 low, f32 high) {
+        std::vector<float> steps;
+        for(int i = -10; i <= 10; i++)
+            steps.push_back(std::pow(i < 0 ? low : high, std::abs(i) / 10.f));
+        return steps;
+    };
     auto brightness = [&] {
-        return levels(u"BRIGHTNESS", {.6f, .8f, 1.f, 1.25f, 1.5f, 1.8f},
+        return levels(u"BRIGHTNESS", around_one(.3f, 2.f),
                       [post](compo::EntityContainer& e) -> float& { return post(e).user_exposure; });
     };
     auto gamma = [&] {
-        return levels(u"GAMMA", {.8f, .9f, 1.f, 1.1f, 1.25f, 1.4f},
+        return levels(u"GAMMA", around_one(.5f, 1.6f),
                       [post](compo::EntityContainer& e) -> float& { return post(e).user_gamma; });
     };
     /* Off where clip distances misbehave (Adreno) */
