@@ -409,6 +409,7 @@ struct alignas(8) SeatSync
         driver  = 0x1,
         exiting = 0x2, /*!< Playing the seat's exit */
         asking  = 0x4, /*!< A client's, on foot: wants the NPC in it out */
+        refused = 0x8, /*!< The server's, to the client that claimed this seat */
     };
 
     u32     player_idx{0};
