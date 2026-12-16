@@ -271,6 +271,7 @@ struct program_t
 
         m_buffer_locations.clear();
         m_uniform_locations.clear();
+        m_sampler_units.clear();
         m_explicit_uniform_state.clear();
         m_uniform_values.clear();
         m_block_bindings.clear();
@@ -699,6 +700,8 @@ struct program_t
 
     by_name<std::pair<u32, i32>> m_buffer_locations;
     by_name<u32>                 m_uniform_locations;
+    /* Unit each sampler uniform was last given; linking resets them */
+    std::vector<std::pair<std::string, u32>> m_sampler_units;
     /* Last value written per location; linking resets them */
     std::vector<std::vector<std::byte>> m_uniform_values;
     /* Binding point + 1 set per uniform block index; linking resets them */
