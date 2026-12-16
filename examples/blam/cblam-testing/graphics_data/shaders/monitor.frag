@@ -10,6 +10,7 @@ varying vec3 in_normal;
 varying vec3 in_view_dir;
 
 varying vec3 in_color;
+varying float in_clip;
 
 uniform vec4 material; /* Over the vertex colour; a = how metallic */
 /* What surrounds it where the screen has nothing to reflect */
@@ -89,6 +90,8 @@ vec4 screen_reflection(vec3 dir)
 
 void main()
 {
+    if(in_clip < 0.0)
+        discard;
     /* Painted colours are paler as metal; white stays as it is */
     vec3  albedo  = min(material.rgb * mix(in_color, vec3(1.0), 0.45), 1.0);
     vec3  normal  = normalize(in_normal);
