@@ -15,7 +15,7 @@
         "gles": [],
         "screenshot_quality": 60
     },
-    "comment": "Client side of the weapon fire test, see dummy_plug_net_fire_server.json. The screenshot catches the server's shots.",
+    "comment": "Client side of the weapon fire test, see dummy_plug_net_fire_server.json. The screenshot catches the server's shots. It goes through free camera to its place: the server holds a body on its feet to what it can run.",
     "time_base": "session",
     "frame_delta": 33.3,
     "events": [
@@ -41,6 +41,11 @@
                 -3,
                 90
             ],
+            "physics": false
+        },
+        {
+            "time": 9700,
+            "type": "camera",
             "physics": true
         },
         {

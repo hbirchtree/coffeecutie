@@ -15,7 +15,7 @@
         "gles": [],
         "screenshot_quality": 60
     },
-    "comment": "Client side of the vehicle weapon test, see dummy_plug_net_vehicle_server.json: it takes the warthog's gunner seat and fires its chaingun at the ghost.",
+    "comment": "Client side of the vehicle weapon test, see dummy_plug_net_vehicle_server.json: it takes the warthog's gunner seat and fires its chaingun at the ghost. It goes through free camera to its place: the server holds a body on its feet to what it can run.",
     "time_base": "session",
     "frame_delta": 33.3,
     "events": [
@@ -41,6 +41,11 @@
                 0,
                 90
             ],
+            "physics": false
+        },
+        {
+            "time": 9700,
+            "type": "camera",
             "physics": true
         },
         {
