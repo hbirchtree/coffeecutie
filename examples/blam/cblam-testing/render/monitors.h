@@ -11,6 +11,9 @@ struct surroundings_t
     Vecf3 sun{0.f, 0.f, 1.f};
 };
 
+/* For the monitor shader's clip_plane: everything is drawn */
+inline const Vecf4 no_clip_plane{0.f, 0.f, 0.f, 1.f};
+
 template<typename Proxy>
 surroundings_t surroundings_of(Proxy& p)
 {

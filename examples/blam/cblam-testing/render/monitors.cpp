@@ -271,7 +271,8 @@ struct CameraMonitors
                             {"model"sv}, semantic::SpanOne(monitor.transform)},
                         gfx::uniform_pair{
                             {"camera_position"sv},
-                            semantic::SpanOne<const Vecf3>(view.position)}),
+                            semantic::SpanOne<const Vecf3>(view.position)},
+                        gfx::uniform_pair{{"clip_plane"sv}, semantic::SpanOne(no_clip_plane)}),
                     gfx::make_uniform_list(
                         typing::graphics::ShaderStage::Fragment,
                         gfx::uniform_pair{

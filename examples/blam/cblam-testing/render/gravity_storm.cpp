@@ -161,6 +161,7 @@ struct GravityStorm
     /* The stick points along z, its pommel at z = -6.62 */
     static constexpr f32 stick_tail  = -6.62f;
     static constexpr f32 stick_mid   = .37f;
+    static constexpr f32 stick_tip   = 7.35f;
     static constexpr f32 stick_scale = .065f; /* ~.9 wu long */
     /* Over its vertex colours; a = how metallic */
     static inline const Vecf4 stick_material{1.2f, 1.15f, 1.1f, .9f};
@@ -211,10 +212,16 @@ struct GravityStorm
         }
     };
 
+    struct stick_t
+    {
+        Matf4 model;
+        Vecf4 clip{no_clip_plane}; /*!< Its gate, which hides what is behind it */
+    };
+
     gfx::api*                            m_api;
     std::vector<gravity_storm_t>         m_storms;
     std::map<u64, ring_charge_t>         m_charges;
-    std::vector<Matf4>                   m_sticks; /*!< Gates' shots in flight */
+    std::vector<stick_t>                 m_sticks; /*!< In flight, and waiting in gates */
     blam::tag_t const*                   m_gate_weapon{nullptr};
     surroundings_t                       m_surroundings;
     f32                                  m_ring_clock{0.f}; /*!< s, wraps hourly */
@@ -522,15 +529,15 @@ struct GravityStorm
     }
 
     /* The mesh at +X for its own +Z, `z` along it at the origin */
-    static Matf4 stick_at(f32 z, f32 size = 1.f)
+    static Matf4 stick_at(f32 z)
     {
         return glm::rotate(Matf4(1), glm::half_pi<f32>(), Vecf3{0, 1, 0}) *
-               glm::scale(Matf4(1), Vecf3(stick_scale * size)) *
+               glm::scale(Matf4(1), Vecf3(stick_scale)) *
                glm::translate(Matf4(1), Vecf3{0, 0, -z});
     }
 
     /* Those in flight, tip first with the pommel at the shot's exhaust, and
-     * one in each gate that has yet to fire */
+     * one in each gate that has yet to fire, slid out of it as it opens */
     void find_sticks(Proxy& p)
     {
         m_sticks.clear();
@@ -539,7 +546,7 @@ struct GravityStorm
         m_surroundings.horizon = glm::mix(m_surroundings.horizon, Vecf3(1.f), .5f) * stick_sky;
         for(auto const& entity : p.template select<Projectile, Model>())
             if(auto const& flight = entity.template get<Projectile>(); flight.gate && !flight.spent)
-                m_sticks.push_back(entity.template get<Model>().transform * stick_at(stick_tail));
+                m_sticks.push_back({entity.template get<Model>().transform * stick_at(stick_tail)});
         for(auto const& [id, charge] : m_charges)
         {
             Matf4 const aim =
@@ -547,8 +554,13 @@ struct GravityStorm
                 glm::rotate(Matf4(1), -std::asin(std::clamp(charge.look.z, -1.f, 1.f)), Vecf3{0, 1, 0});
             for(u32 i = charge.launched; i < charge.gates(); i++)
                 if(f32 const size = charge.size(i); size > 0.f)
+                {
+                    Vecf3 const at = gate_at(charge, i);
                     m_sticks.push_back(
-                        glm::translate(Matf4(1), gate_at(charge, i)) * aim * stick_at(stick_mid, size));
+                        {.model = glm::translate(Matf4(1), at) * aim *
+                                  stick_at(glm::mix(stick_tip, stick_mid, size)),
+                         .clip = Vecf4(charge.forward, -glm::dot(charge.forward, at))});
+                }
         }
     }
 
@@ -836,7 +848,7 @@ struct GravityStorm
                     typing::graphics::ShaderStage::Fragment, {"ssr_color"sv, 0}, last.color},
                 gfx::sampler_definition_t{
                     typing::graphics::ShaderStage::Fragment, {"ssr_depth"sv, ssr_depth_unit}, last.depth});
-        for(Matf4 const& model : m_sticks)
+        for(auto const& [model, clip] : m_sticks)
         {
             Vecf4 const        bounds{Vecf3(model[3]), stick_bounds};
             gfx::view_state    state   = view.state;
@@ -853,7 +865,8 @@ struct GravityStorm
                     typing::graphics::ShaderStage::Vertex,
                     gfx::uniform_pair{{"camera"sv}, semantic::SpanOne(view.camera)},
                     gfx::uniform_pair{{"model"sv}, semantic::SpanOne(model)},
-                    gfx::uniform_pair{{"camera_position"sv}, semantic::SpanOne(view.position)}),
+                    gfx::uniform_pair{{"camera_position"sv}, semantic::SpanOne(view.position)},
+                    gfx::uniform_pair{{"clip_plane"sv}, semantic::SpanOne(clip)}),
                 gfx::make_uniform_list(
                     typing::graphics::ShaderStage::Fragment,
                     gfx::uniform_pair{{"material"sv}, semantic::SpanOne(stick_material)},
@@ -864,6 +877,8 @@ struct GravityStorm
                     gfx::uniform_pair{{"ssr_params"sv}, semantic::SpanOne(last.params)},
                     gfx::uniform_pair{{"ssr_depth"sv}, semantic::SpanOne<const i32>(ssr_depth_unit)}),
                 samplers,
+                /* From behind the gate a cut stick shows nothing, not its inside */
+                gfx::cull_state{.front_face = false},
                 state,
                 stencil);
             if(res)
