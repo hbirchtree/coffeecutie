@@ -110,6 +110,13 @@ struct api
 
     /* --- Draw submission -------------------------------------------------- */
 
+    /* Draws seen for the first time are only recorded while this many bytes
+     * stay free; past that they go out as streamed ones do */
+    void reserve_memory(u32 bytes)
+    {
+        m_list_reserve = bytes;
+    }
+
     template<typename... StateList>
     inline std::optional<std::tuple<error, std::string_view>> submit(
         draw_command const& command, StateList&&... state_changes);
@@ -128,6 +135,7 @@ struct api
      * state. submit() records a list the first time it sees a given draw and
      * replays it thereafter; see detail::hash_draw in rhi_draw.h. */
     std::unordered_map<u64, display_list_t> m_display_lists;
+    u32                                     m_list_reserve{0};
 };
 
 } // namespace gexxo
