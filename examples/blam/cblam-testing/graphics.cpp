@@ -533,7 +533,8 @@ i32 blam_main()
                     auto split     = level.find(":");
                     auto profile   = level.substr(0, split);
                     auto ver_full  = level.substr(split + 1);
-                    auto ver_split = ver_full.find(":");
+                    /* es:2:0 or es:2.0 */
+                    auto ver_split = ver_full.find_first_of(":.");
                     auto major     = std::stoi(ver_full.substr(0, ver_split));
                     auto minor     = std::stoi(ver_full.substr(ver_split + 1));
                     return gleam::api::load_options_t{

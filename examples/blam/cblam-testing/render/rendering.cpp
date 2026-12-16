@@ -852,7 +852,8 @@ struct DrawListBuilder
     size_t align_for_gpu_padding(size_t size) const
     {
         u32 padding = m_api->limits().buffers.ubo_alignment;
-        if((size % padding) == 0)
+        /* Zero without UBOs (ES 2) */
+        if(padding == 0 || (size % padding) == 0)
             return size;
         u32 mask           = padding - 1;
         u32 unaligned_size = size & mask;
@@ -2229,7 +2230,8 @@ struct MeshRenderer
     size_t align_for_gpu_padding(size_t size) const
     {
         u32 padding = m_api->limits().buffers.ubo_alignment;
-        if((size % padding) == 0)
+        /* Zero without UBOs (ES 2) */
+        if(padding == 0 || (size % padding) == 0)
             return size;
         u32 mask           = padding - 1;
         u32 unaligned_size = size & mask;
@@ -6201,7 +6203,7 @@ void alloc_renderer(EntityContainer& container)
     container.register_subsystem_inplace<ScreenClear>();
     /* Others hook in either way; the ES 2.0 renderer just never calls them */
     container.register_subsystem_inplace<RenderHooks>();
-    if(api.api_version() == std::make_tuple<u32, u32>(2, 0))
+    if(std::get<0>(api.api_version()) == 2)
     {
         container
             .register_subsystem_inplace<LegacyMeshRenderer<halo_version>>();
@@ -6231,7 +6233,7 @@ void alloc_loading_screen(EntityContainer& container)
 {
 #ifndef DISABLE_LOADING_SCREEN
     auto& api = container.subsystem_cast<gfx::system>();
-    if(api.api_version() == std::make_tuple<u32, u32>(2, 0))
+    if(std::get<0>(api.api_version()) == 2)
         return;
     auto& screen = container.register_subsystem_inplace<LoadingScreen>();
     screen.load_resources(api);

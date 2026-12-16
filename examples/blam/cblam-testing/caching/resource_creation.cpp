@@ -1664,7 +1664,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
         {node_weight_name, 6},
     });
 
-    if(api.api_version() != std::make_tuple<u32, u32>(2, 0))
+    if(std::get<0>(api.api_version()) != 2)
     {
         resources.debug_lines = api.alloc_buffer(gfx::buffers::vertex, access);
         resources.debug_lines->alloc();
@@ -1754,7 +1754,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     }
 
     //    if constexpr(compile_info::platform::is_android)
-    if(api.api_version() != std::make_tuple(2u, 0u))
+    if(std::get<0>(api.api_version()) != 2)
     {
         auto const& features = api.feature_info().rendertarget;
 
