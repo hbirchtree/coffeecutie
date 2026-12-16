@@ -1398,6 +1398,7 @@ struct AnimationController
     {
         using fp_slot     = blam::antr::first_person_weapon;
         auto const& magic = files.container.magic;
+        ++m_fp_frame;
         for(auto ent : p.template select<Attachment, AnimationPlayback>())
         {
             auto& anim = ent.template get<AnimationPlayback>();
@@ -1456,14 +1457,25 @@ struct AnimationController
                     continue;
                 }
             }
-            /* Left alone a while, the hands check the weapon over */
-            auto& idle = m_fp_idle[ent.id()];
-            if(custom_playing(ent.id(), anim) || venting || (gun && gun->charging) || owner_moving(owner))
-                idle.waited = 0.f;
-            else if((idle.waited += dt) >= idle.wait && clip(fp_slot::posing) >= 0)
+            /* Left alone a while, the hands check the weapon over: one wait
+             * for all of the owner's models, so hands and weapon start it on
+             * the same frame */
+            auto& idle = m_fp_idle[owner];
+            if(idle.frame != m_fp_frame)
             {
-                idle.waited = 0.f;
-                idle.wait   = std::uniform_real_distribution<f32>(pose_wait_min, pose_wait_max)(m_pose_rng);
+                idle.frame  = m_fp_frame;
+                idle.waited = std::exchange(idle.busy, false) ? 0.f : idle.waited + dt;
+                idle.due    = idle.waited >= idle.wait;
+                if(idle.due)
+                {
+                    idle.waited = 0.f;
+                    idle.wait   = std::uniform_real_distribution<f32>(pose_wait_min, pose_wait_max)(m_pose_rng);
+                }
+            }
+            if(custom_playing(ent.id(), anim) || venting || (gun && gun->charging) || owner_moving(owner))
+                idle.busy = true;
+            else if(idle.due && clip(fp_slot::posing) >= 0)
+            {
                 apply(p, {.entity = ent.id(), .animation = clip(fp_slot::posing), .fade = blend_time});
                 continue;
             }
@@ -1980,10 +1992,14 @@ struct AnimationController
     static constexpr f32 pose_wait_min = 12.f, pose_wait_max = 24.f;
     struct fp_idle_t
     {
-        f32 waited{0.f};
-        f32 wait{pose_wait_min};
+        f32  waited{0.f};
+        f32  wait{pose_wait_min};
+        u64  frame{0};
+        bool busy{false}; /*!< Some model of the owner's was, this frame */
+        bool due{false};  /*!< Its models check the weapon this frame */
     };
-    std::map<u64, fp_idle_t> m_fp_idle; /*!< By fp model */
+    std::map<u64, fp_idle_t> m_fp_idle; /*!< By owner */
+    u64                      m_fp_frame{0};
     std::minstd_rand         m_pose_rng;
     struct fp_lag_t
     {
