@@ -1903,20 +1903,26 @@ def run_checkup(config, device_name):
         sys.exit(f"Error: --checkup only supports linux, android, and docker devices, not '{dev_type}'")
 
 
-def run_fsp_host():
+def run_fsp_host(root=None):
     src_dir = os.path.dirname(os.path.realpath(__file__))
-    target_dir = 'console-powerpc-eabi'
     target_dirs = []
-    if os.path.exists(f'{src_dir}/multi_build/{target_dir}-cube/bin'):
-        target_dirs = target_dirs + [
+    if root is not None:
+        target_dirs = [
             '-v',
-            f'{src_dir}/multi_build/{target_dir}-cube/bin/:/var/ftp/cube:ro'
+            f'{root}:/var/ftp:ro'
         ]
-    if os.path.exists(f'{src_dir}/multi_build/{target_dir}-rvl/bin'):
-        target_dirs = target_dirs + [
-            '-v',
-            f'{src_dir}/multi_build/{target_dir}-rvl/bin/:/var/ftp/rvl:ro'
-        ]
+    else:
+        target_dir = 'console-powerpc-eabi'
+        if os.path.exists(f'{src_dir}/multi_build/{target_dir}-cube/bin'):
+            target_dirs = target_dirs + [
+                '-v',
+                f'{src_dir}/multi_build/{target_dir}-cube/bin/:/var/ftp/cube:ro'
+            ]
+        if os.path.exists(f'{src_dir}/multi_build/{target_dir}-rvl/bin'):
+            target_dirs = target_dirs + [
+                '-v',
+                f'{src_dir}/multi_build/{target_dir}-rvl/bin/:/var/ftp/rvl:ro'
+            ]
     subprocess.run([
             'docker', 'run', '--rm',
             '-v', f'{src_dir}/toolchain/desktop/gamecube/fspd.conf:/etc/fspd.conf:ro',
@@ -2048,6 +2054,7 @@ def main():
                              'system specs, display, DRI/GPU devices, temperature '
                              'sensors, and pending apt updates')
     parser.add_argument('--fsp-host', action='store_true', help='Start a fspd instance to host GameCube or Wii binaries. Requires Docker')
+    parser.add_argument('--fsp-root', metavar='FSP_ROOT', default=None, help='Select a different root than the default build directories')
     parser.add_argument('--dry-run', action='store_true', help='Print commands that would be executed without running them')
     parser.add_argument('--log', metavar='FILE', default=None,
                         help='Write all received output (setup + program) to FILE')
@@ -2098,7 +2105,7 @@ def main():
         sys.exit(0)
 
     if args.fsp_host:
-        run_fsp_host()
+        run_fsp_host(root=args.fsp_root)
         sys.exit(0)
 
     devices = config.get('devices', {})
