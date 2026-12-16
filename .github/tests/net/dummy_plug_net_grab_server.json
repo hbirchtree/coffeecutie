@@ -39,6 +39,7 @@
         {
             "time": 9500,
             "type": "camera",
+            "physics": false,
             "position": [
                 100.0,
                 -148.0,
@@ -55,9 +56,9 @@
             "name": "server_view"
         },
         {
-            "time": 16500,
+            "time": 18500,
             "type": "dump_state"
         }
     ],
-    "end_time": 17000
+    "end_time": 19000
 }

@@ -32,7 +32,7 @@
         {
             "time": 2000,
             "type": "spawn_object",
-            "tag": "vehicles\\warthog\\mp_warthog",
+            "tag": "vehicles\\warthog\\warthog",
             "class": "vehi",
             "position": [
                 97.0,
