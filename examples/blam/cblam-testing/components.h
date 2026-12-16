@@ -920,6 +920,7 @@ struct ObjectPhysics
     bool  seated{false};     /*!< A script's rider: inside its vehicle, touching nothing */
     libc_types::u64 seated_in{0}; /*!< A script's rider: the vehicle */
     libc_types::i16 seat{-1};     /*!< A script's rider: the vehicle's seat */
+    bool  yields{false};     /*!< A rider: gets out for a player who asks, as the server has it */
     bool  recorded{false};   /*!< Driven by a script's recording: runs nobody down */
 
     /*! Vehicles, as of the last physics step */
@@ -1110,7 +1111,16 @@ struct PlayerInfo
         u64 vehicle{0};
         i16 seat{-1};
         u64 weapon{0}; /*!< The weapon's entity */
+        u64 occupant{0}; /*!< The unit in that seat, asked out of it first */
     } offered;
+
+    /*! The taken seat it asked for, until that is free */
+    struct
+    {
+        u64 vehicle{0};
+        i16 seat{-1};
+        u64 until{0}; /*!< Tick it gives up on it */
+    } asked;
 
     struct
     {

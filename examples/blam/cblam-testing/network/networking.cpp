@@ -4,6 +4,7 @@
 #include "world/devices.h"
 #include "ui/ui_profile.h"
 #include "network/networking.h"
+#include "player/gameplay.h"
 #include "game/random.h"
 #include "game/save_state.h"
 #include "network/relevance.h"
@@ -3486,7 +3487,15 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             net.sent_crouched    = info.crouched;
             net.sent_light       = lit(p, entity);
         }
-        if(SeatSync const seat = seat_of(p, info); sent.seat != seat)
+        SeatSync seat = seat_of(p, info);
+        if(info.riding.vehicle == 0 && info.asked.vehicle != 0)
+            if(auto const* vehicle = p.get<NetworkInfo>(info.asked.vehicle); vehicle && vehicle->instance_id != 0)
+            {
+                seat.vehicle = vehicle->instance_id;
+                seat.seat    = info.asked.seat;
+                seat.flags   = SeatSync::asking;
+            }
+        if(sent.seat != seat)
         {
             send_single(m_connection, Message<SeatSync>(SeatSync(seat)));
             sent.seat = seat;
@@ -4307,8 +4316,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
     /* A client's seat, as the server allows it: a living body near the
      * vehicle, a seat it has that nobody else holds, driving only from the
-     * driver's seat */
-    std::optional<SeatSync> may_seat(Proxy& p, u64 player, SeatSync seat)
+     * driver's seat. An `occupant` that yields it is to get out first */
+    std::optional<SeatSync> may_seat(Proxy& p, u64 player, SeatSync seat, u64& occupant)
     {
         auto const& info = *p.get<PlayerInfo>(player);
         if(seat.vehicle == 0)
@@ -4337,6 +4346,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 if(other.id() != player && other.get<PlayerInfo>().riding.vehicle == object.id() &&
                    other.get<PlayerInfo>().riding.seat == seat.seat)
                     return std::nullopt;
+            if(!same || info.riding.seat != seat.seat)
+                occupant = seated_npc(p, object.id(), seat.seat);
+            if(occupant && (info.riding.vehicle != 0 || !p.get<ObjectPhysics>(occupant)->yields))
+                return std::nullopt;
             using seat_flags_t = blam::scn::unit::seat_t::seat_flags_t;
             bool const driver = (seats.value()[seat.seat].flags & seat_flags_t::driver) != seat_flags_t::none;
             seat.flags = static_cast<SeatSync::flags_t>(
@@ -4397,6 +4410,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 {
                     rider.vehicle = vehicle->instance_id;
                     rider.seat    = physics.seat;
+                    rider.flags   = physics.yields ? RiderSync::yields : RiderSync::none;
                 }
             auto const sent = m_sent_riders.find(net.instance_id);
             if(rider.vehicle == 0 && sent == m_sent_riders.end())
@@ -4447,6 +4461,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         physics->seated    = vehicle != 0;
         physics->seated_in = vehicle;
         physics->seat      = vehicle ? rider.seat : -1;
+        physics->yields    = vehicle && rider.flags & RiderSync::yields;
         auto* anim = p.get<AnimationPlayback>(unit);
         if(!anim)
             return true;
@@ -5380,9 +5395,18 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             /* Only ever the sender's own players */
             for(auto const& seat : payload.values<SeatSync>())
                 if(auto* player = player_info.own(seat.player_idx))
-                    if(auto const allowed = may_seat(p, player->biped.id(), seat))
+                    if(u64 occupant = 0; auto const allowed = may_seat(p, player->biped.id(), seat, occupant))
                     {
                         auto& info = player->biped.get<PlayerInfo>();
+                        if(occupant)
+                        {
+                            GameEvent            ev{.type = GameEvent::UnitExitVehicle};
+                            UnitExitVehicleEvent exit{.unit = occupant};
+                            m_game_bus.inject(ev, &exit);
+                        }
+                        /* It claims the seat once it sees it free */
+                        if(allowed->flags & SeatSync::asking)
+                            continue;
                         /* Out as ours get out: the exit plays, then the server
                          * stands it at the seat and tells its owner */
                         if(allowed->vehicle == 0 && info.riding.vehicle != 0)

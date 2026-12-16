@@ -408,6 +408,7 @@ struct alignas(8) SeatSync
         none    = 0x0,
         driver  = 0x1,
         exiting = 0x2, /*!< Playing the seat's exit */
+        asking  = 0x4, /*!< A client's, on foot: wants the NPC in it out */
     };
 
     u32     player_idx{0};
@@ -426,9 +427,15 @@ struct alignas(8) RiderSync
     static constexpr auto message_type = MessageBase::RiderSync;
 
     u32 unit{0};    /*!< Net id */
-    u32 vehicle{0}; /*!< Net id, 0 = out of it */
-    i16 seat{-1};
-    u16 padding{0};
+    enum flags_t : u16
+    {
+        none   = 0x0,
+        yields = 0x1, /*!< Gets out for a player who asks */
+    };
+
+    u32     vehicle{0}; /*!< Net id, 0 = out of it */
+    i16     seat{-1};
+    flags_t flags{none};
     u32 padding2{0};
 
     bool operator==(RiderSync const&) const = default;
