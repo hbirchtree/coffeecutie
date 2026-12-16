@@ -2474,9 +2474,10 @@ struct MeshRenderer
         m_depth_rt->resize({0, 0, size.x, size.y});
         for(auto i : stl_types::range<u32>(m_players.size()))
         {
-            /* A little behind what is shaded, which must not lose to itself */
+            /* A little behind what is shaded, which must not lose to itself:
+             * the two programs round apart, most up close and far from origin */
             auto view         = get_view_state(i);
-            view.depth->range = {0.0, 1.0 - 1e-5};
+            view.depth->range = {0.0, 1.0 - 1e-3};
             gfx::cull_state cull{.front_face = true};
             auto const&     pass = builder.bsp_submit(i)[Pass_Opaque];
             for(auto const& draws : pass.draws)
