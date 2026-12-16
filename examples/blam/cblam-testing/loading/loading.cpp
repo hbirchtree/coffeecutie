@@ -265,6 +265,9 @@ struct ResourceLoader
              * new one */
             for(auto unit : p.template select<BipedStatus>())
                 unit.template get<BipedStatus>().coll = nullptr;
+            /* Players outlive the map; what they wore of it does not, however
+             * quick the next map's load */
+            forget_player_models(p);
         }
         BlamResources&    resources  = p.template subsystem<BlamResources>();
         BitmapCache<Ver>& bitm_cache = p.template subsystem<BitmapCache<Ver>>();
@@ -2984,6 +2987,30 @@ struct ResourceLoader
         return out;
     }
 
+    /* A player's model with nothing of a map left in it: the map's tags and
+     * LODs go with the map, and a LOD request on them would read freed data */
+    static void unmount(Model& model)
+    {
+        model.parts.clear();
+        model.tag        = nullptr;
+        model.model      = {};
+        model.lod_models = {};
+        model.lod_built  = 0;
+    }
+
+    /* The map's biped and view models go with it, mounted again from the next */
+    void forget_player_models(Proxy& p)
+    {
+        if(!biped_model.model.valid() && player_bipeds.empty() && first_person_models.empty())
+            return;
+        biped_model = {};
+        for(auto const& [player, _] : player_bipeds)
+            if(Model* model = p.template get<Model>(player))
+                unmount(*model);
+        player_bipeds.clear();
+        first_person_models.clear();
+    }
+
     /* Models follow biped_shown(), and are remounted after a map load */
     void reconcile_player_bipeds(Proxy& p, BlamFiles<Ver> const& files)
     {
@@ -2993,12 +3020,7 @@ struct ResourceLoader
         {
             /* The map's biped and view models go with it, mounted again from
              * the next one */
-            if(biped_model.model.valid() || !player_bipeds.empty() || !first_person_models.empty())
-            {
-                biped_model = {};
-                player_bipeds.clear();
-                first_person_models.clear();
-            }
+            forget_player_models(p);
             return;
         }
         if(biped_model.load_generation != files.load_generation)
@@ -3194,11 +3216,7 @@ struct ResourceLoader
             if(auto* equip = p.template get<BipedEquipment>(it->first))
                 *equip = {};
             if(Model* model = p.template get<Model>(it->first))
-            {
-                model->parts.clear();
-                model->tag   = nullptr;
-                model->model = {};
-            }
+                unmount(*model);
             it = player_bipeds.erase(it);
         }
         if(!doomed.empty())
