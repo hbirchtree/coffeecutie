@@ -604,6 +604,20 @@ void alloc_profile_provider(compo::EntityContainer& e)
         });
     };
 
+    auto output = [&e] {
+        using semantic::concepts::sound::output_mode_t;
+        return row_t{
+            .label  = u"OUTPUT",
+            .values = {u"HEADPHONES", u"2.0 SPEAKERS", u"5.1 SPEAKERS", u"7.1 SPEAKERS"},
+            .get    = [&e] { return static_cast<u16>(e.subsystem_cast<SoundPreferences>().output); },
+            .set    = [&e](u16 value) {
+                e.subsystem_cast<SoundPreferences>().output =
+                    static_cast<output_mode_t>(std::min<u16>(value, static_cast<u16>(output_mode_t::surround_7_1)));
+                save_settings(e);
+            },
+        };
+    };
+
     auto graphics = [&] {
         if(legacy)
             return std::vector<row_t>{enhanced(), resolution(), auto_quality(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
@@ -633,7 +647,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         };
         std::vector<row_t> pages;
         pages.push_back(page("graphics", u"GRAPHICS", graphics()));
-        pages.push_back(page("audio", u"AUDIO", {cut_dialogue()}));
+        pages.push_back(page("audio", u"AUDIO", {output(), cut_dialogue()}));
         std::vector<row_t> network{gateway()};
         if constexpr(NetworkConfig::direct_capable)
             network.push_back(relay_only());
@@ -661,6 +675,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         network.push_back(relay_only());
     data.bind_extra_rows("network_options_menu", std::move(network));
     std::vector<row_t> audio;
+    audio.push_back(output());
     audio.push_back(cut_dialogue());
     data.bind_extra_rows("audio_options_menu", std::move(audio));
 }

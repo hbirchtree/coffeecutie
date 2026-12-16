@@ -14,6 +14,7 @@
 #include <coffee/core/debug/formatting.h>
 #include <fmt/format.h>
 #include <algorithm>
+#include <array>
 #include <peripherals/stl/magic_enum.hpp>
 #include <peripherals/semantic/chunk.h>
 #include <peripherals/stl/string/hex.h>
@@ -43,6 +44,14 @@ constexpr u32 ALC_HRTF_DENIED_SOFT              = 0x0002;
 constexpr u32 ALC_HRTF_REQUIRED_SOFT            = 0x0003;
 constexpr u32 ALC_HRTF_HEADPHONES_DETECTED_SOFT = 0x0004;
 constexpr u32 ALC_HRTF_UNSUPPORTED_FORMAT_SOFT  = 0x0005;
+#endif
+#if !defined(ALC_OUTPUT_MODE_SOFT)
+constexpr u32 ALC_OUTPUT_MODE_SOFT  = 0x19AC;
+constexpr u32 ALC_STEREO_BASIC_SOFT = 0x19AE;
+constexpr u32 ALC_STEREO_UHJ_SOFT   = 0x19AF;
+constexpr u32 ALC_STEREO_HRTF_SOFT  = 0x19B2;
+constexpr u32 ALC_SURROUND_5_1_SOFT = 0x1504;
+constexpr u32 ALC_SURROUND_7_1_SOFT = 0x1506;
 #endif
 #if !defined(AL_DIRECT_CHANNELS_SOFT)
 constexpr u32 AL_DIRECT_CHANNELS_SOFT = 0x1033;
@@ -88,9 +97,12 @@ using GETSTRINGISOFT   = ALCchar* (*)(ALCdevice*, ALCenum, ALCsizei);
 using DEVICEPAUSESOFT  = void (*)(ALCdevice*);
 using DEVICERESUMESOFT = void (*)(ALCdevice*);
 
+using RESETDEVICESOFT  = ALCboolean (*)(ALCdevice*, const ALCint*);
+
 GETSTRINGISOFT   getStringiSOFT;
 DEVICEPAUSESOFT  devicePauseSOFT;
 DEVICERESUMESOFT deviceResumeSOFT;
+RESETDEVICESOFT  resetDeviceSOFT;
 
 const ALCchar* alcGetStringiSOFT(
     ALCdevice* device, ALCenum paramName, ALCsizei index)
@@ -521,6 +533,10 @@ std::optional<std::string> api::load(DeviceHandle&& device)
     }
     if(!has_extension("ALC_SOFT_HRTF") && device.enable_hrtf)
         cDebug("OpenAL HRTF requested, but not available");
+    m_hrtf_allowed = device.enable_hrtf;
+    m_output_modes = has_extension("ALC_SOFT_output_mode");
+    if(has_extension("ALC_SOFT_HRTF"))
+        get_proc("alcResetDeviceSOFT", resetDeviceSOFT);
     if(has_extension("ALC_SOFT_pause_device"))
     {
         get_proc("alcDevicePauseSOFT", devicePauseSOFT);
@@ -641,6 +657,39 @@ std::string api::device()
         return ext_name;
     else
         return "OpenAL device";
+}
+
+bool api::set_output(output_mode_t mode)
+{
+    /* Loopback and web devices keep the format they were opened with */
+    if(!m_device || !resetDeviceSOFT || !m_output_modes || m_loopback.has_value())
+        return false;
+#if defined(COFFEE_EMSCRIPTEN)
+    if(m_web_output)
+        return false;
+#endif
+    bool const   hrtf = mode == output_mode_t::headphones && m_hrtf_allowed;
+    ALCint const out  = mode == output_mode_t::surround_5_1 ? ALC_SURROUND_5_1_SOFT
+                        : mode == output_mode_t::surround_7_1 ? ALC_SURROUND_7_1_SOFT
+                        : hrtf                                ? ALC_STEREO_HRTF_SOFT
+                        : mode == output_mode_t::stereo       ? ALC_STEREO_UHJ_SOFT
+                                                              : ALC_STEREO_BASIC_SOFT;
+    std::array<ALCint, 5> const attrs{
+        static_cast<ALCint>(ALC_OUTPUT_MODE_SOFT),
+        out,
+        static_cast<ALCint>(ALC_HRTF_SOFT),
+        hrtf ? ALC_TRUE : ALC_FALSE,
+        0,
+    };
+    if(!resetDeviceSOFT(m_device, attrs.data()))
+    {
+        cWarning("OpenAL: output mode {:#x} refused: {}", out, current_error());
+        return false;
+    }
+    ALCint got{};
+    alcGetIntegerv(m_device, ALC_OUTPUT_MODE_SOFT, 1, &got);
+    cDebug("OpenAL: output mode {:#x}, asked for {:#x}", got, out);
+    return true;
 }
 
 void api::resume_playback()

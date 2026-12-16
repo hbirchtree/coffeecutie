@@ -146,6 +146,15 @@ struct DummyInfo
     libc_types::f32 speed{1.f};
 };
 
+/* What the mix is decoded for */
+enum class output_mode_t : ::libc_types::u8
+{
+    headphones,   /*!< HRTF */
+    stereo,       /*!< UHJ, a wide image on two speakers */
+    surround_5_1,
+    surround_7_1,
+};
+
 struct DeviceHandle
 {
     std::optional<std::string> name;

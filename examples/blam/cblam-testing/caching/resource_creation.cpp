@@ -142,6 +142,7 @@ void save_settings(compo::EntityContainer& e)
     if(!sound.is_object())
         sound = json::object();
     sound["cutLines"] = e.subsystem_cast<SoundPreferences>().cut_lines;
+    sound["output"]   = std::string(magic_enum::enum_name(e.subsystem_cast<SoundPreferences>().output));
     auto& network = config["network"];
     if(!network.is_object())
         network = json::object();
@@ -237,6 +238,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         };
         config["sound"] = {
             {"cutLines", e.subsystem_cast<SoundPreferences>().cut_lines},
+            {"output", std::string(magic_enum::enum_name(e.subsystem_cast<SoundPreferences>().output))},
         };
         config["network"] = {
             {"gateway", current_gateway},
@@ -295,6 +297,9 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         {
             auto& sound     = e.subsystem_cast<SoundPreferences>();
             sound.cut_lines = config["sound"].value("cutLines", sound.cut_lines);
+            if(auto output = magic_enum::enum_cast<semantic::concepts::sound::output_mode_t>(
+                   config["sound"].value("output", std::string())))
+                sound.output = *output;
         }
         if(config.contains("userPreferences"))
         {

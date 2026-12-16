@@ -338,8 +338,14 @@ struct api
         detail::check_error("alDistanceModel");
     }
 
+    /*! Resets the device for another output, false where it cannot */
+    bool set_output(output_mode_t mode);
+
   protected:
     void resume_playback();
+
+    bool m_output_modes{false}; /*!< ALC_SOFT_output_mode */
+    bool m_hrtf_allowed{true};  /*!< DeviceHandle::enable_hrtf */
 
     ALCdevice*  m_device{nullptr};
     ALCcontext* m_context{nullptr};

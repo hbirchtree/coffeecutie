@@ -3,6 +3,8 @@
 #include "data.h"
 #include "game_events.h"
 
+#include <peripherals/concepts/sound_api.h>
+
 struct SoundEvent
 {
     enum type_t
@@ -108,6 +110,8 @@ struct SoundPreferences : compo::SubsystemBase
     f32 master_volume{1.f};
     /* Play the permutations the tags skip: lines recorded and left out */
     bool cut_lines{false};
+    /* Applied by resetting the device */
+    semantic::concepts::sound::output_mode_t output{semantic::concepts::sound::output_mode_t::headphones};
 };
 
 void alloc_sound_system(compo::EntityContainer& e, bool enabled);

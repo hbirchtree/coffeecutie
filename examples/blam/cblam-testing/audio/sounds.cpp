@@ -663,6 +663,8 @@ struct SoundSystem
         snd.listener().template set_property<oaf::listener_property::gain>(
             sound_pref->master_volume);
         m_cut_lines = sound_pref->cut_lines;
+        if(std::exchange(m_output, sound_pref->output) != sound_pref->output)
+            snd.set_output(sound_pref->output);
 
         f32 dt = 0.f;
         if(!first_frame)
@@ -871,6 +873,8 @@ struct SoundSystem
 
     std::minstd_rand m_permutation_rng{std::random_device{}()};
     bool m_cut_lines{false}; /*!< SoundPreferences::cut_lines, as of this frame */
+    /* What the device was opened for, see oaf::api::load */
+    semantic::concepts::sound::output_mode_t m_output{semantic::concepts::sound::output_mode_t::headphones};
 
     f32 random_in(Vecf2 bounds)
     {
