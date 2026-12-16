@@ -2109,6 +2109,9 @@ struct ResourceLoader
         }
         model.origin_object = &object_tag;
         init_lods(p, model, object);
+        /* A gate's shot has no model of its own at any distance */
+        if(spawn.gate)
+            model.lod_built = 0x1F;
         model.position      = spawn.position;
         model.rotation      = spawn.rotation;
         model.update_matrix();
