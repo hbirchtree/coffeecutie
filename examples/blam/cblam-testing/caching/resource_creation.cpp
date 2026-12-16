@@ -1360,7 +1360,9 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      };
                      gbus.process(event, &load);
                  }
-                 if(ev.event == "sync")
+                 /* SaveState releases "checkpoint" itself once the world is back */
+                 if(ev.event == "sync" && !(ev.data.value("name", std::string()) == "checkpoint" &&
+                                            e.subsystem_cast<SaveState>().loading()))
                  {
                      GameEvent      event{GameEvent::SyncPoint};
                      SyncPointEvent sync{
