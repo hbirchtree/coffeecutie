@@ -20,8 +20,8 @@ enum level_t : libc_types::u8
 enum cause_t : libc_types::u8
 {
     unknown,
-    gpu, /*!< Drawing less made frames faster */
-    cpu, /*!< Drawing less did not */
+    gpu, /*!< GPU busy most of the frame, or drawing less made frames faster */
+    cpu, /*!< GPU idle much of the frame, or drawing less did not help */
 };
 } // namespace pressure
 
@@ -44,9 +44,43 @@ struct FrameCauseEvent
     pressure::cause_t cause{pressure::unknown};
 };
 
+using GpuFrameTimeManifest
+    = compo::SubsystemManifest<empty_list_t, type_list_t<gfx::system, const RenderingParameters>, empty_list_t>;
+
+/*! GPU time of each frame, from the first draw to the swap, while
+ *  RenderingParameters::auto_quality_fps is set; results come in a few frames
+ *  late. Nothing when the context cannot time it */
+struct GpuFrameTime : compo::RestrictedSubsystem<GpuFrameTime, GpuFrameTimeManifest>
+{
+    using type  = GpuFrameTime;
+    using Proxy = compo::proxy_of<GpuFrameTimeManifest>;
+
+    libc_types::f32 last_ms{0.f}; /*!< Newest frame timed */
+    libc_types::u32 samples{0};   /*!< Frames timed so far */
+
+    GpuFrameTime()
+    {
+        /* Just above the window's swap (128): its start hook runs before the
+         * others draw, and its end hook after */
+        priority = 129;
+    }
+
+    bool main_thread_only() const override
+    {
+        return true;
+    }
+
+    void start_restricted(Proxy& p, time_point const&);
+    void end_restricted(Proxy& p, time_point const&);
+
+  private:
+    gfx::span_timer_t m_timer;
+    bool              m_tried{false};
+};
+
 using FramePressureManifest = compo::SubsystemManifest<
     empty_list_t,
-    type_list_t<const RenderingParameters, const LoadingStatus, GameEventBus>,
+    type_list_t<const RenderingParameters, const LoadingStatus, const GpuFrameTime, GameEventBus>,
     empty_list_t>;
 
 /*! How far whole frames, swap to swap, run over
@@ -60,6 +94,7 @@ struct FramePressure : compo::RestrictedSubsystem<FramePressure, FramePressureMa
     pressure::level_t level{pressure::nominal};
     pressure::cause_t cause{pressure::unknown};
     libc_types::f32   frame_ms{0.f};  /*!< Smoothed */
+    libc_types::f32   gpu_ms{0.f};    /*!< Smoothed; 0 while not timed */
     libc_types::f32   target_ms{0.f}; /*!< 0 while off */
 
     FramePressure()
@@ -80,8 +115,11 @@ struct FramePressure : compo::RestrictedSubsystem<FramePressure, FramePressureMa
     friend void alloc_frame_pressure(compo::EntityContainer&);
 
     pressure::cause_t                     m_learned{pressure::unknown};
+    pressure::cause_t                     m_measured{pressure::unknown};
     std::chrono::steady_clock::time_point m_last{};
     libc_types::f32                       m_since{0.f};
+    libc_types::f32                       m_gpu_age{0.f}; /*!< s since a GPU sample */
+    libc_types::u32                       m_gpu_seen{0};
 };
 
 void alloc_frame_pressure(compo::EntityContainer& e);

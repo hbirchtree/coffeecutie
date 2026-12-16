@@ -359,3 +359,145 @@ system::gpu_timer_t::~gpu_timer_t()
 }
 
 } // namespace gleam
+
+namespace gleam {
+
+#if GLEAM_MAX_VERSION >= 0x300 || GLEAM_MAX_VERSION_ES >= 0x300
+#define GLEAM_SPAN_TIMER 1
+#endif
+
+/* GL_GPU_DISJOINT_EXT */
+constexpr u32 gpu_disjoint_ext = 0x8FBB;
+
+bool span_timer_t::alloc([[maybe_unused]] api& api)
+{
+    dealloc();
+#if defined(GLEAM_SPAN_TIMER)
+    auto const exts     = api.extensions();
+    auto const type     = api.api_type();
+    auto [major, minor] = api.api_version();
+    if(type == api_type_t::es)
+        m_disjoint = major >= 3 && exts.contains("GL_EXT_disjoint_timer_query");
+    else if(type == api_type_t::webgl)
+        m_disjoint = major >= 3 && (exts.contains("EXT_disjoint_timer_query_webgl2") ||
+                                    exts.contains("GL_EXT_disjoint_timer_query_webgl2"));
+#if GLEAM_MAX_VERSION >= 0x330
+    m_timestamps = type == api_type_t::core &&
+                   (major > 3 || (major == 3 && minor >= 3) || exts.contains("GL_ARB_timer_query"));
+#endif
+    m_available = m_timestamps || m_disjoint;
+    if(!m_available)
+        return false;
+    for(auto& span : m_queries)
+        for(auto& query : span)
+            cmd::gen_queries(SpanOne<u32>(query));
+#endif
+    return m_available;
+}
+
+void span_timer_t::dealloc()
+{
+#if defined(GLEAM_SPAN_TIMER)
+    if(m_available)
+    {
+        if(m_open && !m_timestamps)
+            cmd::end_query(group::query_target::time_elapsed);
+        for(auto& span : m_queries)
+            for(auto& query : span)
+                cmd::delete_queries(SpanOne<u32>(query));
+    }
+#endif
+    *this = {};
+}
+
+void span_timer_t::begin()
+{
+    if(!m_available || m_open || m_waiting == ring_size)
+        return;
+#if defined(GLEAM_SPAN_TIMER)
+    auto const next = (m_oldest + m_waiting) % ring_size;
+    m_stale &= ~(1u << next);
+#if GLEAM_MAX_VERSION >= 0x330
+    if(m_timestamps)
+        cmd::query_counter(m_queries[next][0], group::query_counter_target::timestamp);
+    else
+#endif
+        cmd::begin_query(group::query_target::time_elapsed, m_queries[next][0]);
+    m_open = true;
+#endif
+}
+
+void span_timer_t::end()
+{
+    if(!m_open)
+        return;
+#if defined(GLEAM_SPAN_TIMER)
+#if GLEAM_MAX_VERSION >= 0x330
+    if(m_timestamps)
+        cmd::query_counter(m_queries[(m_oldest + m_waiting) % ring_size][1], group::query_counter_target::timestamp);
+    else
+#endif
+        cmd::end_query(group::query_target::time_elapsed);
+#endif
+    m_open = false;
+    m_waiting++;
+}
+
+std::optional<f32> span_timer_t::collect()
+{
+    std::optional<f32> newest;
+#if defined(GLEAM_SPAN_TIMER)
+    if(m_disjoint)
+    {
+        i32 disjoint = 0;
+        cmd::get_integerv(static_cast<group::get_prop>(gpu_disjoint_ext), SpanOne(disjoint));
+        /* Spans open or waiting across it are meaningless */
+        if(disjoint)
+            m_stale = (1u << ring_size) - 1u;
+    }
+    for(; m_waiting > 0; m_waiting--, m_oldest = (m_oldest + 1) % ring_size)
+    {
+        auto const& span  = m_queries[m_oldest];
+        u32         ready = 0;
+        /* Timestamps land in order, so the last one says for both */
+        cmd::get_query_objectuiv(
+            span[m_timestamps ? 1 : 0], group::query_object_parameter_name::query_result_available, SpanOne(ready));
+        if(!ready)
+            break;
+        m_stuck = 0;
+        f32 ns = 0.f;
+#if GLEAM_MAX_VERSION >= 0x330
+        if(m_timestamps)
+        {
+            u64 start = 0, end = 0;
+            cmd::get_query_objectui64v(span[0], group::query_object_parameter_name::query_result, SpanOne(start));
+            cmd::get_query_objectui64v(span[1], group::query_object_parameter_name::query_result, SpanOne(end));
+            ns = end > start ? static_cast<f32>(end - start) : 0.f;
+        } else
+#endif
+        {
+            u32 elapsed = 0;
+            cmd::get_query_objectuiv(span[0], group::query_object_parameter_name::query_result, SpanOne(elapsed));
+            ns = static_cast<f32>(elapsed);
+        }
+        if(!(m_stale & (1u << m_oldest)))
+            newest = ns / 1e6f;
+    }
+    /* Results that never come (a GPU reset) would hold the ring forever;
+     * start over on fresh queries */
+    if(m_waiting == ring_size && !m_open && ++m_stuck > 120)
+    {
+        for(auto& span : m_queries)
+            for(auto& query : span)
+            {
+                cmd::delete_queries(SpanOne<u32>(query));
+                cmd::gen_queries(SpanOne<u32>(query));
+            }
+        m_waiting = 0;
+        m_stuck   = 0;
+    }
+#endif
+    return newest;
+}
+
+} // namespace gleam

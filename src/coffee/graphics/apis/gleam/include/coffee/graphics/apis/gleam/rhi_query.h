@@ -7,6 +7,9 @@
 
 #include <glw/extensions/EXT_disjoint_timer_query.h>
 
+#include <array>
+#include <optional>
+
 namespace gleam {
 namespace detail {
 
@@ -300,4 +303,47 @@ struct query_t
 
 } // namespace ext_disjoint_timer
 #endif
+
+struct api;
+
+/*!
+ * GPU time of spans of work, one at a time, from a small ring of queries read
+ * only once their results are in, so nothing waits. Timestamps on core GL 3.3
+ * or ARB_timer_query, as TIME_ELAPSED cannot nest within gpu_timer_t scopes;
+ * TIME_ELAPSED on GL ES 3 with EXT_disjoint_timer_query and WebGL 2 with
+ * EXT_disjoint_timer_query_webgl2. Otherwise unavailable
+ */
+struct span_timer_t
+{
+    /* False when the context cannot time spans */
+    bool alloc(api& api);
+    void dealloc();
+
+    inline bool available() const
+    {
+        return m_available;
+    }
+
+    /* Skipped while every query still waits on its result */
+    void begin();
+    void end();
+    /* ms of the newest span finished since the last call; spans the GPU was
+     * disjoint across are dropped */
+    std::optional<f32> collect();
+
+  private:
+    static constexpr size_t ring_size = 4;
+
+    /* Start and end timestamps, or a TIME_ELAPSED query and nothing */
+    std::array<std::array<u32, 2>, ring_size> m_queries{};
+    size_t m_oldest{0};  /*!< First span waiting */
+    size_t m_waiting{0}; /*!< Spans waiting on results */
+    u32    m_stale{0};   /*!< Bit per span to drop */
+    u32    m_stuck{0};   /*!< Collects with a full ring and nothing in */
+    bool   m_open{false};
+    bool   m_available{false};
+    bool   m_timestamps{false};
+    bool   m_disjoint{false}; /*!< GPU_DISJOINT_EXT */
+};
+
 } // namespace gleam
