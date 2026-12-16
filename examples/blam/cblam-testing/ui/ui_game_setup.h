@@ -34,6 +34,7 @@ struct GameSetup : compo::SubsystemBase
     std::string     server_password{}; /*!< Hosting: what joiners must give; empty for none */
     libc_types::i32 lobby_countdown{-1}; /*!< Seconds to the start a joined lobby was told, -1 for none */
     bool            in_lobby{false}; /*!< The lobby screen is open, a host's or a joined one's */
+    bool            coop{false};     /*!< Its players play a campaign level, at `difficulty` */
     game_type_t     game_type{game_type_t::slayer};
     /* Capture the flag's variant, defaults as the first built-in one */
     bool            ctf_flag_at_home{false};     /*!< A capture needs the team's own flag home */

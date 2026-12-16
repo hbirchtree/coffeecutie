@@ -96,6 +96,8 @@ constexpr std::array<std::string_view, 19> all_multiplayer_maps = {
     "timberland",
     "gephyrophobia",
 };
+/* A LobbyGame at or below this is the campaign, less its difficulty */
+constexpr libc_types::i32 lobby_coop = -100;
 constexpr bool xbox_menus       = std::is_same_v<halo_version, blam::xbox_version_t>;
 constexpr libc_types::u16 max_bots = 255;
 constexpr std::array<char const*, 4> bot_skills = {"EASY", "NORMAL", "HEROIC", "LEGENDARY"};
@@ -411,7 +413,7 @@ libc_types::i32 pregame_directions(compo::EntityContainer& e)
     /* The host is in, seated or not */
     if(std::max<size_t>(lobby.seated_controllers().size(), 1) + others < 2)
         return pregame_text::waiting_for_player;
-    if(setup.game_type != GameSetup::game_type_t::ctf || others > 0)
+    if(setup.coop || setup.game_type != GameSetup::game_type_t::ctf || others > 0)
         return pregame_text::blank;
     return lobby.both_teams() ? pregame_text::choose_teams : pregame_text::form_two_teams;
 }
@@ -431,21 +433,40 @@ std::vector<std::u16string> const& lobby_words(compo::EntityContainer& e)
     return words;
 }
 
-/* The game about to start, in a box at `x, y`: map and game type pictures,
- * then map, game, players and score limit */
-std::vector<UIDataSource::canvas_t::element_t> game_summary(
-    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup, size_t players, f32 x, f32 y)
+/* What the lobby is for: its map's and game's pictures and names */
+struct lobby_game_t
+{
+    char const*                map_pictures;
+    u16                        map_picture;
+    std::optional<u16>         game_picture;
+    std::u16string             map, game, goal;
+};
+
+lobby_game_t lobby_game(compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup)
 {
     using input_t = blam::ui_element::data_function_t;
-    static std::vector<std::u16string> maps;
+    static std::vector<std::u16string> maps, levels, difficulties;
     if(maps.empty())
-        maps = strings_of(e, "ui\\shell\\main_menu\\mp_map_list");
-    auto const& words  = lobby_words(e);
-    auto const  number = [](auto value) { return utf8::utf8to16(std::to_string(value)); };
-    auto const  word   = [&](i32 at) {
-        return at >= 0 && static_cast<size_t>(at) < words.size() ? words[static_cast<size_t>(at)] : std::u16string();
+    {
+        maps         = strings_of(e, "ui\\shell\\main_menu\\mp_map_list");
+        levels       = strings_of(e, "ui\\shell\\main_menu\\map_list");
+        difficulties = strings_of(e, "ui\\shell\\main_menu\\player_profiles_select\\difficulty_names");
+    }
+    auto const at = [](std::vector<std::u16string> const& strings, size_t i) {
+        return i < strings.size() ? strings[i] : std::u16string();
     };
-    auto const picked = [&](input_t input) {
+    if(setup.coop)
+    {
+        auto const level = static_cast<size_t>(std::ranges::find(campaign_maps, setup.lobby_map) - campaign_maps.begin());
+        return {
+            .map_pictures = "ui\\shell\\bitmaps\\sp_levels",
+            .map_picture  = static_cast<u16>(level),
+            .map          = at(levels, level),
+            .game         = at(difficulties, setup.difficulty),
+        };
+    }
+    auto const& words  = lobby_words(e);
+    auto const  picked = [&](input_t input) {
         auto const* pick = data.index(input);
         return pick ? (*pick)().value_or(0) : 0;
     };
@@ -453,25 +474,63 @@ std::vector<UIDataSource::canvas_t::element_t> game_summary(
     auto const ruleset = [&] {
         auto const* text = data.index_text(input_t::mp_set_textbox_game_ruleset);
         auto        name = text ? (*text)(picked(input_t::mp_set_textbox_game_ruleset)) : std::u16string();
-        return name.empty() ? word(picked(input_t::mp_set_textbox_game_ruleset)) : name;
+        return name.empty() ? at(words, static_cast<size_t>(picked(input_t::mp_set_textbox_game_ruleset))) : name;
     };
     auto const map  = multiplayer_map_index(setup.lobby_map);
     auto const goal = score_goal(setup);
     return {
+        .map_pictures = "ui\\shell\\bitmaps\\mp_map_grafix",
+        .map_picture  = map.value_or(static_cast<u16>(multiplayer_maps.size())),
+        .game_picture = static_cast<u16>(picked(input_t::mp_set_bitmap_for_ruleset)),
+        .map          = map ? at(maps, *map) : utf8::utf8to16(setup.lobby_map),
+        .game         = ruleset(),
+        .goal         = goal ? utf8::utf8to16(std::to_string(goal->limit)) + u" " +
+                                   at(words, static_cast<size_t>(pregame_text::captures + goal->unit))
+                             : std::u16string(),
+    };
+}
+
+/* The game about to start, in a box at `x, y`: map and game type pictures,
+ * then map, game, players and score limit; a level's name takes two lines */
+std::vector<UIDataSource::canvas_t::element_t> game_summary(
+    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup, size_t players, f32 x, f32 y)
+{
+    auto const& words = lobby_words(e);
+    auto const  word  = [&](size_t at) { return at < words.size() ? words[at] : std::u16string(); };
+    auto const  count = utf8::utf8to16(std::to_string(players));
+    auto const  game  = lobby_game(e, data, setup);
+    std::vector<UIDataSource::canvas_t::element_t> out = {
         {.box = {x, y, 312, 274}, .bitmap = "ui\\shell\\bitmaps\\sel_list_desc_bkd", .content = {220, 335}},
-        {.box    = {x + 12, y + 14, 139, 113},
-         .bitmap = "ui\\shell\\bitmaps\\mp_map_grafix",
-         .image  = map.value_or(static_cast<u16>(multiplayer_maps.size()))},
-        {.box    = {x + 159, y + 14, 139, 113},
-         .bitmap = "ui\\shell\\bitmaps\\game_type_grafix",
-         .image  = static_cast<u16>(picked(input_t::mp_set_bitmap_for_ruleset))},
-        {.box  = {x + 14, y + 140, 145, 130},
-         .text = word(10) + u"\n" + word(9) + u"\n" + word(pregame_text::players) + u"\n" + word(14)},
-        {.box  = {x + 160, y + 140, 150, 130},
-         .text = (map ? maps[*map] : utf8::utf8to16(setup.lobby_map)) + u"\n" + ruleset() + u"\n" +
-                 number(players) + u"\n" +
-                 (goal ? number(goal->limit) + u" " + word(pregame_text::captures + goal->unit) : std::u16string()),
-         .bright = true},
+        {.box = {x + 12, y + 14, 139, 113}, .bitmap = game.map_pictures, .image = game.map_picture},
+    };
+    if(game.game_picture)
+        out.push_back({.box    = {x + 159, y + 14, 139, 113},
+                       .bitmap = "ui\\shell\\bitmaps\\game_type_grafix",
+                       .image  = *game.game_picture});
+    if(setup.coop)
+    {
+        out.push_back({.box = {x + 14, y + 136, 284, 48}, .text = game.map, .bright = true});
+        out.push_back({.box = {x + 14, y + 188, 145, 80}, .text = u"DIFFICULTY\n" + word(pregame_text::players)});
+        out.push_back({.box = {x + 160, y + 188, 150, 80}, .text = game.game + u"\n" + count, .bright = true});
+        return out;
+    }
+    out.push_back({.box  = {x + 14, y + 140, 145, 130},
+                   .text = word(10) + u"\n" + word(9) + u"\n" + word(pregame_text::players) + u"\n" + word(14)});
+    out.push_back({.box    = {x + 160, y + 140, 150, 130},
+                   .text   = game.map + u"\n" + game.game + u"\n" + count + u"\n" + game.goal,
+                   .bright = true});
+    return out;
+}
+
+/* The same in what two joined machines' boxes leave free of their column */
+std::vector<UIDataSource::canvas_t::element_t> game_card(
+    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup)
+{
+    auto const game = lobby_game(e, data, setup);
+    return {
+        {.box = {326, 308, 104, 85}, .bitmap = game.map_pictures, .image = game.map_picture, .content = {139, 113}},
+        {.box = {438, 306, 150, 44}, .text = game.map, .bright = true},
+        {.box = {438, 350, 150, 44}, .text = game.game + u"\n" + game.goal},
     };
 }
 
@@ -588,7 +647,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.on_function(func_t::dispose_sp_level_list, ok);
     data.on_function(func_t::solo_level_set_map, ok);
 
-    data.on_function(func_t::mp_level_list_initialize, [&e, mp_maps, custom_maps](UIFunctionCall const&) {
+    data.on_function(func_t::mp_level_list_initialize, [&e, &setup, mp_maps, custom_maps](UIFunctionCall const&) {
+        setup.coop            = false;
         mp_maps->entries      = available_maps(e, multiplayer_maps);
         mp_maps->custom       = *custom_maps;
         for(size_t i = 0; i < mp_maps->custom.size(); i++)
@@ -625,7 +685,23 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         return ui_result_t::ok;
     });
 
-    auto start_campaign = [&e, &setup, levels](UIFunctionCall const& call) {
+    auto const campaign_map = [&setup, levels]() -> std::optional<std::string_view> {
+        /* A profile with nothing played skips the level list: a new campaign */
+        if(levels->entries.empty())
+            return campaign_maps[0];
+        if(setup.level >= levels->entries.size())
+            return std::nullopt;
+        return campaign_maps[levels->entries[setup.level]];
+    };
+    auto const load_campaign = [&e, &setup](std::string const& map) {
+        Coffee::Logging::cDebug(
+            "UI: campaign {} on difficulty {}", map, setup.difficulty);
+        setup.start(map);
+        /* The same mission and difficulty go on from its checkpoint */
+        if(auto const saved = saved_campaign(); saved && saved->first == map && saved->second == setup.difficulty)
+            e.subsystem_cast<SaveState>().load_file(SaveState::checkpoint_path(), SaveState::file_settle_frames, map);
+    };
+    auto start_campaign = [&e, &setup, campaign_map, load_campaign](UIFunctionCall const& call) {
         /* The controllers that picked a profile play, seated in the order
          * they picked; the one starting at least, first if it picked none */
         auto&      lobby  = e.subsystem_cast<LocalLobby>();
@@ -642,21 +718,30 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         for(auto controller : seats)
             if(controller < lobby.profile_chosen.size() && lobby.profile_chosen[controller])
                 lobby.join(controller);
-        /* A profile with nothing played skips the level list: a new campaign */
-        if(levels->entries.empty())
-            setup.level = 0;
-        else if(setup.level >= levels->entries.size())
+        auto const map = campaign_map();
+        if(!map)
             return ui_result_t::failed;
-        auto const map = campaign_maps[levels->entries.empty() ? 0 : levels->entries[setup.level]];
-        Coffee::Logging::cDebug(
-            "UI: campaign {} on difficulty {}", map, setup.difficulty);
-        setup.start(std::string(map));
-        /* The same mission and difficulty go on from its checkpoint */
-        if(auto const saved = saved_campaign(); saved && saved->first == map && saved->second == setup.difficulty)
-            e.subsystem_cast<SaveState>().load_file(
-                SaveState::checkpoint_path(), SaveState::file_settle_frames, std::string(map));
+        if(!setup.coop)
+        {
+            load_campaign(std::string(*map));
+            return ui_result_t::ok;
+        }
+        UIEvent      ev{.type = UIEvent::open_widget};
+        UIOpenWidget open{.seat_idx = call.seat, .widget = std::string(lobby_screen)};
+        e.subsystem_cast<UIEventBus>().inject(ev, &open);
         return ui_result_t::ok;
     };
+    /* Y on the difficulties: start in a lobby others on the network join */
+    data.bind_button("difficulty_select_list_screen", UINavigation::option, [&setup](u32) {
+        setup.coop = !setup.coop;
+        return true;
+    });
+    data.bind_overlay("difficulty_select_list_screen", [&setup]() -> std::vector<UIDataSource::canvas_t::element_t> {
+        return {
+            {.box = {66, 415, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\y_butn"},
+            {.box = {88, 414, 260, 24}, .text = setup.coop ? u"=CO-OP LOBBY: ON" : u"=CO-OP LOBBY: OFF", .bright = setup.coop},
+        };
+    });
     data.on_function(func_t::main_menu_switch_to_solo_game, start_campaign);
     data.on_function(func_t::start_new_game, start_campaign);
     /* PC's difficulty rows: picking one starts, as its OK would */
@@ -697,17 +782,24 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         e.subsystem_cast<NetworkConfig>().register_with_gateway(connect);
         e.subsystem_cast<GameEventBus>().inject(ev, &connect);
     };
+    auto const start_lobby = [&setup, start_multiplayer, load_campaign] {
+        if(setup.coop)
+            load_campaign(std::exchange(setup.lobby_map, {}));
+        else
+            start_multiplayer({});
+    };
     /* System link's pregame is a lobby: the host's takes players in as it
      * opens, a joined one's waits for the host to start. The split screen
      * one shares its functions */
     auto const joined_lobby = [&e] {
         return e.subsystem_cast<NetworkState>().client_state != NetworkState::ClientState::None;
     };
-    auto const enter_lobby = [&e, &setup, mp_maps, listen, joined_lobby](UIFunctionCall const&) {
+    auto const enter_lobby = [&e, &setup, mp_maps, campaign_map, listen, joined_lobby](UIFunctionCall const&) {
         setup.in_lobby = true;
-        if(joined_lobby() || setup.mp_map >= mp_maps->entries.size())
+        if(joined_lobby() || (!setup.coop && setup.mp_map >= mp_maps->entries.size()))
             return ui_result_t::ok;
-        setup.lobby_map = mp_maps->map_name(mp_maps->entries[setup.mp_map]);
+        setup.lobby_map = setup.coop ? std::string(campaign_map().value_or(campaign_maps[0]))
+                                     : std::string(mp_maps->map_name(mp_maps->entries[setup.mp_map]));
         /* Back from a game, or a new map picked: still serving, its players
          * are only told what the lobby is for now */
         if(e.subsystem_cast<NetworkState>().server_state == NetworkState::ServerState::Listening)
@@ -770,8 +862,10 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         return true;
     };
     /* Leaving the lobby calls off its countdown */
-    auto const leave_lobby = [&e, &setup, call_off](UIFunctionCall const&) {
+    auto const leave_lobby = [&e, &setup, call_off, joined_lobby](UIFunctionCall const&) {
         call_off();
+        if(joined_lobby())
+            setup.coop = false;
         if(!std::exchange(setup.in_lobby, false))
             return ui_result_t::ok;
         setup.lobby_map.clear();
@@ -799,7 +893,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     /* The host's says who it still waits for, as the split screen one does,
      * or how long until the start; the clock runs while it is shown */
     data.bind_text("choose_teams_text",
-                   [&e, &setup, joined_lobby, countdown, announce, beep, start_multiplayer](std::u16string_view) {
+                   [&e, &setup, joined_lobby, countdown, announce, beep, start_lobby](std::u16string_view) {
                        auto const seconds = [](i32 left) {
                            return utf8::utf8to16(fmt::format("Game starts in {}", left));
                        };
@@ -815,7 +909,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                            {
                                countdown->until.reset();
                                countdown->shown = -1;
-                               start_multiplayer({});
+                               start_lobby();
                                return std::u16string();
                            }
                            if(left != countdown->shown)
@@ -830,6 +924,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                        auto const at    = static_cast<size_t>(pregame_directions(e));
                        return at < words.size() ? words[at] : std::u16string();
                    });
+    /* No teams to select in co-op */
+    data.bind_shown("header_select_teams", [&setup] { return !(setup.in_lobby && setup.coop); });
     /* Only the host starts the game; a joined player may leave, and delay a
      * countdown */
     for(auto const* key : {"a_butn", "=start_game"})
@@ -842,6 +938,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     e.subsystem_cast<GameEventBus>().addEventFunction<MapLoadByNameEvent>(
         0, [&setup, countdown](GameEvent&, MapLoadByNameEvent* load) {
             setup.in_lobby        = false;
+            setup.coop            = false;
             setup.lobby_countdown = -1;
             countdown->until.reset();
             countdown->shown = -1;
@@ -861,6 +958,9 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                     setup.lobby_map = std::string(update->string_field.str());
                 else if(update->type == ServerStateUpdate::LobbyCountdown)
                     setup.lobby_countdown = update->num_field;
+                else if(update->type == ServerStateUpdate::LobbyGame &&
+                        (setup.coop = update->num_field <= lobby_coop))
+                    setup.difficulty = static_cast<u16>(std::clamp(lobby_coop - update->num_field, 0, 3));
                 else if(update->type == ServerStateUpdate::LobbyGame && update->num_field >= 0)
                     variants::apply(setup, static_cast<u16>(std::min(update->num_field, 0xFFFF)));
                 else if(update->type == ServerStateUpdate::LobbyGame)
@@ -875,7 +975,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             map.string_field = blam::bl_string::from(setup.lobby_map).value_or(blam::bl_string{});
             game_bus.inject(ev, &map);
             ServerStateUpdate game{.type = ServerStateUpdate::LobbyGame};
-            game.num_field = setup.variant < variants::all.size() ? setup.variant : -1 - static_cast<i32>(setup.game_type);
+            game.num_field = setup.coop ? lobby_coop - setup.difficulty
+                             : setup.variant < variants::all.size() ? setup.variant : -1 - static_cast<i32>(setup.game_type);
             game_bus.inject(ev, &game);
         });
     /* PC's lobby, opened by its server setup: every controller plugged in
@@ -895,10 +996,10 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         {
             .elements = [&e, &data, &setup, joined_lobby] { return lobby_elements(e, data, setup, joined_lobby()); },
             .press =
-                [&e, start_multiplayer, joined_lobby](u16 button) {
+                [&e, start_lobby, joined_lobby](u16 button) {
                     if(button == 0 && !joined_lobby())
                     {
-                        start_multiplayer({});
+                        start_lobby();
                         return;
                     }
                     if(button == 1 && !joined_lobby())
@@ -1322,14 +1423,15 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     /* RB (M on a keyboard) in the host's lobby picks another map and game */
     if constexpr(xbox_menus)
         data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
-                         UINavigation::pick_map, [&e, joined_lobby](u32 seat) {
+                         UINavigation::pick_map, [&e, &setup, joined_lobby](u32 seat) {
                              if(joined_lobby())
                                  return false;
                              UIEvent      ev{.type = UIEvent::open_widget};
                              UIOpenWidget open{
                                  .seat_idx = seat,
-                                 .widget   = "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\"
-                                             "connected_map_select_wrapper",
+                                 .widget   = setup.coop ? "ui\\shell\\main_menu\\solo_level_select\\solo_level_select_screen"
+                                                        : "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\"
+                                                          "connected_map_select_wrapper",
                              };
                              e.subsystem_cast<UIEventBus>().inject(ev, &open);
                              return true;
@@ -1341,7 +1443,16 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             /* Beside Xbox's player list, the game about to start */
             std::vector<UIDataSource::canvas_t::element_t> out;
             if(xbox_menus && std::string_view(screen) == "connected_pregame_screen")
-                out = game_summary(e, data, setup, lobby_players(e).size(), 322, 115);
+            {
+                auto const others = remote_players(e).size();
+                if(others == 0)
+                    out = game_summary(e, data, setup, lobby_players(e).size(), 322, 115);
+                else if(others < 3)
+                    out = game_card(e, data, setup);
+                if(setup.coop)
+                    out.push_back({.box    = {35, 11, 363, 59},
+                                   .bitmap = "ui\\shell\\main_menu\\multiplayer_type_select\\header_multiplayer"});
+            }
             if(joined_lobby())
                 return out;
             out.push_back({.box = {130, 444, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\y_butn"});
