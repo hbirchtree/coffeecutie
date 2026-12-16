@@ -1,0 +1,75 @@
+Work around the ALSA 1.0.20 of Maemo, and its PulseAudio plug-in:
+- snd_config_update_free_global() also unloads plug-ins that are in use.
+- An underrun only shows as an error of snd_pcm_avail_update(), not as a
+  state, so the mixer tried again forever.
+- snd_pcm_wait() returns for any free space, not for a whole period, so the
+  mixer ran in circles and took a third of the CPU.
+
+--- a/alc/backends/alsa.cpp
++++ b/alc/backends/alsa.cpp
+@@ -475,7 +475,12 @@
+         const auto avails = snd_pcm_avail_update(mPcmHandle);
+         if(avails < 0)
+         {
+-            ERR("available update failed: {}", snd_strerror(gsl::narrow_cast<int>(avails)));
++            if(const auto err = snd_pcm_recover(mPcmHandle, gsl::narrow_cast<int>(avails), 1); err < 0)
++            {
++                ERR("available update failed: {}", snd_strerror(err));
++                mDevice->handleDisconnect("Playback recovery failure: {}", snd_strerror(err));
++                break;
++            }
+             continue;
+         }
+         auto avail = gsl::narrow_cast<snd_pcm_uframes_t>(avails);
+@@ -500,6 +505,8 @@
+             }
+             if(snd_pcm_wait(mPcmHandle, 1000) == 0)
+                 ERR("Wait timeout... buffer size too low?");
++            std::this_thread::sleep_for(std::chrono::microseconds{
++                (update_size-avail) * 1000000_u64 / mDevice->mSampleRate});
+             continue;
+         }
+         avail -= avail%update_size;
+@@ -553,7 +560,12 @@
+         auto avail = snd_pcm_avail_update(mPcmHandle);
+         if(avail < 0)
+         {
+-            ERR("available update failed: {}", snd_strerror(gsl::narrow_cast<int>(avail)));
++            if(const auto err = snd_pcm_recover(mPcmHandle, gsl::narrow_cast<int>(avail), 1); err < 0)
++            {
++                ERR("available update failed: {}", snd_strerror(err));
++                mDevice->handleDisconnect("Playback recovery failure: {}", snd_strerror(err));
++                break;
++            }
+             continue;
+         }
+ 
+@@ -576,6 +588,8 @@
+             }
+             if(snd_pcm_wait(mPcmHandle, 1000) == 0)
+                 ERR("Wait timeout... buffer size too low?");
++            std::this_thread::sleep_for(std::chrono::microseconds{
++                (update_size-gsl::narrow_cast<snd_pcm_uframes_t>(avail)) * 1000000_u64 / mDevice->mSampleRate});
+             continue;
+         }
+ 
+@@ -649,9 +663,6 @@
+         snd_pcm_close(mPcmHandle);
+     mPcmHandle = pcmHandle;
+ 
+-    /* Free alsa's global config tree. Otherwise valgrind reports a ton of leaks. */
+-    snd_config_update_free_global();
+-
+     mDeviceName = name;
+ }
+ 
+@@ -898,9 +909,6 @@
+         throw al::backend_exception{al::backend_error::NoDevice,
+             "Could not open ALSA device \"{}\"", driver};
+ 
+-    /* Free alsa's global config tree. Otherwise valgrind reports a ton of leaks. */
+-    snd_config_update_free_global();
+-
+     auto format = SND_PCM_FORMAT_UNKNOWN;
+     switch(mDevice->FmtType)
+     {
