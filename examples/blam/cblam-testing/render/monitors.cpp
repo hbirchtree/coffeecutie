@@ -20,7 +20,7 @@
 
 using CameraMonitorsManifest = compo::SubsystemManifest<
     type_list_t<const PlayerCamera, const PlayerInfo>,
-    empty_list_t,
+    type_list_t<const BlamResources, const RenderingParameters>,
     empty_list_t>;
 
 /* The monitor model at each player camera, remote ones included, from the
@@ -52,11 +52,18 @@ struct CameraMonitors
     struct monitor_part_t
     {
         gfx::draw_command::data_t draw;
-        Vecf3                     color;
+        Vecf4                     color; /*!< a = how metallic */
     };
 
     /* OBJ units are ~0.6 in radius; this makes it ~0.2 world units across */
     static constexpr f32 monitor_scale = 0.15f;
+    /* What reflections leave out around the centre: the model, and how far it
+     * may have moved since the last frame */
+    static constexpr f32 monitor_bounds = 0.85f * monitor_scale + 0.1f;
+    /* GLSL 100 has no layout(binding), so the sampler is told its unit */
+    static constexpr i32 depth_unit = 1;
+    /* Some maps have black fog */
+    static constexpr f32 min_horizon = 0.3f;
 
     gfx::api*                            m_api;
     std::vector<monitor_t>               m_monitors;
@@ -66,10 +73,17 @@ struct CameraMonitors
     std::shared_ptr<gfx::vertex_array_t> monitor_vao;
     std::shared_ptr<gfx::program_t>      monitor_program;
     bool                                 monitor_failed{false};
+    /* The map's surroundings, reflected where the screen has nothing */
+    Vecf3                                m_horizon{0.f};
+    Vecf3                                m_sun{0.f, 0.f, 1.f};
 
     void start_restricted(Proxy& p, time_point const&)
     {
         m_monitors.clear();
+        auto const& world  = p.template subsystem<BlamResources>().world;
+        bool const  inside = p.template subsystem<RenderingParameters>().interior;
+        m_horizon          = glm::max(Vecf3(inside ? world.fog.indoor_color : world.fog.outdoor_color), Vecf3(min_horizon));
+        m_sun              = Vecf3(world.key_lights[inside]);
         for(auto const entity : p.template select<PlayerCamera, PlayerInfo>())
         {
             auto const& [cam, info] = entity.components();
@@ -114,26 +128,26 @@ struct CameraMonitors
         {
             gsl::span<const u16>            indices;
             gsl::span<const crunch::vertex> vertices;
-            Vecf3                           color;
+            Vecf4                           color;
         };
 
         std::array<mesh_source_t, 5> meshes = {{
             /* Shell, core, fins, eye */
             {gsl::span(blam::loading::monitor_sphere_001_indices),
              gsl::span(blam::loading::monitor_sphere_001_vertices),
-             Vecf3{0.55f, 0.57f, 0.6f}},
+             Vecf4{0.82f, 0.85f, 0.88f, .9f}},
             {gsl::span(blam::loading::monitor_icosphere_indices),
              gsl::span(blam::loading::monitor_icosphere_vertices),
-             Vecf3{0.15f, 0.16f, 0.18f}},
+             Vecf4{0.25f, 0.27f, 0.3f, .8f}},
             {gsl::span(blam::loading::monitor_cube_indices),
              gsl::span(blam::loading::monitor_cube_vertices),
-             Vecf3{0.4f, 0.42f, 0.45f}},
+             Vecf4{0.55f, 0.57f, 0.6f, .85f}},
             {gsl::span(blam::loading::monitor_cube_001_indices),
              gsl::span(blam::loading::monitor_cube_001_vertices),
-             Vecf3{0.4f, 0.42f, 0.45f}},
+             Vecf4{0.55f, 0.57f, 0.6f, .85f}},
             {gsl::span(blam::loading::monitor_cube_002_indices),
              gsl::span(blam::loading::monitor_cube_002_vertices),
-             Vecf3{0.2f, 0.6f, 1.f}},
+             Vecf4{0.2f, 0.6f, 1.f, .3f}},
         }};
 
         monitor_ebo =
@@ -221,11 +235,21 @@ struct CameraMonitors
         auto _ = m_api->debug().scope("Monitors");
         Coffee::ProfContext __("CameraMonitors::draw");
 
+        auto const&       last = view.reflections;
+        gfx::sampler_list samplers;
+        if(last.color && last.depth)
+            samplers = gfx::make_sampler_list(
+                gfx::sampler_definition_t{
+                    typing::graphics::ShaderStage::Fragment, {"ssr_color"sv, 0}, last.color},
+                gfx::sampler_definition_t{
+                    typing::graphics::ShaderStage::Fragment, {"ssr_depth"sv, depth_unit}, last.depth});
+
         for(auto const& monitor : m_monitors)
         {
             /* Don't draw a monitor around the camera looking out of it */
             if(monitor.seat_idx == view.seat)
                 continue;
+            Vecf4 const bounds(Vecf3(monitor.transform[3]), monitor_bounds);
             for(auto const& part : monitor_parts)
             {
                 gfx::view_state    state   = view.state;
@@ -255,7 +279,14 @@ struct CameraMonitors
                         typing::graphics::ShaderStage::Fragment,
                         gfx::uniform_pair{
                             {"color"sv},
-                            semantic::SpanOne<const Vecf3>(part.color)}),
+                            semantic::SpanOne<const Vecf4>(part.color)},
+                        gfx::uniform_pair{{"horizon"sv}, semantic::SpanOne(m_horizon)},
+                        gfx::uniform_pair{{"sun_dir"sv}, semantic::SpanOne(m_sun)},
+                        gfx::uniform_pair{{"bounds"sv}, semantic::SpanOne<const Vecf4>(bounds)},
+                        gfx::uniform_pair{{"ssr_prev_camera"sv}, semantic::SpanOne(last.camera)},
+                        gfx::uniform_pair{{"ssr_params"sv}, semantic::SpanOne(last.params)},
+                        gfx::uniform_pair{{"ssr_depth"sv}, semantic::SpanOne<const i32>(depth_unit)}),
+                    samplers,
                     gfx::cull_state{
                         .front_face = false,
                     },

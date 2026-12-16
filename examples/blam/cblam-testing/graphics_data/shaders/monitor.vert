@@ -7,6 +7,7 @@ attribute vec3 normal;
 
 varying vec3 in_normal;
 varying vec3 in_view_dir;
+varying vec3 in_position;
 
 uniform mat4 camera;
 uniform mat4 model;
@@ -18,6 +19,7 @@ void main()
     /* Normals arrive as unorm u16; the model matrix is rotation and uniform
      * scale only, so it can transform them directly */
     in_normal   = (model * vec4(normal * 2.0 - 1.0, 0.0)).xyz;
+    in_position = world_pos.xyz;
     in_view_dir = camera_position - world_pos.xyz;
     gl_Position = camera * world_pos;
 }
