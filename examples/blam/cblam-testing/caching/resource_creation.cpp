@@ -664,6 +664,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      PlayerCamera* target{};
                      PlayerInfo*   target_info{};
                      NetworkInfo*  target_net{};
+                     u64           target_id{0};
                      u32 const     seat = ev.data.value("seat", 0u);
                      for(auto const& en :
                          e.select<PlayerCamera, PlayerInfo, NetworkInfo>())
@@ -674,6 +675,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                          target      = &cam;
                          target_info = &info;
                          target_net  = &net;
+                         target_id   = en.id();
                      }
                      if(!target)
                      {
@@ -715,8 +717,16 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      target_net->changes.transform = true;
                      target_net->changes.viewport  = true;
                      /* Headless equivalent of the ImGui "Physics" checkbox */
+                     bool const walked = target_info->mode.physics;
                      target_info->mode.physics =
                          ev.data.value("physics", target_info->mode.physics);
+                     /* A body on its feet would pull the view back to it */
+                     if(walked && target_info->mode.physics && ev.data.contains("position"))
+                     {
+                         GameEvent           move{.type = GameEvent::PlayerTeleport};
+                         PlayerTeleportEvent to{.entity_id = target_id, .position = target->camera.position};
+                         e.subsystem_cast<GameEventBus>().inject(move, &to);
+                     }
                  }
                  /* Turns a seat to the nearest other living player, at the
                   * chest, where it is drawn here: shooting at moving players */
