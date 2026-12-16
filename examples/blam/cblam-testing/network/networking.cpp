@@ -4570,9 +4570,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             auto const& info = player.get<PlayerInfo>();
             if(!is_networked(player.id(), info))
                 continue;
-            EquipmentSync const held = equipment_of(p, player.id(), info);
+            EquipmentSync held = equipment_of(p, player.id(), info);
             if(held.weapon == blam::tag_index<>{})
                 continue;
+            held.gates = p.get<BipedEquipment>(player.id())->gates;
             all.push_back(held);
             auto& sent = m_sent_equipment[info.player_idx];
             if(sent != held)
@@ -4740,6 +4741,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     spend_reserves(*equip, info.player_idx, it->second);
                 else
                 {
+                    equip->gates = it->second.gates;
                     /* As the server counts them */
                     for(size_t i = 0; i < it->second.grenades.size() && i < equip->equipment.size(); i++)
                         equip->equipment[i].left = it->second.grenades[i];

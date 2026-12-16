@@ -41,7 +41,7 @@ using GravityStormManifest = compo::SubsystemManifest<
         const Model,
         const HeldObject,
         const Attachment,
-        const BipedEquipment,
+        BipedEquipment,
         const PlayerInfo,
         const PlayerCamera,
         const PlayerInput,
@@ -579,8 +579,15 @@ struct GravityStorm
             for(auto const& entity :
                 p.template select<BipedEquipment, PlayerInfo, PlayerInput>())
             {
-                auto const* held =
-                    entity.template get<BipedEquipment>().held(generation);
+                auto& equip = entity.template get<BipedEquipment>();
+                /* A client hears of others' gates from the server, which
+                 * knows every trigger */
+                bool const told = p.template subsystem<NetworkState>().replica &&
+                                  entity.template get<PlayerInfo>().is_remote();
+                u32 const  open = told ? equip.gates : 0;
+                if(!told)
+                    equip.gates = 0;
+                auto const* held = std::as_const(equip).held(generation);
                 auto const* status = p.template get<BipedStatus>(entity.id());
                 if(!held || held->tag != m_gravity_rifle || (status && status->dead))
                     continue;
@@ -599,7 +606,7 @@ struct GravityStorm
                 } else
                     continue;
                 bool const firing =
-                    entity.template get<PlayerInput>().intent.fire;
+                    told ? open > 0 : entity.template get<PlayerInput>().intent.fire;
                 auto it = m_charges.find(entity.id());
                 if(it == m_charges.end())
                 {
@@ -620,6 +627,14 @@ struct GravityStorm
                 if(Vecf2 const level{forward}; glm::length(level) > 1e-3f)
                     charge.forward = Vecf3(glm::normalize(level), 0.f);
                 charge.found = true;
+                /* Run on smoothly between the server's counts */
+                if(told && charge.firing)
+                    charge.held = std::clamp(
+                        charge.held,
+                        static_cast<f32>(open - 1) * ring_interval,
+                        static_cast<f32>(open) * ring_interval - .001f);
+                else if(charge.firing)
+                    equip.gates = static_cast<u8>(charge.gates());
             }
         for(auto& [id, charge] : m_charges)
         {
