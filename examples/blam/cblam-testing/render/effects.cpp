@@ -1,4 +1,5 @@
 #include "render/effects.h"
+#include "render/performance.h"
 #include "network/networking.h"
 
 #include "loading/blam_files.h"
@@ -45,6 +46,7 @@ using EffectManifest = compo::SubsystemManifest<
         GameEventBus,
         const GameState,
         const LoadingStatus,
+        const FramePressure,
         const BlamFiles<halo_version>,
         const BSPCache<halo_version>,
         const BitmapCache<halo_version>,
@@ -365,7 +367,12 @@ struct EffectSystem
             dt += tick.seconds;
         m_lookahead =
             p.template subsystem<TickClock>().alpha() * TickClock::tick_seconds;
-        m_density = std::clamp(p.template subsystem<RenderingParameters>().particle_density, .1f, 1.f);
+        /* Fewer when frames run far too long, or long and drawing less did not help */
+        auto const& frames = p.template subsystem<FramePressure>();
+        f32 const   eased  = frames.level == pressure::critical ? .5f
+                             : frames.level == pressure::serious && frames.cause == pressure::cpu ? .75f
+                                                                                              : 1.f;
+        m_density = std::clamp(p.template subsystem<RenderingParameters>().particle_density * eased, .1f, 1.f);
 
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
         if(files.load_generation != m_generation)

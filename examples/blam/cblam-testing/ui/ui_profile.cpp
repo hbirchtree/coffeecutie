@@ -525,6 +525,21 @@ void alloc_profile_provider(compo::EntityContainer& e)
             },
         };
     };
+    /* Lowers the resolution while frames run long of a frame rate */
+    auto auto_resolution = [&e, params] {
+        static constexpr std::array<u32, 3> rates{0, 30, 60};
+        return row_t{
+            .label  = u"AUTO RESOLUTION",
+            .values = {u"OFF", u"30 FPS", u"60 FPS"},
+            .get    = [&e, params] {
+                return static_cast<u16>(std::find(rates.begin(), rates.end(), params(e).auto_quality_fps) - rates.begin()) % rates.size();
+            },
+            .set = [&e, params](u16 value) {
+                params(e).auto_quality_fps = rates.at(std::min<size_t>(value, rates.size() - 1));
+                save_settings(e);
+            },
+        };
+    };
     /* Over each game's own exposure and gamma */
     auto post = [](compo::EntityContainer& e) -> PostProcessParameters& {
         return e.subsystem_cast<PostProcessParameters>();
@@ -591,8 +606,8 @@ void alloc_profile_provider(compo::EntityContainer& e)
 
     auto graphics = [&] {
         if(legacy)
-            return std::vector<row_t>{enhanced(), resolution(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
-        std::vector<row_t> rows{brightness(), gamma(), resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+            return std::vector<row_t>{enhanced(), resolution(), auto_resolution(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
+        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_resolution(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
         if constexpr(compile_info::platform::is_android)
             rows.push_back(hdr());
         rows.push_back(legacy_renderer());

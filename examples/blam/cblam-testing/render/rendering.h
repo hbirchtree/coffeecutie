@@ -1,6 +1,7 @@
 #pragma once
 
 #include "caching/bitmap_cache.h"
+#include "render/performance.h"
 #include "loading/blam_files.h"
 #include "caching/caching.h"
 #include <coffee/graphics/apis/gleam/rhi_buffer.h>
@@ -25,7 +26,8 @@ using ScreenClearManifest = compo::SubsystemManifest<
         const PlayerInfo,
         const PlayerInput,
         const PhysicsData>,
-    type_list_t<gfx::system, BlamResources, PostProcessParameters, BitmapCache<halo_version>, const RenderingParameters>,
+    type_list_t<gfx::system, BlamResources, PostProcessParameters, BitmapCache<halo_version>, const RenderingParameters,
+                const FramePressure, GameEventBus>,
     type_list_t<comp_app::GraphicsFramebuffer>>;
 
 struct ScreenClear
@@ -55,6 +57,18 @@ struct ScreenClear
      * stretched over the window before the UI */
     bool scaled_es2(Proxy& e, gfx::system& api, BlamResources& resources);
     void present_es2(gfx::system& api);
+    /* render_scale, lowered while frames run long of auto_quality_fps */
+    f32 world_scale(Proxy& e);
+    struct auto_scale_t
+    {
+        f32  factor{1.f};
+        f32  since{0.f};     /*!< s since the last look */
+        f32  hold{0.f};      /*!< s before it may lower again */
+        f32  calm{0.f};      /*!< s at nominal pressure since the last change */
+        f32  before_ms{0.f}; /*!< Frame time before the last step down */
+        bool tried{false};   /*!< Stepped down at the last look */
+        std::chrono::steady_clock::time_point last{};
+    } m_auto;
     std::shared_ptr<gfx::rendertarget_t> es2_target;
     std::shared_ptr<gfx::texture_t>      es2_color;
     std::shared_ptr<gfx::sampler_t>      es2_sampler;

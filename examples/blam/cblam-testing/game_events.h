@@ -115,6 +115,8 @@ struct GameEvent
         WorldReady,
         PlayerHop,
         LobbyDelay,
+        FramePressure,
+        FrameCause,
     };
 
     EventType type{None};
