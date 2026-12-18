@@ -22,6 +22,9 @@
     "scenery\\trees\\*": {"relief": 0.5, "highpass": 32},
     "scenery\\plants\\*": {"relief": 0.35, "highpass": 8},
 
+    "scenery\\halo\\bitmaps\\halo inner ring": {"invert": true, "relief": 0.25, "detail": -0.4, "mirror": [0.2, 0.6]},
+    "scenery\\halo\\bitmaps\\halo outer ring": {"relief": 0.55, "detail": 0.8, "highpass": 24},
+
     "characters\\cyborg\\bitmaps\\cyborg": {"flat": [[0.395, 0.31, 0.56, 0.42], [0.585, 0.2, 0.72, 0.285]], "max_relief": 0.15, "core": 0.04, "islands": false},
     "characters\\cyborg\\fp\\bitmaps\\cyborg hands": {"max_relief": 0.12, "core": 0.04},
 

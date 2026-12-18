@@ -329,6 +329,8 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
     xy = n[..., :2] / np.maximum(n[..., 2:3], 0.1)
     radius = max(n.shape[0] // cfg.get("highpass", 16), 1)
     xy = xy - np.stack([blur(xy[..., 0], radius), blur(xy[..., 1], radius)], -1)
+    if cfg.get("invert"):
+        xy = -xy
     if "relief" in cfg:
         # Same mean slope whatever DeepBump made of the texture; it reads some as near flat
         xy *= min(cfg["relief"] / max(np.abs(xy).mean(), 1e-3), 8.0)
