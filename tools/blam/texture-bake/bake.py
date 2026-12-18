@@ -71,8 +71,8 @@ def skin_mask(rgba, size, cfg):
 
 
 def flesh_mask(rgba, multi, size):
-    """Flood flesh is warm where cloth is green and armour blue; pale bright
-    flesh and whatever the artists made glow is thin"""
+    """Flood flesh, bare muscle included, is warm where cloth is green and armour
+    blue; pale bright flesh and whatever the artists made glow is thin"""
     rgb = np.stack([blur(rgba[..., c], rgba.shape[0] / 170) for c in range(3)], -1)
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     lum = rgb.mean(-1)
@@ -88,6 +88,26 @@ def flesh_mask(rgba, multi, size):
     if multi is not None:
         thin = np.maximum(thin, fit(multi[..., GLOW_CHANNEL]) * flesh)
     return (np.clip(np.stack([flesh, thin], -1), 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
+def hue_mask(rgba, size, cfg):
+    """Skin told apart by colour: "hue" in degrees, plus any "boxes" of
+    u0, v0, u1, v1 that are too grey for that; "thin" lets light through all of it"""
+    rgb = np.stack([blur(rgba[..., c], rgba.shape[0] // 128) for c in range(3)], -1)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    top, span = rgb.max(-1), np.maximum(rgb.max(-1) - rgb.min(-1), 1e-4)
+    hue = np.where(top == r, (g - b) / span % 6, np.where(top == g, (b - r) / span + 2, (r - g) / span + 4)) * 60
+    lo, hi = cfg["hue"]
+    off = np.abs((hue - (lo + hi) / 2 + 180) % 360 - 180) - (hi - lo) / 2
+    sat, light = cfg.get("min_saturation", 0.2), cfg.get("min_light", 0.08)
+    mask = (1 - step(0, 8, off)) * step(sat * 0.8, sat * 1.2, span / np.maximum(top, 0.05)) * step(light * 0.6, light, top)
+    h, w = mask.shape
+    v, u = np.mgrid[0:h, 0:w]
+    v, u = (v + 0.5) / h, (u + 0.5) / w
+    for u0, v0, u1, v1 in cfg.get("boxes", []):
+        mask = np.maximum(mask, (u > u0) & (u < u1) & (v > v0) & (v < v1))
+    mask = np.asarray(Image.fromarray(mask.astype(np.float32)).resize((size, size), Image.BOX))
+    return (np.clip(np.stack([mask, mask * cfg.get("thin", 0.0)], -1), 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
 def surface_params(cfg):
@@ -236,7 +256,69 @@ def normals_from_brightness(rgba):
     return np.stack([-dx, -dy, np.ones_like(g)], -1)
 
 
-def finish_normals(n, cfg, size):
+def resized(img, shape):
+    return np.asarray(Image.fromarray(img.astype(np.float32)).resize(shape[1::-1], Image.BILINEAR))
+
+
+def background(rgba):
+    """Where a texture is the blank colour between its pieces: one shade, flat,
+    over a fair share of it"""
+    rgb = rgba[..., :3]
+    flat = np.ones(rgb.shape[:2], bool)
+    for axis in (0, 1):
+        for shift in (-2, -1, 1, 2):
+            flat &= np.abs(np.roll(rgb, shift, axis) - rgb).max(-1) < 0.02
+    shades = (rgb * 31 + 0.5).astype(int) @ np.array([1024, 32, 1])
+    out = np.zeros_like(flat)
+    for shade, count in zip(*np.unique(shades[flat], return_counts=True)):
+        if count > 0.02 * flat.size:
+            out |= flat & (shades == shade)
+    return out
+
+
+def model_normals(rgba, cfg, deepbump, size):
+    """A base map's normals. "denoise" smooths compression blocks first;
+    "detail" adds the painted detail DeepBump smooths over, dark as recessed"""
+    base = rgba
+    if cfg.get("denoise"):
+        base = np.stack([blur(rgba[..., c], cfg["denoise"]) for c in range(rgba.shape[-1])], -1)
+    if not deepbump:
+        return finish_normals(normals_from_brightness(base), rgba, cfg, size)
+    n = deepbump(base[..., :3].mean(-1))
+    if cfg.get("detail"):
+        b = normals_from_brightness(base)[..., :2]
+        n = np.concatenate([n[..., :2] / np.maximum(n[..., 2:3], 0.1) + cfg["detail"] * b, np.ones_like(n[..., :1])], -1)
+    return finish_normals(n, rgba, cfg, size)
+
+
+def cloth_normals(xy, rgba, cfg):
+    """Cloth: lower "folds", which read as satin when deep, and the weave or
+    scales painted on it at a mean slope of "pattern"; "lines" is -1 where
+    they are outlined in a light colour"""
+    size = rgba.shape[0]
+    rgb = rgba[..., :3]
+    if cfg.get("mask") == "suit":
+        # Blue and teal, as Covenant undersuits are
+        soft = np.stack([blur(rgb[..., c], size // 128) for c in range(3)], -1)
+        cool = (np.minimum(soft[..., 1], soft[..., 2]) - soft[..., 0]) / np.maximum(soft.mean(-1), 0.03)
+        cloth = step(0.15, 0.4, cool) * step(0.06, 0.14, soft.mean(-1)) * (1 - step(0.45, 0.6, soft.mean(-1)))
+    else:
+        cloth = 1 - resized(flesh_mask(rgba, None, 128)[..., 0] / 255.0, xy.shape)
+    cloth = cloth * (1 - background(rgba))
+    lum = rgb.mean(-1)
+    band = blur(lum, size // 400) - blur(lum, size // 64)
+    # Even out the contrast, so that the pattern carries into the shade
+    band /= np.sqrt(blur(band * band, size // 32)) + 0.008
+    band = np.clip(band, -2, 2) * cfg.get("lines", 1)
+    dx = np.roll(band, 1, 1) - np.roll(band, -1, 1)
+    dy = np.roll(band, 1, 0) - np.roll(band, -1, 0)
+    slope = np.stack([dx, dy], -1)
+    slope *= cfg["pattern"] / max((np.abs(slope).mean(-1) * cloth).sum() / max(cloth.sum(), 1), 1e-3)
+    cloth = cloth[..., None]
+    return xy * (1 - cloth) + (xy * cfg["folds"] + slope) * cloth
+
+
+def finish_normals(n, rgba, cfg, size):
     """Keep detail, drop the broad bulges a model's own shape already has"""
     xy = n[..., :2] / np.maximum(n[..., 2:3], 0.1)
     radius = max(n.shape[0] // cfg.get("highpass", 16), 1)
@@ -244,12 +326,35 @@ def finish_normals(n, cfg, size):
     if "relief" in cfg:
         # Same mean slope whatever DeepBump made of the texture; it reads some as near flat
         xy *= min(cfg["relief"] / max(np.abs(xy).mean(), 1e-3), 8.0)
+    if "max_relief" in cfg:
+        xy *= min(cfg["max_relief"] / max(np.abs(xy).mean(), 1e-3), 1.0)
+    h, w = xy.shape[:2]
+    v, u = np.mgrid[0:h, 0:w]
+    v, u = (v + 0.5) / h, (u + 0.5) / w
+    if "core" in cfg:
+        # Slopes this small are stains and noise, not shape
+        xy *= step(0.5 * cfg["core"], 1.5 * cfg["core"], np.linalg.norm(xy, axis=-1))[..., None]
+    if "contrast" in cfg:
+        # Folds only where the paint has them: local contrast of the shading
+        lum = blur(rgba[..., :3].mean(-1), rgba.shape[0] // 256)
+        soft = blur(lum, rgba.shape[0] // 24)
+        local = np.sqrt(blur((lum - soft) ** 2, rgba.shape[0] // 40)) / np.maximum(soft, 0.1)
+        lo, hi = cfg["contrast"]
+        xy *= (0.15 + 0.85 * step(lo, hi, resized(local, (h, w))))[..., None]
+    if cfg.get("islands", True):
+        # The rim of each piece is where the paint stops, not an edge of the model
+        near = blur(background(rgba).astype(np.float32), rgba.shape[0] / 128)
+        xy *= (1 - step(0.02, 0.2, resized(near, (h, w))))[..., None]
+    if "cloth" in cfg:
+        xy = cloth_normals(xy, rgba, cfg["cloth"])
+    for u0, v0, u1, v1 in cfg.get("flat", []):
+        # A painted edge that is no shape at all
+        away = np.hypot(np.maximum(np.maximum(u0 - u, u - u1), 0), np.maximum(np.maximum(v0 - v, v - v1), 0))
+        xy *= step(0.0, 0.03, away)[..., None]
     xy *= cfg.get("strength", 1.0)
     if "border" in cfg:
         # A map whose edges meet elsewhere on the model: flat there, so no seam shows
-        h, w = xy.shape[:2]
-        v, u = np.mgrid[0:h, 0:w]
-        edge = np.minimum(np.minimum(u, w - 1 - u) / w, np.minimum(v, h - 1 - v) / h)
+        edge = np.minimum(np.minimum(u, 1 - u), np.minimum(v, 1 - v))
         xy *= step(0.0, cfg["border"], edge)[..., None]
     n = np.concatenate([xy, np.ones_like(xy[..., :1])], -1)
     n /= np.linalg.norm(n, axis=-1, keepdims=True)
@@ -343,13 +448,7 @@ def main():
         if rgba is None:
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
             continue
-        n = deepbump(rgba[..., :3].mean(-1)) if deepbump else normals_from_brightness(rgba)
-        if deepbump and cfg.get("detail"):
-            # Painted detail DeepBump smooths over: dark reads as recessed
-            b = normals_from_brightness(rgba)
-            b = np.stack([np.asarray(Image.fromarray(b[..., c].astype(np.float32)).resize(n.shape[1::-1], Image.BILINEAR)) for c in range(2)], -1)
-            n = np.concatenate([n[..., :2] / np.maximum(n[..., 2:3], 0.1) + cfg["detail"] * b, np.ones_like(n[..., :1])], -1)
-        rg = finish_normals(n, cfg, args.normal_size)
+        rg = model_normals(rgba, cfg, deepbump, args.normal_size)
         entries.setdefault(tag, []).append((KIND_NORMAL, rg))
         print(f"  normal  {'deepbump' if deepbump else 'brightness':10} {tag}")
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
@@ -359,6 +458,8 @@ def main():
             if mask:
                 if mask == "skin":
                     rg = skin_mask(rgba, args.mask_size, cfg["surface"])
+                elif mask == "hue":
+                    rg = hue_mask(rgba, args.mask_size, cfg["surface"])
                 else:
                     glow = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi else None
                     rg = flesh_mask(rgba, glow, args.mask_size)
