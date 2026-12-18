@@ -2235,7 +2235,13 @@ void create_camera(
         cam.camera_opts.accel.alt     = 50.f;
 
         if(spawns.empty())
+        {
+            /* A menu's view starts where Halo's does: at the origin, as a
+             * camera point of yaw 0 faces */
+            cam.camera.position = {};
+            cam.camera.rotation = glm::angleAxis(glm::pi<f32>(), Vecf3{0.f, 1.f, 0.f});
             continue;
+        }
         /* R_vertex = R_bsp * bsp_basis^T.
          * Ensures R_vertex * bsp_basis == R_bsp in the view matrix, so
          * rendering is correct while controller direction vectors are in
