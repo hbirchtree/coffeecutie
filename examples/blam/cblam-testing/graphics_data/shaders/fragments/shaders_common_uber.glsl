@@ -64,6 +64,8 @@ layout(location = 43, binding = 19) uniform sampler2D ssr_color;
 layout(location = 44, binding = 20) uniform sampler2D ssr_depth;
 /* A flashlight's projected texture: the +X face of its cube map */
 layout(location = 45, binding = 21) uniform sampler2D gel_map;
+/* ParallaxPack: height (r) and cone step (g) maps, one layer per bitmap */
+layout(location = 46, binding = 22) uniform sampler2DArray parallax_maps;
 
 /* The last frame's surface the reflected ray meets, by marching it in world
  * space and checking each step against that frame's depth; alpha is how
@@ -553,6 +555,140 @@ vec4 get_bump(in uint map_id, in vec2 offset, in Material mat)
 
 const uint base_map_id      = 0u;
 
+/* How deep the lowest height lies, in tiles of the height map */
+const float PARALLAX_BUMP_DEPTH   = 0.035;
+const float PARALLAX_DETAIL_DEPTH = 0.05;
+
+/* 1 up close, falling to 0 once a texel of the height map spans a few pixels'
+ * worth of minification, where the march only adds shimmer */
+float parallax_fade(in vec2 uv)
+{
+    float texels = max(length(dFdx(uv)), length(dFdy(uv))) * float(textureSize(parallax_maps, 0).x);
+    return 1.0 - smoothstep(1.0, 3.0, log2(max(texels, 1e-4)));
+}
+
+vec2 parallax_texel(in float layer, in vec2 uv, in vec2 dx, in vec2 dy)
+{
+    return textureGrad(parallax_maps, vec3(uv, layer), dx, dy).rg;
+}
+
+/* The surface's uv frame from screen derivatives, so it needs no vertex
+ * tangents: t along +u, b along +v */
+void parallax_frame(out vec3 t, out vec3 b, out vec3 n)
+{
+    vec3 dp1 = dFdx(frag.position), dp2 = dFdy(frag.position);
+    vec2 duv1 = dFdx(frag.tex), duv2 = dFdy(frag.tex);
+    n = normalize(frag.normal);
+    vec3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
+    t = normalize(dp2perp * duv1.x + dp1perp * duv2.x);
+    b = normalize(dp2perp * duv1.y + dp1perp * duv2.y);
+}
+
+/* How far u and v each go over the surface, the denser as 1: a wide texture
+ * on a square of wall shifts less along its length */
+vec2 parallax_aspect()
+{
+    vec3 dp1 = dFdx(frag.position), dp2 = dFdy(frag.position);
+    vec2 duv1 = dFdx(frag.tex), duv2 = dFdy(frag.tex);
+    vec3 n = normalize(frag.normal);
+    vec3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
+    vec2 density = vec2(
+        length(dp2perp * duv1.x + dp1perp * duv2.x), length(dp2perp * duv1.y + dp1perp * duv2.y));
+    return density / max(max(density.x, density.y), 1e-12);
+}
+
+/* Where the view ray first meets one height map, as an offset in its uv;
+ * each step jumps as far as the cone over the current texel allows, and far
+ * enough that the last one reaches the bottom */
+vec2 parallax_cone(in float layer, in vec2 uv, in vec3 view, in float depth, in float cone_max, out float height)
+{
+    vec2  dx    = dFdx(uv), dy = dFdy(uv);
+    vec2  slide = -view.xy / max(view.z, 0.15) * depth * parallax_aspect();
+    float slope = length(slide);
+    float z     = 0.0, prev_z = 0.0, prev_gap = 0.0;
+    vec2  rg    = parallax_texel(layer, uv, dx, dy);
+    for(int i = 0; i < 24; i++)
+    {
+        float gap = (1.0 - rg.r) - z;
+        if(gap <= 0.004)
+        {
+            /* Past the surface by some of the last step */
+            if(gap < 0.0 && prev_gap > 0.0)
+                z = mix(prev_z, z, prev_gap / (prev_gap - gap));
+            break;
+        }
+        float cone = rg.g * rg.g * cone_max;
+        prev_z   = z;
+        prev_gap = gap;
+        z  = min(z + max(cone * gap / (slope + cone), (1.0 - z) / float(24 - i)), 1.0);
+        rg = parallax_texel(layer, uv + slide * z, dx, dy);
+    }
+    height = rg.r;
+    return slide * z;
+}
+
+/* Two height maps blended by height: where the mask is near even, the taller
+ * surface shows through */
+float height_blend(in float hp, in float hs, in float mask, out float weight)
+{
+    float a = hp + mask, b = hs + (1.0 - mask);
+    float top = max(a, b) - 0.2;
+    float wa = max(a - top, 0.0), wb = max(b - top, 0.0);
+    weight = wa / max(wa + wb, 1e-4);
+    return mix(hs, hp, weight);
+}
+
+/* Blended terrain: march both detail heights at once, as an offset in the
+ * primary map's uv; ratio is the secondary's scale over the primary's */
+vec2 parallax_terrain(
+    in vec2 layers, in vec2 uvp, in float ratio, in float mask, in vec3 view, in float depth,
+    out float height, out float weight)
+{
+    vec2  dxp = dFdx(uvp), dyp = dFdy(uvp);
+    vec2  slide = -view.xy / max(view.z, 0.15) * depth;
+    int   steps = int(mix(24.0, 8.0, clamp(view.z, 0.0, 1.0)));
+    float z = 0.0, prev_z = 0.0, prev_gap = 1.0;
+    for(int i = 0; i <= 24; i++)
+    {
+        vec2  o  = slide * z;
+        float hp = parallax_texel(layers.x, uvp + o, dxp, dyp).r;
+        float hs = parallax_texel(layers.y, (uvp + o) * ratio, dxp * ratio, dyp * ratio).r;
+        float w;
+        float gap = (1.0 - height_blend(hp, hs, mask, w)) - z;
+        if(gap <= 0.0)
+        {
+            z = mix(prev_z, z, prev_gap / max(prev_gap - gap, 1e-4));
+            break;
+        }
+        if(i >= steps)
+            break;
+        prev_z   = z;
+        prev_gap = gap;
+        z += 1.0 / float(steps);
+    }
+    vec2 o = slide * z;
+    height = height_blend(
+        parallax_texel(layers.x, uvp + o, dxp, dyp).r,
+        parallax_texel(layers.y, (uvp + o) * ratio, dxp * ratio, dyp * ratio).r,
+        mask, weight);
+    return o;
+}
+
+/* The blended height's slope as a normal in the uv frame */
+vec3 parallax_terrain_normal(
+    in vec2 layers, in vec2 uvp, in float ratio, in float mask, in float depth)
+{
+    vec2  dxp = dFdx(uvp), dyp = dFdy(uvp);
+    float e = 1.0 / 256.0, w;
+    float h  = height_blend(parallax_texel(layers.x, uvp, dxp, dyp).r,
+                            parallax_texel(layers.y, uvp * ratio, dxp * ratio, dyp * ratio).r, mask, w);
+    float hu = height_blend(parallax_texel(layers.x, uvp + vec2(e, 0), dxp, dyp).r,
+                            parallax_texel(layers.y, (uvp + vec2(e, 0)) * ratio, dxp * ratio, dyp * ratio).r, mask, w);
+    float hv = height_blend(parallax_texel(layers.x, uvp + vec2(0, e), dxp, dyp).r,
+                            parallax_texel(layers.y, (uvp + vec2(0, e)) * ratio, dxp * ratio, dyp * ratio).r, mask, w);
+    return normalize(vec3(-(hu - h) / e * depth, -(hv - h) / e * depth, 1.0));
+}
+
 const uint DETAIL_BIASED_MULTIPLY = 0u;
 const uint DETAIL_MULTIPLY        = 1u;
 const uint DETAIL_BIASED_ADD      = 2u;
@@ -677,10 +813,52 @@ vec4 shader_environment(in Material mat)
     bool has_bump      = (uint(mat.maps[bump_map_id].layer) >> 24) != 0u;
 
     vec2 scroll_uv = mat.material.input4.xy;
-    vec4 base = get_color_with_offset(base_map_id, scroll_uv, mat);
-    vec4 micro = has_micro == 1 ? get_color(micro_map_id, mat) : vec4(1);
-    vec4 primary = get_color(primary_map_id, mat);
-    vec4 secondary = get_color(secondary_map_id, mat);
+
+    /* Parallax: an offset in base uv where the view ray meets the height
+     * map, the height there, and for terrain the blend and slope it gives */
+    vec2  parallax   = vec2(0);
+    float px_height  = 1.0;
+    float px_weight  = -1.0;
+    vec3  px_normal  = vec3(0);
+    vec3  px_t, px_b, px_n;
+#if USE_NORMALMAP == 1
+    vec4 px = mat.material.input12;
+    /* Cut-outs stay put: the alpha test below does not move with the offset */
+    if((render_flags & RENDER_FLAG_PARALLAX) != 0 && px.w > 0.0 && (flags & SENV_FLAG_ALPHA_TESTED) == 0u)
+    {
+        parallax_frame(px_t, px_b, px_n);
+        vec3 view_world = normalize(camera_position - frag.position);
+        vec3 view = vec3(dot(view_world, px_t), dot(view_world, px_b), dot(view_world, px_n));
+        float scale = mat.maps[bump_map_id].uv_scale.x;
+        float sp    = mat.maps[primary_map_id].uv_scale.x;
+        float fade_bump = parallax_fade(frag.tex * scale);
+        float fade_detail = parallax_fade(frag.tex * sp);
+        if(px.x >= 0.0 && has_bump && fade_bump > 0.0)
+        {
+            parallax = parallax_cone(px.x, frag.tex * scale, view, PARALLAX_BUMP_DEPTH * fade_bump, px.w, px_height) / scale;
+            /* Crevices the lightmap knows nothing about */
+            px_height = mix(1.0, px_height, fade_bump);
+        } else if(type == uint(TYPE_BLENDED) && px.y >= 0.0 && px.z >= 0.0 && fade_detail > 0.0)
+        {
+            float ratio = mat.maps[secondary_map_id].uv_scale.x / sp;
+            float mask  = get_color_with_offset(base_map_id, scroll_uv, mat).a;
+            float depth = PARALLAX_DETAIL_DEPTH * fade_detail;
+            vec2  o     = parallax_terrain(px.yz, frag.tex * sp, ratio, mask, view, depth, px_height, px_weight);
+            px_normal = parallax_terrain_normal(px.yz, frag.tex * sp + o, ratio, mask, depth);
+            parallax  = o / sp;
+            /* Terrain heights carry each material's own level: no darkening */
+            px_height = 1.0;
+        }
+    }
+#endif
+
+    vec4 base = get_color_with_offset(base_map_id, scroll_uv + parallax, mat);
+    vec4 micro = has_micro == 1
+        ? get_color_with_offset(micro_map_id, parallax * mat.maps[micro_map_id].uv_scale, mat)
+        : vec4(1);
+    vec4 primary = get_color_with_offset(primary_map_id, parallax * mat.maps[primary_map_id].uv_scale, mat);
+    vec4 secondary = get_color_with_offset(secondary_map_id, parallax * mat.maps[secondary_map_id].uv_scale, mat);
+    base.rgb *= mix(0.75, 1.0, px_height);
 
     if((flags & SENV_FLAG_ALPHA_TESTED) != 0u && has_bump)
     {
@@ -707,7 +885,7 @@ vec4 shader_environment(in Material mat)
         return lightmap;
 #endif
 
-    float factor = type == TYPE_NORMAL ? secondary.a : base.a;
+    float factor = px_weight >= 0.0 ? px_weight : (type == TYPE_NORMAL ? secondary.a : base.a);
     vec4 blend = vec4(1);
     if(has_primary && has_secondary)
         blend = (primary * factor) + (secondary * (1.0 - factor));
@@ -721,8 +899,15 @@ vec4 shader_environment(in Material mat)
 #if USE_NORMALMAP == 1
     /* The alpha test above still reads the bump map's alpha */
     vec4 normal = has_bump && (render_flags & RENDER_FLAG_NO_BUMP) == 0
-        ? get_bump(bump_map_id, vec2(0), mat)
+        ? get_bump(bump_map_id, parallax * mat.maps[bump_map_id].uv_scale, mat)
         : vec4(0, 0, 1, dot(vec3(0, 0, 1), light_direction()));
+    if(!has_bump && px_weight >= 0.0)
+    {
+        /* Terrain slope from its heights, into the vertex tangent frame */
+        vec3 world = px_t * px_normal.x + px_b * px_normal.y + px_n * px_normal.z;
+        vec3 ts    = normalize(transpose(tbn_matrix()) * world);
+        normal     = vec4(ts, dot(ts, light_direction()));
+    }
 #endif
 
 #if USE_REFLECTIONS == 1
