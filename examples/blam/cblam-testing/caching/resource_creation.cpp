@@ -1452,7 +1452,12 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
 
     auto access = RSCA::WriteOnly | RSCA::Persistent | RSCA::Immutable;
 
+    const auto legacy = api.api_version() == std::make_tuple<u32, u32>(2, 0) &&
+        api.api_type() == gfx::api_type_t::es;
+
     if constexpr(compile_info::platform::is_emscripten)
+        access = RSCA::WriteOnly | RSCA::Immutable | RSCA::Discard;
+    else if(legacy)
         access = RSCA::WriteOnly | RSCA::Immutable | RSCA::Discard;
 
     resources.bsp_buf = api.alloc_buffer(gfx::buffers::vertex, access);
@@ -1472,47 +1477,33 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     resources.model_index->alloc();
     resources.model_index->commit(memory_budget::mesh_elements);
 
-    const u32 per_frame_bufs = compile_info::platform::is_emscripten ? 1 : 3;
+    const u32 per_frame_bufs =
+        compile_info::platform::is_emscripten || api.workarounds().buffer.lowmem ? 1 : 3;
 
     // For access in the vertex shader, UBOs are better
-    resources.model_matrix_store = api.alloc_revolving_buffer(
-        gfx::buffers::constants, per_frame_bufs, access);
-    resources.bone_matrix_buf = api.alloc_revolving_buffer(
-        gfx::buffers::constants, per_frame_bufs, access);
-    if(api.feature_info().buffer.ssbo && false)
+    if(!legacy)
     {
-        // From testing, using SSBOs was slower?
-        // Batching into UBOs was consistently faster,
-        // likely since UBOs are backed by faster memory
-        resources.material_store = api.alloc_revolving_buffer(
-            gfx::buffers::shader_writable, per_frame_bufs, access);
-        resources.transparent_store = api.alloc_revolving_buffer(
-            gfx::buffers::shader_writable, per_frame_bufs, access);
-    } else if(api.feature_info().buffer.ubo)
-    {
-        resources.material_store = api.alloc_revolving_buffer(
-            gfx::buffers::constants, per_frame_bufs, access);
-        resources.transparent_store = api.alloc_revolving_buffer(
-            gfx::buffers::constants, per_frame_bufs, access);
-    } else
-    {
+        if(!api.feature_info().buffer.ubo)
+            throw std::runtime_error("Cannot start renderer without UBO support");
+
         resources.model_matrix_store = api.alloc_revolving_buffer(
-            gfx::buffers::vertex, per_frame_bufs, access);
-        resources.material_store = api.alloc_revolving_buffer(
-            gfx::buffers::vertex, per_frame_bufs, access);
-        resources.transparent_store = api.alloc_revolving_buffer(
-            gfx::buffers::vertex, per_frame_bufs, access);
+            gfx::buffers::constants, per_frame_bufs, access);
         resources.bone_matrix_buf = api.alloc_revolving_buffer(
-            gfx::buffers::vertex, per_frame_bufs, access);
+            gfx::buffers::constants, per_frame_bufs, access);
+        resources.material_store = api.alloc_revolving_buffer(
+            gfx::buffers::constants, per_frame_bufs, access);
+        resources.transparent_store = api.alloc_revolving_buffer(
+            gfx::buffers::constants, per_frame_bufs, access);
+
+        resources.model_matrix_store->alloc();
+        resources.model_matrix_store->commit(memory_budget::matrix_buffer);
+        resources.bone_matrix_buf->alloc();
+        resources.bone_matrix_buf->commit(memory_budget::bone_buffer);
+        resources.material_store->alloc();
+        resources.material_store->commit(memory_budget::material_buffer);
+        resources.transparent_store->alloc();
+        resources.transparent_store->commit(memory_budget::transparent_buffer);
     }
-    resources.model_matrix_store->alloc();
-    resources.model_matrix_store->commit(memory_budget::matrix_buffer);
-    resources.material_store->alloc();
-    resources.material_store->commit(memory_budget::material_buffer);
-    resources.transparent_store->alloc();
-    resources.transparent_store->commit(memory_budget::transparent_buffer);
-    resources.bone_matrix_buf->alloc();
-    resources.bone_matrix_buf->commit(memory_budget::bone_buffer);
 
     /* Written whole each frame: without Discard that waits for the GPU to be
      * done with the last one */
