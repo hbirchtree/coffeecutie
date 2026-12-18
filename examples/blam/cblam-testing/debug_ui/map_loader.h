@@ -597,6 +597,7 @@ struct BlamMapBrowser
                 {
                     ImGui::Checkbox(
                         "Infection forms raise the dead", &e.template subsystem<GameState>().flood_takeover);
+                    ImGui::SliderInt("Flood spawn count", &e.template subsystem<GameState>().flood_count, 1, 50, "%dx", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::EndTabItem();
                 }
                 if(ImGui::BeginTabItem("Player inputs"))
