@@ -1,9 +1,7 @@
 {
     "overlay-ports": [
         "./toolchain/vcpkg/ports/bullet3",
-        "./toolchain/vcpkg/ports/discord-rpc",
-        "./toolchain/vcpkg/ports/oboe",
-        "./toolchain/vcpkg/ports/openal-soft"
+        "./toolchain/vcpkg/ports/discord-rpc"
     ],
     "overlay-triplets": [
         "./toolchain/vcpkg/triplets"
@@ -78,13 +76,14 @@
         {
             "kind": "git",
             "repository": "https://github.com/hbirchtree/vcpkg-ports",
-            "baseline": "32f9d6bae3e274983b813d53b7c718281c770732",
+            "baseline": "ffb0681e96646a1a8338bb7e797641ff0aed256b",
             "packages": [
                 "datachannel-wasm",
                 "ffmpeg-decoders",
                 "fmt",
                 "gamenetworkingsockets",
                 "libwma",
+                "oboe",
                 "openal-soft",
                 "sdl3"
             ]
