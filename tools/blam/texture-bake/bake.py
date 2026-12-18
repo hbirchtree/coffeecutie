@@ -154,6 +154,10 @@ def parse_soso(text):
     return out
 
 
+def parse_soso_details(text):
+    return {t.strip() for t in re.findall(r"^\s*detail function=.*? map=(.*)$", text, re.M)} - {"<none>"}
+
+
 def dump_bitmap(cmd, map_path, version, tag):
     with tempfile.TemporaryDirectory() as tmp:
         text = volta(cmd, map_path, "--halo-version", version, "-c", "bitm", "-n", tag,
@@ -295,7 +299,7 @@ def background(rgba):
 def model_normals(rgba, cfg, deepbump, size, reflect=None):
     """A base map's normals. "denoise" smooths compression blocks first;
     "detail" adds the painted detail DeepBump smooths over, dark as recessed"""
-    if "strands" in cfg:
+    if "strands" in cfg or "bark" in cfg:
         # Finer than these old textures hold, and drawn at twice what is kept
         rgba = np.stack([resized(rgba[..., c], (size * 2, size * 2)) for c in range(rgba.shape[-1])], -1)
     base = rgba
@@ -431,6 +435,34 @@ def strand_normals(xy, rgba, cfg, mask):
     return xy * (1 - mask) + (xy * cfg["folds"] + slope) * mask
 
 
+def blur_axis(img, radius, axis):
+    k = np.exp(-0.5 * (np.arange(-3 * radius, 3 * radius + 1) / radius) ** 2)
+    return sum(np.roll(img, i - len(k) // 2, axis) * w for i, w in enumerate(k / k.sum()))
+
+
+def bark_normals(rgba, cfg, size):
+    """Plates with furrows cut between them where the paint is dark, joined up
+    along the grain, which runs up the image. Equally deep in the light and
+    dark parts of a trunk"""
+    lum = rgba[..., :3].mean(-1)
+    # Shading all the way around a trunk is no furrow
+    lum = lum - lum.mean(1, keepdims=True)
+    lum = np.asarray(Image.fromarray(lum.astype(np.float32)).resize((size, size), Image.BICUBIC))
+    height = np.zeros_like(lum)
+    for width, grain, depth in cfg["furrows"]:
+        r = max(int(round(width * size / 512)), 1)
+        band = blur(lum, r) - blur(lum, r * 3)
+        if grain > 1:
+            band = blur_axis(band, int(r * grain), 0)
+        band /= np.sqrt(blur(band ** 2, size // 12)) + 0.3 * band.std() + 1e-6
+        # Flat on top, sharp at the bottom
+        height -= depth * r * np.log1p(np.exp(-2.5 * band - 1.0))
+    dx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) / 2
+    dy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) / 2
+    xy = -np.stack([dx, dy], -1)
+    return xy * cfg["relief"] / max(np.abs(xy).mean(), 1e-6)
+
+
 def finish_normals(n, rgba, cfg, size, reflect=None):
     """Keep detail, drop the broad bulges a model's own shape already has"""
     xy = n[..., :2] / np.maximum(n[..., 2:3], 0.1)
@@ -464,6 +496,8 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         # The rim of each piece is where the paint stops, not an edge of the model
         near = blur(background(rgba).astype(np.float32), rgba.shape[0] / 128)
         xy *= (1 - step(0.02, 0.2, resized(near, (h, w))))[..., None]
+    if "bark" in cfg:
+        xy = bark_normals(rgba, cfg["bark"], h)
     if "cloth" in cfg:
         xy = cloth_normals(xy, rgba, cfg["cloth"])
     if "strands" in cfg:
@@ -516,6 +550,7 @@ def main():
 
     heights = {}  # tag -> (map, source)
     normals = {}  # tag -> map
+    details = {}  # the same, for detail maps
     for map_path in args.maps:
         if not args.no_heights:
             for s in parse_senv(volta(args.volta, map_path, "--halo-version", args.halo_version, "-c", "senv")):
@@ -525,11 +560,15 @@ def main():
                     for slot in ("primary", "secondary"):
                         heights.setdefault(s[slot], (map_path, "brightness"))
         if not args.no_normals:
-            for tag, multi in parse_soso(volta(args.volta, map_path, "--halo-version", args.halo_version, "-c", "soso")).items():
+            soso = volta(args.volta, map_path, "--halo-version", args.halo_version, "-c", "soso")
+            for tag, multi in parse_soso(soso).items():
                 normals.setdefault(tag, (map_path, multi))
+            for tag in parse_soso_details(soso):
+                details.setdefault(tag, (map_path, None))
     if args.only:
         heights = {t: v for t, v in heights.items() if fnmatch.fnmatchcase(t, args.only)}
         normals = {t: v for t, v in normals.items() if fnmatch.fnmatchcase(t, args.only)}
+        details = {t: v for t, v in details.items() if fnmatch.fnmatchcase(t, args.only)}
     for tag, cfg in overrides.items():
         if "source" in cfg and tag in heights:
             heights[tag] = (heights[tag][0], cfg["source"])
@@ -539,6 +578,9 @@ def main():
         if tag in overrides:
             return overrides[tag]
         return next((v for k, v in overrides.items() if "*" in k and fnmatch.fnmatchcase(tag, k)), {})
+
+    # The engine shows these where a base map has no normals; only those asked for
+    normals.update({t: v for t, v in details.items() if override(t).get("detail_map")})
 
     entries = {}  # tag -> [(kind, rg)]
     def preview(tag, suffix, img):
