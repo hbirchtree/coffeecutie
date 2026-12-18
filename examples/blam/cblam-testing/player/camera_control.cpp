@@ -92,17 +92,13 @@ struct CameraControl
 
     void start_restricted(Proxy& p, time_point const& t)
     {
-        /* The last map's moves and cutscene end with it, and the view
-         * starts over where Halo's does: at the origin, as a camera point
-         * of yaw 0 faces */
+        /* The last map's moves and cutscene end with it */
         if(std::exchange(map_changed, false))
             for(auto camera : p.select<PlayerCamera, CameraLerp>())
             {
                 auto [cam, lerp] = camera.components();
                 lerp.lerps.clear();
                 cam.cinematic.reset();
-                cam.camera.position = {};
-                cam.camera.rotation = glm::angleAxis(glm::pi<f32>(), Vecf3{0.f, 1.f, 0.f});
             }
         for(auto const& control : std::exchange(incoming_controls, {}))
             for(auto camera : p.select<PlayerInfo, PlayerCamera, CameraLerp>())
