@@ -47,12 +47,32 @@ KIND_MASK = 4
 GLOW_CHANNEL = 1
 
 
+def step(lo, hi, x):
+    t = np.clip((x - lo) / (hi - lo), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def skin_mask(rgba, size, cfg):
+    """Human skin: warm and more saturated than cloth, plates or eyes, less
+    than blood, lighter than hair. "ears" lists thin spots as ellipses in
+    texture space (u, v, radius u, radius v)"""
+    rgb = np.stack([blur(rgba[..., c], rgba.shape[0] / 128) for c in range(3)], -1)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    sat = (rgb.max(-1) - rgb.min(-1)) / np.maximum(rgb.max(-1), 0.05)
+    lo, lum = cfg.get("min_saturation", 0.2), cfg.get("min_light", 0.2)
+    skin = (step(lo - 0.06, lo + 0.06, sat) * (1 - step(0.62, 0.75, sat)) * step(0.0, 0.1, r - g) *
+            step(-0.02, 0.03, g - b) * step(lum * 0.7, lum * 1.3, r))
+    v, u = np.mgrid[0:size, 0:size] / size
+    thin = np.zeros((size, size))
+    for eu, ev, ru, rv in cfg.get("ears", []):
+        thin = np.maximum(thin, 1 - step(0.6, 1.1, np.hypot((u - eu) / ru, (v - ev) / rv)))
+    skin = np.asarray(Image.fromarray(skin.astype(np.float32)).resize((size, size), Image.BOX))
+    return (np.clip(np.stack([skin, thin * skin], -1), 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
 def flesh_mask(rgba, multi, size):
-    """Flesh is warm where cloth is green and armour blue; pale bright flesh
-    and whatever the artists made glow is thin"""
-    def step(lo, hi, x):
-        t = np.clip((x - lo) / (hi - lo), 0, 1)
-        return t * t * (3 - 2 * t)
+    """Flood flesh is warm where cloth is green and armour blue; pale bright
+    flesh and whatever the artists made glow is thin"""
     rgb = np.stack([blur(rgba[..., c], rgba.shape[0] / 170) for c in range(3)], -1)
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     lum = rgb.mean(-1)
@@ -225,6 +245,12 @@ def finish_normals(n, cfg, size):
         # Same mean slope whatever DeepBump made of the texture; it reads some as near flat
         xy *= min(cfg["relief"] / max(np.abs(xy).mean(), 1e-3), 8.0)
     xy *= cfg.get("strength", 1.0)
+    if "border" in cfg:
+        # A map whose edges meet elsewhere on the model: flat there, so no seam shows
+        h, w = xy.shape[:2]
+        v, u = np.mgrid[0:h, 0:w]
+        edge = np.minimum(np.minimum(u, w - 1 - u) / w, np.minimum(v, h - 1 - v) / h)
+        xy *= step(0.0, cfg["border"], edge)[..., None]
     n = np.concatenate([xy, np.ones_like(xy[..., :1])], -1)
     n /= np.linalg.norm(n, axis=-1, keepdims=True)
     img = Image.fromarray((np.clip(n * 0.5 + 0.5, 0, 1) * 255 + 0.5).astype(np.uint8))
@@ -329,9 +355,13 @@ def main():
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
         if "surface" in cfg:
             entries[tag].append((KIND_SURFACE, surface_params(cfg["surface"])))
-            if cfg["surface"].get("mask") == "flesh":
-                glow = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi else None
-                rg = flesh_mask(rgba, glow, args.mask_size)
+            mask = cfg["surface"].get("mask")
+            if mask:
+                if mask == "skin":
+                    rg = skin_mask(rgba, args.mask_size, cfg["surface"])
+                else:
+                    glow = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi else None
+                    rg = flesh_mask(rgba, glow, args.mask_size)
                 entries[tag].append((KIND_MASK, rg))
                 preview(tag, "_mask", np.concatenate([rg[..., 0], rg[..., 1]], axis=1))
 
