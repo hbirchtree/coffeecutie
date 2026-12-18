@@ -299,9 +299,26 @@ def background(rgba):
     return out
 
 
+def filled(rgba):
+    """The paint of a cutout spread into what is cut away, so its outline is no edge"""
+    solid = (rgba[..., 3] > 0.5).astype(np.float32)
+    rgb, weight = rgba[..., :3] * solid[..., None], solid
+    out = rgb.copy()
+    for radius in (2, 8, 32):
+        near = blur(solid, radius)
+        soft = np.stack([blur(rgba[..., c] * solid, radius) for c in range(3)], -1) / np.maximum(near, 1e-4)[..., None]
+        take = (weight < 0.5) & (near > 0.02)
+        out[take] = soft[take]
+        weight = np.where(take, 1.0, weight)
+    out[weight < 0.5] = (rgb.sum((0, 1)) / max(solid.sum(), 1))
+    return np.concatenate([out, rgba[..., 3:]], -1)
+
+
 def model_normals(rgba, cfg, deepbump, size, reflect=None):
     """A base map's normals. "denoise" smooths compression blocks first;
     "detail" adds the painted detail DeepBump smooths over, dark as recessed"""
+    if cfg.get("cutout"):
+        rgba = filled(rgba)
     if "strands" in cfg or "bark" in cfg:
         # Finer than these old textures hold, and drawn at twice what is kept
         rgba = np.stack([resized(rgba[..., c], (size * 2, size * 2)) for c in range(rgba.shape[-1])], -1)
