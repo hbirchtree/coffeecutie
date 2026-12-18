@@ -2828,7 +2828,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         auto seats = unit.value()[0].seats.data(*s_magic);
         if(!seats.has_value() || physics.seat < 0 || static_cast<size_t>(physics.seat) >= seats.value().size())
             return;
-        auto const flags  = seats.value()[static_cast<size_t>(physics.seat)].flags;
+        auto const& seat  = seats.value()[static_cast<size_t>(physics.seat)];
+        auto const  flags = seat.flags;
         bool const engaged = actor.target && actor.seen_ago <= look_period * 2.f && alive(p, actor.target);
         /* Carriers fly by their scripts, never by their pilots */
         bool const carrier = std::any_of(seats.value().begin(), seats.value().end(), [](auto const& seat) {
@@ -2847,8 +2848,24 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                            !(hull && hull->drive && hull->drive->type == VehicleDrive::human_tank);
         if((flags & flags_t::gunner) != flags_t::none)
             fire_mounted(p, id, actor, physics.seated_in, *vehicle, unit.value()[0], kind, fixed);
-        else if((flags & flags_t::allows_weapons) != flags_t::none)
+        else if((flags & flags_t::allows_weapons) != flags_t::none || poses_armed(p, id, seat.label.str()))
             fire(p, id, actor, model, kind, dt);
+    }
+
+    /* Whether its graph holds a weapon in a seat: a tank's riders do, though
+     * the seat isn't flagged for it as a Warthog's is */
+    static bool poses_armed(Proxy& p, u64 id, std::string_view seat)
+    {
+        auto const* anim = p.template get<AnimationPlayback>(id);
+        if(!anim || !anim->graph)
+            return false;
+        auto units = anim->graph->units.data(*s_magic);
+        if(!units.has_value())
+            return false;
+        for(auto const& unit : units.value())
+            if(auto weapons = unit.weapons.data(*s_magic); unit.label.str() == seat && weapons.has_value())
+                return std::ranges::any_of(weapons.value(), [](auto const& w) { return w.name.str() != "unarmed"; });
+        return false;
     }
 
     /* At the wheel. Flyers make attack runs: in at the target, past it and
