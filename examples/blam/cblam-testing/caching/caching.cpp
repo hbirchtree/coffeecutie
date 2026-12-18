@@ -2074,9 +2074,11 @@ void ShaderCache<V>::populate_material(
 
         auto* detail =
             bitm_cache.assign_atlas_data(mat.maps[2], shader.soso.detail_bitm);
+        Vecf2 const detail_scale =
+            info->maps.detail.scale * Vecf2(1.f, info->maps.detail.v_scale != 0.f ? info->maps.detail.v_scale : 1.f);
         if(detail)
         {
-            mat.maps[2].uv_scale = Vecf2(info->maps.detail.scale);
+            mat.maps[2].uv_scale = detail_scale;
             mat.maps[2].bias     = detail->image.bias;
         }
 
