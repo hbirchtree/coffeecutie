@@ -1,13 +1,13 @@
 #pragma once
 
 #include <blam/volta/blam_bitm.h>
+#include <coffee/comp_app/file_mapper.h>
 #include <coffee/components/types.h>
 #include <peripherals/libc/types.h>
 
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -41,8 +41,8 @@ struct TexturePack : compo::SubsystemBase
 
     struct layers_t
     {
-        libc_types::u32             size{0};
-        std::vector<libc_types::u8> pixels; /*!< Every layer's base level, RG8, in order */
+        libc_types::u32                                     size{0};
+        std::vector<libc_types::u8 const*>                  images; /*!< Each layer's base level, RG8, in the file */
         std::map<std::string, libc_types::i32, std::less<>> layers;
 
         libc_types::i32 layer_of(std::string_view tag) const
@@ -59,6 +59,12 @@ struct TexturePack : compo::SubsystemBase
         libc_types::f32 strength, sheen, power, wrap;
     };
 
+    using resource_t = std::shared_ptr<comp_app::FileMapper::Resource>;
+
+    std::optional<platform::url::Url> url;  /*!< Fetched with each map; held from then on */
+    resource_t                        file; /*!< What the images point into */
+    libc_types::u32                   revision{0}; /*!< Moves as another file is opened */
+
     libc_types::f32                  cone_max{0.f};
     std::array<layers_t, kind_count> kinds;
 
@@ -70,9 +76,9 @@ struct TexturePack : compo::SubsystemBase
     std::optional<surface_t> surface_at(libc_types::i32 layer) const
     {
         auto const& set = kinds[surface];
-        if(layer < 0 || (static_cast<size_t>(layer) + 1) * 8 > set.pixels.size())
+        if(layer < 0 || static_cast<size_t>(layer) >= set.images.size())
             return std::nullopt;
-        auto const* v = set.pixels.data() + static_cast<size_t>(layer) * 8;
+        auto const* v = set.images[static_cast<size_t>(layer)];
         auto const  f = [v](int i) { return v[i] / 255.f; };
         return surface_t{
             .scatter  = {f(0), f(1), f(2)},
@@ -92,9 +98,9 @@ struct TexturePack : compo::SubsystemBase
         if(layer < 0)
             return nullptr;
         size_t const bytes = static_cast<size_t>(set.size) * set.size * 2;
-        auto const   base  = set.pixels.begin() + static_cast<std::ptrdiff_t>(layer * bytes);
+        auto const*  base  = set.images[static_cast<size_t>(layer)];
         auto         out   = std::make_shared<atlas_image_t>();
-        out->levels.emplace_back(base, base + static_cast<std::ptrdiff_t>(bytes));
+        out->levels.emplace_back(base, base + bytes);
         for(size_t size = set.size / 2; size >= 4; size /= 2)
         {
             auto const&     from = out->levels.back();
@@ -120,48 +126,84 @@ struct TexturePack : compo::SubsystemBase
         return out;
     }
 
-    bool load(std::string const& path)
+    /*! Reads the pack's index; the images stay in the file. One that cannot
+     *  be read leaves the pack empty */
+    bool open(resource_t from)
     {
-        std::ifstream   in(path, std::ios::binary);
-        char            magic[4]{};
-        libc_types::u32 version{}, count{};
-        if(!in.read(magic, 4) || std::memcmp(magic, "BXTP", 4) != 0)
+        if(from && from == file)
+            return true;
+        revision++;
+        file     = std::move(from);
+        cone_max = 0.f;
+        kinds    = {};
+        if(file && read_index())
+            return true;
+        file.reset();
+        cone_max = 0.f;
+        kinds    = {};
+        return false;
+    }
+
+  private:
+    static constexpr libc_types::u32 max_size = 4096;
+
+    bool read_index()
+    {
+        using libc_types::u16;
+        using libc_types::u32;
+        using libc_types::u8;
+        auto const  data = static_cast<semantic::BytesConst>(*file);
+        auto const* at   = reinterpret_cast<u8 const*>(data.data);
+        size_t      left = data.size;
+
+        auto const take = [&](size_t bytes) -> u8 const* {
+            if(bytes > left)
+                return nullptr;
+            auto const* out = at;
+            at += bytes;
+            left -= bytes;
+            return out;
+        };
+        auto const read = [&take](auto& out) {
+            auto const* from = take(sizeof(out));
+            if(from)
+                std::memcpy(&out, from, sizeof(out));
+            return from != nullptr;
+        };
+
+        auto const* magic = take(4);
+        u32         version{}, count{};
+        if(!magic || std::memcmp(magic, "BXTP", 4) != 0 || !read(version) || version != 2 || !read(cone_max) ||
+           !read(count))
             return false;
-        in.read(reinterpret_cast<char*>(&version), 4);
-        in.read(reinterpret_cast<char*>(&cone_max), 4);
-        in.read(reinterpret_cast<char*>(&count), 4);
-        if(!in || version != 2)
-            return false;
-        for(libc_types::u32 i = 0; i < count; i++)
+        for(u32 i = 0; i < count; i++)
         {
-            libc_types::u16 len{};
-            libc_types::u8  entry_kinds{};
-            in.read(reinterpret_cast<char*>(&len), 2);
-            std::string name(len, '\0');
-            in.read(name.data(), len);
-            in.read(reinterpret_cast<char*>(&entry_kinds), 1);
-            for(libc_types::u8 k = 0; k < entry_kinds; k++)
-            {
-                libc_types::u8  kind{};
-                libc_types::u16 width{}, height_px{};
-                in.read(reinterpret_cast<char*>(&kind), 1);
-                in.read(reinterpret_cast<char*>(&width), 2);
-                in.read(reinterpret_cast<char*>(&height_px), 2);
-                size_t const bytes = static_cast<size_t>(width) * height_px * 2;
-                if(!in || kind == 0 || kind >= kind_count || width != height_px || width == 0)
-                    return false;
-                auto& set = kinds[kind];
-                if(set.size == 0)
-                    set.size = width;
-                if(set.size != width)
-                    return false;
-                auto const at = set.pixels.size();
-                set.pixels.resize(at + bytes);
-                in.read(reinterpret_cast<char*>(set.pixels.data() + at), static_cast<std::streamsize>(bytes));
-                set.layers.emplace(name, static_cast<libc_types::i32>(set.layers.size()));
-            }
-            if(!in)
+            u16         length{};
+            u8          entry_kinds{};
+            auto const* name = read(length) ? take(length) : nullptr;
+            if(!name || !read(entry_kinds))
                 return false;
+            for(u8 k = 0; k < entry_kinds; k++)
+            {
+                u8  kind{};
+                u16 width{}, rows{};
+                if(!read(kind) || !read(width) || !read(rows))
+                    return false;
+                if(kind == 0 || kind >= kind_count || width == 0 || width != rows || width > max_size ||
+                   (kind == surface && width != 2))
+                    return false;
+                auto const* image = take(static_cast<size_t>(width) * rows * 2);
+                auto&       set   = kinds[kind];
+                if(!image || (set.size != 0 && set.size != width))
+                    return false;
+                set.size = width;
+                if(set.layers
+                       .emplace(
+                           std::string(reinterpret_cast<char const*>(name), length),
+                           static_cast<libc_types::i32>(set.images.size()))
+                       .second)
+                    set.images.push_back(image);
+            }
         }
         return true;
     }

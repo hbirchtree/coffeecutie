@@ -125,6 +125,23 @@ static void repair_classes(blam::map_container<V>& map)
     map.repaired = std::make_shared<std::vector<blam::tag_t> const>(std::move(out));
 }
 
+/* Before the caches measure the new map, which counts the pack's images */
+static void open_texture_pack(compo::EntityContainer& e, TexturePack::resource_t file)
+{
+    auto& textures = e.subsystem_cast<TexturePack>();
+    if(!textures.url || (file && file == textures.file))
+        return;
+    if(textures.open(std::move(file)))
+        cDebug(
+            "Texture pack: {} height maps, {} normal maps, {} masks from {}",
+            textures[TexturePack::height].images.size(),
+            textures[TexturePack::normal].images.size(),
+            textures[TexturePack::mask].images.size(),
+            textures.url->internUrl);
+    else
+        cWarning("Texture pack: could not read {}", textures.url->internUrl);
+}
+
 static void localize(compo::EntityContainer& e, std::shared_ptr<comp_app::FileMapper::Resource> loc)
 {
     auto& files    = e.subsystem_cast<BlamFiles<halo_version>>();
@@ -685,23 +702,27 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
     struct pending_t
     {
         std::shared_ptr<result_type>   map;
-        std::shared_ptr<AsyncResource> bitmaps, sounds, loc;
-        bool bitmaps_in{false}, sounds_in{false}, loc_in{false}, finished{false};
+        std::shared_ptr<AsyncResource> bitmaps, sounds, loc, pack;
+        bool bitmaps_in{false}, sounds_in{false}, loc_in{false}, pack_in{false}, finished{false};
     };
     auto  pending = std::make_shared<pending_t>();
     auto* main    = rq::runtime_queue::GetCurrentQueue().value();
 
+    auto& textures   = e.subsystem_cast<TexturePack>();
+    pending->pack_in = !textures.url;
+
     /* MapLoadFinished once the map is read and, beside a PC map, bitmaps.map
-     * is in; the sounds follow it */
+     * is in, and the texture pack if there is one; the sounds follow it */
     auto finish = std::make_shared<std::function<void()>>(
         [&e, pending, map_load_fun, load_is_stale]() mutable {
             if(load_is_stale())
                 return;
-            if(!pending->finished && pending->map &&
+            if(!pending->finished && pending->map && pending->pack_in &&
                (!separate_files || (pending->bitmaps_in && pending->loc_in)))
             {
                 pending->finished = true;
                 localize(e, std::move(pending->loc));
+                open_texture_pack(e, std::move(pending->pack));
                 map_load_fun(std::move(*pending->map), std::move(pending->bitmaps));
             }
             if(pending->finished && pending->sounds)
@@ -742,15 +763,17 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
     using comp_app::FileMapper;
     std::vector<FileMapper::fetch_entry> entries;
     constexpr std::size_t                none = ~std::size_t(0);
-    std::size_t map_i = none, bitmaps_i = none, sounds_i = none, loc_i = none;
+    std::size_t map_i = none, bitmaps_i = none, sounds_i = none, loc_i = none, pack_i = none;
     map_i = entries.size(), entries.push_back({.url = *load.file});
+    if(textures.url)
+        pack_i = entries.size(), entries.push_back({.url = *textures.url, .optional = true});
     if(separate_files)
     {
         bitmaps_i = entries.size(), entries.push_back({.url = listing.bitmap_file});
         loc_i     = entries.size(), entries.push_back({.url = listing.loc_file, .optional = true});
         sounds_i  = entries.size(), entries.push_back({.url = listing.sound_file, .optional = true});
     }
-    auto on_ready = [pending, finish, read_map, load_is_stale, worker, map_i, bitmaps_i, sounds_i, loc_i](
+    auto on_ready = [pending, finish, read_map, load_is_stale, worker, map_i, bitmaps_i, sounds_i, loc_i, pack_i](
                         FileMapper::FetchSet& set, std::size_t i) {
         if(load_is_stale())
             return;
@@ -774,6 +797,12 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
             /* Optional: absent is settled too */
             pending->loc    = set.resource(i);
             pending->loc_in = true;
+            (*finish)();
+        } else if(i == pack_i)
+        {
+            /* Optional: without it the map draws as it came */
+            pending->pack    = set.resource(i);
+            pending->pack_in = true;
             (*finish)();
         }
     };
