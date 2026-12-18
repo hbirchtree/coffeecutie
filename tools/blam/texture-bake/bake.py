@@ -9,6 +9,9 @@ Reads the maps through VoltaInfo. Kinds of image, each optional per bitmap:
   normal  model shaders (soso): normals for the base map, from DeepBump when
           --deepbump names its ONNX model, else from brightness. RG = x, y
           with +y along +v (texture rows downward)
+  surface model shaders: hand-set skin parameters from materials.json "surface",
+          a 2x2 RG8 image: (scatter r, g), (scatter b, strength / 2),
+          (sheen, log2 sheen power / 7), (wrap, mask / 2)
 
 Per-bitmap overrides come from a JSON file (see materials.json), keyed by tag
 path or a * wildcard. All images of one kind are the same size, base level only:
@@ -36,6 +39,17 @@ from PIL import Image
 CONE_RADIUS = 24  # texels searched around each texel; cones are clamped to it
 KIND_HEIGHT = 1
 KIND_NORMAL = 2
+KIND_SURFACE = 3
+MASKS = {"all": 0, "inverse_specular": 1, "specular": 2}
+
+
+def surface_params(cfg):
+    """Scatter and sheen as a 2x2 RG8 image"""
+    sr, sg, sb = cfg.get("scatter", [0.0, 0.0, 0.0])
+    v = [sr, sg, sb, cfg.get("strength", 1.0) / 2,
+         cfg.get("sheen", 0.0), np.log2(max(cfg.get("power", 16.0), 1.0)) / 7,
+         cfg.get("wrap", 0.5), MASKS[cfg.get("mask", "all")] / 2]
+    return (np.clip(np.array(v, np.float32).reshape(2, 2, 2), 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
 def volta(cmd, *args):
@@ -276,6 +290,8 @@ def main():
         entries.setdefault(tag, []).append((KIND_NORMAL, rg))
         print(f"  normal  {'deepbump' if deepbump else 'brightness':10} {tag}")
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
+        if "surface" in cfg:
+            entries[tag].append((KIND_SURFACE, surface_params(cfg["surface"])))
 
     with open(args.out, "wb") as f:
         f.write(b"BXTP" + struct.pack("<IfI", 2, cone_max, len(entries)))

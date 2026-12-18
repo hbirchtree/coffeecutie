@@ -22,5 +22,7 @@
     "scenery\\trees\\*": {"relief": 0.5, "highpass": 32},
     "scenery\\plants\\*": {"relief": 0.35, "highpass": 8},
 
-    "characters\\flood*": {"relief": 0.45, "detail": 0.6, "highpass": 16}
+    "characters\\flood*": {"relief": 0.45, "detail": 0.6, "highpass": 16,
+                         "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6,
+                                     "sheen": 0.35, "power": 32, "mask": "inverse_specular"}}
 }
