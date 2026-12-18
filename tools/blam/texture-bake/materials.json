@@ -24,5 +24,5 @@
 
     "characters\\flood*": {"relief": 0.45, "detail": 0.6, "highpass": 16,
                          "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6,
-                                     "sheen": 0.35, "power": 32, "mask": "inverse_specular"}}
+                                     "sheen": 0.35, "power": 32, "mask": "flesh"}}
 }

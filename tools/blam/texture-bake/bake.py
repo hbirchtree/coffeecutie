@@ -11,7 +11,9 @@ Reads the maps through VoltaInfo. Kinds of image, each optional per bitmap:
           with +y along +v (texture rows downward)
   surface model shaders: hand-set skin parameters from materials.json "surface",
           a 2x2 RG8 image: (scatter r, g), (scatter b, strength / 2),
-          (sheen, log2 sheen power / 7), (wrap, mask / 2)
+          (sheen, log2 sheen power / 7), (wrap, unused)
+  mask    model shaders whose "surface" asks for one: R = flesh, G = thin
+          flesh that lets light through
 
 Per-bitmap overrides come from a JSON file (see materials.json), keyed by tag
 path or a * wildcard. All images of one kind are the same size, base level only:
@@ -40,7 +42,32 @@ CONE_RADIUS = 24  # texels searched around each texel; cones are clamped to it
 KIND_HEIGHT = 1
 KIND_NORMAL = 2
 KIND_SURFACE = 3
-MASKS = {"all": 0, "inverse_specular": 1, "specular": 2}
+KIND_MASK = 4
+# Self-illumination in the multipurpose map, the same on every version
+GLOW_CHANNEL = 1
+
+
+def flesh_mask(rgba, multi, size):
+    """Flesh is warm where cloth is green and armour blue; pale bright flesh
+    and whatever the artists made glow is thin"""
+    def step(lo, hi, x):
+        t = np.clip((x - lo) / (hi - lo), 0, 1)
+        return t * t * (3 - 2 * t)
+    rgb = np.stack([blur(rgba[..., c], rgba.shape[0] / 170) for c in range(3)], -1)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    lum = rgb.mean(-1)
+    l = np.maximum(lum, 0.05)
+    sat = (rgb.max(-1) - rgb.min(-1)) / np.maximum(rgb.max(-1), 0.05)
+    warm = step(-0.06, 0.04, (r - g) / l) * step(0.0, 0.15, (r - b) / l)
+    pale = step(0.5, 0.7, lum) * (1 - step(0.35, 0.55, sat))
+    flesh = np.maximum(warm, pale) * step(0.06, 0.16, lum)
+    thin = pale
+    def fit(x):
+        return np.asarray(Image.fromarray(x.astype(np.float32)).resize((size, size), Image.BOX))
+    flesh, thin = fit(flesh), fit(thin)
+    if multi is not None:
+        thin = np.maximum(thin, fit(multi[..., GLOW_CHANNEL]) * flesh)
+    return (np.clip(np.stack([flesh, thin], -1), 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
 def surface_params(cfg):
@@ -48,7 +75,7 @@ def surface_params(cfg):
     sr, sg, sb = cfg.get("scatter", [0.0, 0.0, 0.0])
     v = [sr, sg, sb, cfg.get("strength", 1.0) / 2,
          cfg.get("sheen", 0.0), np.log2(max(cfg.get("power", 16.0), 1.0)) / 7,
-         cfg.get("wrap", 0.5), MASKS[cfg.get("mask", "all")] / 2]
+         cfg.get("wrap", 0.5), 0.0]
     return (np.clip(np.array(v, np.float32).reshape(2, 2, 2), 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
@@ -77,8 +104,13 @@ def parse_senv(text):
 
 
 def parse_soso(text):
-    """Base maps of model shaders"""
-    return sorted({m.strip() for m in re.findall(r"^\s*base\s+=\s*(.*)$", text, re.M) if m.strip() != "<none>"})
+    """Base maps of model shaders, with the multipurpose map beside each"""
+    pairs = re.findall(r"^\s*base\s+=\s*(.*)\n\s*multipurpose\s+=\s*(.*)$", text, re.M)
+    out = {}
+    for base, multi in ((b.strip(), m.strip()) for b, m in pairs):
+        if base != "<none>" and (base not in out or out[base] is None):
+            out[base] = None if multi == "<none>" else multi
+    return out
 
 
 def dump_bitmap(cmd, map_path, version, tag):
@@ -209,6 +241,8 @@ def main():
     ap.add_argument("--height-size", type=int, default=256)
     ap.add_argument("--normal-size", type=int, default=512)
     ap.add_argument("--no-heights", action="store_true")
+    ap.add_argument("--mask-size", type=int, default=128)
+    ap.add_argument("--only", help="bake just the bitmaps matching this wildcard")
     ap.add_argument("--no-normals", action="store_true")
     ap.add_argument("--deepbump", help="DeepBump's ONNX model (deepbump256.onnx) for model normals")
     ap.add_argument("--out", required=True)
@@ -231,8 +265,11 @@ def main():
                     for slot in ("primary", "secondary"):
                         heights.setdefault(s[slot], (map_path, "brightness"))
         if not args.no_normals:
-            for tag in parse_soso(volta(args.volta, map_path, "--halo-version", args.halo_version, "-c", "soso")):
-                normals.setdefault(tag, map_path)
+            for tag, multi in parse_soso(volta(args.volta, map_path, "--halo-version", args.halo_version, "-c", "soso")).items():
+                normals.setdefault(tag, (map_path, multi))
+    if args.only:
+        heights = {t: v for t, v in heights.items() if fnmatch.fnmatchcase(t, args.only)}
+        normals = {t: v for t, v in normals.items() if fnmatch.fnmatchcase(t, args.only)}
     for tag, cfg in overrides.items():
         if "source" in cfg and tag in heights:
             heights[tag] = (heights[tag][0], cfg["source"])
@@ -272,7 +309,7 @@ def main():
         print(f"  height  {source:10} {tag}")
         preview(tag, "_height", np.concatenate([rg[..., 0], rg[..., 1]], axis=1))
 
-    for tag, map_path in sorted(normals.items()):
+    for tag, (map_path, multi) in sorted(normals.items()):
         cfg = {**defaults.get("model", {}), **override(tag)}
         if cfg.get("skip"):
             continue
@@ -292,6 +329,11 @@ def main():
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
         if "surface" in cfg:
             entries[tag].append((KIND_SURFACE, surface_params(cfg["surface"])))
+            if cfg["surface"].get("mask") == "flesh":
+                glow = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi else None
+                rg = flesh_mask(rgba, glow, args.mask_size)
+                entries[tag].append((KIND_MASK, rg))
+                preview(tag, "_mask", np.concatenate([rg[..., 0], rg[..., 1]], axis=1))
 
     with open(args.out, "wb") as f:
         f.write(b"BXTP" + struct.pack("<IfI", 2, cone_max, len(entries)))
