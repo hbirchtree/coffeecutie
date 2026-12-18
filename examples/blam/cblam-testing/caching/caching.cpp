@@ -2101,7 +2101,7 @@ void ShaderCache<V>::populate_material(
         /* TexturePack images: normals for the base map, or else for the detail
          * map, and the flesh mask. Input 10 says which there are */
         auto* soso_normal = bitm_cache.assign_atlas_data(mat.maps[3], shader.soso.normal_bitm);
-        mat.maps[3].uv_scale = shader.soso.normal_is_detail ? detail_scale : base_map_scale;
+        mat.maps[3].uv_scale = shader.soso.normal_is_detail ? detail_scale / TexturePack::detail_repeats : base_map_scale;
         mat.maps[3].bias     = soso_normal ? soso_normal->image.bias : 0.f;
         auto* soso_mask = bitm_cache.assign_atlas_data(mat.maps[4], shader.soso.mask_bitm);
         mat.maps[4].uv_scale = base_map_scale;

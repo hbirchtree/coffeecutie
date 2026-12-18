@@ -32,6 +32,10 @@ struct TexturePack : compo::SubsystemBase
         kind_count,
     };
 
+    /*! A detail map's normals hold this many repeats of it each way; they tile
+     *  densely, and few texels to a repeat are what stays visible from afar */
+    static constexpr libc_types::f32 detail_repeats = 2.f;
+
     /*! An image for the bitmap atlas, posing as one of the map's own */
     struct atlas_image_t
     {
