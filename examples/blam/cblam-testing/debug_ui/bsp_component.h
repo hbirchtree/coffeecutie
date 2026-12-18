@@ -93,6 +93,10 @@ struct BlamBspWidget
                         "Only reflections", &rendering->only_reflections);
                     ImGui::Checkbox(
                         "Only aux channels", &rendering->only_aux_channels);
+                    ImGui::Text("Texture pack");
+                    ImGui::Checkbox("Parallax", &rendering->parallax);
+                    ImGui::Checkbox("Model normal maps", &rendering->model_normals);
+                    ImGui::Checkbox("Subsurface scattering", &rendering->skin);
                     ImGui::Text("Shadows");
                     ImGui::Checkbox("Cascaded shadows", &rendering->shadows);
                     {
