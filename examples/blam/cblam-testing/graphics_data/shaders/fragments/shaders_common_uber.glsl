@@ -589,23 +589,44 @@ void parallax_frame(out vec3 t, out vec3 b, out vec3 n)
     b = normalize(dp2perp * duv1.y + dp1perp * duv2.y);
 }
 
+/* How far u and v each go over the surface, the denser as 1: a wide texture
+ * on a square of wall shifts less along its length */
+vec2 parallax_aspect()
+{
+    vec3 dp1 = dFdx(frag.position), dp2 = dFdy(frag.position);
+    vec2 duv1 = dFdx(frag.tex), duv2 = dFdy(frag.tex);
+    vec3 n = normalize(frag.normal);
+    vec3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
+    vec2 density = vec2(
+        length(dp2perp * duv1.x + dp1perp * duv2.x), length(dp2perp * duv1.y + dp1perp * duv2.y));
+    return density / max(max(density.x, density.y), 1e-12);
+}
+
 /* Where the view ray first meets one height map, as an offset in its uv;
- * each step jumps as far as the cone over the current texel allows */
+ * each step jumps as far as the cone over the current texel allows, and far
+ * enough that the last one reaches the bottom */
 vec2 parallax_cone(in float layer, in vec2 uv, in vec3 view, in float depth, in float cone_max, out float height)
 {
     vec2  dx    = dFdx(uv), dy = dFdy(uv);
-    vec2  slide = -view.xy / max(view.z, 0.15) * depth;
+    vec2  slide = -view.xy / max(view.z, 0.15) * depth * parallax_aspect();
     float slope = length(slide);
-    float z     = 0.0;
+    float z     = 0.0, prev_z = 0.0, prev_gap = 0.0;
     vec2  rg    = parallax_texel(layer, uv, dx, dy);
     for(int i = 0; i < 24; i++)
     {
         float gap = (1.0 - rg.r) - z;
         if(gap <= 0.004)
+        {
+            /* Past the surface by some of the last step */
+            if(gap < 0.0 && prev_gap > 0.0)
+                z = mix(prev_z, z, prev_gap / (prev_gap - gap));
             break;
+        }
         float cone = rg.g * rg.g * cone_max;
-        z  += max(cone * gap / (slope + cone), 0.008);
-        rg  = parallax_texel(layer, uv + slide * z, dx, dy);
+        prev_z   = z;
+        prev_gap = gap;
+        z  = min(z + max(cone * gap / (slope + cone), (1.0 - z) / float(24 - i)), 1.0);
+        rg = parallax_texel(layer, uv + slide * z, dx, dy);
     }
     height = rg.r;
     return slide * z;
