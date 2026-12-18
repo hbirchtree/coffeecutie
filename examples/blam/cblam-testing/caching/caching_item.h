@@ -390,6 +390,8 @@ struct ShaderItem
         /* TexturePack images of the base map */
         generation_idx_t normal_bitm;
         generation_idx_t mask_bitm;
+        /* normal_bitm is the detail map's, for want of one for the base */
+        bool normal_is_detail{false};
         /* TexturePack surface entry (scatter, sheen) of the base map; -1 for none */
         libc_types::i32 surface;
     };
