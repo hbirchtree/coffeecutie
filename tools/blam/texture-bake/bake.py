@@ -11,7 +11,7 @@ Reads the maps through VoltaInfo. Kinds of image, each optional per bitmap:
           with +y along +v (texture rows downward)
 
 Per-bitmap overrides come from a JSON file (see materials.json), keyed by tag
-path. All images of one kind are the same size, base level only:
+path or a * wildcard. All images of one kind are the same size, base level only:
 
     'BXTP' u32 version f32 cone_max u32 count
     count x { u16 name_len, name (utf-8), u8 kinds,
@@ -20,6 +20,7 @@ path. All images of one kind are the same size, base level only:
 Needs numpy and Pillow; onnxruntime for DeepBump.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -174,6 +175,9 @@ def finish_normals(n, cfg, size):
     xy = n[..., :2] / np.maximum(n[..., 2:3], 0.1)
     radius = max(n.shape[0] // cfg.get("highpass", 16), 1)
     xy = xy - np.stack([blur(xy[..., 0], radius), blur(xy[..., 1], radius)], -1)
+    if "relief" in cfg:
+        # Same mean slope whatever DeepBump made of the texture; it reads some as near flat
+        xy *= min(cfg["relief"] / max(np.abs(xy).mean(), 1e-3), 8.0)
     xy *= cfg.get("strength", 1.0)
     n = np.concatenate([xy, np.ones_like(xy[..., :1])], -1)
     n /= np.linalg.norm(n, axis=-1, keepdims=True)
@@ -219,6 +223,12 @@ def main():
         if "source" in cfg and tag in heights:
             heights[tag] = (heights[tag][0], cfg["source"])
 
+    def override(tag):
+        """Exact tag first, then the first wildcard key matching it"""
+        if tag in overrides:
+            return overrides[tag]
+        return next((v for k, v in overrides.items() if "*" in k and fnmatch.fnmatchcase(tag, k)), {})
+
     entries = {}  # tag -> [(kind, rg)]
     def preview(tag, suffix, img):
         if args.preview:
@@ -226,7 +236,7 @@ def main():
             Image.fromarray(img).save(os.path.join(args.preview, re.sub(r"[^A-Za-z0-9]+", "_", tag) + suffix + ".png"))
 
     for tag, (map_path, source) in sorted(heights.items()):
-        cfg = {**defaults.get(source, {}), **overrides.get(tag, {})}
+        cfg = {**defaults.get(source, {}), **override(tag)}
         if cfg.get("skip"):
             continue
         rgba = dump_bitmap(args.volta, map_path, args.halo_version, tag)
@@ -249,7 +259,7 @@ def main():
         preview(tag, "_height", np.concatenate([rg[..., 0], rg[..., 1]], axis=1))
 
     for tag, map_path in sorted(normals.items()):
-        cfg = {**defaults.get("model", {}), **overrides.get(tag, {})}
+        cfg = {**defaults.get("model", {}), **override(tag)}
         if cfg.get("skip"):
             continue
         rgba = dump_bitmap(args.volta, map_path, args.halo_version, tag)

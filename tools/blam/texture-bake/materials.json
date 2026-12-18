@@ -15,5 +15,10 @@
     "levels\\b30\\bitmaps\\detail cliff rock smooth": {"base": 0.05, "range": 0.8},
 
     "levels\\c10\\bitmaps\\detail fungal moss": {"base": 0.3, "range": 0.6},
-    "levels\\c10\\bitmaps\\detail mud": {"base": 0.0, "range": 0.4}
+    "levels\\c10\\bitmaps\\detail mud": {"base": 0.0, "range": 0.4},
+
+    "scenery\\rocks\\*": {"relief": 0.45, "highpass": 6},
+    "scenery\\cutscene_small_rock\\*": {"relief": 0.45, "highpass": 6},
+    "scenery\\trees\\*": {"relief": 0.5, "highpass": 32},
+    "scenery\\plants\\*": {"relief": 0.35, "highpass": 8}
 }
