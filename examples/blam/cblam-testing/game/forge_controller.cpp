@@ -1,5 +1,6 @@
 #include "game/forge_controller.h"
 
+#include "caching/caching.h"
 #include "loading/blam_files.h"
 #include "physics.h"
 #include "components.h"
@@ -9,6 +10,7 @@
 #include "render/rendering.h"
 #include "selected_version.h"
 #include "ui/ui.h"
+#include "ui/ui_profile.h"
 
 #include <coffee/components/restricted_subsystem.h>
 #include <coffee/core/types/input/keymap_latin1.h>
@@ -22,7 +24,7 @@
 
 using ForgeControllerManifest = compo::SubsystemManifest<
     type_list_t<
-        const Model,
+        Model,
         const NetworkInfo,
         const PhysicsData,
         const PlayerCamera,
@@ -37,6 +39,7 @@ using ForgeControllerManifest = compo::SubsystemManifest<
         GameEventBus,
         PhysicsBus,
         BlamFiles<halo_version>,
+        ModelCache<halo_version>,
         const LoadingStatus,
         const NetworkState
     >,
@@ -241,8 +244,9 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         spawns, /*!< Weapons that come back once taken */
         flags,  /*!< The map's netgame flags, picked up and put down */
         layout, /*!< What was placed, kept on disk per map */
+        bipeds, /*!< The colours and variant of the biped aimed at */
     };
-    static constexpr std::array<std::u16string_view, 4> section_titles = {u"Objects", u"Spawns", u"Flags", u"Layout"};
+    static constexpr std::array<std::u16string_view, 5> section_titles = {u"Objects", u"Spawns", u"Flags", u"Layout", u"Bipeds"};
     static constexpr std::array<std::u16string_view, 2> layout_rows    = {u"Save layout", u"Load layout"};
 
     struct menu_t
@@ -251,6 +255,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         i32       group{-1};
         u32       row{0};
         u32       scroll{0};
+        u64       biped{0}; /*!< Last one aimed at */
+        std::vector<u32> colors; /*!< The change colours its shaders show, A = 0 */
     };
 
     static std::u16string widen(std::string_view text)
@@ -373,6 +379,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             return static_cast<u32>(m_flag_rows.size());
         if(menu.section == section_t::layout)
             return static_cast<u32>(layout_rows.size());
+        if(menu.section == section_t::bipeds)
+            return menu.biped ? static_cast<u32>(menu.colors.size()) + 1 : 0u; /* The variant last */
         if(menu.group < 0)
             return static_cast<u32>(m_groups.size());
         return static_cast<u32>(m_groups[menu.group].entries.size());
@@ -404,6 +412,12 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 menu = {.row = static_cast<u32>(menu.section)};
             else if(pressed.accept && may_spawn)
                 menu.row == 0 ? save_layout(p) : load_layout(p);
+        } else if(menu.section == section_t::bipeds)
+        {
+            if(pressed.cancel || (pressed.left && !rows))
+                menu = {.row = static_cast<u32>(menu.section)};
+            else if(rows && may_spawn && (pressed.left || pressed.right || pressed.accept))
+                modify(p, menu, pressed.left ? -1 : 1);
         } else if(menu.section == section_t::flags)
         {
             /* A picks the flag up, and A again puts it where it is shown */
@@ -470,6 +484,147 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         p.subsystem<GameEventBus>().inject(ev, &spawn);
     }
 
+    /* ---- Bipeds ---- */
+
+    static blam::scn::unit const* unit_of(Proxy& p, u64 id)
+    {
+        auto const* model = p.template get<Model>(id);
+        if(!model || !model->origin_object || !model->origin_object->matches(blam::tag_class_t::bipd))
+            return nullptr;
+        auto unit = model->origin_object->template data<blam::scn::unit>(
+            p.subsystem<BlamFiles<halo_version>>().container.magic);
+        return unit.has_value() ? unit.value() : nullptr;
+    }
+
+    /* The biped under the cursor, or still the last one that was */
+    void aim_biped(Proxy& p, u64 player, menu_t& menu, PlayerCamera const& camera)
+    {
+        Vecf3 const forward = glm::transpose(Matf3(camera.rotation)) * Vecf3{0.f, 0.f, -1.f};
+        Physics::Event   ev{Physics::Event::Raycast};
+        Physics::Raycast ray{
+            .from   = camera.camera.position,
+            .to     = camera.camera.position + forward * flag_reach,
+            .ignore = player,
+        };
+        p.subsystem<PhysicsBus>().process(ev, &ray);
+        if(ray.hit && unit_of(p, ray.entity_id))
+            menu.biped = ray.entity_id;
+        auto const* unit = unit_of(p, menu.biped);
+        if(!unit)
+            menu.biped = 0;
+        menu.colors = unit ? colors_of(p, *unit) : std::vector<u32>{};
+        menu.row    = std::min(menu.row, static_cast<u32>(menu.colors.size()));
+    }
+
+    std::vector<u32> colors_of(Proxy& p, blam::scn::unit const& unit)
+    {
+        using blam::shader::shader_model;
+        auto const&      container = p.subsystem<BlamFiles<halo_version>>().container;
+        auto const*      mod2      = p.subsystem<ModelCache<halo_version>>().get_header(unit.model);
+        std::vector<u32> out;
+        if(!mod2)
+            return out;
+        blam::tag_index_view<halo_version> index(container);
+        if(auto shaders = mod2->shaders.data(container.magic); shaders.has_value())
+            for(auto const& shader : shaders.value())
+            {
+                auto const tag = index.find(shader.ref);
+                if(tag == index.end() || !(*tag).matches(blam::tag_class_t::soso))
+                    continue;
+                auto info = (*tag).template data<shader_model>(container.magic);
+                if(!info.has_value() || info.value()->change_color_src == shader_model::change_color_t::none)
+                    continue;
+                u32 const color = static_cast<u32>(info.value()->change_color_src) - 1;
+                if(color < 4 && std::find(out.begin(), out.end(), color) == out.end())
+                    out.push_back(color);
+            }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    /* Which of its models' looks it wears, and how many there are: damaged
+     * and blurred ones aside */
+    std::pair<u32, u32> variant_of(Proxy& p, u64 id)
+    {
+        auto const* unit  = unit_of(p, id);
+        auto const* model = p.template get<Model>(id);
+        auto const& magic = p.subsystem<BlamFiles<halo_version>>().container.magic;
+        auto const* mod2  = unit ? p.subsystem<ModelCache<halo_version>>().get_header(unit->model) : nullptr;
+        std::pair<u32, u32> out{0, 1};
+        if(!mod2)
+            return out;
+        if(auto regions = mod2->regions.data(magic); regions.has_value())
+            for(u32 r = 0; r < regions.value().size() && r < 8; r++)
+                if(u32 const looks = looks_of(regions.value()[r], magic); looks > out.second)
+                    out = {(model->permutations >> (4 * r)) & 0xFu, looks};
+        return out;
+    }
+
+    template<typename Region>
+    static u32 looks_of(Region const& region, blam::map_ptr const& magic)
+    {
+        auto perms = region.permutations.data(magic);
+        u32  n     = 0;
+        while(perms.has_value() && n < perms.value().size() && n < 16 && !perms.value()[n].name.str().starts_with('~'))
+            n++;
+        return n;
+    }
+
+    /* The selected row's next value, or the one before */
+    void modify(Proxy& p, menu_t const& menu, i32 way)
+    {
+        auto* model = p.template get<Model>(menu.biped);
+        if(!model)
+            return;
+        if(menu.row < menu.colors.size())
+        {
+            /* Past either end it has its tag's own again */
+            auto const& palette = PlayerProfile::colors;
+            i32 const   count   = static_cast<i32>(palette.size()) + 1;
+            u32&        color   = model->change_colors[menu.colors[menu.row]];
+            i32 const   next    = (color_index(color) + way + count) % count;
+            color               = next ? pack_color(palette[next - 1].rgb) : 0u;
+            return;
+        }
+        auto const [now, looks] = variant_of(p, menu.biped);
+        u32 const   next        = (now + looks + static_cast<u32>(way)) % looks;
+        auto const& magic       = p.subsystem<BlamFiles<halo_version>>().container.magic;
+        auto const* mod2        = p.subsystem<ModelCache<halo_version>>().get_header(unit_of(p, menu.biped)->model);
+        SetPermutationEvent change{.object = menu.biped, .all = model->permutations};
+        if(auto regions = mod2 ? mod2->regions.data(magic) : decltype(mod2->regions.data(magic)){}; regions.has_value())
+            for(u32 r = 0; r < regions.value().size() && r < 8; r++)
+                if(next < looks_of(regions.value()[r], magic))
+                    change.all = (*change.all & ~(0xFu << (4 * r))) | (next << (4 * r));
+        GameEvent ev{.type = GameEvent::SetPermutation};
+        p.subsystem<GameEventBus>().inject(ev, &change);
+    }
+
+    /* Into the armour colours, from 1; 0 is its tag's own */
+    static i32 color_index(u32 color)
+    {
+        auto const& palette = PlayerProfile::colors;
+        for(size_t i = 0; color && i < palette.size(); i++)
+            if(pack_color(palette[i].rgb) == color)
+                return static_cast<i32>(i) + 1;
+        return 0;
+    }
+
+    std::u16string biped_label(Proxy& p, menu_t const& menu, u32 row)
+    {
+        auto const* model = p.template get<Model>(menu.biped);
+        if(!model)
+            return {};
+        if(row < menu.colors.size())
+        {
+            u32 const own   = model->change_colors[menu.colors[row]];
+            i32 const color = color_index(own);
+            return std::u16string(u"Colour ") + static_cast<char16_t>(u'A' + menu.colors[row]) + u": " +
+                   (color ? PlayerProfile::colors[color - 1].name : own ? u"Custom" : u"Default");
+        }
+        auto const [now, looks] = variant_of(p, menu.biped);
+        return u"Variant " + widen(std::to_string(now + 1)) + u"/" + widen(std::to_string(looks));
+    }
+
     /* ---- Layouts ---- */
 
     static Coffee::Resource layout_file(BlamFiles<halo_version> const& files)
@@ -498,6 +653,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 {"position", {at.x, at.y, at.z}},
                 {"rotation", {rot.w, rot.x, rot.y, rot.z}},
                 {"scale", model.scale},
+                {"colors", model.change_colors},
                 {"respawns", it->second},
             });
         }
@@ -560,6 +716,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 .respawns     = entry.value("respawns", false),
                 .forged       = true,
                 .scale        = entry.value("scale", 1.f),
+                .change_colors = entry.value("colors", std::array<u32, 4>{}),
             };
             GameEvent ev{.type = GameEvent::SpawnObject};
             p.subsystem<GameEventBus>().inject(ev, &spawn);
@@ -716,6 +873,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         auto& menu = m_menus[player];
         auto const* info = p.template get<PlayerInfo>(player);
         refresh_flags(p.subsystem<BlamFiles<halo_version>>());
+        if(menu.section == section_t::bipeds)
+            aim_biped(p, player, menu, camera);
         navigate(p, player, menu, pressed, camera, info && info->permissions.spawn);
 
         auto& extra_quads = p.subsystem<ScreenClear>().extra_quads;
@@ -760,7 +919,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                       widen(std::to_string(rows));
         put_text(header, origin.x + box_margin + 4, 0, Vecf4{0.6f, 0.9f, 1.f, 1.f});
         if(!rows)
-            put_text(u"No map loaded", origin.x + box_margin + 4, 1, Vecf4{0.8f});
+            put_text(menu.section == section_t::bipeds ? u"Aim at a biped" : u"No map loaded", origin.x + box_margin + 4, 1, Vecf4{0.8f});
 
         for(u32 slot = 1; slot <= visible_rows; slot++)
         {
@@ -773,6 +932,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 : menu.section == section_t::spawns ? weapon_group()->entries[idx].label
                 : menu.section == section_t::flags  ? flag_label(m_flag_rows[idx])
                 : menu.section == section_t::layout ? std::u16string(layout_rows[idx])
+                : menu.section == section_t::bipeds ? biped_label(p, menu, idx)
                 : menu.group < 0
                     ? m_groups[idx].title + u" (" +
                           widen(std::to_string(m_groups[idx].entries.size())) +
