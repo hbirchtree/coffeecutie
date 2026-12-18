@@ -1603,9 +1603,9 @@ optional<error> api::load(load_options_t options)
         if(vendor.find("Qualcomm") != std::string::npos ||
            vendor == "freedreno")
         {
-            if(renderer.find("Adreno (TM) 3") != std::string::npos)
+            if(renderer.starts_with("Adreno (TM) 3"))
                 m_workarounds.bugs.adreno_3xx = true;
-            if(renderer.find("Adreno (TM) 4") != std::string::npos)
+            if(renderer.starts_with("Adreno (TM) 4"))
                 m_workarounds.bugs.adreno_4xx = true;
             m_workarounds.bugs.adreno = true;
             m_features.draw.indirect  = false;
@@ -1617,11 +1617,16 @@ optional<error> api::load(load_options_t options)
              * if it's 8k */
             m_limits.buffers.ubo_recommended_size = 8192;
         }
+        if((vendor == "ARM" && renderer.starts_with("Mali-400")) ||
+            (vendor == "Mesa" && renderer.starts_with("Mali400")))
+        {
+            m_workarounds.buffer.lowmem = true;
+        }
         if(vendor.starts_with("Imagination Tech"))
         {
             m_workarounds.bugs.powervr = true;
-            // With SGX 530 as reference, change this later
-            m_workarounds.buffer.lowmem = true;
+            if(renderer.starts_with("PowerVR SGX 5"))
+                m_workarounds.buffer.lowmem = true;
         }
         if(vendor.starts_with("NVIDIA") && m_api_type == api_type_t::es)
             m_workarounds.bugs.nvidia_es_mediump = true;
