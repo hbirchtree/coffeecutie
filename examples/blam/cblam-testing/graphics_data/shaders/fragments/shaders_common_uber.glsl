@@ -785,8 +785,8 @@ vec3 object_lighting_n(in Material mat, in vec3 normal)
          * light from overhead, relative to the surface's own */
         vec3  sky   = normalize(vec3(0.3, 0.2, 1.0));
         vec3  plain = normalize(frag.normal);
-        float shade = (0.65 + 0.35 * dot(normal, sky)) / max(0.65 + 0.35 * dot(plain, sky), 0.3);
-        lit = under * clamp(shade, 0.6, 1.4);
+        float shade = (0.45 + 0.55 * dot(normal, sky)) / max(0.45 + 0.55 * dot(plain, sky), 0.25);
+        lit = under * clamp(shade, 0.45, 1.6);
     } else
         for(int li = 0; li < MAX_WORLD_LIGHTS; li++)
         {
