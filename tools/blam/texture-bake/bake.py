@@ -213,6 +213,9 @@ def resample(h, size):
     return np.asarray(img.resize((size, size), Image.BILINEAR), dtype=np.float32) / 65535
 
 
+# TexturePack::detail_repeats in the engine
+DETAIL_REPEATS = 2
+
 # How deep the shader takes a height map, in tiles: PARALLAX_BUMP_DEPTH and
 # PARALLAX_DETAIL_DEPTH
 DEPTHS = {"normals": 0.035, "brightness": 0.05}
@@ -623,7 +626,9 @@ def main():
             continue
         pixels = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi and "mirror" in cfg else None
         reflect = None if pixels is None else pixels[..., REFLECT_CHANNEL.get(args.halo_version, 2)]
-        rg = model_normals(rgba, cfg, deepbump, args.normal_size, reflect)
+        repeats = DETAIL_REPEATS if cfg.get("detail_map") else 1
+        rg = model_normals(rgba, cfg, deepbump, args.normal_size // repeats, reflect)
+        rg = np.tile(rg, (repeats, repeats, 1))
         entries.setdefault(tag, []).append((KIND_NORMAL, rg))
         print(f"  normal  {'deepbump' if deepbump else 'brightness':10} {tag}")
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
