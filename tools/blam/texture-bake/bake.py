@@ -209,6 +209,19 @@ def resample(h, size):
     return np.asarray(img.resize((size, size), Image.BILINEAR), dtype=np.float32) / 65535
 
 
+# How deep the shader takes a height map, in tiles: PARALLAX_BUMP_DEPTH and
+# PARALLAX_DETAIL_DEPTH
+DEPTHS = {"normals": 0.035, "brightness": 0.05}
+
+
+def eased(h, degrees, depth):
+    """No steeper than this on average, about the same middle height"""
+    scale = h.shape[0] / 2 * depth
+    gx, gy = np.roll(h, -1, 1) - np.roll(h, 1, 1), np.roll(h, -1, 0) - np.roll(h, 1, 0)
+    slope = np.hypot(gx, gy).mean() * scale
+    return h.mean() + (h - h.mean()) * min(np.tan(np.radians(degrees)) / max(slope, 1e-6), 1.0)
+
+
 def cone_ratios(h, cone_max):
     """Widest upward cone per texel (tile uv per unit height) holding no higher texel."""
     size = h.shape[0]
@@ -542,7 +555,7 @@ def main():
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
             continue
         if source == "normals":
-            h = height_from_normals(rgba, cfg.get("flip_green", False))
+            h = blur(height_from_normals(rgba, cfg.get("flip_green", False)), cfg.get("blur", 0))
         else:
             h = height_from_brightness(rgba, cfg.get("blur", 1.0))
         h = normalise(h)
@@ -550,6 +563,8 @@ def main():
             h = 1 - h
         h = cfg.get("base", 0.0) + cfg.get("range", 1.0) * h
         h = np.clip(resample(h, args.height_size), 0, 1)
+        if "max_slope" in cfg:
+            h = eased(h, cfg["max_slope"], DEPTHS[source])
         cones = cone_ratios(h, cone_max)
         rg = (np.clip(np.stack([h, np.sqrt(cones / cone_max)], -1), 0, 1) * 255 + 0.5).astype(np.uint8)
         entries.setdefault(tag, []).append((KIND_HEIGHT, rg))
