@@ -628,6 +628,8 @@ struct AnimationController
         anim.stop(AnimationPlayback::aim_slot);
         anim.stop(AnimationPlayback::aim_move_slot);
         anim.stop(AnimationPlayback::ping_slot);
+        /* A reload, throw or dodge under way ends with it */
+        apply(p, {.entity = id, .fade = blend_time});
         if(auto* layer = anim.crossfade(anim.graph, clip, found ? 0.f : blend_time, false);
            layer && found)
             layer->time = std::numeric_limits<f32>::max();
