@@ -27,7 +27,12 @@ void FramePressure::start_restricted(Proxy& p, time_point const&)
     } else if(ms > 0.f && ms < 250.f && !p.subsystem<LoadingStatus>().loading)
     {
         /* Loads and long stalls say nothing of what drawing costs */
+        if(auto* display = m_since == 0.f ? p.service<comp_app::DisplayInfo>() : nullptr)
+            m_refresh = display->refreshRate(display->currentDisplay());
         target_ms = 1000.f / static_cast<f32>(fps);
+        /* No display shows more frames than it refreshes: do not chase them */
+        if(m_refresh > 0.f)
+            target_ms = std::max(target_ms, 1000.f / m_refresh);
         frame_ms  = frame_ms > 0.f ? frame_ms + (ms - frame_ms) * .05f : ms;
         if(fresh)
         {
