@@ -1995,7 +1995,7 @@ struct MeshRenderer
     /* TexturePack's height maps */
     std::shared_ptr<gfx::texture_2da_t>  m_heights;
     std::shared_ptr<gfx::sampler_t>      m_heights_sampler;
-    bool                                 m_heights_tried{false};
+    u32                                  m_heights_of{0}; /* TexturePack::revision they came from */
     Matf4                                m_ssr_prev_camera{1.f};
     Vecf4                                m_ssr_params{0.f};
     Vecf4 const                          m_ssr_off{0.f};
@@ -2117,10 +2117,12 @@ struct MeshRenderer
      * never lets a ray step past a bump */
     void upload_heights(TexturePack const& pack)
     {
-        if(std::exchange(m_heights_tried, true) || !screen_samplers(*m_api))
+        if(std::exchange(m_heights_of, pack.revision) == pack.revision || !screen_samplers(*m_api))
             return;
-        auto const& set = pack[TexturePack::height];
-        u32 const layers = static_cast<u32>(set.layers.size());
+        m_heights.reset();
+        m_heights_sampler.reset();
+        auto const& set    = pack[TexturePack::height];
+        u32 const   layers = static_cast<u32>(set.images.size());
         if(layers == 0)
             return;
         u32 mips = 1;
@@ -2128,8 +2130,11 @@ struct MeshRenderer
             mips++;
         auto tex = m_api->alloc_texture(gfx::textures::d2_array, PixDesc(pix_fmt::RG8), mips);
         tex->alloc(size_3d<u32>{set.size, set.size, layers});
-        std::vector<u8> level = set.pixels;
-        u32             size  = set.size;
+        u32             size = set.size;
+        std::vector<u8> level;
+        level.reserve(static_cast<size_t>(size) * size * 2 * layers);
+        for(auto const* image : set.images)
+            level.insert(level.end(), image, image + static_cast<size_t>(size) * size * 2);
         for(u32 mip = 0; mip < mips; mip++)
         {
             tex->upload(
