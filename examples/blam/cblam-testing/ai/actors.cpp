@@ -335,7 +335,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 away.z     = 0.f;
                 if(glm::dot(away, away) < 1e-4f)
                     away = model.rotation * Vecf3{0.f, 1.f, 0.f};
-                move_toward(p, ent.id(), actor, model, anim, *kind, model.position + glm::normalize(away) * dodge_reach, dt, true);
+                if(auto const way = dodge_way(p, ent.id(), model, glm::normalize(away)))
+                    move_toward(p, ent.id(), actor, model, anim, *kind, model.position + *way * dodge_reach, dt, true);
+                else
+                    stop(p, ent.id(), actor);
                 continue;
             }
             /* Under a command list it only watches, and asks to be let go
@@ -478,6 +481,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     static constexpr f32 slow_shot_speed = 20.f; /* wu/s and under, an explosive shot is seen coming */
     static constexpr f32 grenade_dodge_time = 2.f; /* s spent getting away from one */
     static constexpr f32 dodge_reach        = 3.f; /* wu ahead it runs for, away from the grenade */
+    static constexpr f32 dodge_drop         = 1.f; /* wu down it dodges to, no further */
     static constexpr f32 evade_time         = .5f; /* s of a sidestep off a shot's line */
     static constexpr f32 evade_delay        = 2.f; /* s between sidesteps, when its actor names none */
     static constexpr f32 leader_fall_reach  = 10.f; /* wu a leader's death is seen from by its followers */
@@ -1433,9 +1437,34 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         }
     }
 
+    /* Ground to stand on a step and two that way */
+    bool footing(Proxy& p, u64 self, Vecf3 const& at, Vecf3 const& way)
+    {
+        for(f32 const ahead : {body_radius, 1.f})
+        {
+            Vecf3 const      from = at + way * ahead + Vecf3{0.f, 0.f, route_height};
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{.from = from, .to = from - Vecf3{0.f, 0.f, route_height + dodge_drop}, .ignore = self};
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            if(!ray.hit)
+                return false;
+        }
+        return true;
+    }
+
+    /* The way it wants, or one to either side that isn't over an edge */
+    std::optional<Vecf3> dodge_way(Proxy& p, u64 self, Model const& model, Vecf3 const& want)
+    {
+        for(f32 const turn : {0.f, 60.f, -60.f, 100.f, -100.f})
+            if(Vecf3 const way = glm::angleAxis(glm::radians(turn), Vecf3{0.f, 0.f, 1.f}) * want;
+               footing(p, self, model.position, way))
+                return way;
+        return std::nullopt;
+    }
+
     /* Fire past it: a sidestep off the line, then not again for its
      * evasion delay. The thresholds read as a rate, higher on elites */
-    void evade(Actor& actor, Model const& model, actr_t const& actr, Vecf3 const& by)
+    void evade(Proxy& p, u64 self, Actor& actor, Model const& model, actr_t const& actr, Vecf3 const& by)
     {
         auto const& defensive = actr.defensive;
         f32 const   rate      = actor.state == state_t::combat && !actor.covering ? defensive.attacking_evasion_threshold
@@ -1449,7 +1478,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         off.z     = 0.f;
         if(glm::dot(off, off) < 1e-4f)
             off = model.rotation * Vecf3{0.f, chance(.5f) ? 1.f : -1.f, 0.f};
-        actor.dodge_from = model.position - glm::normalize(off);
+        off = glm::normalize(off);
+        if(!footing(p, self, model.position, off))
+            return;
+        actor.dodge_from = model.position - off;
         actor.dodge_in   = evade_time;
         actor.diving     = false;
         actor.dodges++;
@@ -1521,7 +1553,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                                               ? actr->perception.projectile_awareness
                                               : .5f);
                 if(past && actr && enemy_unit(p, actor, shot.shooter))
-                    evade(actor, model, *actr, by);
+                    evade(p, ent.id(), actor, model, *actr, by);
                 /* Busy with a target in view already */
                 if(actor.target && actor.seen_ago < look_period * 4.f)
                     continue;
