@@ -622,6 +622,9 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("depth_prepass", rp.depth_prepass);
                      set_val("shadows", rp.shadows);
                      set_val("bump_maps", rp.bump_maps);
+                     set_val("parallax", rp.parallax);
+                     set_val("model_normals", rp.model_normals);
+                     set_val("skin", rp.skin);
                      for(auto i : stl_types::range<size_t>(4))
                      {
                          auto key = fmt::format("object_function{}", i);

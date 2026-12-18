@@ -308,8 +308,10 @@ struct RenderingParameters : compo::SubsystemBase
     bool legacy_renderer{false}; /*!< GL ES 2 and its renderer from the next start */
     /* Bump maps shade BSP surfaces; off for drivers that sample them wrong */
     bool bump_maps{true};
-    /* Parallax occlusion and model normals from TexturePack, where it has them */
-    bool parallax{true};
+    /* What TexturePack adds, where it has it */
+    bool parallax{true};      /*!< Depth on the ground and walls */
+    bool model_normals{true}; /*!< Normal maps on models */
+    bool skin{true};          /*!< Light scattering in flesh, and its sheen */
     bool first_person_legs{true}; /*!< A player's own body below the view */
 
     libc_types::u32 current_bsp_cluster{
@@ -341,7 +343,8 @@ struct RenderingParameters : compo::SubsystemBase
                (only_multipurpose2 ? 0x200 : 0) | (only_diffuse ? 0x400 : 0) |
                (only_detail ? 0x1000 : 0) | (only_micro ? 0x2000 : 0) |
                (only_aux_channels ? 0x4000 : 0) | (bump_maps ? 0 : 0x80000) |
-               (parallax ? 0x100000 : 0);
+               (parallax ? 0x100000 : 0) | (model_normals ? 0x200000 : 0) |
+               (skin ? 0x400000 : 0);
     }
 };
 

@@ -20,3 +20,5 @@ const int RENDER_FLAG_WATER_MODULATE     = 0x10000;
 const int RENDER_FLAG_SKY                = 0x40000;
 const int RENDER_FLAG_NO_BUMP            = 0x80000;
 const int RENDER_FLAG_PARALLAX           = 0x100000;
+const int RENDER_FLAG_MODEL_NORMALS      = 0x200000;
+const int RENDER_FLAG_SKIN               = 0x400000;

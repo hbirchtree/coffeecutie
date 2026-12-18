@@ -1478,7 +1478,7 @@ vec4 shader_model(in Material mat)
      * mirrored and shared UVs need no tangents */
     vec3 surface_normal = normalize(frag.normal);
 #if USE_NORMALMAP == 1
-    if((render_flags & RENDER_FLAG_PARALLAX) != 0 && (render_flags & RENDER_FLAG_NO_BUMP) == 0 &&
+    if((render_flags & RENDER_FLAG_MODEL_NORMALS) != 0 && (render_flags & RENDER_FLAG_NO_BUMP) == 0 &&
        mat.material.input12.x > 0.0)
     {
         vec3 t, b, n;
@@ -1616,7 +1616,7 @@ vec4 shader_model(in Material mat)
     vec4 scatter = mat.material.input5;
     vec4 sheen   = mat.material.input6;
     vec3 key_dir, key_color;
-    if((render_flags & RENDER_FLAG_PARALLAX) != 0 && (scatter.a > 0.0 || sheen.x > 0.0) &&
+    if((render_flags & RENDER_FLAG_SKIN) != 0 && (scatter.a > 0.0 || sheen.x > 0.0) &&
        object_key_light(mat, key_dir, key_color))
     {
         /* Flesh, and how much of it is thin enough to let light through */
