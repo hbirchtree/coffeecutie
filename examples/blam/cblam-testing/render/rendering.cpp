@@ -1992,6 +1992,9 @@ struct MeshRenderer
     std::shared_ptr<gfx::sampler_t>      m_gel_sampler;
     generation_idx_t                     m_gel_of{};
     bool                                 m_gel_lit{false};
+    /* ParallaxPack's height and cone maps, one layer each */
+    std::shared_ptr<gfx::texture_2da_t>  m_parallax;
+    std::shared_ptr<gfx::sampler_t>      m_parallax_sampler;
     Matf4                                m_ssr_prev_camera{1.f};
     Vecf4                                m_ssr_params{0.f};
     Vecf4 const                          m_ssr_off{0.f};
@@ -2100,6 +2103,62 @@ struct MeshRenderer
 #endif
         m_ssr_prev_camera = m_players[0].matrix;
         m_ssr_params      = {1.f, zero_to_one, 0.f, 0.f};
+    }
+
+    void add_parallax_sampler(std::vector<gfx::sampler_definition_t>& samplers) const
+    {
+        if(m_parallax_sampler)
+            samplers.push_back(gfx::sampler_definition_t{
+                typing::graphics::ShaderStage::Fragment, {"parallax_maps"sv, 22}, m_parallax_sampler});
+    }
+
+    /* Mips average the height and keep the narrowest cone, so a coarser
+     * level never lets a ray step past a bump */
+    void upload_parallax(ParallaxPack const& pack)
+    {
+        if(m_parallax || pack.empty() || !screen_samplers(*m_api))
+            return;
+        u32 const layers = static_cast<u32>(pack.layers.size());
+        u32       mips   = 1;
+        while((pack.size >> mips) >= 4)
+            mips++;
+        m_parallax = m_api->alloc_texture(gfx::textures::d2_array, PixDesc(pix_fmt::RG8), mips);
+        m_parallax->alloc(size_3d<u32>{pack.size, pack.size, layers});
+        std::vector<u8> level = pack.pixels;
+        u32             size  = pack.size;
+        for(u32 mip = 0; mip < mips; mip++)
+        {
+            m_parallax->upload(
+                semantic::Span<const u8>(level.data(), level.size()),
+                Veci3{0, 0, 0},
+                Veci3{static_cast<i32>(size), static_cast<i32>(size), static_cast<i32>(layers)},
+                static_cast<i32>(mip));
+            u32 const       half = size / 2;
+            std::vector<u8> next(static_cast<size_t>(half) * half * 2 * layers);
+            for(u32 l = 0; l < layers; l++)
+                for(u32 y = 0; y < half; y++)
+                    for(u32 x = 0; x < half; x++)
+                    {
+                        auto at = [&](u32 sx, u32 sy, u32 c) {
+                            return level[((static_cast<size_t>(l) * size + sy) * size + sx) * 2 + c];
+                        };
+                        u32 const sx = x * 2, sy = y * 2;
+                        auto&     out = next[((static_cast<size_t>(l) * half + y) * half + x) * 2];
+                        (&out)[0]     = static_cast<u8>(
+                            (at(sx, sy, 0) + at(sx + 1, sy, 0) + at(sx, sy + 1, 0) + at(sx + 1, sy + 1, 0) + 2) / 4);
+                        (&out)[1] = std::min(
+                            {at(sx, sy, 1), at(sx + 1, sy, 1), at(sx, sy + 1, 1), at(sx + 1, sy + 1, 1)});
+                    }
+            level = std::move(next);
+            size  = half;
+        }
+        m_parallax_sampler = m_parallax->sampler();
+        m_parallax_sampler->alloc();
+        m_parallax_sampler->set_filtering(
+            typing::Filtering::Linear, typing::Filtering::Linear, typing::Filtering::Linear);
+        m_parallax_sampler->set_edge_policy(0, typing::WrapPolicy::Repeat);
+        m_parallax_sampler->set_edge_policy(1, typing::WrapPolicy::Repeat);
+        cDebug("Parallax: {} layers of {}x{}, {} mips", layers, pack.size, pack.size, mips);
     }
 
     void add_gel_sampler(std::vector<gfx::sampler_definition_t>& samplers) const
@@ -2953,6 +3012,7 @@ struct MeshRenderer
         add_mirror_sampler(samplers);
         add_ssr_samplers(samplers);
         add_gel_sampler(samplers);
+        add_parallax_sampler(samplers);
         auto cube_fallback = reflection_fallback(pass);
 
         for(size_t bucket_idx = 0; bucket_idx < pass.draws.size(); bucket_idx++)
@@ -3085,6 +3145,7 @@ struct MeshRenderer
         add_mirror_sampler(samplers);
         add_ssr_samplers(samplers);
         add_gel_sampler(samplers);
+        add_parallax_sampler(samplers);
         auto cube_fallback = reflection_fallback(pass);
 
         for(size_t bucket_idx = 0; bucket_idx < pass.draws.size(); bucket_idx++)
@@ -3672,6 +3733,11 @@ struct MeshRenderer
             m_cluster_events->poll();
 
         upload_draw_lists(p.template subsystem<DrawListBuilder<Version>>());
+        {
+            ParallaxPack const* parallax;
+            p.subsystem(parallax);
+            upload_parallax(*parallax);
+        }
 
         /* Collect active local players sorted by seat_idx */
         m_players.clear();

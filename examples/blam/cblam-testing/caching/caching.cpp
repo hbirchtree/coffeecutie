@@ -1478,6 +1478,15 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
         out.senv.reflection_bitm =
             get_bitm_idx(shader_model.reflection.reflection);
 
+        auto parallax_layer = [this](auto const& ref) {
+            if(!parallax || parallax->empty() || !ref.valid())
+                return -1;
+            return parallax->layer_of(ref.to_name().to_string(magic));
+        };
+        out.senv.parallax[0] = parallax_layer(shader_model.bump.map);
+        out.senv.parallax[1] = parallax_layer(shader_model.diffuse.primary.map);
+        out.senv.parallax[2] = parallax_layer(shader_model.diffuse.secondary.map);
+
         break;
     }
     case tag_class_t::soso: {
@@ -1802,6 +1811,11 @@ void ShaderCache<V>::populate_material(
         }
         mat.material.inputs1[0] = info->reflection.lightmap_brightness;
         mat.material.inputs1[1] = info->specular.brightness;
+        mat.material.inputs[10] = Vecf4(
+            static_cast<f32>(shader.senv.parallax[0]),
+            static_cast<f32>(shader.senv.parallax[1]),
+            static_cast<f32>(shader.senv.parallax[2]),
+            parallax ? parallax->cone_max : 0.f);
 
         auto& reflection = info->reflection;
         if(shader.senv.reflection_bitm.valid())
@@ -1845,6 +1859,7 @@ void ShaderCache<V>::populate_material(
          * 1: specular paral. color + brightness
          * 2: uv offset + ???
          * 3: power on/off/plasma in partitioned vector
+         * 10: ParallaxPack layers (bump, primary, secondary) + cone_max
          */
 
         break;

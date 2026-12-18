@@ -8,6 +8,7 @@
 #include "data.h"
 #include "caching/data_cache.h"
 #include "render/materials.h"
+#include "render/parallax.h"
 #include <blam/volta/blam_scenario.h>
 
 using ShaderManifest =
@@ -34,6 +35,7 @@ struct ShaderCache
     }
 
     BitmapCache<V>&         bitm_cache;
+    ParallaxPack const*     parallax{nullptr};
     blam::tag_index_view<V> index;
     blam::map_ptr           magic;
     stl_types::math::rng    random;
