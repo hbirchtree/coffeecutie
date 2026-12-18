@@ -279,6 +279,7 @@ struct BSPCache
         bsp_switches.clear();
         sections.clear();
         active_section = 0;
+        returning      = false;
         sky_palette.clear();
         if(auto scen_opt = map.tags->scenario(map.map, map.magic))
         {
@@ -321,6 +322,9 @@ struct BSPCache
 
     std::vector<bsp_switch_t> bsp_switches;
     libc_types::i16           active_section{0};
+    /*! A checkpoint is putting its players back: where they still stand is
+     *  from after it, so no trigger there counts */
+    bool                      returning{false};
 
     /* The scenario's structure BSPs in bsp_info order */
     std::vector<blam::bsp::info const*> sections;

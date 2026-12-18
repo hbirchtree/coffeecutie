@@ -249,7 +249,8 @@ struct BlamScript
             m_restore_wait = 0;
             restore(p);
         }
-        if(m_restore_wait)
+        /* Nor do they look at where players were after it */
+        if(m_restore_wait || p.template subsystem<BSPCache<halo_version>>().returning)
         {
             m_proxy = nullptr;
             return;
@@ -328,6 +329,7 @@ struct BlamScript
             .nav_points  = p.template subsystem<GameState>().nav_points,
             .scene       = scene_of(p),
             .skip_open   = m_skip.open,
+            .conversations = m_conversations,
         };
         auto const name = [&](u64 id) {
             if(auto const* net = p.template get<NetworkInfo>(id); net && net->instance_id)
@@ -354,6 +356,28 @@ struct BlamScript
         for(auto const& nav : m_saved->nav_points)
             if(nav.object)
                 name(nav.object);
+        for(auto const& [_, c] : m_conversations)
+            for(u64 id : c.participants)
+                name(id);
+        each_value(m_saved->vm, [&](value_t const& v) {
+            for(u64 id : v.objects)
+                name(id);
+        });
+    }
+
+    /* Every value a vm's threads and globals hold */
+    static void each_value(vm_t& vm, auto&& fn)
+    {
+        for(auto& thread : vm.threads())
+        {
+            for(auto& frame : thread.stack)
+                for(auto& arg : frame.args)
+                    fn(arg);
+            for(auto& [depth, params] : thread.params)
+                for(auto& arg : params)
+                    fn(arg);
+        }
+        vm.each_global([&](std::string_view, value_t& v) { fn(v); });
     }
 
     /* ---- A checkpoint on disk: objects by net id, players by index ---- */
@@ -439,6 +463,18 @@ struct BlamScript
         for(auto const& r : m_saved->riders)
             riders.push_back({{"unit", object_of(r.unit)}, {"vehicle", object_of(r.vehicle)}, {"seat", r.seat},
                               {"willing", r.willing}});
+        json conversations = json::array();
+        for(auto const& [conv, c] : m_saved->conversations)
+        {
+            json participants = json::array(), held = json::array();
+            for(u64 id : c.participants)
+                participants.push_back(object_of(id));
+            for(u64 id : c.held)
+                held.push_back(object_of(id));
+            conversations.push_back({{"name", conv->name.str()}, {"participants", participants}, {"held", held},
+                                     {"line", c.line}, {"waiting", c.waiting}, {"advanced", c.advanced},
+                                     {"done", c.done}});
+        }
         auto const& timer = m_saved->timer;
         auto const& scene = m_saved->scene;
         return {
@@ -451,6 +487,7 @@ struct BlamScript
             {"actors", m_saved->actors},
             {"next_actor", m_saved->next_actor},
             {"skip_open", m_saved->skip_open},
+            {"conversations", conversations},
             {"slots", slots},
             {"impulses", impulses},
             {"loops", m_saved->loops},
@@ -613,6 +650,24 @@ struct BlamScript
                 out.scene.fade.elapsed = f.value("elapsed", 0.f);
             }
         }
+        for(auto const& c : j.value("conversations", json::array()))
+        {
+            auto const* conv = m_scenario ? named(m_scenario->ai.conversations, c.value("name", std::string())) : nullptr;
+            if(!conv)
+                continue;
+            conversation_t conversation{
+                .conv     = conv,
+                .line     = c.value("line", -1),
+                .waiting  = c.value("waiting", false),
+                .advanced = c.value("advanced", false),
+                .done     = c.value("done", false),
+            };
+            for(auto const& o : c.value("participants", json::array()))
+                conversation.participants.push_back(object_at(o));
+            for(auto const& o : c.value("held", json::array()))
+                conversation.held.push_back(object_at(o));
+            out.conversations[conv] = std::move(conversation);
+        }
         /* Recordings start over and run on to where they were */
         for(auto const& r : j.value("recordings", json::array()))
         {
@@ -717,20 +772,10 @@ struct BlamScript
         saved.scene.camera_relative = saved.scene.camera_relative ? now(saved.scene.camera_relative) : 0;
         saved.scene.first_person    = saved.scene.first_person ? now(saved.scene.first_person) : 0;
         /* And the objects the threads and globals hold */
-        auto const remap = [&](value_t& v) {
+        each_value(saved.vm, [&](value_t& v) {
             for(auto& id : v.objects)
                 id = now(id);
-        };
-        for(auto& thread : saved.vm.threads())
-        {
-            for(auto& frame : thread.stack)
-                for(auto& arg : frame.args)
-                    remap(arg);
-            for(auto& [depth, params] : thread.params)
-                for(auto& arg : params)
-                    remap(arg);
-        }
-        saved.vm.each_global([&](std::string_view, value_t& v) { remap(v); });
+        });
 
         /* What the scripts hold, now and at the checkpoint, physics takes
          * back unless it is held still */
@@ -775,6 +820,9 @@ struct BlamScript
         m_commands.clear();
         for(auto& [conv, c] : m_conversations)
             finish_conversation(p, c);
+        m_conversations = std::move(saved.conversations);
+        for(auto& [conv, c] : m_conversations)
+            resume_conversation(p, c, now);
         m_scaling.clear();
         for(u64 id : std::exchange(m_suspended, {}))
             carry(p, id, false);
@@ -4474,6 +4522,26 @@ struct BlamScript
         c.held.clear();
     }
 
+    /* As it was at a checkpoint. Its sounds were stopped, so the line it
+     * was on is said again */
+    void resume_conversation(Proxy& p, conversation_t& c, auto const& now)
+    {
+        for(auto* ids : {&c.participants, &c.held})
+            for(u64& id : *ids)
+                id = id ? now(id) : 0;
+        if(c.done)
+            return;
+        if(!c.waiting && c.line >= 0)
+        {
+            c.line--;
+            c.advanced = true;
+            c.until    = m_vm.now();
+        }
+        for(u64 id : c.held)
+            if(auto* actor = id ? p.template get<Actor>(id) : nullptr)
+                actor->scripted = true;
+    }
+
     /* A tick of each conversation: the next line once the last is over,
      * cut short by a death or a fight when its flags say so */
     void run_conversations(Proxy& p)
@@ -6181,6 +6249,7 @@ struct BlamScript
         std::vector<GameState::nav_point_t>     nav_points;
         scene_t                                 scene;
         bool                                    skip_open{false};
+        std::map<blam::scn::ai::conversation const*, conversation_t> conversations;
     };
     std::optional<saved_t> m_saved;
     bool                   m_save_now{false};
