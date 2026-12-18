@@ -4,18 +4,32 @@
         "brightness": {"base": 0.0, "range": 0.6, "blur": 1.0}
     },
 
+    "scenery\\vehicles\\poa\\*": {"skip": true},
+
     "levels\\a30\\bitmaps\\detail grass": {"base": 0.6, "range": 0.4},
     "levels\\b30\\bitmaps\\detail sand": {"base": 0.0, "range": 0.15, "blur": 2.0},
 
-    "levels\\b40\\bitmaps\\b40_cliff_snow_detail": {"base": 0.4, "range": 0.6, "blur": 2.0},
-    "levels\\b30\\bitmaps\\detail rock sandstone": {"base": 0.0, "range": 0.7},
-    "levels\\b30\\bitmaps\\detail cliff rock": {"base": 0.0, "range": 0.75},
+    "levels\\b40\\bitmaps\\b40_cliff_snow_detail": {"base": 0.4, "range": 0.6, "blur": 4.0, "max_slope": 6},
+    "levels\\b30\\bitmaps\\detail rock sandstone": {"base": 0.0, "range": 0.7, "blur": 2.0, "max_slope": 16},
+    "levels\\b30\\bitmaps\\detail cliff rock": {"base": 0.0, "range": 0.75, "blur": 2.0, "max_slope": 18},
 
-    "levels\\a30\\bitmaps\\detail cliff rock smooth": {"base": 0.05, "range": 0.8},
-    "levels\\b30\\bitmaps\\detail cliff rock smooth": {"base": 0.05, "range": 0.8},
+    "levels\\a30\\bitmaps\\detail cliff rock smooth": {"base": 0.05, "range": 0.8, "blur": 2.0, "max_slope": 16},
+    "levels\\b30\\bitmaps\\detail cliff rock smooth": {"base": 0.05, "range": 0.8, "blur": 2.0, "max_slope": 16},
 
-    "levels\\c10\\bitmaps\\detail fungal moss": {"base": 0.3, "range": 0.6},
-    "levels\\c10\\bitmaps\\detail mud": {"base": 0.0, "range": 0.4},
+    "levels\\c10\\bitmaps\\detail fungal moss": {"base": 0.3, "range": 0.6, "blur": 2.0, "max_slope": 14},
+    "levels\\c10\\bitmaps\\detail mud": {"base": 0.0, "range": 0.4, "blur": 2.0, "max_slope": 14},
+    "levels\\b30\\bitmaps\\detail ground": {"blur": 2.0, "max_slope": 10},
+    "levels\\c10\\bitmaps\\detail swamp underwater": {"blur": 2.0, "max_slope": 14},
+    "levels\\d20\\bitmaps\\detail_crackedmud": {"blur": 1.0, "max_slope": 14},
+    "levels\\a30\\bitmaps\\detail cliff rock": {"blur": 2.0, "max_slope": 18},
+    "levels\\b40\\bitmaps\\b40_cliff_wall_detail": {"blur": 2.0, "max_slope": 18},
+    "levels\\b40\\bitmaps\\b40_cliff_wall_bump": {"blur": 1.5, "max_slope": 18},
+    "levels\\b40\\bitmaps\\b40_cliff_snow_bump": {"blur": 3.0, "max_slope": 9},
+    "levels\\b40\\bitmaps\\b40_cliffs_ice_bump": {"blur": 1.0, "max_slope": 12},
+    "levels\\c10\\bitmaps\\bump swamp bark": {"blur": 1.5, "max_slope": 20},
+    "levels\\c10\\bitmaps\\mud bump": {"blur": 2.0, "max_slope": 14},
+    "levels\\b30\\bitmaps\\water choppy": {"blur": 2.0, "max_slope": 12},
+    "levels\\a30\\bitmaps\\cliff rock bump": {"blur": 1.0, "max_slope": 18},
 
     "scenery\\rocks\\*": {"relief": 0.45, "highpass": 6},
     "scenery\\cutscene_small_rock\\*": {"relief": 0.45, "highpass": 6},
