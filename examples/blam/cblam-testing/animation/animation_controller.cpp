@@ -1474,7 +1474,10 @@ struct AnimationController
                     idle.wait   = std::uniform_real_distribution<f32>(pose_wait_min, pose_wait_max)(m_pose_rng);
                 }
             }
-            if(custom_playing(ent.id(), anim) || venting || (gun && gun->charging) || owner_moving(owner))
+            /* Nor in a cutscene, where the hands aren't seen */
+            auto const* cam      = p.template get<PlayerCamera>(owner);
+            bool const  cutscene = cam && cam->cinematic && !cam->cinematic->theater;
+            if(custom_playing(ent.id(), anim) || venting || (gun && gun->charging) || owner_moving(owner) || cutscene)
                 idle.busy = true;
             else if(idle.due && clip(fp_slot::posing) >= 0)
             {
