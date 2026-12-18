@@ -708,6 +708,19 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                          cWarning("Could not assign dummy event to camera");
                          return;
                      }
+                     /* "detached": drawn from here whatever seat or script
+                      * holds the player, who plays on; false gives it back */
+                     bool const detach = ev.data.value(
+                         "detached", target->cinematic && target->cinematic->pinned);
+                     auto const body = target->camera;
+                     if(!detach && target->cinematic && target->cinematic->pinned)
+                         target->cinematic.reset();
+                     else if(detach && target->cinematic)
+                     {
+                         target->camera.position    = target->cinematic->position;
+                         target->camera.rotation    = target->cinematic->rotation;
+                         target->camera.fieldOfView = target->cinematic->fov;
+                     }
                      if(ev.data.contains("position"))
                      {
                          auto pos                = ev.data["position"];
@@ -738,6 +751,18 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      if(ev.data.contains("fov"))
                      {
                          target->camera.fieldOfView = ev.data["fov"].get<f32>();
+                     }
+                     if(detach)
+                     {
+                         target->cinematic = PlayerCamera::cinematic_t{
+                             .position = target->camera.position,
+                             .rotation = target->camera.rotation,
+                             .fov      = target->camera.fieldOfView,
+                             .theater  = true,
+                             .pinned   = true,
+                         };
+                         target->camera = body;
+                         return;
                      }
                      /* Synced like any other camera move */
                      target_net->changes.transform = true;
