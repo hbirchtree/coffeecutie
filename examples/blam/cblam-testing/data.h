@@ -308,7 +308,7 @@ struct RenderingParameters : compo::SubsystemBase
     bool legacy_renderer{false}; /*!< GL ES 2 and its renderer from the next start */
     /* Bump maps shade BSP surfaces; off for drivers that sample them wrong */
     bool bump_maps{true};
-    /* Parallax occlusion from ParallaxPack, where a surface has a height map */
+    /* Parallax occlusion and model normals from TexturePack, where it has them */
     bool parallax{true};
     bool first_person_legs{true}; /*!< A player's own body below the view */
 

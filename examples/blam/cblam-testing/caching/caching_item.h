@@ -383,6 +383,9 @@ struct ShaderItem
         generation_idx_t multi_bitm;
         generation_idx_t detail_bitm;
         generation_idx_t reflection_bitm;
+
+        /* TexturePack normal layer of the base map; -1 for none */
+        libc_types::i32 normal;
     };
 
     struct senv_t
@@ -398,7 +401,7 @@ struct ShaderItem
 
         generation_idx_t reflection_bitm;
 
-        /* ParallaxPack layers of the bump, primary and secondary maps; -1 for none */
+        /* TexturePack height layers of the bump, primary and secondary maps; -1 for none */
         libc_types::i32 parallax[3];
     };
 

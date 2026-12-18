@@ -4,7 +4,7 @@
 #include "render/performance.h"
 #include "loading/blam_files.h"
 #include "caching/caching.h"
-#include "render/parallax.h"
+#include "render/texture_pack.h"
 #include <coffee/graphics/apis/gleam/rhi_buffer.h>
 #include <coffee/graphics/apis/gleam/rhi_draw_command.h>
 #include <coffee/graphics/apis/gleam/rhi_program.h>
@@ -194,7 +194,7 @@ using MeshRendererManifest = compo::SubsystemManifest<
         LoadingStatus,
         DebugMarkers,
         const EffectScene,
-        const ParallaxPack,
+        const TexturePack,
         gfx::system>,
     type_list_t<comp_app::GraphicsFramebuffer>>;
 
