@@ -85,6 +85,11 @@ struct CameraControl
         return Matf4(1);
     }
 
+    static bool pinned(PlayerCamera const& cam)
+    {
+        return cam.cinematic && cam.cinematic->pinned;
+    }
+
     void start_restricted(Proxy& p, time_point const& t)
     {
         /* The last map's moves and cutscene end with it, and the view
@@ -103,7 +108,7 @@ struct CameraControl
             for(auto camera : p.select<PlayerInfo, PlayerCamera, CameraLerp>())
             {
                 auto [info, cam, lerp] = camera.components();
-                if(info.seat_idx != control.seat_idx)
+                if(info.seat_idx != control.seat_idx || pinned(cam))
                     continue;
                 std::erase_if(lerp.lerps, [](lerp_t const& l) { return l.cinematic; });
                 if(!control.control)
@@ -120,7 +125,7 @@ struct CameraControl
             for(auto camera : p.select<PlayerInfo, PlayerCamera, CameraLerp>())
             {
                 auto [info, cam, lerp] = camera.components();
-                if(info.seat_idx != new_lerp.seat_idx)
+                if(info.seat_idx != new_lerp.seat_idx || (new_lerp.cinematic && pinned(cam)))
                     continue;
                 if(new_lerp.cinematic)
                 {
@@ -157,7 +162,7 @@ struct CameraControl
                 f32 const   s        = progress(lerp);
                 Vecf3 const position = hermite(lerp, s);
                 Quatf const rotation = glm::slerp(lerp.r1, lerp.r2, turn(lerp, s));
-                if(lerp.cinematic && camera.cinematic)
+                if(lerp.cinematic && camera.cinematic && !pinned(camera))
                 {
                     camera.cinematic->position    = position;
                     camera.cinematic->rotation    = rotation;

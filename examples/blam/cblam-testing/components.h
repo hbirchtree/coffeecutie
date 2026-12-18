@@ -1526,6 +1526,7 @@ struct PlayerCamera
         f32   fov{70.f}; /*!< degrees */
         u64   relative_to{0}; /*!< position and rotation in its space */
         bool  theater{false}; /*!< A film's free camera: the body plays on beneath it */
+        bool  pinned{false};  /*!< A dummy plug's: scripts leave it alone */
         Matf4 view{1.f};      /*!< A free camera's view rotation; the body keeps `rotation` */
     };
     std::optional<cinematic_t> cinematic;
