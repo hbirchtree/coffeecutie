@@ -326,7 +326,8 @@ struct EffectDrawer
             {blend_t::alpha_blend,
              blend_t::multiply,
              blend_t::double_multiply,
-             blend_t::add})
+             blend_t::add,
+             blend_t::component_max})
         {
             batch_t batch{.offset = static_cast<u32>(vertices.size())};
             if(blend == blend_t::multiply || blend == blend_t::double_multiply)
@@ -337,6 +338,10 @@ struct EffectDrawer
             {
                 batch.mode  = 1.f;
                 batch.blend = {.additive = true};
+            } else if(blend == blend_t::component_max)
+            {
+                batch.mode  = 1.f;
+                batch.blend = {.maximum = true};
             }
             for(auto const* d : scene.decals)
                 if(decal_group(d->blend) == blend)
@@ -482,6 +487,7 @@ struct EffectDrawer
         case blend_t::multiply:
         case blend_t::double_multiply:
         case blend_t::add:
+        case blend_t::component_max:
             return blend;
         default:
             return blend_t::alpha_blend;
@@ -493,13 +499,15 @@ struct EffectDrawer
         image_t const& img = image(cache, d.bitmap, 0, d.frame);
         if(!img.ok)
             return;
+        /* A maximum takes no alpha, so it fades by its colour */
+        f32 const fade = d.blend == blend_t::component_max ? d.color.a : 1.f;
         for(size_t i = 0; i < d.positions.size(); i++)
             vertices.push_back({
                 .position = d.positions[i],
                 .tex      = Vecf2(
                     glm::mix(img.rect.x, img.rect.z, d.uv[i].x),
                     glm::mix(img.rect.w, img.rect.y, d.uv[i].y)),
-                .color  = d.color,
+                .color  = Vecf4(Vecf3(d.color) * fade, d.color.a),
                 .atlas  = img.atlas,
                 .source = Vecf4(img.format, img.layer, 3.f, img.opaque),
             });
