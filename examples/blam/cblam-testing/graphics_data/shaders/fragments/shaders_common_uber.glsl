@@ -64,10 +64,9 @@ layout(location = 43, binding = 19) uniform sampler2D ssr_color;
 layout(location = 44, binding = 20) uniform sampler2D ssr_depth;
 /* A flashlight's projected texture: the +X face of its cube map */
 layout(location = 45, binding = 21) uniform sampler2D gel_map;
-/* ParallaxPack: height (r) and cone step (g) maps, one layer per bitmap */
+/* TexturePack: height (r) and cone step (g) maps, one layer per bitmap; off
+ * with SCREEN_SAMPLERS */
 layout(location = 46, binding = 22) uniform sampler2DArray parallax_maps;
-/* TexturePack: model normals (rg = x, y; +y along +v), one layer per bitmap */
-layout(location = 47, binding = 23) uniform sampler2DArray normal_maps;
 
 /* The last frame's surface the reflected ray meets, by marching it in world
  * space and checking each step against that frame's depth; alpha is how
@@ -565,12 +564,16 @@ const float PARALLAX_DETAIL_DEPTH = 0.05;
  * worth of minification, where the march only adds shimmer */
 float parallax_fade(in vec2 uv)
 {
+    if(!SCREEN_SAMPLERS)
+        return 0.0;
     float texels = max(length(dFdx(uv)), length(dFdy(uv))) * float(textureSize(parallax_maps, 0).x);
     return 1.0 - smoothstep(1.0, 3.0, log2(max(texels, 1e-4)));
 }
 
 vec2 parallax_texel(in float layer, in vec2 uv, in vec2 dx, in vec2 dy)
 {
+    if(!SCREEN_SAMPLERS)
+        return vec2(1.0);
     return textureGrad(parallax_maps, vec3(uv, layer), dx, dy).rg;
 }
 
@@ -1454,6 +1457,8 @@ vec4 shader_model(in Material mat)
 {
     const uint multi_map_id  = 1u;
     const uint detail_map_id = 2u;
+    const uint normal_map_id = 3u;
+    const uint mask_map_id   = 4u;
 
     const int flags = mat.material.flags;
 
@@ -1496,12 +1501,16 @@ vec4 shader_model(in Material mat)
     vec3 surface_normal = normalize(frag.normal);
 #if USE_NORMALMAP == 1
     if((render_flags & RENDER_FLAG_PARALLAX) != 0 && (render_flags & RENDER_FLAG_NO_BUMP) == 0 &&
-       mat.material.input12.w > 0.0)
+       mat.material.input12.x > 0.0)
     {
         vec3 t, b, n;
         parallax_frame(t, b, n);
-        vec2 xy = texture(normal_maps, vec3(frag.tex * mat.maps[base_map_id].uv_scale, mat.material.input12.x)).rg
-                  * 2.0 - 1.0;
+        vec2 xy = get_color(normal_map_id, mat).ra * 2.0 - 1.0;
+        /* The atlas stops at its third level; past it bumps average out */
+        vec2  uv        = frag.tex * mat.maps[normal_map_id].uv_scale;
+        vec2  texels    = vec2(textureSize(source_rg8, 0).xy) * mat.maps[normal_map_id].atlas_scale;
+        float footprint = max(length(dFdx(uv) * texels), length(dFdy(uv) * texels));
+        xy *= min(1.0, 4.0 / max(footprint, 1e-4));
         vec3 ts = vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
         surface_normal = normalize(t * ts.x + b * ts.y + n * ts.z);
     }
@@ -1632,18 +1641,21 @@ vec4 shader_model(in Material mat)
     if((render_flags & RENDER_FLAG_PARALLAX) != 0 && (scatter.a > 0.0 || sheen.x > 0.0) &&
        object_key_light(mat, key_dir, key_color))
     {
-        float mask = sheen.w < 0.5 ? 1.0 : (sheen.w < 1.5 ? 1.0 - specular_factor : specular_factor);
+        /* Flesh, and how much of it is thin enough to let light through */
+        vec2 flesh = mat.material.input12.y > 0.0 ? get_color(mask_map_id, mat).ra : vec2(1.0, 0.0);
         /* The lightmap's direction is often faint; its colour carries the room */
         key_color += 0.5 * lit;
         float ndl  = dot(surface_normal, key_dir);
         float wrap = sheen.z;
         float bleed = max((ndl + wrap) / (1.0 + wrap), 0.0) - max(ndl, 0.0);
-        color.rgb += albedo * scatter.rgb * scatter.a * bleed * key_color * mask;
+        vec3  to_eye  = normalize(camera_position - frag.position);
+        /* Light from behind coming out through the thin parts */
+        float through = flesh.y * pow(max(dot(to_eye, -normalize(key_dir + surface_normal * 0.3)), 0.0), 3.0);
+        color.rgb += albedo * scatter.rgb * scatter.a * (bleed * (1.0 + flesh.y) + through) * key_color * flesh.x;
 
-        vec3  to_eye = normalize(camera_position - frag.position);
         float spec   = pow(max(dot(surface_normal, normalize(key_dir + to_eye)), 0.0), max(sheen.y, 1.0));
         float rim    = pow(1.0 - max(dot(surface_normal, to_eye), 0.0), 4.0);
-        color.rgb += (spec * key_color + rim * 0.8 * lit) * sheen.x * mask;
+        color.rgb += (spec * key_color + rim * 0.8 * lit) * sheen.x * flesh.x;
         color.rgb = clamp(color.rgb, 0.0, 1.0);
     }
     return color;

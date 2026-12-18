@@ -744,13 +744,15 @@ i32 blam_main()
                 if(auto pack = arguments.as_optional<std::string>("texture-pack"))
                 {
                     if(textures.load(*pack))
-                        cDebug("Texture pack: {} height maps, {} normal maps from {}",
+                        cDebug("Texture pack: {} height maps, {} normal maps, {} masks from {}",
                                textures[TexturePack::height].layers.size(),
-                               textures[TexturePack::normal].layers.size(), *pack);
+                               textures[TexturePack::normal].layers.size(),
+                               textures[TexturePack::mask].layers.size(), *pack);
                     else
                         cWarning("Texture pack: could not read {}", *pack);
                 }
                 shader_cache.textures = &textures;
+                bitm_cache.textures   = &textures;
                 bool const snorm8_normals =
                     !gfx.feature_info().vertex.vertex_attrib_i_pointer;
                 auto& model_cache =

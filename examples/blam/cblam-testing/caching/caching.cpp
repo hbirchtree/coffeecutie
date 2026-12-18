@@ -1498,14 +1498,11 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
         out.soso.detail_bitm = get_bitm_idx(shader_model.maps.detail.map);
         out.soso.reflection_bitm =
             get_bitm_idx(shader_model.reflection.reflection);
-        out.soso.normal  = -1;
-        out.soso.surface = -1;
-        if(textures && shader_model.maps.base.valid())
-        {
-            auto const base  = shader_model.maps.base.to_name().to_string(magic);
-            out.soso.normal  = (*textures)[TexturePack::normal].layer_of(base);
-            out.soso.surface = (*textures)[TexturePack::surface].layer_of(base);
-        }
+        out.soso.surface = textures && shader_model.maps.base.valid()
+            ? (*textures)[TexturePack::surface].layer_of(shader_model.maps.base.to_name().to_string(magic))
+            : -1;
+        out.soso.normal_bitm = bitm_cache.pack_image(shader_model.maps.base, TexturePack::normal);
+        out.soso.mask_bitm   = bitm_cache.pack_image(shader_model.maps.base, TexturePack::mask);
 
         break;
     }
@@ -2094,17 +2091,22 @@ void ShaderCache<V>::populate_material(
             info->reflection.parallel_brightness);
 
         mat.material.inputs[0] = Vecf4(Vecf3(1.f), 0.f);
-        /* TexturePack normal layer of the base map; w says there is one */
-        mat.material.inputs[10] = shader.soso.normal >= 0
-            ? Vecf4(static_cast<f32>(shader.soso.normal), 0.f, 0.f, 1.f)
-            : Vecf4(0.f);
-        /* Scatter tint (rgb, strength) and sheen (amount, power, wrap, mask) */
+        /* TexturePack images of the base map: normals and flesh mask, with
+         * which of the two there are in input 10 */
+        auto* soso_normal = bitm_cache.assign_atlas_data(mat.maps[3], shader.soso.normal_bitm);
+        mat.maps[3].uv_scale = base_map_scale;
+        mat.maps[3].bias     = soso_normal ? soso_normal->image.bias : 0.f;
+        auto* soso_mask = bitm_cache.assign_atlas_data(mat.maps[4], shader.soso.mask_bitm);
+        mat.maps[4].uv_scale = base_map_scale;
+        mat.maps[4].bias     = soso_mask ? soso_mask->image.bias : 0.f;
+        mat.material.inputs[10] = Vecf4(soso_normal ? 1.f : 0.f, soso_mask ? 1.f : 0.f, 0.f, 0.f);
+        /* Scatter tint (rgb, strength) and sheen (amount, power, wrap) */
         mat.material.inputs[3] = Vecf4(0.f);
         mat.material.inputs[4] = Vecf4(0.f);
         if(auto const s = textures ? textures->surface_at(shader.soso.surface) : std::nullopt)
         {
             mat.material.inputs[3] = Vecf4(s->scatter[0], s->scatter[1], s->scatter[2], s->strength);
-            mat.material.inputs[4] = Vecf4(s->sheen, s->power, s->wrap, s->mask);
+            mat.material.inputs[4] = Vecf4(s->sheen, s->power, s->wrap, 0.f);
         }
         using change_color_t   = blam::shader::shader_model::change_color_t;
         if(context.has_value() && context->unit)
@@ -2249,6 +2251,39 @@ void BitmapCache<V>::calculate_storage()
             pool.max_size.x = std::max<i32>(pool.max_size.x, size.x);
             pool.max_size.y = std::max<i32>(pool.max_size.y, size.y);
         }
+
+        if(!textures || !supports_tex3d)
+            continue;
+        for(auto kind : atlased_kinds)
+        {
+            auto const& set = (*textures)[kind];
+            if(set.layers.empty() || set.layer_of(tag.to_name().to_string(magic)) < 0)
+                continue;
+            blam::bitm::image_t image{};
+            image.isize.x = static_cast<decltype(image.isize.x)>(set.size);
+            image.isize.y = static_cast<decltype(image.isize.y)>(set.size);
+            image.type    = blam::bitm::type_t::tex_2d;
+            image.format  = blam::bitm::format_t::A8Y8;
+            for(u32 size = set.size / 2; size >= 4; size /= 2)
+                image.mipmaps++;
+            PixDesc const fmt  = upload_fmt(image);
+            auto const    hash = create_hash(fmt, image.type);
+            u32 const     bias = bias_of(image);
+            i32 const     size = static_cast<i32>(set.size >> bias);
+            auto&         pool = m_reservations[hash];
+            pool.fmt           = fmt;
+            pool.type          = image.type;
+            pool.max_size      = Veci2(std::max(pool.max_size.x, size), std::max(pool.max_size.y, size));
+            m_census.insert({
+                std::make_tuple(tag.tag_id, pack_index(kind)),
+                census_entry_t{
+                    .bucket  = hash,
+                    .size    = Veci2(size, size),
+                    .bias    = bias,
+                    .mipmaps = image.mipmaps,
+                },
+            });
+        }
     }
 
     cDebug(
@@ -2374,6 +2409,31 @@ typename BitmapCache<V>::slot_map_t::iterator BitmapCache<V>::assign_slot(
     return m_slots.insert({key, slot}).first;
 }
 
+template<typename V>
+bool BitmapCache<V>::place(BitmapItem& out, std::tuple<blam::tag_index<>, i16> const& key)
+{
+    auto slot_it = m_slots.find(key);
+    if(slot_it == m_slots.end())
+        slot_it = assign_slot(key);
+    /* One the census never saw, so no bucket was ever sized for it */
+    if(slot_it == m_slots.end())
+        return false;
+    auto const& slot = slot_it->second;
+    auto&       img  = out.image;
+
+    img.layer        = slot.layer;
+    img.array_level  = slot.array_level;
+    img.gutter       = slot.gutter;
+    img.pixel_offset = slot.pixel_offset;
+    img.offset       = slot.offset;
+    img.scale        = slot.scale;
+    out.mipmaps.base = slot.mip_base;
+    out.mipmaps.last = slot.mip_last;
+    return true;
+}
+
+template bool BitmapCache<halo_version>::place(
+    BitmapItem& out, std::tuple<blam::tag_index<>, i16> const& key);
 template u32 BitmapCache<halo_version>::bias_of(
     blam::bitm::image_t const& img) const;
 template void BitmapCache<halo_version>::calculate_storage();
@@ -2411,6 +2471,21 @@ BitmapItem BitmapCache<V>::predict_impl(const blam::tagref_t& bitmap, i16 idx)
     out.tag    = bitm_tag;
     out.magic  = curr_magic;
 
+    if(idx < -1)
+    {
+        auto const kind = static_cast<TexturePack::kind_t>(-1 - idx);
+        out.image.pack  = textures ? textures->atlas_image(kind, shader_name) : nullptr;
+        if(!out.image.pack)
+            return {};
+        out.image.mip    = &out.image.pack->image;
+        out.image.fmt    = upload_fmt(*out.image.mip);
+        out.image.bucket = create_hash(out.image.fmt, out.image.mip->type);
+        if(!place(out, std::make_tuple(bitmap.tag_id, idx)))
+            return {};
+        commit_bitmap<gfx::compat::texture_2da_t>(out);
+        return out;
+    }
+
     if(auto image_ = bitm.images.data(curr_magic); image_.has_value())
     {
         auto& im = image_.value();
@@ -2427,27 +2502,11 @@ BitmapItem BitmapCache<V>::predict_impl(const blam::tagref_t& bitmap, i16 idx)
         img.bucket  = create_hash(fmt, img.mip->type);
         img.fmt     = fmt;
 
-        /* The slot is cut on first request; an image without one is one the
-         * census never saw, so no bucket was ever sized for it. */
-        auto const key     = std::make_tuple(bitmap.tag_id, idx);
-        auto       slot_it = m_slots.find(key);
-        if(slot_it == m_slots.end())
-            slot_it = assign_slot(key);
-        if(slot_it == m_slots.end())
+        if(!place(out, std::make_tuple(bitmap.tag_id, idx)))
         {
             cWarning("No storage slot reserved for bitmap {}", shader_name);
             return {};
         }
-        auto const& slot = slot_it->second;
-
-        img.layer        = slot.layer;
-        img.array_level  = slot.array_level;
-        img.gutter       = slot.gutter;
-        img.pixel_offset = slot.pixel_offset;
-        img.offset       = slot.offset;
-        img.scale        = slot.scale;
-        out.mipmaps.base = slot.mip_base;
-        out.mipmaps.last = slot.mip_last;
 
         switch(im[0].type)
         {

@@ -12,6 +12,7 @@
 
 #include "caching/data_cache.h"
 #include "graphics_api_fwd.h"
+#include "render/texture_pack.h"
 
 #include <coffee/core/debug/formatting.h>
 
@@ -333,6 +334,8 @@ struct BitmapItem
         blam::bitm::image_t const* mip{nullptr};
         PixDesc                    fmt;
         bitm_format_hash           bucket;
+        /*! Holds mip and its pixels when they come from a TexturePack */
+        std::shared_ptr<TexturePack::atlas_image_t const> pack;
 
         u32   layer{0};
         u32   array_level{0}; /*!< mip level the image occupies in its bucket */
@@ -384,8 +387,9 @@ struct ShaderItem
         generation_idx_t detail_bitm;
         generation_idx_t reflection_bitm;
 
-        /* TexturePack normal layer of the base map; -1 for none */
-        libc_types::i32 normal;
+        /* TexturePack images of the base map */
+        generation_idx_t normal_bitm;
+        generation_idx_t mask_bitm;
         /* TexturePack surface entry (scatter, sheen) of the base map; -1 for none */
         libc_types::i32 surface;
     };

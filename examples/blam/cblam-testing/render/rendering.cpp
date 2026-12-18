@@ -1992,10 +1992,10 @@ struct MeshRenderer
     std::shared_ptr<gfx::sampler_t>      m_gel_sampler;
     generation_idx_t                     m_gel_of{};
     bool                                 m_gel_lit{false};
-    /* TexturePack's images, one array per kind */
-    std::array<std::shared_ptr<gfx::texture_2da_t>, TexturePack::kind_count> m_pack;
-    std::array<std::shared_ptr<gfx::sampler_t>, TexturePack::kind_count>     m_pack_sampler;
-    bool                                                                     m_pack_tried{false};
+    /* TexturePack's height maps */
+    std::shared_ptr<gfx::texture_2da_t>  m_heights;
+    std::shared_ptr<gfx::sampler_t>      m_heights_sampler;
+    bool                                 m_heights_tried{false};
     Matf4                                m_ssr_prev_camera{1.f};
     Vecf4                                m_ssr_params{0.f};
     Vecf4 const                          m_ssr_off{0.f};
@@ -2108,18 +2108,18 @@ struct MeshRenderer
 
     void add_pack_samplers(std::vector<gfx::sampler_definition_t>& samplers) const
     {
-        if(m_pack_sampler[TexturePack::height])
+        if(m_heights_sampler)
             samplers.push_back(gfx::sampler_definition_t{
-                typing::graphics::ShaderStage::Fragment, {"parallax_maps"sv, 22}, m_pack_sampler[TexturePack::height]});
-        if(m_pack_sampler[TexturePack::normal])
-            samplers.push_back(gfx::sampler_definition_t{
-                typing::graphics::ShaderStage::Fragment, {"normal_maps"sv, 23}, m_pack_sampler[TexturePack::normal]});
+                typing::graphics::ShaderStage::Fragment, {"parallax_maps"sv, 22}, m_heights_sampler});
     }
 
-    /* Height mips average the height and keep the narrowest cone, so a
-     * coarser level never lets a ray step past a bump; normal mips average */
-    void upload_pack_kind(TexturePack::kind_t kind, TexturePack::layers_t const& set)
+    /* Mips average the height and keep the narrowest cone, so a coarser level
+     * never lets a ray step past a bump */
+    void upload_heights(TexturePack const& pack)
     {
+        if(std::exchange(m_heights_tried, true) || !screen_samplers(*m_api))
+            return;
+        auto const& set = pack[TexturePack::height];
         u32 const layers = static_cast<u32>(set.layers.size());
         if(layers == 0)
             return;
@@ -2149,7 +2149,7 @@ struct MeshRenderer
                             };
                             u32 const sx = x * 2, sy = y * 2;
                             auto& out = next[((static_cast<size_t>(l) * half + y) * half + x) * 2 + c];
-                            if(kind == TexturePack::height && c == 1)
+                            if(c == 1)
                                 out = std::min({at(sx, sy), at(sx + 1, sy), at(sx, sy + 1), at(sx + 1, sy + 1)});
                             else
                                 out = static_cast<u8>(
@@ -2163,17 +2163,9 @@ struct MeshRenderer
         sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear, typing::Filtering::Linear);
         sampler->set_edge_policy(0, typing::WrapPolicy::Repeat);
         sampler->set_edge_policy(1, typing::WrapPolicy::Repeat);
-        m_pack[kind]         = std::move(tex);
-        m_pack_sampler[kind] = std::move(sampler);
-        cDebug("Texture pack: {} layers of {}x{}, {} mips (kind {})", layers, set.size, set.size, mips, static_cast<int>(kind));
-    }
-
-    void upload_pack(TexturePack const& pack)
-    {
-        if(std::exchange(m_pack_tried, true) || !screen_samplers(*m_api))
-            return;
-        upload_pack_kind(TexturePack::height, pack[TexturePack::height]);
-        upload_pack_kind(TexturePack::normal, pack[TexturePack::normal]);
+        m_heights         = std::move(tex);
+        m_heights_sampler = std::move(sampler);
+        cDebug("Texture pack: {} height layers of {}x{}, {} mips", layers, set.size, set.size, mips);
     }
 
     void add_gel_sampler(std::vector<gfx::sampler_definition_t>& samplers) const
@@ -3751,7 +3743,7 @@ struct MeshRenderer
         {
             TexturePack const* pack;
             p.subsystem(pack);
-            upload_pack(*pack);
+            upload_heights(*pack);
         }
 
         /* Collect active local players sorted by seat_idx */
