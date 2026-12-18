@@ -115,6 +115,7 @@ struct DisplayInfo
     virtual comp_app::size_2d_t physicalSize(libc_types::u32 i) const final;
     virtual libc_types::f32     dpi(libc_types::u32 i) const final;
     virtual libc_types::f32     diagonal(libc_types::u32 i) const final;
+    virtual libc_types::f32 refreshRate(libc_types::u32 idx) const final;
 };
 
 struct GLContext

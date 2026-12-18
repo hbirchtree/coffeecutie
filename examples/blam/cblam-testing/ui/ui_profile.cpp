@@ -556,10 +556,10 @@ void alloc_profile_provider(compo::EntityContainer& e)
     };
     /* Eases resolution and particles while frames run long of a frame rate */
     auto auto_quality = [&e, params] {
-        static constexpr std::array<u32, 3> rates{0, 30, 60};
+        static constexpr std::array<u32, 4> rates{0, 30, 60, 120};
         return row_t{
             .label  = u"AUTO QUALITY",
-            .values = {u"OFF", u"30 FPS", u"60 FPS"},
+            .values = {u"OFF", u"30 FPS", u"60 FPS", u"120 FPS"},
             .get    = [&e, params] {
                 return static_cast<u16>(std::find(rates.begin(), rates.end(), params(e).auto_quality_fps) - rates.begin()) % rates.size();
             },

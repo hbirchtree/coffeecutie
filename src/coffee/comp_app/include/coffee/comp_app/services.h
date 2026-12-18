@@ -183,6 +183,12 @@ struct DisplayInfo
     virtual size_2d_t       physicalSize(libc_types::u32 idx = 0) const = 0;
     virtual libc_types::f32 dpi(libc_types::u32 idx = 0) const          = 0;
     virtual libc_types::f32 diagonal(libc_types::u32 idx = 0) const     = 0;
+
+    /*! Hz; 0 where it is not known */
+    virtual libc_types::f32 refreshRate(libc_types::u32 = 0) const
+    {
+        return 0.f;
+    }
 };
 
 struct SingleDisplayInfo : DisplayInfo
