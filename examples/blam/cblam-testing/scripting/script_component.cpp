@@ -5612,7 +5612,8 @@ struct BlamScript
                 auto        starts = squad.start_locations.data(m_magic);
                 if(!starts.has_value() || starts.value().empty())
                     continue;
-                size_t const want = std::min<size_t>(std::max<u32>(squad.normal_diff_count, 1), starts.value().size());
+                size_t const want = std::min<size_t>(std::max<u32>(squad.normal_diff_count, 1), starts.value().size()) *
+                                    flood_count(p, encounter, squad);
                 auto const   path = fmt::format("{}/{}", name, lowered(squad.name.str()));
                 auto const   key  = std::pair{ei, si};
                 if(ai_living(p, path) >= want)
@@ -5662,9 +5663,59 @@ struct BlamScript
             if(!starts.has_value() || starts.value().empty())
                 continue;
             u32 const count = initial ? squad.normal_diff_count : std::max<u32>(squad.normal_diff_count, 1);
-            for(u32 i = 0; i < count && i < starts.value().size(); i++)
-                place_actor(p, name, *encounter, encounter_idx, si, starts.value()[i], i == 0);
+            u32 const size  = static_cast<u32>(starts.value().size());
+            /* More than it has starts for gather round those */
+            for(u32 i = 0; i < std::min(count, size) * flood_count(p, *encounter, squad); i++)
+                place_actor(p, name, *encounter, encounter_idx, si, beside(p, starts.value()[i % size], i / size), i == 0);
         }
+    }
+
+    /* How many come for each the squad asks for */
+    u32 flood_count(Proxy& p, blam::scn::ai::encounter const& encounter, blam::scn::ai::squad const& squad) const
+    {
+        using team_t = blam::scn::unit::team_t;
+        auto team    = static_cast<team_t>(encounter.team_index);
+        /* An encounter of no team has its units' own */
+        auto const starts = squad.start_locations.data(m_magic);
+        if(auto palette = m_scenario->ai.actor_palette.data(m_magic); team == team_t::none && palette.has_value())
+        {
+            i16 const type = squad.actor_type >= 0                                ? squad.actor_type
+                             : starts.has_value() && !starts.value().empty() ? starts.value()[0].actor_type
+                                                                             : i16{-1};
+            auto const* unit = type >= 0 && static_cast<size_t>(type) < palette.value().size()
+                                   ? unit_of(palette.value()[type])
+                                   : nullptr;
+            auto const tag = unit ? m_tags.find(unit->tag_id) : m_tags.end();
+            if(tag != m_tags.end())
+                if(auto data = (*tag).template data<blam::scn::unit>(m_magic); data.has_value())
+                    team = data.value()[0].default_team;
+        }
+        if(team != team_t::flood)
+            return 1;
+        return static_cast<u32>(std::clamp(p.template subsystem<GameState>().flood_count, 1, 50));
+    }
+
+    /* The starting location, or the nth place around it with clear ground */
+    static blam::scn::ai::squad_location beside(Proxy& p, blam::scn::ai::squad_location const& start, u32 n)
+    {
+        auto out = start;
+        if(n == 0)
+            return out;
+        f32 const   turn = static_cast<f32>(n) * 2.4f;
+        Vecf3 const lift{0.f, 0.f, .5f};
+        Vecf3       at    = start.position + Vecf3{std::cos(turn), std::sin(turn), 0.f} * (.6f * std::sqrt(static_cast<f32>(n)));
+        auto const  trace = [&p](Vecf3 const& from, Vecf3 const& to) {
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{.from = from, .to = to, .structure_only = true};
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            return ray;
+        };
+        /* Short of a wall in the way */
+        if(auto const wall = trace(start.position + lift, at + lift); wall.hit)
+            at = glm::mix(start.position, at, wall.fraction * .8f);
+        if(auto const ground = trace(at + lift, at - lift * 2.f); ground.hit)
+            out.position = ground.point;
+        return out;
     }
 
     /* One more actor of a squad, or of any of the encounter's squads, at
@@ -5691,7 +5742,9 @@ struct BlamScript
             return log(fmt::format("ai_spawn_actor: no squad {}", path));
         size_t const si     = fits[m_spawn_random() % fits.size()];
         auto         starts = squads.value()[si].start_locations.data(m_magic);
-        place_actor(p, name, *encounter, encounter_idx, si, starts.value()[m_spawn_random() % starts.value().size()]);
+        auto const&  start  = starts.value()[m_spawn_random() % starts.value().size()];
+        for(u32 i = 0; i < flood_count(p, *encounter, squads.value()[si]); i++)
+            place_actor(p, name, *encounter, encounter_idx, si, beside(p, start, i));
     }
 
     /* An actor of the squad at a starting location, its names, its slot,

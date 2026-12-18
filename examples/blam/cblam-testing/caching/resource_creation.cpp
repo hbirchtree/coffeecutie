@@ -615,6 +615,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("show_scripted_placements", rp.show_scripted_placements);
                      set_val("legacy_enhanced", rp.legacy_enhanced);
                      set_val("meter_value", rp.meter_value);
+                     set_val("flood_count", e.subsystem_cast<GameState>().flood_count);
                      set_val("ssao", rp.ssao);
                      set_val("ssr", rp.ssr);
                      set_val("render_scale", rp.render_scale);
