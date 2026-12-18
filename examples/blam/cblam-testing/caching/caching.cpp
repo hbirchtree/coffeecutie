@@ -1502,6 +1502,11 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
             ? (*textures)[TexturePack::surface].layer_of(shader_model.maps.base.to_name().to_string(magic))
             : -1;
         out.soso.normal_bitm = bitm_cache.pack_image(shader_model.maps.base, TexturePack::normal);
+        if(textures && !out.soso.normal_bitm.valid())
+        {
+            out.soso.normal_bitm      = bitm_cache.pack_image(shader_model.maps.detail.map, TexturePack::normal);
+            out.soso.normal_is_detail = out.soso.normal_bitm.valid();
+        }
         out.soso.mask_bitm   = bitm_cache.pack_image(shader_model.maps.base, TexturePack::mask);
 
         break;
@@ -2093,10 +2098,10 @@ void ShaderCache<V>::populate_material(
             info->reflection.parallel_brightness);
 
         mat.material.inputs[0] = Vecf4(Vecf3(1.f), 0.f);
-        /* TexturePack images of the base map: normals and flesh mask, with
-         * which of the two there are in input 10 */
+        /* TexturePack images: normals for the base map, or else for the detail
+         * map, and the flesh mask. Input 10 says which there are */
         auto* soso_normal = bitm_cache.assign_atlas_data(mat.maps[3], shader.soso.normal_bitm);
-        mat.maps[3].uv_scale = base_map_scale;
+        mat.maps[3].uv_scale = shader.soso.normal_is_detail ? detail_scale : base_map_scale;
         mat.maps[3].bias     = soso_normal ? soso_normal->image.bias : 0.f;
         auto* soso_mask = bitm_cache.assign_atlas_data(mat.maps[4], shader.soso.mask_bitm);
         mat.maps[4].uv_scale = base_map_scale;
