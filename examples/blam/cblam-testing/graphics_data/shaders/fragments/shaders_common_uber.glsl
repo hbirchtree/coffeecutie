@@ -745,6 +745,38 @@ vec3 cast_shadow(vec3 light, bool interior)
 
 vec3 object_lighting_n(in Material mat, in vec3 normal);
 
+/* An object's strongest light: the lightmap's dominant direction under it,
+ * else the first sky light for its space */
+bool object_key_light(in Material mat, out vec3 dir, out vec3 color)
+{
+    dir   = vec3(0, 0, 1);
+    color = vec3(0);
+#if USE_MODEL_SHADERS == 1
+    InstanceData inst = matrices.data[frag.instanceId];
+    if(inst.light_layer >= 0)
+    {
+        vec3 lm;
+        object_lightmap(lm);
+        uvec4 packed = (uvec4(inst.light_dir) >> uvec4(0, 8, 16, 24)) & 0xFFu;
+        dir   = normalize(vec3(packed.xyz) / 127.5 - 1.0);
+        color = lm * float(packed.w) / 255.0;
+        return packed.w > 0u;
+    }
+#endif
+    bool interior   = (uint(mat.material.flags) & MATERIAL_FLAG_INTERIOR) != 0u;
+    uint light_mask = interior ? 2u : 1u;
+    for(int li = 0; li < MAX_WORLD_LIGHTS; li++)
+    {
+        vec4 light_dir = world.lighting[li].light_direction;
+        if(dot(light_dir.xyz, light_dir.xyz) < 1e-6 || (uint(light_dir.w) & light_mask) == 0u)
+            continue;
+        dir   = normalize(light_dir.xyz);
+        color = world.lighting[li].light_color.rgb * world.lighting[li].light_color.a;
+        return true;
+    }
+    return false;
+}
+
 vec3 object_lighting(in Material mat)
 {
     return object_lighting_n(mat, normalize(frag.normal));
@@ -1569,6 +1601,29 @@ vec4 shader_model(in Material mat)
     color.rgb = clamp(
         mix(color.rgb, apply_detail(color.rgb, detail.rgb, soso_detail_func),
             detail_factor), 0.0, 1.0);
+
+    /* TexturePack skin: light wrapping past the terminator, tinted, and a
+     * wet highlight; the mask keeps it off armour and gear */
+    vec4 scatter = mat.material.input5;
+    vec4 sheen   = mat.material.input6;
+    vec3 key_dir, key_color;
+    if((render_flags & RENDER_FLAG_PARALLAX) != 0 && (scatter.a > 0.0 || sheen.x > 0.0) &&
+       object_key_light(mat, key_dir, key_color))
+    {
+        float mask = sheen.w < 0.5 ? 1.0 : (sheen.w < 1.5 ? 1.0 - specular_factor : specular_factor);
+        /* The lightmap's direction is often faint; its colour carries the room */
+        key_color += 0.5 * lit;
+        float ndl  = dot(surface_normal, key_dir);
+        float wrap = sheen.z;
+        float bleed = max((ndl + wrap) / (1.0 + wrap), 0.0) - max(ndl, 0.0);
+        color.rgb += albedo * scatter.rgb * scatter.a * bleed * key_color * mask;
+
+        vec3  to_eye = normalize(camera_position - frag.position);
+        float spec   = pow(max(dot(surface_normal, normalize(key_dir + to_eye)), 0.0), max(sheen.y, 1.0));
+        float rim    = pow(1.0 - max(dot(surface_normal, to_eye), 0.0), 4.0);
+        color.rgb += (spec * key_color + rim * 0.8 * lit) * sheen.x * mask;
+        color.rgb = clamp(color.rgb, 0.0, 1.0);
+    }
     return color;
 }
 
