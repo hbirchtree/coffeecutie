@@ -1704,11 +1704,11 @@ def cmd_print_env(preset: str, base_dir: Path) -> None:
 
 _ARCH_RE = re.compile(
     r'^('
-    r'[a-z0-9_]+(?:v[0-9]+)?-buildroot-linux-gnu[a-z0-9]*'  # buildroot triple
-    r'|[a-z0-9_]+-w64-mingw32'                                # MinGW triple
-    r'|[a-z0-9]+-eabi'                                        # bare EABI triple
-    r'|[a-z0-9]+-(?:linux|darwin|osx)'                        # native OS triple
-    r'|[a-z0-9]+(?:-[a-z][a-z0-9]*)?'                        # short / android arch
+    r'[a-z0-9_]+(?:v[0-9]+)?-[a-z]+-linux-gnu[a-z0-9]*'  # vendored Linux triple
+    r'|[a-z0-9_]+-w64-mingw32'                           # MinGW triple
+    r'|[a-z0-9]+-eabi'                                   # bare EABI triple
+    r'|[a-z0-9]+-(?:linux|darwin|osx)'                   # native OS triple
+    r'|[a-z0-9]+(?:-[a-z][a-z0-9]*)?'                    # short / android arch
     r')-(.+)$'
 )
 
