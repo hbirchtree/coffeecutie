@@ -833,12 +833,15 @@ vec4 shader_environment(in Material mat)
         float sp    = mat.maps[primary_map_id].uv_scale.x;
         float fade_bump = parallax_fade(frag.tex * scale);
         float fade_detail = parallax_fade(frag.tex * sp);
-        if(px.x >= 0.0 && has_bump && fade_bump > 0.0)
+        /* Blended terrain first: its detail heights decide the blend, and
+         * a bump map it has still shades it */
+        bool terrain = type == uint(TYPE_BLENDED) && px.y >= 0.0 && px.z >= 0.0;
+        if(px.x >= 0.0 && has_bump && !terrain && fade_bump > 0.0)
         {
             parallax = parallax_cone(px.x, frag.tex * scale, view, PARALLAX_BUMP_DEPTH * fade_bump, px.w, px_height) / scale;
             /* Crevices the lightmap knows nothing about */
             px_height = mix(1.0, px_height, fade_bump);
-        } else if(type == uint(TYPE_BLENDED) && px.y >= 0.0 && px.z >= 0.0 && fade_detail > 0.0)
+        } else if(terrain && fade_detail > 0.0)
         {
             float ratio = mat.maps[secondary_map_id].uv_scale.x / sp;
             float mask  = get_color_with_offset(base_map_id, scroll_uv, mat).a;
@@ -901,12 +904,15 @@ vec4 shader_environment(in Material mat)
     vec4 normal = has_bump && (render_flags & RENDER_FLAG_NO_BUMP) == 0
         ? get_bump(bump_map_id, parallax * mat.maps[bump_map_id].uv_scale, mat)
         : vec4(0, 0, 1, dot(vec3(0, 0, 1), light_direction()));
-    if(!has_bump && px_weight >= 0.0)
+    if(px_weight >= 0.0)
     {
-        /* Terrain slope from its heights, into the vertex tangent frame */
+        /* Terrain slope from its heights, into the vertex tangent frame; a
+         * bump map's detail adds on top */
         vec3 world = px_t * px_normal.x + px_b * px_normal.y + px_n * px_normal.z;
         vec3 ts    = normalize(transpose(tbn_matrix()) * world);
-        normal     = vec4(ts, dot(ts, light_direction()));
+        if(has_bump)
+            ts = normalize(vec3(ts.xy + normal.xy, ts.z * normal.z));
+        normal = vec4(ts, dot(ts, light_direction()));
     }
 #endif
 
