@@ -66,6 +66,8 @@ layout(location = 44, binding = 20) uniform sampler2D ssr_depth;
 layout(location = 45, binding = 21) uniform sampler2D gel_map;
 /* ParallaxPack: height (r) and cone step (g) maps, one layer per bitmap */
 layout(location = 46, binding = 22) uniform sampler2DArray parallax_maps;
+/* TexturePack: model normals (rg = x, y; +y along +v), one layer per bitmap */
+layout(location = 47, binding = 23) uniform sampler2DArray normal_maps;
 
 /* The last frame's surface the reflected ray meets, by marching it in world
  * space and checking each step against that frame's depth; alpha is how
@@ -741,7 +743,14 @@ vec3 cast_shadow(vec3 light, bool interior)
 #endif
 }
 
+vec3 object_lighting_n(in Material mat, in vec3 normal);
+
 vec3 object_lighting(in Material mat)
+{
+    return object_lighting_n(mat, normalize(frag.normal));
+}
+
+vec3 object_lighting_n(in Material mat, in vec3 normal)
 {
     bool interior   = (uint(mat.material.flags) & MATERIAL_FLAG_INTERIOR) != 0u;
     uint light_mask = interior ? 2u : 1u;
@@ -750,8 +759,14 @@ vec3 object_lighting(in Material mat)
         : world.fog.outdoor_ambient.rgb * world.fog.outdoor_ambient.a;
     vec3 under;
     if(object_lightmap(under))
-        lit = under;
-    else
+    {
+        /* The lightmap has no direction: a mapped normal shades it against
+         * light from overhead, relative to the surface's own */
+        vec3  sky   = normalize(vec3(0.3, 0.2, 1.0));
+        vec3  plain = normalize(frag.normal);
+        float shade = (0.65 + 0.35 * dot(normal, sky)) / max(0.65 + 0.35 * dot(plain, sky), 0.3);
+        lit = under * clamp(shade, 0.6, 1.4);
+    } else
         for(int li = 0; li < MAX_WORLD_LIGHTS; li++)
         {
             vec4 light_dir = world.lighting[li].light_direction;
@@ -761,10 +776,10 @@ vec3 object_lighting(in Material mat)
                 continue;
             lit += world.lighting[li].light_color.rgb
                  * world.lighting[li].light_color.a
-                 * max(0.0, dot(frag.normal, normalize(light_dir.xyz)));
+                 * max(0.0, dot(normal, normalize(light_dir.xyz)));
         }
     return cast_shadow(clamp(lit, 0.1, 1.0), interior) +
-           point_lighting(frag.position, normalize(frag.normal));
+           point_lighting(frag.position, normal);
 }
 
 vec4 shader_environment(in Material mat)
@@ -1421,6 +1436,22 @@ vec4 shader_model(in Material mat)
 
     vec4 detail = get_color(detail_map_id, mat);
     bool has_detail = (mat.maps[detail_map_id].layer >> 24) != 0;
+
+    /* TexturePack normal map for the base, in the screen-derivative frame so
+     * mirrored and shared UVs need no tangents */
+    vec3 surface_normal = normalize(frag.normal);
+#if USE_NORMALMAP == 1
+    if((render_flags & RENDER_FLAG_PARALLAX) != 0 && (render_flags & RENDER_FLAG_NO_BUMP) == 0 &&
+       mat.material.input12.w > 0.0)
+    {
+        vec3 t, b, n;
+        parallax_frame(t, b, n);
+        vec2 xy = texture(normal_maps, vec3(frag.tex * mat.maps[base_map_id].uv_scale, mat.material.input12.x)).rg
+                  * 2.0 - 1.0;
+        vec3 ts = vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
+        surface_normal = normalize(t * ts.x + b * ts.y + n * ts.z);
+    }
+#endif
     vec4 multi = get_color(multi_map_id, mat);
     int multi_source = mat.maps[multi_map_id].layer >> 24;
     if(multi_source == 0)
@@ -1451,7 +1482,7 @@ vec4 shader_model(in Material mat)
     if((render_flags & RENDER_FLAG_ONLY_MULTIPURPOSE2) != 0)
         return vec4(multi.a, color.a, detail.a, 1);
     if((render_flags & RENDER_FLAG_ONLY_NORMALS) != 0)
-        return vec4(frag.normal, 1);
+        return vec4(surface_normal * 0.5 + 0.5, 1);
 
     // TODO: Include animation on illum_factor
 
@@ -1461,9 +1492,9 @@ vec4 shader_model(in Material mat)
     float refl_amount = 0.0;
     if((render_flags & RENDER_FLAG_REFLECTION) != 0)
     {
-        float NdotV_m      = clamp(dot(frag.normal, view_world), 0.0, 1.0);
+        float NdotV_m      = clamp(dot(surface_normal, view_world), 0.0, 1.0);
         float fresnel_m    = 1.0 - NdotV_m;
-        vec3 reflect_dir   = reflect(-view_world, frag.normal);
+        vec3 reflect_dir   = reflect(-view_world, surface_normal);
         vec4 perp_m        = mat.material.input3;
         vec4 para_m        = mat.material.input4;
         /* Perpendicular at grazing, parallel head-on, as shader_environment
@@ -1491,12 +1522,7 @@ vec4 shader_model(in Material mat)
     float refl_amount = 0.0;
 #endif
 
-    // Diffuse lighting via geometry normal (soso has no bump map texture).
-    // frag.normal is world-space and interpolated per-vertex (Gouraud approximation).
-    vec3 lit = object_lighting(mat);
-
-    if((render_flags & RENDER_FLAG_ONLY_NORMALS) != 0)
-        return vec4(normalize(frag.normal), 1);
+    vec3 lit = object_lighting_n(mat, surface_normal);
 
     if(detail_mask_reflection)
         detail_factor = specular_factor;
