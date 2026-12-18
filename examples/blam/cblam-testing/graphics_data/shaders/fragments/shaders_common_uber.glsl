@@ -852,7 +852,8 @@ vec4 shader_environment(in Material mat)
     vec3  px_t, px_b, px_n;
 #if USE_NORMALMAP == 1
     vec4 px = mat.material.input12;
-    if((render_flags & RENDER_FLAG_PARALLAX) != 0 && px.w > 0.0)
+    /* Cut-outs stay put: the alpha test below does not move with the offset */
+    if((render_flags & RENDER_FLAG_PARALLAX) != 0 && px.w > 0.0 && (flags & SENV_FLAG_ALPHA_TESTED) == 0u)
     {
         parallax_frame(px_t, px_b, px_n);
         vec3 view_world = normalize(camera_position - frag.position);
