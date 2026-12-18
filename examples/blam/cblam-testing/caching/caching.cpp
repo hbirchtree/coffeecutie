@@ -1498,9 +1498,14 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
         out.soso.detail_bitm = get_bitm_idx(shader_model.maps.detail.map);
         out.soso.reflection_bitm =
             get_bitm_idx(shader_model.reflection.reflection);
-        out.soso.normal = textures && shader_model.maps.base.valid()
-            ? (*textures)[TexturePack::normal].layer_of(shader_model.maps.base.to_name().to_string(magic))
-            : -1;
+        out.soso.normal  = -1;
+        out.soso.surface = -1;
+        if(textures && shader_model.maps.base.valid())
+        {
+            auto const base  = shader_model.maps.base.to_name().to_string(magic);
+            out.soso.normal  = (*textures)[TexturePack::normal].layer_of(base);
+            out.soso.surface = (*textures)[TexturePack::surface].layer_of(base);
+        }
 
         break;
     }
@@ -2093,6 +2098,14 @@ void ShaderCache<V>::populate_material(
         mat.material.inputs[10] = shader.soso.normal >= 0
             ? Vecf4(static_cast<f32>(shader.soso.normal), 0.f, 0.f, 1.f)
             : Vecf4(0.f);
+        /* Scatter tint (rgb, strength) and sheen (amount, power, wrap, mask) */
+        mat.material.inputs[3] = Vecf4(0.f);
+        mat.material.inputs[4] = Vecf4(0.f);
+        if(auto const s = textures ? textures->surface_at(shader.soso.surface) : std::nullopt)
+        {
+            mat.material.inputs[3] = Vecf4(s->scatter[0], s->scatter[1], s->scatter[2], s->strength);
+            mat.material.inputs[4] = Vecf4(s->sheen, s->power, s->wrap, s->mask);
+        }
         using change_color_t   = blam::shader::shader_model::change_color_t;
         if(context.has_value() && context->unit)
         {

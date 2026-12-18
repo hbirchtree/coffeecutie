@@ -386,6 +386,8 @@ struct ShaderItem
 
         /* TexturePack normal layer of the base map; -1 for none */
         libc_types::i32 normal;
+        /* TexturePack surface entry (scatter, sheen) of the base map; -1 for none */
+        libc_types::i32 surface;
     };
 
     struct senv_t

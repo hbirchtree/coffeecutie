@@ -4,9 +4,11 @@
 #include <peripherals/libc/types.h>
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,7 +24,8 @@ struct TexturePack : compo::SubsystemBase
     enum kind_t : libc_types::u8
     {
         height = 1, /*!< R = height, G = sqrt of the cone ratio over cone_max */
-        normal = 2, /*!< RG = x, y; +y along +v */
+        normal  = 2, /*!< RG = x, y; +y along +v */
+        surface = 3, /*!< 2x2 skin parameters, read on the CPU, see surface_t */
         kind_count,
     };
 
@@ -39,12 +42,36 @@ struct TexturePack : compo::SubsystemBase
         }
     };
 
+    /*! Scatter tint and wet sheen for a model's base map */
+    struct surface_t
+    {
+        libc_types::f32 scatter[3];
+        libc_types::f32 strength, sheen, power, wrap, mask;
+    };
+
     libc_types::f32                  cone_max{0.f};
     std::array<layers_t, kind_count> kinds;
 
     layers_t const& operator[](kind_t kind) const
     {
         return kinds[kind];
+    }
+
+    std::optional<surface_t> surface_at(libc_types::i32 layer) const
+    {
+        auto const& set = kinds[surface];
+        if(layer < 0 || (static_cast<size_t>(layer) + 1) * 8 > set.pixels.size())
+            return std::nullopt;
+        auto const* v = set.pixels.data() + static_cast<size_t>(layer) * 8;
+        auto const  f = [v](int i) { return v[i] / 255.f; };
+        return surface_t{
+            .scatter  = {f(0), f(1), f(2)},
+            .strength = f(3) * 2.f,
+            .sheen    = f(4),
+            .power    = std::exp2(f(5) * 7.f),
+            .wrap     = f(6),
+            .mask     = std::round(f(7) * 2.f),
+        };
     }
 
     bool load(std::string const& path)
