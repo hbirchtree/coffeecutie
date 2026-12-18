@@ -1,0 +1,19 @@
+{
+    "defaults": {
+        "normals": {"base": 0.0, "range": 1.0},
+        "brightness": {"base": 0.0, "range": 0.6, "blur": 1.0}
+    },
+
+    "levels\\a30\\bitmaps\\detail grass": {"base": 0.6, "range": 0.4},
+    "levels\\b30\\bitmaps\\detail sand": {"base": 0.0, "range": 0.15, "blur": 2.0},
+
+    "levels\\b40\\bitmaps\\b40_cliff_snow_detail": {"base": 0.4, "range": 0.6, "blur": 2.0},
+    "levels\\b30\\bitmaps\\detail rock sandstone": {"base": 0.0, "range": 0.7},
+    "levels\\b30\\bitmaps\\detail cliff rock": {"base": 0.0, "range": 0.75},
+
+    "levels\\a30\\bitmaps\\detail cliff rock smooth": {"base": 0.05, "range": 0.8},
+    "levels\\b30\\bitmaps\\detail cliff rock smooth": {"base": 0.05, "range": 0.8},
+
+    "levels\\c10\\bitmaps\\detail fungal moss": {"base": 0.3, "range": 0.6},
+    "levels\\c10\\bitmaps\\detail mud": {"base": 0.0, "range": 0.4}
+}
