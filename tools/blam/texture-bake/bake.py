@@ -282,6 +282,9 @@ def background(rgba):
 def model_normals(rgba, cfg, deepbump, size, reflect=None):
     """A base map's normals. "denoise" smooths compression blocks first;
     "detail" adds the painted detail DeepBump smooths over, dark as recessed"""
+    if "strands" in cfg:
+        # Finer than these old textures hold, and drawn at twice what is kept
+        rgba = np.stack([resized(rgba[..., c], (size * 2, size * 2)) for c in range(rgba.shape[-1])], -1)
     base = rgba
     if cfg.get("denoise"):
         base = np.stack([blur(rgba[..., c], cfg["denoise"]) for c in range(rgba.shape[-1])], -1)
@@ -324,6 +327,97 @@ def cloth_normals(xy, rgba, cfg):
     return xy * (1 - cloth) + (xy * cfg["folds"] + slope) * cloth
 
 
+def sampled(img, y, x):
+    """Bilinear, wrapped"""
+    h, w = img.shape
+    y0, x0 = np.floor(y).astype(int), np.floor(x).astype(int)
+    fy, fx = y - y0, x - x0
+    y0, y1, x0, x1 = y0 % h, (y0 + 1) % h, x0 % w, (x0 + 1) % w
+    return ((img[y0, x0] * (1 - fx) + img[y0, x1] * fx) * (1 - fy)
+            + (img[y1, x0] * (1 - fx) + img[y1, x1] * fx) * fy)
+
+
+def pieces(mask):
+    """Each connected part of a mask, as a mask"""
+    label = np.where(mask, np.arange(1, mask.size + 1).reshape(mask.shape), 0)
+    while True:
+        grown = label.copy()
+        for axis in (0, 1):
+            for shift in (-1, 1):
+                grown = np.maximum(grown, np.roll(label, shift, axis))
+        # A whole run along a row or column at a time
+        for axis in (0, 1):
+            for flip in (False, True):
+                g = np.flip(grown, axis) if flip else grown
+                m = np.flip(mask, axis) if flip else mask
+                g = np.moveaxis(np.where(m, g, 0), axis, 0)
+                for i in range(1, g.shape[0]):
+                    g[i] = np.where(g[i] > 0, np.maximum(g[i], g[i - 1]), 0)
+                g = np.moveaxis(g, 0, axis)
+                grown = np.flip(g, axis) if flip else g
+        if (grown == label).all():
+            break
+        label = grown
+    return [label == k for k in np.unique(label) if k]
+
+
+def strand_normals(xy, rgba, cfg, mask):
+    """Skin that is a bundle of worms: cords side by side along the flow of the
+    paint, "width" texels of 512 across and "length" long, at a mean slope of
+    "relief"; "folds" of what was there and "paint" of the painted bundles stay"""
+    h, w = xy.shape[:2]
+    lum = resized(rgba[..., :3].mean(-1), (h, w))
+    soft = blur(lum, h // 170)
+    gx, gy = (np.roll(soft, -1, 1) - np.roll(soft, 1, 1)), (np.roll(soft, -1, 0) - np.roll(soft, 1, 0))
+    # The paint changes least along its flow; the outline of a piece is no paint
+    inner = step(0.8, 0.98, blur(mask, max(h // 200, 1)))
+    paint = [gx * gx, gy * gy, gx * gy]
+    flow = np.stack([blur(v * inner, h // 28) for v in paint], -1)
+    flow /= flow[..., :2].sum(-1, keepdims=True) + 1e-9
+    if "piece" in cfg:
+        # Small pieces have more rim than paint: each leans to one way overall,
+        # one too thin to hold any paint clear of it to its length
+        for piece in pieces(mask > 0.3):
+            whole = np.array([(v * inner)[piece].sum() for v in paint])
+            flow[piece] += cfg["piece"] * whole / (whole[:2].sum() + 1e-9)
+            if piece.sum() > 16:
+                spread, axes = np.linalg.eigh(np.cov(np.nonzero(piece)))
+                ny, nx = axes[:, 0]
+                slim = step(0.6, 0.9, 1 - spread[0] / spread[1]) * (1 - step(0.012, 0.018, np.sqrt(spread[0]) / h))
+                flow[piece] += 4 * cfg["piece"] * slim * np.array([nx * nx, ny * ny, nx * ny])
+    jxx, jyy, jxy = (flow[..., i] for i in range(3))
+    angle = 0.5 * np.arctan2(2 * jxy, jxx - jyy) + np.pi / 2
+    dx, dy = np.cos(angle), np.sin(angle)
+    unit = h / 512
+    noise = np.random.default_rng(7).standard_normal((h, w))
+    noise = blur(noise, max(int(round(cfg["width"] * unit / 2)), 1))
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    steps = int(cfg["length"] * unit / 2)
+    total = noise.copy()
+    for side in (1, -1):
+        y, x, px, py = yy.copy(), xx.copy(), side * dx, side * dy
+        for _ in range(steps):
+            y, x = y + py, x + px
+            iy, ix = np.round(y).astype(int) % h, np.round(x).astype(int) % w
+            vx, vy = dx[iy, ix], dy[iy, ix]
+            turn = np.where(vx * px + vy * py < 0, -1, 1)
+            px, py = vx * turn, vy * turn
+            total += sampled(noise, y, x)
+    # Where the streaks change sign are the gaps, and a cord swells between them
+    total -= blur(total, h // 40)
+    total /= total.std() + 1e-6
+    cords = np.sqrt(np.abs(total) + 0.02)
+    bundles = blur(lum, max(h // 256, 1)) - blur(lum, h // 20)
+    bundles /= np.sqrt((bundles ** 2 * mask).sum() / max(mask.sum(), 1)) + 1e-6
+    height = cords + cfg.get("paint", 0.5) * bundles
+    slope = np.stack([np.roll(height, 1, 1) - np.roll(height, -1, 1),
+                      np.roll(height, 1, 0) - np.roll(height, -1, 0)], -1)
+    slope *= cfg["relief"] / max((np.abs(slope).mean(-1) * mask).sum() / max(mask.sum(), 1), 1e-3)
+    slope /= np.maximum(np.linalg.norm(slope, axis=-1, keepdims=True) / 2.0, 1)
+    mask = mask[..., None]
+    return xy * (1 - mask) + (xy * cfg["folds"] + slope) * mask
+
+
 def finish_normals(n, rgba, cfg, size, reflect=None):
     """Keep detail, drop the broad bulges a model's own shape already has"""
     xy = n[..., :2] / np.maximum(n[..., 2:3], 0.1)
@@ -359,6 +453,9 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         xy *= (1 - step(0.02, 0.2, resized(near, (h, w))))[..., None]
     if "cloth" in cfg:
         xy = cloth_normals(xy, rgba, cfg["cloth"])
+    if "strands" in cfg:
+        skin = hue_mask(rgba, 128, cfg["surface"])[..., 0] / 255.0
+        xy = strand_normals(xy, rgba, cfg["strands"], resized(skin, (h, w)))
     for u0, v0, u1, v1 in cfg.get("flat", []):
         # A painted edge that is no shape at all
         away = np.hypot(np.maximum(np.maximum(u0 - u, u - u1), 0), np.maximum(np.maximum(v0 - v, v - v1), 0))
