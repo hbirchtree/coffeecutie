@@ -599,6 +599,12 @@ libc_types::f32 DisplayInfo::diagonal(libc_types::u32 i) const
     return std::sqrt(h * h + w * w);
 }
 
+libc_types::f32 DisplayInfo::refreshRate(libc_types::u32 i) const
+{
+    auto mode = SDL_GetCurrentDisplayMode(display_at(i));
+    return mode ? mode->refresh_rate : 0.f;
+}
+
 void GLContext::setupAttributes(entity_container& c)
 {
     using GLConfig = comp_app::GLConfig;

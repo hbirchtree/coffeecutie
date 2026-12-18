@@ -81,7 +81,7 @@ struct GpuFrameTime : compo::RestrictedSubsystem<GpuFrameTime, GpuFrameTimeManif
 using FramePressureManifest = compo::SubsystemManifest<
     empty_list_t,
     type_list_t<const RenderingParameters, const LoadingStatus, const GpuFrameTime, GameEventBus>,
-    empty_list_t>;
+    type_list_t<comp_app::DisplayInfo>>;
 
 /*! How far whole frames, swap to swap, run over
  *  RenderingParameters::auto_quality_fps; where a driver waits within a
@@ -120,6 +120,7 @@ struct FramePressure : compo::RestrictedSubsystem<FramePressure, FramePressureMa
     libc_types::f32                       m_since{0.f};
     libc_types::f32                       m_gpu_age{0.f}; /*!< s since a GPU sample */
     libc_types::u32                       m_gpu_seen{0};
+    libc_types::f32                       m_refresh{0.f}; /*!< Hz, 0 while unknown */
 };
 
 void alloc_frame_pressure(compo::EntityContainer& e);
