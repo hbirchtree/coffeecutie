@@ -141,8 +141,8 @@ i32 blam_main()
              "Override graphics API, eg. core:4:6, es:2:0",
              cxxopts::value<std::string>())
             //
-            ("parallax-pack",
-             "Height and cone maps for parallax occlusion, from tools/blam/parallax-bake",
+            ("texture-pack",
+             "Extra textures (heights, cone maps, model normals) from tools/blam/texture-bake",
              cxxopts::value<std::string>())
             //
             ("gfx-emulate",
@@ -740,15 +740,17 @@ i32 blam_main()
                 auto& shader_cache =
                     e.register_subsystem_inplace<ShaderCache<halo_version>>(
                         std::ref(bitm_cache));
-                auto& parallax = e.register_subsystem_inplace<ParallaxPack>();
-                if(auto pack = arguments.as_optional<std::string>("parallax-pack"))
+                auto& textures = e.register_subsystem_inplace<TexturePack>();
+                if(auto pack = arguments.as_optional<std::string>("texture-pack"))
                 {
-                    if(parallax.load(*pack))
-                        cDebug("Parallax: {} height maps from {}", parallax.layers.size(), *pack);
+                    if(textures.load(*pack))
+                        cDebug("Texture pack: {} height maps, {} normal maps from {}",
+                               textures[TexturePack::height].layers.size(),
+                               textures[TexturePack::normal].layers.size(), *pack);
                     else
-                        cWarning("Parallax: could not read {}", *pack);
+                        cWarning("Texture pack: could not read {}", *pack);
                 }
-                shader_cache.parallax = &parallax;
+                shader_cache.textures = &textures;
                 bool const snorm8_normals =
                     !gfx.feature_info().vertex.vertex_attrib_i_pointer;
                 auto& model_cache =
