@@ -267,6 +267,11 @@ def main():
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
             continue
         n = deepbump(rgba[..., :3].mean(-1)) if deepbump else normals_from_brightness(rgba)
+        if deepbump and cfg.get("detail"):
+            # Painted detail DeepBump smooths over: dark reads as recessed
+            b = normals_from_brightness(rgba)
+            b = np.stack([np.asarray(Image.fromarray(b[..., c].astype(np.float32)).resize(n.shape[1::-1], Image.BILINEAR)) for c in range(2)], -1)
+            n = np.concatenate([n[..., :2] / np.maximum(n[..., 2:3], 0.1) + cfg["detail"] * b, np.ones_like(n[..., :1])], -1)
         rg = finish_normals(n, cfg, args.normal_size)
         entries.setdefault(tag, []).append((KIND_NORMAL, rg))
         print(f"  normal  {'deepbump' if deepbump else 'brightness':10} {tag}")

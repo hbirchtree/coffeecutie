@@ -20,5 +20,7 @@
     "scenery\\rocks\\*": {"relief": 0.45, "highpass": 6},
     "scenery\\cutscene_small_rock\\*": {"relief": 0.45, "highpass": 6},
     "scenery\\trees\\*": {"relief": 0.5, "highpass": 32},
-    "scenery\\plants\\*": {"relief": 0.35, "highpass": 8}
+    "scenery\\plants\\*": {"relief": 0.35, "highpass": 8},
+
+    "characters\\flood*": {"relief": 0.45, "detail": 0.6, "highpass": 16}
 }
