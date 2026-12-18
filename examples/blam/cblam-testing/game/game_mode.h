@@ -32,6 +32,8 @@ struct GameState : compo::SubsystemBase
     bool film_paused{false};
     /*! Infection forms raise the dead: the debug UI's to turn on */
     bool flood_takeover{false};
+    /*! Times as many Flood from every encounter: the debug UI's to turn up */
+    i32 flood_count{1};
 
     enum class kind_t : libc_types::u8
     {
