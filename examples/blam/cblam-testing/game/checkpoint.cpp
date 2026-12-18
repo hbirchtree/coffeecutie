@@ -117,6 +117,7 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
             m_snapshot.reset();
             m_pending.clear();
             m_seating.clear();
+            m_return_wait = 0;
         }
         if(m_generation != generation)
         {
@@ -127,8 +128,32 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
         if(save)
             take(p, generation);
         if(restore && m_snapshot)
+        {
             put_back(p);
+            m_return_wait = return_frames;
+        }
         settle(p);
+        if(m_return_wait && (players_back(p) || --m_return_wait == 0))
+            m_return_wait = 0;
+        p.template subsystem<BSPCache<halo_version>>().returning = m_return_wait > 0;
+    }
+
+    /* Everyone the checkpoint had is up, and where it had them */
+    bool players_back(Proxy& p)
+    {
+        for(auto entity : p.template select<PlayerInfo, PlayerCamera, BipedStatus>())
+        {
+            auto [info, cam, status] = entity.components();
+            auto const it = m_snapshot->players.find(info.player_idx);
+            if(it == m_snapshot->players.end() || it->second.status.dead)
+                continue;
+            if(status.dead)
+                return false;
+            Vecf3 const feet = cam.camera.position - Vecf3{0.f, 0.f, info.eye_height()};
+            if(!it->second.seat && glm::distance(feet, it->second.feet) > return_distance)
+                return false;
+        }
+        return true;
     }
 
     /* A spawn asked for is on its way until its entity is there (the
@@ -509,6 +534,10 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
 
     /* How long a respawned object may take to turn up */
     static constexpr u32 pending_frames = 300;
+    /* How long the sections and scripts wait for the players, and how far
+     * from their place they may have settled */
+    static constexpr u32 return_frames   = 30;
+    static constexpr f32 return_distance = 1.f;
 
     std::shared_ptr<GameEventBus::queue_type<WorldSaveEvent>>    m_save_queue;
     std::shared_ptr<GameEventBus::queue_type<WorldRestoreEvent>> m_restore_queue;
@@ -521,6 +550,7 @@ struct CheckpointSystem : compo::RestrictedSubsystem<CheckpointSystem, Checkpoin
     std::optional<snapshot_t>  m_snapshot;
     std::map<u32, u32>         m_pending; /*!< Net id, frames left */
     std::map<u64, seating_t>   m_seating; /*!< By player entity */
+    u32                        m_return_wait{0}; /*!< Frames left to wait for the players */
 };
 
 /* Where objects were, how fast and how hurt */
