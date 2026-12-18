@@ -742,15 +742,7 @@ i32 blam_main()
                         std::ref(bitm_cache));
                 auto& textures = e.register_subsystem_inplace<TexturePack>();
                 if(auto pack = arguments.as_optional<std::string>("texture-pack"))
-                {
-                    if(textures.load(*pack))
-                        cDebug("Texture pack: {} height maps, {} normal maps, {} masks from {}",
-                               textures[TexturePack::height].layers.size(),
-                               textures[TexturePack::normal].layers.size(),
-                               textures[TexturePack::mask].layers.size(), *pack);
-                    else
-                        cWarning("Texture pack: could not read {}", *pack);
-                }
+                    textures.url = offline_maps::map_url(*pack);
                 shader_cache.textures = &textures;
                 bitm_cache.textures   = &textures;
                 bool const snorm8_normals =
