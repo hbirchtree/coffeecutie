@@ -45,6 +45,7 @@ KIND_SURFACE = 3
 KIND_MASK = 4
 # Self-illumination in the multipurpose map, the same on every version
 GLOW_CHANNEL = 1
+REFLECT_CHANNEL = {"xbox": 0}  # blue elsewhere
 
 
 def step(lo, hi, x):
@@ -157,7 +158,9 @@ def dump_bitmap(cmd, map_path, version, tag):
     with tempfile.TemporaryDirectory() as tmp:
         text = volta(cmd, map_path, "--halo-version", version, "-c", "bitm", "-n", tag,
                      "--dump-bitmaps", tmp + "/")
-        found = re.search(r"wrote (\S.*\.png) \(", text)
+        # -n matches any name containing the tag's
+        own = next((t for t in text.split("=== [bitm] ") if t.startswith(tag + " id=")), "")
+        found = re.search(r"wrote (\S.*\.png) \(", own)
         if not found:
             return None
         return np.asarray(Image.open(found.group(1)).convert("RGBA"), dtype=np.float32) / 255.0
@@ -276,19 +279,19 @@ def background(rgba):
     return out
 
 
-def model_normals(rgba, cfg, deepbump, size):
+def model_normals(rgba, cfg, deepbump, size, reflect=None):
     """A base map's normals. "denoise" smooths compression blocks first;
     "detail" adds the painted detail DeepBump smooths over, dark as recessed"""
     base = rgba
     if cfg.get("denoise"):
         base = np.stack([blur(rgba[..., c], cfg["denoise"]) for c in range(rgba.shape[-1])], -1)
     if not deepbump:
-        return finish_normals(normals_from_brightness(base), rgba, cfg, size)
+        return finish_normals(normals_from_brightness(base), rgba, cfg, size, reflect)
     n = deepbump(base[..., :3].mean(-1))
     if cfg.get("detail"):
         b = normals_from_brightness(base)[..., :2]
         n = np.concatenate([n[..., :2] / np.maximum(n[..., 2:3], 0.1) + cfg["detail"] * b, np.ones_like(n[..., :1])], -1)
-    return finish_normals(n, rgba, cfg, size)
+    return finish_normals(n, rgba, cfg, size, reflect)
 
 
 def cloth_normals(xy, rgba, cfg):
@@ -301,7 +304,10 @@ def cloth_normals(xy, rgba, cfg):
         # Blue and teal, as Covenant undersuits are
         soft = np.stack([blur(rgb[..., c], size // 128) for c in range(3)], -1)
         cool = (np.minimum(soft[..., 1], soft[..., 2]) - soft[..., 0]) / np.maximum(soft.mean(-1), 0.03)
-        cloth = step(0.15, 0.4, cool) * step(0.06, 0.14, soft.mean(-1)) * (1 - step(0.45, 0.6, soft.mean(-1)))
+        cloth = step(0.15, 0.4, cool) * step(0.06, 0.14, soft.mean(-1)) * (1 - step(0.65, 0.8, soft.mean(-1)))
+    elif cfg.get("mask") == "dark":
+        # Near black beside pale armour
+        cloth = 1 - step(0.2, 0.34, blur(rgb.mean(-1), size // 128))
     else:
         cloth = 1 - resized(flesh_mask(rgba, None, 128)[..., 0] / 255.0, xy.shape)
     cloth = cloth * (1 - background(rgba))
@@ -318,7 +324,7 @@ def cloth_normals(xy, rgba, cfg):
     return xy * (1 - cloth) + (xy * cfg["folds"] + slope) * cloth
 
 
-def finish_normals(n, rgba, cfg, size):
+def finish_normals(n, rgba, cfg, size, reflect=None):
     """Keep detail, drop the broad bulges a model's own shape already has"""
     xy = n[..., :2] / np.maximum(n[..., 2:3], 0.1)
     radius = max(n.shape[0] // cfg.get("highpass", 16), 1)
@@ -334,6 +340,10 @@ def finish_normals(n, rgba, cfg, size):
     if "core" in cfg:
         # Slopes this small are stains and noise, not shape
         xy *= step(0.5 * cfg["core"], 1.5 * cfg["core"], np.linalg.norm(xy, axis=-1))[..., None]
+    if "mirror" in cfg and reflect is not None:
+        # Polished parts are smooth; only what the artists left dull has relief
+        lo, hi = cfg["mirror"]
+        xy *= (1 - step(lo, hi, resized(blur(reflect, reflect.shape[0] // 256), (h, w))))[..., None]
     if "contrast" in cfg:
         # Folds only where the paint has them: local contrast of the shading
         lum = blur(rgba[..., :3].mean(-1), rgba.shape[0] // 256)
@@ -351,6 +361,13 @@ def finish_normals(n, rgba, cfg, size):
         # A painted edge that is no shape at all
         away = np.hypot(np.maximum(np.maximum(u0 - u, u - u1), 0), np.maximum(np.maximum(v0 - v, v - v1), 0))
         xy *= step(0.0, 0.03, away)[..., None]
+    for cu, cv, ru, rv in cfg.get("eyes", []):
+        # A ball in its socket: rounded out to the rim, then sloping back up to the face
+        du, dv = (u - cu) / ru, (v - cv) / rv
+        d = np.maximum(np.hypot(du, dv), 1e-3)
+        slope = np.where(d < 1, 0.9 * d, -0.6 * np.clip((1.6 - d) / 0.6, 0, 1)) / d
+        inside = step(1.9, 1.5, d)[..., None]
+        xy = xy * (1 - inside) + np.stack([du, dv], -1) * slope[..., None] * inside
     xy *= cfg.get("strength", 1.0)
     if "border" in cfg:
         # A map whose edges meet elsewhere on the model: flat there, so no seam shows
@@ -448,7 +465,9 @@ def main():
         if rgba is None:
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
             continue
-        rg = model_normals(rgba, cfg, deepbump, args.normal_size)
+        pixels = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi and "mirror" in cfg else None
+        reflect = None if pixels is None else pixels[..., REFLECT_CHANNEL.get(args.halo_version, 2)]
+        rg = model_normals(rgba, cfg, deepbump, args.normal_size, reflect)
         entries.setdefault(tag, []).append((KIND_NORMAL, rg))
         print(f"  normal  {'deepbump' if deepbump else 'brightness':10} {tag}")
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))

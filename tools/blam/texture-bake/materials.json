@@ -22,14 +22,25 @@
     "scenery\\trees\\*": {"relief": 0.5, "highpass": 32},
     "scenery\\plants\\*": {"relief": 0.35, "highpass": 8},
 
+    "characters\\cyborg\\bitmaps\\cyborg": {"flat": [[0.395, 0.31, 0.56, 0.42], [0.585, 0.2, 0.72, 0.285]], "max_relief": 0.15, "core": 0.04, "islands": false},
+    "characters\\cyborg\\fp\\bitmaps\\cyborg hands": {"max_relief": 0.12, "core": 0.04},
+
+    "weapons\\plasma*": {"mirror": [0.3, 0.6]},
+    "weapons\\needler\\bitmaps\\needler_card": {"strength": 0.25},
+    "weapons\\needler\\*": {"mirror": [0.06, 0.2]},
+    "weapons\\*fuel*": {"mirror": [0.12, 0.32]},
+    "characters\\hunter\\bitmaps\\fuel_gun": {"mirror": [0.12, 0.32]},
+
     "characters\\floodcarrier\\*": {"relief": 0.45, "detail": 0.6, "highpass": 16, "islands": false, "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6, "sheen": 0.35, "power": 32, "mask": "flesh"}},
-    "characters\\floodcombat_human\\*": {"relief": 0.24, "detail": 0.5, "highpass": 16, "contrast": [0.18, 0.45], "cloth": {"folds": 0.2, "pattern": 0.15, "lines": -1}, "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6, "sheen": 0.35, "power": 32, "mask": "flesh"}},
+    "characters\\floodcombat_human\\*": {"relief": 0.32, "detail": 0.5, "highpass": 16, "contrast": [0.12, 0.42], "cloth": {"folds": 0.2, "pattern": 0.15, "lines": -1}, "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6, "sheen": 0.35, "power": 32, "mask": "flesh"}},
     "characters\\flood*": {"relief": 0.4, "detail": 0.6, "highpass": 16, "contrast": [0.1, 0.38],
                          "cloth": {"folds": 0.2, "pattern": 0.15, "lines": -1},
                          "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6,
                                      "sheen": 0.35, "power": 32, "mask": "flesh"}},
 
-    "characters\\elite\\bitmaps\\elite head*": {"flat": [[0.838, 0.367, 0.867, 0.422]], "cloth": {"mask": "suit", "folds": 0.5, "pattern": 0.2, "lines": -1}, "surface": {"scatter": [1.0, 0.3, 0.12], "strength": 0.9, "wrap": 0.5, "sheen": 0.3, "power": 24, "mask": "hue", "hue": [15, 52], "min_saturation": 0.5, "min_light": 0.15, "thin": 0.4, "boxes": [[0.838, 0.367, 0.867, 0.422]]}},
+    "characters\\elite\\bitmaps\\elite head*": {"eyes": [[0.8527, 0.3887, 0.0125, 0.0305]], "cloth": {"mask": "suit", "folds": 0.5, "pattern": 0.2, "lines": -1}, "surface": {"scatter": [1.0, 0.3, 0.12], "strength": 0.9, "wrap": 0.5, "sheen": 0.3, "power": 24, "mask": "hue", "hue": [15, 52], "min_saturation": 0.5, "min_light": 0.15, "thin": 0.4, "boxes": [[0.838, 0.356, 0.867, 0.422]]}},
+    "characters\\elite\\bitmaps\\elite torso": {"cloth": {"mask": "suit", "folds": 0.5, "pattern": 0.32, "lines": -1}},
+    "characters\\elite\\elite_special\\bitmaps\\elite special": {"mirror": [0.15, 0.4], "eyes": [[0.4414, 0.3935, 0.0068, 0.018]], "cloth": {"mask": "dark", "folds": 0.5, "pattern": 0.26, "lines": -1}, "surface": {"scatter": [1.0, 0.3, 0.12], "strength": 0.9, "wrap": 0.5, "sheen": 0.3, "power": 24, "mask": "hue", "hue": [15, 52], "min_saturation": 0.5, "min_light": 0.15, "thin": 0.4, "boxes": [[0.428, 0.36, 0.455, 0.415]]}},
     "characters\\elite\\*": {"cloth": {"mask": "suit", "folds": 0.5, "pattern": 0.2, "lines": -1}},
     "characters\\grunt\\*": {"max_relief": 0.14, "core": 0.06, "contrast": [0.15, 0.5], "surface": {"scatter": [0.8, 0.3, 0.45], "strength": 0.8, "wrap": 0.5, "sheen": 0.15, "power": 14, "mask": "hue", "hue": [215, 270], "min_saturation": 0.16, "min_light": 0.1}},
     "characters\\jackal\\bitmaps\\jackal head": {"surface": {"scatter": [1.0, 0.4, 0.18], "strength": 0.8, "wrap": 0.5, "sheen": 0.15, "power": 14, "mask": "hue", "hue": [20, 62], "min_saturation": 0.3, "min_light": 0.15, "thin": 0.25}},
