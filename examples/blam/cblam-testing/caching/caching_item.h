@@ -397,6 +397,9 @@ struct ShaderItem
         generation_idx_t self_illum;
 
         generation_idx_t reflection_bitm;
+
+        /* ParallaxPack layers of the bump, primary and secondary maps; -1 for none */
+        libc_types::i32 parallax[3];
     };
 
     struct schi_t
