@@ -377,6 +377,15 @@ struct ShaderItem
         return tag_class;
     }
 
+    /*! Models show the back of these, e.g. leaves */
+    inline bool two_sided() const
+    {
+        using blam::shader::shader_model;
+        using flags_t = shader_model::model_flags;
+        return header && tag_class == blam::tag_class_t::soso &&
+               (static_cast<shader_model const*>(header)->flags & flags_t::two_sided) != flags_t::none;
+    }
+
     struct soso_t
     {
         generation_idx_t base_bitm;

@@ -830,6 +830,8 @@ inline bool apply_command_modifier(
     shader_bookkeeping_t& /*bookkeeping*/,
     cull_state& view_info)
 {
+    if(view_info.two_sided)
+        return true;
     cmd::enable(group::enable_cap::cull_face);
     cmd::cull_face(
         view_info.front_face ? group::triangle_face::front
