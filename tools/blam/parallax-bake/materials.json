@@ -5,7 +5,7 @@
     },
 
     "levels\\a30\\bitmaps\\detail grass": {"base": 0.35, "range": 0.65},
-    "levels\\b30\\bitmaps\\detail sand": {"base": 0.0, "range": 0.35},
+    "levels\\b30\\bitmaps\\detail sand": {"base": 0.0, "range": 0.15, "blur": 2.0},
 
     "levels\\b40\\bitmaps\\b40_cliff_snow_detail": {"base": 0.4, "range": 0.6, "blur": 2.0},
     "levels\\b30\\bitmaps\\detail rock sandstone": {"base": 0.0, "range": 0.7},
