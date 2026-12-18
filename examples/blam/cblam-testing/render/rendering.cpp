@@ -147,6 +147,7 @@ enum MaterialClass : u8
     MatClass_Sotr    = 0x4,
     MatClass_Camo    = 0x8,
     MatClass_Soso    = 0x10, /* Most models; base where it has no program */
+    MatClass_TwoSided = 0x20, /* On top of the others: no back-face culling */
 };
 
 /* How far to split the uber shader. Splitting cuts register pressure but costs
@@ -176,6 +177,7 @@ struct PassPrograms
 
     std::shared_ptr<gfx::program_t> const& for_classes(u8 classes) const
     {
+        classes &= ~MatClass_TwoSided;
         switch(shader_split_mode())
         {
         case shader_split_t::off:
@@ -288,7 +290,7 @@ struct Pass
         switch(shader_split_mode())
         {
         case shader_split_t::off:
-            return 0;
+            return cls & MatClass_TwoSided;
         case shader_split_t::full:
             return cls;
         }
@@ -1123,11 +1125,13 @@ struct DrawListBuilder
 
         /* Skinned and unskinned go in on separate sweeps: they interleave in
          * entity order, and since the two never share a bucket, inserting
-         * them as they come would break one at every alternation.
+         * them as they come would break one at every alternation. So do
+         * two-sided ones (leaves), on two more where there are any.
          *
          * Model lives on the parent entity — resolve it through
          * SubModel::parent, it is never on the submodel entity itself */
-        for(int sweep = 0; sweep < 2; sweep++)
+        bool any_two_sided = false;
+        for(int sweep = 0; sweep < (any_two_sided ? 4 : 2); sweep++)
             for(auto ent :
                 p.template select<SubModel, DrawState, MeshTrackingData>())
             {
@@ -1167,6 +1171,10 @@ struct DrawListBuilder
                     continue;
                 }
 
+                auto const sh_it     = shader_cache.find(model.shader);
+                bool const two_sided = !pass_is_sorted(model_draw.current_pass) &&
+                                       sh_it != shader_cache.end() && sh_it->second.two_sided();
+                any_two_sided = any_two_sided || two_sided;
                 {
                     /* Transparent goes in once, in entity order: its depth
                      * sort is stable, so insertion order settles draws at
@@ -1180,7 +1188,7 @@ struct DrawListBuilder
                     {
                         if(sweep != 0)
                             continue;
-                    } else if(is_skinned != (sweep == 1))
+                    } else if((is_skinned ? 1 : 0) + (two_sided ? 2 : 0) != sweep)
                         continue;
                 }
 
@@ -1191,12 +1199,13 @@ struct DrawListBuilder
                         .instanced = true,
                         .mode      = gfx::drawing::primitive::triangle_strip,
                 };
-                auto sh_it   = shader_cache.find(model.shader);
-                u8   mat_cls = pass_is_postprocess(model_draw.current_pass)
+                u8 mat_cls = pass_is_postprocess(model_draw.current_pass)
                                    ? MatClass_Camo
                                : sh_it != shader_cache.end()
                                    ? wf.material_class(sh_it->second.tag_class)
                                    : MatClass_Base;
+                if(two_sided)
+                    mat_cls |= MatClass_TwoSided;
                 wf.material_classes |= mat_cls;
 
                 /* Own buckets for skinned draws, so the window only ever
@@ -3053,6 +3062,13 @@ struct MeshRenderer
 
             auto cube_slots = reflection_slots(pass, bucket_idx, cube_fallback);
 
+            bool const two_sided = bucket_idx < pass.bucket_classes.size() &&
+                                   (pass.bucket_classes[bucket_idx] & MatClass_TwoSided);
+            auto const sided = [two_sided](auto state) {
+                if constexpr(std::is_same_v<decltype(state), gfx::cull_state>)
+                    state.two_sided = two_sided;
+                return state;
+            };
             auto res = m_api->submit(
                 {
                     .program = pass.programs.for_classes(
@@ -3072,7 +3088,7 @@ struct MeshRenderer
                 gfx::draw_buffer_t{.index = m_write_normals ? 1u : 0u},
                 samplers,
                 cube_slots,
-                std::forward<Args&&>(extra)...);
+                sided(extra)...);
             if(res)
                 cFatal("submit error: {}", std::get<1>(*res));
         }
@@ -4627,6 +4643,7 @@ struct LegacyMeshRenderer
         gfx::draw_command const& cmd,
         Passes                   pass,
         bool                     strict,
+        bool                     two_sided,
         Lists&... lists)
     {
         using typing::vector_types::Vecd2;
@@ -4638,7 +4655,7 @@ struct LegacyMeshRenderer
             api.submit(
                 cmd,
                 lists...,
-                gfx::cull_state{.front_face = true},
+                gfx::cull_state{.front_face = true, .two_sided = two_sided},
                 gfx::view_state{
                     .depth =
                         gfx::depth_state{
@@ -4787,6 +4804,7 @@ struct LegacyMeshRenderer
             cmd,
             pass,
             kind != legacy_materials::geometry_t::bsp,
+            kind != legacy_materials::geometry_t::bsp && mat.two_sided,
             vertex_u,
             fragment_u,
             geometry,

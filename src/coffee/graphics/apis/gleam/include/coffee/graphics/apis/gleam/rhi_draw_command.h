@@ -56,6 +56,7 @@ struct draw_buffer_t
 struct cull_state
 {
     bool front_face{true};
+    bool two_sided{false}; /*!< Cull neither */
 };
 
 struct blend_state

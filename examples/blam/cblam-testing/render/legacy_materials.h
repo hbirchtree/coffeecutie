@@ -74,6 +74,7 @@ struct LegacyMaterials
         constants_t                 constants;
         bool                        ok{false};
         bool                        lit{false}; /* reads the lightmap */
+        bool                        two_sided{false};
         f32                         inflate{0.f}; /* spla shell offset, wu */
         generation_idx_t            shader{};
     };
@@ -286,6 +287,7 @@ struct LegacyMaterials
             return out;
         ShaderItem const& item  = it->second;
         BitmapCache<V>&   cache = *frame.bitm;
+        out.two_sided           = item.two_sided();
 
         auto functions = frame.shaders->resolved_functions(context);
         frame.shaders->populate_material(out.data, shader, base_scale, context);
