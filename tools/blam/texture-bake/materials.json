@@ -33,9 +33,9 @@
 
     "scenery\\rocks\\*": {"relief": 0.45, "highpass": 6},
     "scenery\\cutscene_small_rock\\*": {"relief": 0.45, "highpass": 6},
-    "scenery\\trees\\tree_leafy\\bitmaps\\detail_tree_leafy": {"detail_map": true, "islands": false, "bark": {"relief": 0.5, "furrows": [[1.5, 1.5, 0.5], [4, 2, 0.8], [9, 2, 1.0]]}},
-    "scenery\\trees\\tree_pine_tall\\bitmaps\\pinebark detail": {"detail_map": true, "islands": false, "bark": {"relief": 0.5, "furrows": [[1.5, 1.5, 0.5], [4, 2, 0.8], [9, 2, 1.0]]}},
-    "scenery\\trees\\tree_pine_snow\\bitmaps\\snowpine_detail": {"detail_map": true, "islands": false, "bark": {"relief": 0.5, "furrows": [[1.5, 1.5, 0.5], [4, 2, 0.8], [9, 2, 1.0]]}},
+    "scenery\\trees\\tree_leafy\\bitmaps\\detail_tree_leafy": {"detail_map": true, "islands": false, "bark": {"relief": 0.65, "furrows": [[1.5, 1.5, 0.5], [4, 2, 0.8], [9, 2, 1.0]]}},
+    "scenery\\trees\\tree_pine_tall\\bitmaps\\pinebark detail": {"detail_map": true, "islands": false, "bark": {"relief": 0.65, "furrows": [[1.5, 1.5, 0.5], [4, 2, 0.8], [9, 2, 1.0]]}},
+    "scenery\\trees\\tree_pine_snow\\bitmaps\\snowpine_detail": {"detail_map": true, "islands": false, "bark": {"relief": 0.65, "furrows": [[1.5, 1.5, 0.5], [4, 2, 0.8], [9, 2, 1.0]]}},
     "scenery\\trees\\tree_leafy\\bitmaps\\tree_leafy_trunk": {"skip": true},
     "scenery\\trees\\tree_leafydense_doublewide\\bitmaps\\tree_leafydense_bark": {"skip": true},
     "scenery\\trees\\tree_pine_tall\\bitmaps\\pine_bark": {"skip": true},
