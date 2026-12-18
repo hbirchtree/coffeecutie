@@ -133,6 +133,24 @@ struct BitmapCache
     u32  max_mipmap{3};
     bool supports_tex3d{true};
     bool decode_bc{false}; /* BC1-3 go to the RGBA8 bucket, see decodes_bc() */
+    /* Extra images for the map's bitmaps, atlased beside them */
+    TexturePack const* textures{nullptr};
+    static constexpr std::array atlased_kinds{TexturePack::normal, TexturePack::mask};
+
+    /* A pack image's place in its bitmap's keys, below the -1 of no image */
+    static constexpr i16 pack_index(TexturePack::kind_t kind)
+    {
+        return static_cast<i16>(-1 - kind);
+    }
+
+    generation_idx_t pack_image(blam::tagref_t const& bitmap, TexturePack::kind_t kind)
+    {
+        i16 const idx = pack_index(kind);
+        if(!bitmap.valid() || !m_census.contains(std::make_tuple(bitmap.tag_id, idx)))
+            return {};
+        return this->predict(bitmap, idx);
+    }
+
     /* Where BC1-3 are decoded, off the main thread; null decodes in place */
     rq::runtime_queue* decode_queue{nullptr};
 
@@ -421,7 +439,13 @@ struct BitmapCache
             gfx::compat::texture_2da_t& texture =
                 bucket.template texture_as<gfx::compat::texture_2da_t>();
 
-            auto mip_data = img.image.mip->data(magic, mipmap);
+            semantic::Span<const u8> mip_data;
+            if(img.image.pack)
+            {
+                auto const& level = img.image.pack->levels.at(mipmap);
+                mip_data          = semantic::Span<const u8>(level.data(), level.size());
+            } else
+                mip_data = img.image.mip->data(magic, mipmap);
 
             std::vector<u8> owned;
 
@@ -613,6 +637,9 @@ struct BitmapCache
 
     typename slot_map_t::iterator assign_slot(
         std::tuple<blam::tag_index<>, i16> const& key);
+
+    /* Gives an item its slot, cut on first request; false without storage */
+    bool place(BitmapItem& out, std::tuple<blam::tag_index<>, i16> const& key);
 
     /* Storage follows demand: a bucket starts empty and is reallocated the
      * first time a slot lands past its last layer. Immutable storage cannot

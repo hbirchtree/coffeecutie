@@ -1,5 +1,6 @@
 #pragma once
 
+#include <blam/volta/blam_bitm.h>
 #include <coffee/components/types.h>
 #include <peripherals/libc/types.h>
 
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -15,8 +17,8 @@
 
 /*! Extra textures for the maps' own bitmaps, from the sidecar
  *  tools/blam/texture-bake writes from the player's maps. Each bitmap tag can
- *  carry an image of any kind; all images of one kind share a size and go into
- *  one texture array */
+ *  carry an image of any kind; all images of one kind share a size. Heights go
+ *  into a texture array, normals and masks into the bitmap atlas */
 struct TexturePack : compo::SubsystemBase
 {
     using type = TexturePack;
@@ -26,7 +28,15 @@ struct TexturePack : compo::SubsystemBase
         height = 1, /*!< R = height, G = sqrt of the cone ratio over cone_max */
         normal  = 2, /*!< RG = x, y; +y along +v */
         surface = 3, /*!< 2x2 skin parameters, read on the CPU, see surface_t */
+        mask    = 4, /*!< R = flesh, G = thin flesh that lets light through */
         kind_count,
+    };
+
+    /*! An image for the bitmap atlas, posing as one of the map's own */
+    struct atlas_image_t
+    {
+        blam::bitm::image_t                      image{};
+        std::vector<std::vector<libc_types::u8>> levels;
     };
 
     struct layers_t
@@ -46,7 +56,7 @@ struct TexturePack : compo::SubsystemBase
     struct surface_t
     {
         libc_types::f32 scatter[3];
-        libc_types::f32 strength, sheen, power, wrap, mask;
+        libc_types::f32 strength, sheen, power, wrap;
     };
 
     libc_types::f32                  cone_max{0.f};
@@ -70,8 +80,44 @@ struct TexturePack : compo::SubsystemBase
             .sheen    = f(4),
             .power    = std::exp2(f(5) * 7.f),
             .wrap     = f(6),
-            .mask     = std::round(f(7) * 2.f),
         };
+    }
+
+    /*! One layer with its mip chain, as a two-channel bitmap */
+    std::shared_ptr<atlas_image_t const> atlas_image(kind_t kind, std::string_view tag) const
+    {
+        using libc_types::u8;
+        auto const& set   = kinds[kind];
+        auto const  layer = set.layer_of(tag);
+        if(layer < 0)
+            return nullptr;
+        size_t const bytes = static_cast<size_t>(set.size) * set.size * 2;
+        auto const   base  = set.pixels.begin() + static_cast<std::ptrdiff_t>(layer * bytes);
+        auto         out   = std::make_shared<atlas_image_t>();
+        out->levels.emplace_back(base, base + static_cast<std::ptrdiff_t>(bytes));
+        for(size_t size = set.size / 2; size >= 4; size /= 2)
+        {
+            auto const&     from = out->levels.back();
+            std::vector<u8> to(size * size * 2);
+            for(size_t y = 0; y < size; y++)
+                for(size_t x = 0; x < size; x++)
+                    for(size_t c = 0; c < 2; c++)
+                    {
+                        auto const at = [&](size_t dx, size_t dy) {
+                            return from[((y * 2 + dy) * size * 2 + x * 2 + dx) * 2 + c];
+                        };
+                        to[(y * size + x) * 2 + c] =
+                            static_cast<u8>((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4);
+                    }
+            out->levels.push_back(std::move(to));
+        }
+        out->image.isize.x = static_cast<decltype(out->image.isize.x)>(set.size);
+        out->image.isize.y = static_cast<decltype(out->image.isize.y)>(set.size);
+        out->image.depth   = 1;
+        out->image.type    = blam::bitm::type_t::tex_2d;
+        out->image.format  = blam::bitm::format_t::A8Y8;
+        out->image.mipmaps = static_cast<libc_types::u16>(out->levels.size() - 1);
+        return out;
     }
 
     bool load(std::string const& path)
