@@ -176,7 +176,7 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
         last_camera_pos = seat0_cam.pos;
         /* A cutscene handing the camera back is no teleport either */
         bool const released = std::exchange(was_scripted, scripted);
-        if(camera_jump > 5.f && !scripted && !released)
+        if(camera_jump > 5.f && !scripted && !released && !bsp_cache->returning)
         {
             if(auto section = bsp_cache->section_of_point(seat0_cam.pos, bsp_cache->active_section);
                section && *section != bsp_cache->active_section)
@@ -198,7 +198,7 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
          * nothing per frame. */
         for(auto const& sw : bsp_cache->bsp_switches)
         {
-            if(scripted || sw.source != bsp_cache->active_section)
+            if(scripted || bsp_cache->returning || sw.source != bsp_cache->active_section)
                 continue;
             if(!sw.volume->contains(seat0_cam.pos))
                 continue;
