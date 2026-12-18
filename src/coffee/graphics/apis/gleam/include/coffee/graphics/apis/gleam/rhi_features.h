@@ -563,6 +563,7 @@ struct workarounds
         bool emulated_mapbuffer{false};
         bool slow_mapbuffer{false};
         bool disable_immutable_buffers{false};
+        bool lowmem{false};
     } buffer;
 
     struct

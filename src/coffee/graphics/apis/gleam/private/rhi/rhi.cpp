@@ -1620,6 +1620,8 @@ optional<error> api::load(load_options_t options)
         if(vendor.starts_with("Imagination Tech"))
         {
             m_workarounds.bugs.powervr = true;
+            // With SGX 530 as reference, change this later
+            m_workarounds.buffer.lowmem = true;
         }
         if(vendor.starts_with("NVIDIA") && m_api_type == api_type_t::es)
             m_workarounds.bugs.nvidia_es_mediump = true;
