@@ -91,7 +91,7 @@ struct api
     }
 
     /* Links the program for vao's attribute names now, not at its first draw */
-    void prepare_program(program_t& program, vertex_array_t const& vao)
+    void prepare_program(program_t& program, vertex_type const& vao)
     {
         if(m_features.vertex.layout_binding &&
            !m_workarounds.draw.force_vertex_attrib_names &&
