@@ -3,12 +3,13 @@
 #include <gccore.h>
 #include <malloc.h>
 #include <ogc/lwp_watchdog.h> // gettime / millisecs_to_ticks (GP-stall watchdog)
-#include <ogc/usbgecko.h>
 #include <sys/iosupport.h>
 
 #include <array>
 #include <cstdio>
 #include <cstring>
+
+#include "gecko.h"
 
 /* GameCube VI + GX bring-up. This is the low-level video plumbing the RHI api
  * (gexxo::api::load), the application bootstrap (coffee.cpp) and the comp_app
@@ -37,24 +38,14 @@ devoptab_t const* g_report_out = nullptr;
 bool              g_gecko_out  = false;
 devoptab_t        g_tee_out;
 
-constexpr s32 gecko_slot = EXI_CHANNEL_1; // memory card slot B
-
 ssize_t tee_write(_reent* r, void* fd, char const* ptr, size_t len)
 {
+    if(g_gecko_out) // first: OSReport turns the newlines into \r where they are
+        gecko::write(ptr, len);
     g_report_out->write_r(r, fd, ptr, len);
-    if(g_gecko_out)
-        usb_sendbuffer(gecko_slot, ptr, len);
     if(g_screen_out)
         g_screen_out->write_r(r, fd, ptr, len);
     return len;
-}
-
-bool gecko_there()
-{
-    // Busy for 300 ms after something is first seen in the slot
-    while(EXI_ProbeEx(gecko_slot) == 0)
-        ;
-    return usb_isgeckoalive(gecko_slot);
 }
 
 } // namespace
@@ -100,7 +91,7 @@ void initialize()
     g_context->currentFb = 1;
 #endif
     SYS_STDIO_Report(true);
-    g_gecko_out            = gecko_there();
+    g_gecko_out            = gecko::find();
     g_report_out           = devoptab_list[STD_OUT];
     g_tee_out              = *g_report_out;
     g_tee_out.write_r      = tee_write;
@@ -164,6 +155,8 @@ void swapBuffers()
 {
     if(!g_context)
         return;
+
+    gecko::poll();
 
     if(g_context->gxReady)
     {
