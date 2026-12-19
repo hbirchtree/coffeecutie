@@ -13,39 +13,53 @@ using namespace libc_types::size_literals;
 
 constexpr bool lowspec_hardware = compile_info::platform::is_32bit;
 
-struct legacy_memory_budget
+struct memory_budget_t
 {
-    static constexpr auto bsp_buffer         = 10_MB;
-    static constexpr auto bsp_elements       = 2_MB;
-    static constexpr auto mesh_buffer        = 5_MB;
-    static constexpr auto mesh_elements      = 5_MB;
-    static constexpr auto matrix_buffer      = 5_MB;
-    static constexpr auto material_buffer    = 5_MB;
-    static constexpr auto transparent_buffer = 5_MB;
-    static constexpr auto bone_buffer        = 1_MB;
-    static constexpr auto debug_buffer       = 5_MB;
+    size_t bsp_buffer{};
+    size_t bsp_elements{};
+    size_t mesh_buffer{};
+    size_t mesh_elements{};
+    size_t matrix_buffer{};
+    size_t material_buffer{};
+    size_t transparent_buffer{};
+    size_t bone_buffer{};
+    size_t debug_buffer{};
 
-    static constexpr auto grand_total = bsp_buffer + bsp_elements +
-                                        mesh_buffer + mesh_elements +
-                                        matrix_buffer + material_buffer;
+    auto grand_total() const
+    {
+        return bsp_buffer + bsp_elements + mesh_buffer + mesh_elements +
+            matrix_buffer + material_buffer;
+    }
 };
 
-struct modern_memory_budget
-{
-    static constexpr auto bsp_buffer         = 48_MB;
-    static constexpr auto bsp_elements       = 16_MB;
-    static constexpr auto mesh_buffer        = 48_MB;
-    static constexpr auto mesh_elements      = 16_MB;
-    static constexpr auto matrix_buffer      = 8_MB;
-    static constexpr auto material_buffer    = 16_MB;
-    static constexpr auto transparent_buffer = 16_MB;
-    static constexpr auto bone_buffer        = 4_MB;
-    static constexpr auto debug_buffer       = 8_MB;
-
-    static constexpr auto grand_total = bsp_buffer + bsp_elements +
-                                        mesh_buffer + mesh_elements +
-                                        matrix_buffer + material_buffer;
+constexpr auto legacy_memory_budget = memory_budget_t{
+    .bsp_buffer = 10_MB,
+    .bsp_elements = 2_MB,
+    .mesh_buffer = 5_MB,
+    .mesh_elements = 5_MB,
+    .matrix_buffer = 5_MB,
+    .material_buffer = 5_MB,
+    .transparent_buffer = 5_MB,
+    .bone_buffer = 1_MB,
+    .debug_buffer = 5_MB,
 };
+
+constexpr auto modern_memory_budget = memory_budget_t{
+    .bsp_buffer = 48_MB,
+    .bsp_elements = 16_MB,
+    .mesh_buffer = 48_MB,
+    .mesh_elements = 16_MB,
+    .matrix_buffer = 8_MB,
+    .material_buffer = 16_MB,
+    .transparent_buffer = 16_MB,
+    .bone_buffer = 4_MB,
+    .debug_buffer = 8_MB,
+};
+
+inline memory_budget_t memory_budget(gfx::workarounds const& workarounds)
+{
+    return workarounds.buffer.lowmem ? legacy_memory_budget : modern_memory_budget;
+}
 
 struct shader_pair_t
 {
@@ -53,9 +67,6 @@ struct shader_pair_t
     std::string_view                 fragment_file;
     std::shared_ptr<gfx::program_t>& shader;
 };
-
-using memory_budget = std::
-    conditional_t<lowspec_hardware, legacy_memory_budget, modern_memory_budget>;
 
 /* Without hardware BCn, BC1-3 are decoded into the RGBA8 bucket and the
  * uber shader drops its four BC samplers */

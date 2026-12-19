@@ -330,11 +330,6 @@ i32 blam_main()
     }
 #endif
 
-    cDebug(
-        "Buffer budget: {0} / {1} MB",
-        memory_budget::grand_total,
-        memory_budget::grand_total / Unit_MB);
-
     comp_app::addDefaults(e, *e.service<comp_app::AppLoader>(), app_ec);
     comp_app::AppContainer<BlamData<halo_version>>::addTo(
         e,
@@ -583,6 +578,11 @@ i32 blam_main()
                 cDebug("Window size: {0}x{1}", size.w, size.h);
             }
             cDebug("GL extensions: {0}", gfx.extensions());
+
+            // This throws silly consteval bs now?
+            // cDebug(
+            //     "Buffer budget: {1} MB",
+            //     memory_budget(gfx.workarounds()).grand_total() / 1024 / 1024);
 
 #if defined(FEATURE_ENABLE_OAF)
             if(!arguments.count("no-sound"))

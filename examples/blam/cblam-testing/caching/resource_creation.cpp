@@ -1460,22 +1460,24 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     else if(legacy)
         access = RSCA::WriteOnly | RSCA::Immutable | RSCA::Discard;
 
+    const auto budget = memory_budget(api.workarounds());
+
     resources.bsp_buf = api.alloc_buffer(gfx::buffers::vertex, access);
     resources.bsp_buf->alloc();
-    resources.bsp_buf->commit(memory_budget::bsp_buffer);
+    resources.bsp_buf->commit(budget.bsp_buffer);
     resources.bsp_index = api.alloc_buffer(gfx::buffers::element, access);
     resources.bsp_index->alloc();
-    resources.bsp_index->commit(memory_budget::bsp_elements);
+    resources.bsp_index->commit(budget.bsp_elements);
     resources.bsp_light_buf = api.alloc_buffer(gfx::buffers::vertex, access);
     resources.bsp_light_buf->alloc();
-    resources.bsp_light_buf->commit(memory_budget::bsp_buffer / 2);
+    resources.bsp_light_buf->commit(budget.bsp_buffer / 2);
 
     resources.model_buf = api.alloc_buffer(gfx::buffers::vertex, access);
     resources.model_buf->alloc();
-    resources.model_buf->commit(memory_budget::mesh_buffer);
+    resources.model_buf->commit(budget.mesh_buffer);
     resources.model_index = api.alloc_buffer(gfx::buffers::element, access);
     resources.model_index->alloc();
-    resources.model_index->commit(memory_budget::mesh_elements);
+    resources.model_index->commit(budget.mesh_elements);
 
     const u32 per_frame_bufs =
         compile_info::platform::is_emscripten || api.workarounds().buffer.lowmem ? 1 : 3;
@@ -1496,13 +1498,13 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
             gfx::buffers::constants, per_frame_bufs, access);
 
         resources.model_matrix_store->alloc();
-        resources.model_matrix_store->commit(memory_budget::matrix_buffer);
+        resources.model_matrix_store->commit(budget.matrix_buffer);
         resources.bone_matrix_buf->alloc();
-        resources.bone_matrix_buf->commit(memory_budget::bone_buffer);
+        resources.bone_matrix_buf->commit(budget.bone_buffer);
         resources.material_store->alloc();
-        resources.material_store->commit(memory_budget::material_buffer);
+        resources.material_store->commit(budget.material_buffer);
         resources.transparent_store->alloc();
-        resources.transparent_store->commit(memory_budget::transparent_buffer);
+        resources.transparent_store->commit(budget.transparent_buffer);
     }
 
     /* Written whole each frame: without Discard that waits for the GPU to be
@@ -1683,11 +1685,11 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     {
         resources.debug_lines = api.alloc_buffer(gfx::buffers::vertex, access);
         resources.debug_lines->alloc();
-        resources.debug_lines->commit(memory_budget::debug_buffer / 2);
+        resources.debug_lines->commit(budget.debug_buffer / 2);
         resources.debug_line_colors =
             api.alloc_buffer(gfx::buffers::vertex, access);
         resources.debug_line_colors->alloc();
-        resources.debug_line_colors->commit(memory_budget::debug_buffer / 2);
+        resources.debug_line_colors->commit(budget.debug_buffer / 2);
     }
 
     /* Hand the debug-line buffers to DebugMarkers, the sole gateway for all
@@ -1697,9 +1699,9 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     markers.colors        = resources.debug_line_colors;
     if(resources.debug_lines)
         markers.set_capacity(
-            static_cast<u32>((memory_budget::debug_buffer / 2) / sizeof(Vecf3)),
+            static_cast<u32>((budget.debug_buffer / 2) / sizeof(Vecf3)),
             static_cast<u32>(
-                (memory_budget::debug_buffer / 2) / sizeof(Vecf3)));
+                (budget.debug_buffer / 2) / sizeof(Vecf3)));
 
     if(!compile_info::platform::is_android && resources.debug_lines)
     {
