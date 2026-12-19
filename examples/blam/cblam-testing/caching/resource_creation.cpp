@@ -2185,9 +2185,12 @@ void set_resource_labels(EntityContainer& e)
     debug.annotate(*resources.model_buf, "model_vertex_buf");
     debug.annotate(*resources.model_index, "model_index_buf");
 
-    debug.annotate(*resources.material_store, "material_buffer");
-    debug.annotate(*resources.model_matrix_store, "model_matrices");
-    debug.annotate(*resources.bone_matrix_buf, "bone_matrices");
+    if(resources.material_store)
+        debug.annotate(*resources.material_store, "material_buffer");
+    if(resources.model_matrix_store)
+        debug.annotate(*resources.model_matrix_store, "model_matrices");
+    if(resources.bone_matrix_buf)
+        debug.annotate(*resources.bone_matrix_buf, "bone_matrices");
 
     if(resources.debug_lines)
     {
