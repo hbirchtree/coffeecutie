@@ -5,10 +5,11 @@ find_package(libogc CONFIG REQUIRED)
 coffee_library(
   TARGET Gexxo
   SOURCES
+    private/gecko.cpp
     private/gexxo_video.cpp
     private/gexxo_rhi.cpp
   LIBRARIES Core Image ComponentApp GraphicsAPI GraphicsInterface
-            libogc::libogc
+            libogc::libogc libogc::gdbstub
   HEADER_DIRS $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
               $<INSTALL_INTERFACE:include>
 )

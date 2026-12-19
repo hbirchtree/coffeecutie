@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "gecko.h"
+
 /* GameCube VI + GX bring-up. This is the low-level video plumbing the RHI api
  * (gexxo::api::load), the application bootstrap (coffee.cpp) and the comp_app
  * windowing bridge (cog_comp) build on. Reused largely unchanged from the
@@ -30,17 +32,21 @@ struct Context
 
 Context* g_context = nullptr;
 
-#if defined(GEXXO_SCREEN_LOG)
+/* stdout goes to each of these there is */
 devoptab_t const* g_screen_out = nullptr;
 devoptab_t const* g_report_out = nullptr;
+bool              g_gecko_out  = false;
 devoptab_t        g_tee_out;
 
 ssize_t tee_write(_reent* r, void* fd, char const* ptr, size_t len)
 {
+    if(g_gecko_out) // first: OSReport turns the newlines into \r where they are
+        gecko::write(ptr, len);
     g_report_out->write_r(r, fd, ptr, len);
-    return g_screen_out->write_r(r, fd, ptr, len);
+    if(g_screen_out)
+        g_screen_out->write_r(r, fd, ptr, len);
+    return len;
 }
-#endif
 
 } // namespace
 
@@ -76,25 +82,23 @@ void initialize()
         g_context->rmode->xfbHeight,
         g_context->rmode->fbWidth * 2);
 
-    /* Route stdout+stderr to the Dolphin OSReport UART and replace the VI
-     * console devoptab. All output (printf, Coffee logging) now goes to
-     * OSReport (visible in Dolphin's log) instead of rendering into the XFB,
-     * which both provides logging and stops the on-screen console from
-     * flashing over the GX framebuffer. No-ops on real hardware. */
+    /* stdout and stderr go to Dolphin's OSReport UART, nowhere on hardware,
+     * and to a USB Gecko if there is one; only with GEXXO_SCREEN_LOG also to
+     * the console, as it would flash over the GX framebuffer */
 #if defined(GEXXO_SCREEN_LOG)
-    // Both on screen and to OSReport
-    g_screen_out = devoptab_list[STD_OUT];
-    SYS_STDIO_Report(true);
-    g_report_out            = devoptab_list[STD_OUT];
-    g_tee_out               = *g_screen_out;
-    g_tee_out.write_r       = tee_write;
-    devoptab_list[STD_OUT]  = &g_tee_out;
-    devoptab_list[STD_ERR]  = &g_tee_out;
-    g_context->console      = true;
-    g_context->currentFb    = 1;
-#else
-    SYS_STDIO_Report(true);
+    g_screen_out         = devoptab_list[STD_OUT];
+    g_context->console   = true;
+    g_context->currentFb = 1;
 #endif
+    SYS_STDIO_Report(true);
+    g_gecko_out            = gecko::find();
+    g_report_out           = devoptab_list[STD_OUT];
+    g_tee_out              = *g_report_out;
+    g_tee_out.write_r      = tee_write;
+    devoptab_list[STD_OUT] = &g_tee_out;
+    devoptab_list[STD_ERR] = &g_tee_out;
+    if(g_gecko_out)
+        printf("log: to the USB Gecko in slot B\n");
 }
 
 void showConsole(bool show)
@@ -151,6 +155,8 @@ void swapBuffers()
 {
     if(!g_context)
         return;
+
+    gecko::poll();
 
     if(g_context->gxReady)
     {
