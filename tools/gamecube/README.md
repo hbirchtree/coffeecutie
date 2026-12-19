@@ -26,3 +26,22 @@ every transfer, so rebuild and reset the console to run the new build.
 The program's own files (maps, `gateway.txt`) still come from its disc or SD
 card folder. The DOL has to load below the top 12 MiB of RAM, where GCNetboot
 keeps it while copying.
+
+## gccore.py
+
+Core dumps of a program that takes gdb on a USB Gecko, as BlamGX does:
+
+```sh
+tools/gamecube/gccore.py dump HOST:PORT blamgx.core
+powerpc-eabi-gdb BlamGX.elf -ex 'set architecture powerpc:750' \
+    -ex 'target remote | tools/gamecube/gccore.py serve blamgx.core'
+```
+
+`dump` stops the program, saves the registers of all its threads and the 24
+MiB of main memory, and lets it go on; that takes about 2 min 20 s. ARAM is
+not in it. The file is an ELF core as Linux writes them on PowerPC, but gdb
+for `powerpc-eabi` can't open those itself: `serve` plays it back.
+
+For a crash, gdb has to be attached before it happens. Then type `disconnect`
+there, which leaves the program stopped, and dump it; with `--stay` it is
+still stopped after, for gdb to connect again.
