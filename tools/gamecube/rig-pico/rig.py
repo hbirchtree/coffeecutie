@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Drive the GameCube rig's Pico (protocol.h): the pad on port 1 and the
-reset button.
+"""Drive the GameCube rig's Pico (protocol.h): the pad on port 1, the reset
+button and the USB Gecko in slot B.
 
   rig.py HOST status
   rig.py HOST reset [--ms 250]
@@ -8,6 +8,8 @@ reset button.
   rig.py HOST press A START ... [--ms 150]
   rig.py HOST stick X Y [--c X Y] [--ms 500]     sticks -1..1, up positive
   rig.py HOST play plug.json [--index 0]
+  rig.py HOST gecko [listen|answer]              its state and latest transfers
+  rig.py HOST log                                what the console sends it
 
 `play` sends a dummy plug's controller events as they happen, mapped as
 examples/blam/gx-bsp/plug_to_dtm.py maps them for Dolphin."""
@@ -16,11 +18,14 @@ import argparse
 import json
 import socket
 import struct
+import sys
 import time
 
 PORT = 27900
+GECKO_PORT = 2828
 MAGIC = b"GCR1"
-PAD, RESET, STATUS, PLUG = 1, 2, 3, 4
+PAD, RESET, STATUS, PLUG, GECKO = 1, 2, 3, 4, 5
+GECKO_MODES = {None: 0, "listen": 1, "answer": 2}
 
 BUTTONS = {
     "A": 0x0001, "B": 0x0002, "X": 0x0004, "Y": 0x0008, "START": 0x0010,
@@ -70,6 +75,32 @@ class Rig:
         return {"console_on": bool(on), "plugged": bool(plugged),
                 "rumble": bool(rumble), "resetting": bool(resetting),
                 "polls": polls, "ms_since_poll": since, "errors": errors}
+
+    def gecko(self, mode=None):
+        self.send(GECKO, bytes([GECKO_MODES[mode]]))
+        data, _ = self.sock.recvfrom(128)
+        answers, client, *counts = struct.unpack_from("<2B5I", data, 5)
+        trace = struct.unpack_from("<16I", data, 27)
+        return {"answers": bool(answers), "client": bool(client),
+                **dict(zip(("transfers", "from_gc", "to_gc", "lost", "overruns"), counts)),
+                "trace": [transfer(w) for w in trace if w]}
+
+
+def transfer(word):
+    """One of the trace's words: the bits after its leading 1"""
+    n = word.bit_length() - 1
+    if n == 31 or n % 4:
+        return f"{word:#x} ({'31 bits or more' if n == 31 else f'{n} bits'})"
+    return f"{word ^ 1 << n:0{n // 4}x}"
+
+
+def log(host):
+    with socket.create_connection((host, GECKO_PORT), timeout=5) as s:
+        s.settimeout(None)
+        while data := s.recv(4096):
+            # An SD card probe of the slot comes out as these, text never has any
+            sys.stdout.buffer.write(data.replace(b"\xff", b""))
+            sys.stdout.buffer.flush()
 
 
 def play(rig, path, index):
@@ -123,6 +154,9 @@ def main():
     p = sub.add_parser("play")
     p.add_argument("plug")
     p.add_argument("--index", type=int, default=0)
+    p = sub.add_parser("gecko")
+    p.add_argument("mode", nargs="?", choices=("listen", "answer"))
+    sub.add_parser("log")
     args = ap.parse_args()
 
     rig = Rig(args.host)
@@ -141,6 +175,13 @@ def main():
         rig.hold(args.ms / 1000.0, stick=(args.x, args.y), c=tuple(args.c))
     elif args.cmd == "play":
         play(rig, args.plug, args.index)
+    elif args.cmd == "gecko":
+        print(json.dumps(rig.gecko(args.mode), indent=1))
+    elif args.cmd == "log":
+        try:
+            log(args.host)
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":

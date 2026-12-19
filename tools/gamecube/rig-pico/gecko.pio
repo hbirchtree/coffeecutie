@@ -1,0 +1,161 @@
+; A USB Gecko on the memory card slot's EXI bus: pico-gecko's programs,
+; https://github.com/buddyjojo/pico-gecko (e949089), MIT, see
+; LICENSE.pico-gecko. Changed are the pins; that exitx and exirx look a cycle
+; later whether it's 0xA or 0xB, as the data is late by the GC2SD's OR gate;
+; and that exi_frame starts command over instead of it waiting for CS. Made for 250 MHz and the console's fastest
+; EXI clock ("32 MHz"), the one its Gecko software uses.
+;
+; command runs in a PIO block of its own and tells the rest what it reads
+; over four pins: the command's 3rd, 2nd and 1st bit and when to hold the
+; line up for an ID.
+
+.define public EXI_CLK 10
+.define public EXI_CS 11     ; driven by exi_frame
+.define public EXI_DATA 12
+.define public EXI_BIT3 6
+.define BIT2    7
+.define ID_HIGH 9
+
+.program command
+public start:
+    set pins, 0
+    mov isr, null
+    set y, 2
+cmdloop:
+    wait 0 gpio EXI_CLK
+    wait 1 gpio EXI_CLK
+    in pins, 1
+    jmp y-- cmdloop
+    mov pins, isr           ; the first 3 bits of the command to the others
+
+    set y, 0b100            ; handle 0x9
+    mov x, isr
+    jmp x!=y end
+
+    ; 3rd rising edge
+    wait 0 gpio EXI_CLK
+    wait 1 gpio EXI_CLK
+
+    ; 4th rising edge
+    set pins, 0b1000
+
+    set y, 3
+ninelow:
+    wait 0 gpio EXI_CLK
+    wait 1 gpio EXI_CLK
+    set pins, 0
+    jmp y-- ninelow
+
+    ; 8th rising edge
+    set pins, 0b1000
+
+    set y, 2
+ninehigh:
+    wait 0 gpio EXI_CLK
+    wait 1 gpio EXI_CLK
+    jmp y-- ninehigh
+
+    ; 11th rising edge
+end:
+    set pins, 0
+done:
+    jmp done                ; until the next transfer
+
+.program exitx
+.side_set 1 opt
+start:
+    wait 1 gpio EXI_BIT3 [1]
+    jmp pin start           ; reject 0xB, handle 0xA
+
+    set y, 2 side 1
+waitloop:
+    wait 1 gpio EXI_CLK
+    wait 0 gpio EXI_CLK
+    jmp y-- waitloop side 0
+
+    set y, 8
+outloop:
+    wait 1 gpio EXI_CLK
+    wait 0 gpio EXI_CLK
+    out pins, 1
+    jmp y-- outloop
+    set pins, 0
+public refill:
+    pull
+
+.program exirx
+.side_set 1 opt
+B:
+    wait 1 gpio EXI_CLK
+
+    wait 0 gpio EXI_CLK
+    wait 1 gpio EXI_CLK side 1
+
+    set y, 7
+inloop:
+    in pins, 1
+    wait 0 gpio EXI_CLK
+    wait 1 gpio EXI_CLK side 0
+    jmp y-- inloop
+
+.wrap_target
+public start:
+    wait 1 gpio EXI_BIT3 [1]
+    jmp pin B               ; reject 0xA, handle 0xB
+.wrap
+
+.program exi9
+start:                      ; lets command set the pin for 0x9
+    wait 1 gpio ID_HIGH
+    set pins, 1
+    wait 0 gpio ID_HIGH
+    set pins, 0
+
+.program exicd
+start:
+    wait 1 gpio BIT2
+    wait 1 gpio EXI_CLK
+    wait 0 gpio EXI_CLK
+    set pins, 1 [9]
+    set pins, 0
+
+; The rest isn't pico-gecko's.
+
+; Stands in for CS, which a GC2SD doesn't pass on. It does hold the data high
+; while the slot isn't selected, and all a Gecko is sent ends in a 0: once
+; the clock has been low and the data high for some 120 ns, the console has
+; let go. CS is then pulsed and the jmp in the OSR pushed: DMA carries it to
+; exi_capture's INSTR and then another to command's, so that they start over
+; wherever they are. Slow transfers get this at each 1 of theirs, and so never
+; amount to a command.
+; In base: the clock, one pin.
+.program exi_frame
+.side_set 1 opt
+.wrap_target
+again:
+    set x, 5
+quiet:
+    wait 1 gpio EXI_DATA
+    mov y, pins
+    jmp !y low
+    jmp again
+low:
+    jmp x-- quiet
+    mov isr, osr side 1 [7]
+    push noblock side 0
+    wait 1 gpio EXI_CLK     ; the next transfer
+.wrap
+
+; Records each transfer, to see the bus without driving it. Pushed at its
+; end: up to 31 bits below a 1 that tells how many there were.
+.program exi_capture
+public start:
+    push noblock
+    set x, 1
+    in x, 1
+    wait 0 gpio EXI_CS
+.wrap_target
+    wait 1 gpio EXI_CLK
+    in pins, 1
+    wait 0 gpio EXI_CLK
+.wrap

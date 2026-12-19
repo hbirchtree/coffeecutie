@@ -3,7 +3,8 @@
 Firmware for the rig's Waveshare RP2350-POE-ETH (RP2350A, W6300 Ethernet,
 PoE). It is a standard controller on the console's port 1 and presses the
 reset button, both driven from the host over UDP, so tests on the real
-console don't need hands.
+console don't need hands. In memory card slot B it is a USB Gecko, for logs
+and gdb over TCP.
 
 ## Wiring
 
@@ -54,7 +55,26 @@ ground leg by continuity to the controller port's pin 3 or 4.
 - Power stays with the Zigbee socket for now.
 
 GP16-21 are the W6300's, GP23 PoE detect, GP24 USB detect and GP25 the RGB
-LED, so the rig uses GP2-4. Pins are in `config.h`.
+LED, so the rig uses GP2-4, and for the Gecko GP6-13. Pins are in `config.h`.
+
+### USB Gecko
+
+Through a GC2SD Gen2 in slot B with a microSD breakout in it, four wires:
+
+| Breakout | Pico | |
+|---|---|---|
+| CLK | GP10 | clock |
+| CMD (DI, MOSI) | GP12 | data from the console |
+| DAT0 (DO, MISO) | GP13, through 33 Ω | data to the console |
+| GND | GND | |
+
+Leave the breakout's other pins alone, VDD above all. GP6-9 and GP11 carry
+signals inside the Pico: nothing may be connected to them. Power the Pico
+before the console.
+
+The slot's CS doesn't reach the breakout: the GC2SD's `A32S` chip is an OR
+gate that holds CMD high while the slot isn't selected, and the breakout's
+CS is ground. `exi_frame` tells the end of a transfer from that.
 
 ## Building
 
@@ -105,4 +125,38 @@ the line's direction, 4 PIO cycles per µs. Core 1 answers:
 | `0x41` (origin), `0x42 00 00` (recalibrate) | 10 bytes: buttons up, sticks at 128 |
 | `0x40 mm rr` (poll, mode 3) | 8 bytes: buttons, sticks, C-stick, triggers |
 
-Core 0 runs the network and the reset pulse.
+Core 0 runs the network, the Gecko's bytes and the reset pulse.
+
+## The Gecko
+
+`gecko.pio` is [pico-gecko](https://github.com/buddyjojo/pico-gecko)'s PIO
+programs (MIT, `LICENSE.pico-gecko`), barely changed, and runs the
+Pico at the 250 MHz they are timed for. Its bytes are on TCP 2828 instead of
+USB, one client at a time; the console's latest 16 KiB wait for one.
+
+It starts listening only: GP13 is an input and every transfer the console
+makes in the slot is recorded. That shows whether the wiring works before
+anything drives the bus.
+
+```sh
+rig.py HOST gecko            # counts and the latest transfers, in hex
+rig.py HOST gecko answer     # be a USB Gecko, until the Pico restarts
+rig.py HOST gecko listen     # and back
+rig.py HOST log              # what the console sends (or nc HOST 2828)
+powerpc-eabi-gdb BlamGX.elf -ex 'target remote HOST:2828'
+```
+
+On the console that's slot 1 to libogc: `usb_isgeckoalive(1)`,
+`CON_EnableGecko(1, false)`, `DEBUG_Init(GDBSTUB_DEVICE_USB, 1)`.
+
+- Swiss logs to it too, when the Pico answers before it starts. Its SD card
+  check of slot B shows up as a run of `FF` bytes, which `log` leaves out.
+- Only the fastest EXI clock works ("32 MHz"), which is what libogc uses.
+- As in pico-gecko, `usb_checkrecv()` always says yes; reading tells whether
+  there was anything.
+- The recorded transfers are whole only at that clock; slower ones, as of an
+  SD card probe, come out in pieces.
+- `gecko answer` again gets the programs back in step, should some other
+  software's transfers have thrown them off.
+
+`test_gecko_pio.py` runs the PIO programs against a simulated console.

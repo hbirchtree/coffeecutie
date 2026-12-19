@@ -1,8 +1,9 @@
 /* GameCube rig: a controller on port 1 and the reset button, both driven
- * from the host over UDP (protocol.h). Core 1 speaks joybus, core 0 the
- * network through the board's W6300. */
+ * from the host over UDP (protocol.h), and a USB Gecko in slot B on TCP.
+ * Core 1 speaks joybus, core 0 the network through the board's W6300. */
 
 #include "config.h"
+#include "gecko.h"
 #include "joybus.h"
 #include "protocol.h"
 
@@ -13,7 +14,10 @@
 #include "socket.h"
 #include "timer.h"
 
+#include "hardware/clocks.h"
 #include "hardware/gpio.h"
+#include "hardware/spi.h"
+#include "hardware/vreg.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
@@ -23,8 +27,9 @@
 
 enum
 {
-    SOCKET_DHCP = 0,
-    SOCKET_RIG  = 1,
+    SOCKET_DHCP  = 0,
+    SOCKET_RIG   = 1,
+    SOCKET_GECKO = 2,
 };
 
 static uint8_t           g_dhcp_buf[1024 * 2];
@@ -53,6 +58,9 @@ static void net_up(void)
     };
 
     ethchip_spi_initialize();
+    // It asks for 70 MHz, which at 150 gave 37.5; the W6300 may not read right
+    // at the 62.5 this clock would, and ethchip_check() then never returns
+    spi_set_baudrate(SPI_PORT, RIG_ETH_SPI_HZ);
     ethchip_cris_initialize();
     ethchip_reset();
     ethchip_initialize();
@@ -81,8 +89,80 @@ static void net_up(void)
         RIG_UDP_PORT);
 }
 
+static void clock_up(void)
+{
+    vreg_set_voltage(VREG_VOLTAGE_1_20);
+    sleep_ms(2);
+    set_sys_clock_khz(RIG_SYS_CLOCK_KHZ, true);
+    // That leaves the peripherals on 48 MHz, and the W6300's SPI slower
+    clock_configure_undivided(
+        clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS,
+        clock_get_hz(clk_sys));
+}
+
+/* One client at a time has the Gecko. Until one comes, the console's latest
+ * output waits for it. True while there is one */
+static bool serve_gecko(void)
+{
+    switch(getSn_SR(SOCKET_GECKO))
+    {
+    case SOCK_CLOSED:
+        socket(SOCKET_GECKO, Sn_MR_TCP, RIG_GECKO_PORT, SF_IO_NONBLOCK);
+        break;
+    case SOCK_INIT:
+        // Ask after a quiet client every 10 s, so that a lost one lets go
+        setSn_KPALVTR(SOCKET_GECKO, 2);
+        listen(SOCKET_GECKO);
+        break;
+    case SOCK_CLOSE_WAIT:
+        disconnect(SOCKET_GECKO);
+        break;
+    case SOCK_ESTABLISHED: {
+        static uint8_t in[512];
+        uint32_t       room = gecko_room();
+        if(room > sizeof(in))
+            room = sizeof(in);
+        if(room && getSn_RX_RSR(SOCKET_GECKO))
+        {
+            int32_t const n = recv(SOCKET_GECKO, in, (uint16_t)room);
+            if(n > 0)
+                gecko_put(in, (uint32_t)n);
+        }
+        uint8_t const* out;
+        uint32_t const n = gecko_peek(&out, 1024);
+        if(n && getSn_TX_FSR(SOCKET_GECKO) >= n &&
+           send(SOCKET_GECKO, (uint8_t*)out, (uint16_t)n) == (int32_t)n)
+            gecko_take(n);
+        return true;
+    }
+    default:
+        break;
+    }
+    return false;
+}
+
+static void send_gecko_status(uint8_t* to, uint16_t port, uint8_t to_len, bool client)
+{
+    struct gecko_stats const s   = gecko_stats();
+    struct rig_gecko_status  out = {
+        .answers   = gecko_answers(),
+        .client    = client,
+        .transfers = s.transfers,
+        .from_gc   = s.from_gc,
+        .to_gc     = s.to_gc,
+        .lost      = s.lost,
+        .overruns  = s.overruns,
+    };
+    _Static_assert(sizeof(out.trace) == sizeof(s.trace), "protocol.h's trace");
+    memcpy(out.header.magic, RIG_MAGIC, 4);
+    out.header.type = RIG_GECKO;
+    memcpy(out.trace, s.trace, sizeof(s.trace));
+    sendto(SOCKET_RIG, (uint8_t*)&out, sizeof(out), to, port, to_len);
+}
+
 int main(void)
 {
+    clock_up();
     stdio_init_all();
 
     gpio_init(RIG_RESET_PIN);
@@ -92,12 +172,13 @@ int main(void)
     gpio_set_dir(RIG_CONSOLE_ON_PIN, GPIO_IN);
     gpio_pull_down(RIG_CONSOLE_ON_PIN);
 
+    gecko_init();
     multicore_launch_core1(joybus_run);
     net_up();
     socket(SOCKET_RIG, Sn_MR_UDP, RIG_UDP_PORT, SF_IO_NONBLOCK);
 
     uint32_t reset_until = 0, last_pad = 0;
-    bool     resetting = false, pad_live = false;
+    bool     resetting = false, pad_live = false, was_on = false;
     uint8_t  buf[64];
     for(;;)
     {
@@ -112,6 +193,12 @@ int main(void)
             joybus_set_pad(&k_rest);
             pad_live = false;
         }
+        gecko_poll();
+        bool const client = serve_gecko();
+        bool const on     = gpio_get(RIG_CONSOLE_ON_PIN);
+        if(was_on && !on)
+            gecko_flush(); // not for whatever boots next
+        was_on = on;
         if(getSn_RX_RSR(SOCKET_RIG) == 0)
             continue;
 
@@ -150,6 +237,15 @@ int main(void)
         case RIG_PLUG:
             if(n >= (int32_t)sizeof(struct rig_plug))
                 joybus_set_plugged(((struct rig_plug const*)buf)->plugged != 0);
+            break;
+        case RIG_GECKO:
+            if(n >= (int32_t)sizeof(struct rig_gecko))
+            {
+                uint8_t const mode = ((struct rig_gecko const*)buf)->mode;
+                if(mode == RIG_GECKO_LISTEN || mode == RIG_GECKO_ANSWER)
+                    gecko_answer(mode == RIG_GECKO_ANSWER);
+                send_gecko_status(from, port, from_len, client);
+            }
             break;
         case RIG_STATUS: {
             struct joybus_stats const s = joybus_stats();
