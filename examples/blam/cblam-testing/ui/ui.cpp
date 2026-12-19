@@ -3713,12 +3713,11 @@ void alloc_ui_system(compo::EntityContainer& e)
 {
     ProfContext _;
     auto&       gfx = e.subsystem_cast<gfx::system>();
-    if(!gfx.workarounds().bugs.adreno_3xx)
-        e.register_subsystem_inplace<UIRenderer>(
-            std::ref(e.subsystem_cast<gfx::system>()),
-            std::ref(e.subsystem_cast<UIElementCache<halo_version>>()),
-            std::ref(e.subsystem_cast<BitmapCache<halo_version>>()),
-            std::ref(e.subsystem_cast<FontCache<halo_version>>()));
+    e.register_subsystem_inplace<UIRenderer>(
+        std::ref(e.subsystem_cast<gfx::system>()),
+        std::ref(e.subsystem_cast<UIElementCache<halo_version>>()),
+        std::ref(e.subsystem_cast<BitmapCache<halo_version>>()),
+        std::ref(e.subsystem_cast<FontCache<halo_version>>()));
     e.register_component_inplace<UIScreen>();
     e.register_subsystem_inplace<ScreenText>();
     e.register_subsystem_inplace<UIEventBus>();
