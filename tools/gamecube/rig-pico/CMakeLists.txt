@@ -21,14 +21,18 @@ set(WS_LIB ${waveshare_poe_eth_SOURCE_DIR}/examples/C/01-MQTT/lib)
 add_subdirectory(${WS_LIB}/Config ws_config)
 add_subdirectory(${WS_LIB}/ethchip ws_ethchip)
 
-add_executable(gc_rig main.c joybus.c)
+add_executable(gc_rig main.c gecko.c joybus.c)
 pico_generate_pio_header(gc_rig ${CMAKE_CURRENT_LIST_DIR}/joybus.pio)
+pico_generate_pio_header(gc_rig ${CMAKE_CURRENT_LIST_DIR}/gecko.pio)
 target_include_directories(gc_rig PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(gc_rig
   pico_stdlib
   pico_multicore
   pico_unique_id
+  hardware_clocks
+  hardware_dma
   hardware_pio
+  hardware_vreg
   ethchip
   DHCP_FILES
   PORT_COMMON_FILES

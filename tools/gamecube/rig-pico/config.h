@@ -5,8 +5,21 @@
 #define RIG_RESET_PIN       3 /* reset optocoupler's LED (through its resistor) */
 #define RIG_CONSOLE_ON_PIN  4 /* controller port pin 6 (3.43 V) through 10 kΩ */
 
+/* The memory card slot's EXI bus, off a microSD breakout in a GC2SD.
+ * GP6-9 and GP11 carry signals between state machines: leave unconnected */
+#define RIG_EXI_CLK_PIN     10 /* breakout CLK */
+#define RIG_EXI_DATA_PIN    12 /* breakout CMD: what the console sends */
+#define RIG_EXI_REPLY_PIN   13 /* breakout DAT0, through 33 Ω */
+#define RIG_EXI_SYNC_PIN    6
+
+/* Over the rated 150: what pico-gecko's programs are timed for */
+#define RIG_SYS_CLOCK_KHZ 250000
+#define RIG_ETH_SPI_HZ    37500000 /* at most */
+
 /* Commands from the host, see protocol.h */
 #define RIG_UDP_PORT 27900
+/* TCP: a Gecko's bytes both ways, for gdb or nc */
+#define RIG_GECKO_PORT 2828
 
 /* Used when DHCP gets no answer */
 #define RIG_STATIC_IP      {192, 168, 1, 230}

@@ -13,6 +13,7 @@ enum rig_type
     RIG_RESET  = 2, /* rig_reset: hold the reset button */
     RIG_STATUS = 3, /* no body: answered with rig_status */
     RIG_PLUG   = 4, /* rig_plug: the pad plugged in or not */
+    RIG_GECKO  = 5, /* rig_gecko: answered with rig_gecko_status */
 };
 
 /* Buttons as the console's poll reply carries them, byte 0 low, byte 1 high */
@@ -68,4 +69,27 @@ struct __attribute__((packed)) rig_status
     uint32_t          polls;      /* poll commands answered */
     uint32_t          since_poll; /* ms since the last one */
     uint32_t          errors;     /* commands not understood */
+};
+
+enum rig_gecko_mode
+{
+    RIG_GECKO_ASK    = 0, /* as it is */
+    RIG_GECKO_LISTEN = 1, /* only record the bus, drive nothing */
+    RIG_GECKO_ANSWER = 2, /* be a USB Gecko */
+};
+
+struct __attribute__((packed)) rig_gecko
+{
+    struct rig_header header;
+    uint8_t           mode;
+};
+
+struct __attribute__((packed)) rig_gecko_status
+{
+    struct rig_header header;
+    uint8_t           answers;
+    uint8_t           client;    /* connected over TCP */
+    uint32_t          transfers; /* the rest as struct gecko_stats */
+    uint32_t          from_gc, to_gc, lost, overruns;
+    uint32_t          trace[16];
 };
