@@ -61,6 +61,7 @@
 
     "characters\\floodcarrier\\*": {"relief": 0.45, "detail": 0.6, "highpass": 16, "islands": false, "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6, "sheen": 0.35, "power": 32, "mask": "flesh"}},
     "characters\\floodcombat_human\\*": {"relief": 0.32, "detail": 0.5, "highpass": 16, "contrast": [0.12, 0.42], "cloth": {"folds": 0.2, "pattern": 0.15, "lines": -1}, "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6, "sheen": 0.35, "power": 32, "mask": "flesh"}},
+    "characters\\floodcombat elite\\*": {"relief": 0.4, "detail": 0.6, "highpass": 16, "contrast": [0.1, 0.38], "cloth": {"folds": 0.2, "pattern": 0.15, "lines": -1}, "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6, "sheen": 0.35, "power": 32, "mask": "flesh"}, "strands": {"width": 3, "length": 90, "relief": 1.7, "folds": 0.0, "paint": 0.4, "mask": {"hue": [12, 42], "min_saturation": 0.6, "min_light": 0.1}}},
     "characters\\flood*": {"relief": 0.4, "detail": 0.6, "highpass": 16, "contrast": [0.1, 0.38],
                          "cloth": {"folds": 0.2, "pattern": 0.15, "lines": -1},
                          "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6,

@@ -521,7 +521,8 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
     if "cloth" in cfg:
         xy = cloth_normals(xy, rgba, cfg["cloth"])
     if "strands" in cfg:
-        skin = hue_mask(rgba, 128, cfg["surface"])[..., 0] / 255.0
+        # Their own colours, where the surface's mask covers more than the cords
+        skin = hue_mask(rgba, 256, cfg["strands"].get("mask", cfg["surface"]))[..., 0] / 255.0
         xy = strand_normals(xy, rgba, cfg["strands"], resized(skin, (h, w)))
     for u0, v0, u1, v1 in cfg.get("flat", []):
         # A painted edge that is no shape at all
