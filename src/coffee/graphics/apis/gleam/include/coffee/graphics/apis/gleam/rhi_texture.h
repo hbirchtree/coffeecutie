@@ -648,6 +648,10 @@ struct texture_cube_t : texture_t
                          layout = layout,
                          type   = type,
                          idx](std::vector<char> const* bits) {
+                            /* Runs later, when nothing is bound any more */
+                            cmd::bind_texture(
+                                group::texture_target::texture_cube_map,
+                                m_handle);
                             cmd::tex_sub_image_2d(
                                 cube_face_target(idx),
                                 level,
@@ -656,6 +660,8 @@ struct texture_cube_t : texture_t
                                 layout,
                                 type,
                                 *bits);
+                            cmd::bind_texture(
+                                group::texture_target::texture_cube_map, 0);
                         }))
                     .assume_value();
             } else
