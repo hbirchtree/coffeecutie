@@ -2001,8 +2001,10 @@ struct MeshRenderer
     std::shared_ptr<gfx::sampler_t>      m_gel_sampler;
     generation_idx_t                     m_gel_of{};
     bool                                 m_gel_lit{false};
-    /* TexturePack's height maps */
+    /* TexturePack's height maps. ES2 has no texture arrays, and goes without */
+#if GLEAM_MAX_VERSION_ES != 0x200
     std::shared_ptr<gfx::texture_2da_t>  m_heights;
+#endif
     std::shared_ptr<gfx::sampler_t>      m_heights_sampler;
     u32                                  m_heights_of{0}; /* TexturePack::revision they came from */
     Matf4                                m_ssr_prev_camera{1.f};
@@ -2124,8 +2126,9 @@ struct MeshRenderer
 
     /* Mips average the height and keep the narrowest cone, so a coarser level
      * never lets a ray step past a bump */
-    void upload_heights(TexturePack const& pack)
+    void upload_heights([[maybe_unused]] TexturePack const& pack)
     {
+#if GLEAM_MAX_VERSION_ES != 0x200
         if(std::exchange(m_heights_of, pack.revision) == pack.revision || !screen_samplers(*m_api))
             return;
         m_heights.reset();
@@ -2180,6 +2183,7 @@ struct MeshRenderer
         m_heights         = std::move(tex);
         m_heights_sampler = std::move(sampler);
         cDebug("Texture pack: {} height layers of {}x{}, {} mips", layers, set.size, set.size, mips);
+#endif
     }
 
     void add_gel_sampler(std::vector<gfx::sampler_definition_t>& samplers) const
