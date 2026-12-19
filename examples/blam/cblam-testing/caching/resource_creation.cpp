@@ -262,6 +262,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         auto config = read_config();
         if(config.is_null())
         {
+#if !defined(DISABLE_GAME_SETUP)
             /* A first start asks for brightness; a dummy plug's run only if it says first_start */
             bool check = true;
             if(auto plug = platform::env::var("DUMMY_PLUG_CONFIG"))
@@ -272,6 +273,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             }
             if(check)
                 e.subsystem_cast<GameSetup>().open_in_menu("brightness");
+#endif
             break;
         }
         if(config.contains("graphics") && !config["graphics"].is_null())

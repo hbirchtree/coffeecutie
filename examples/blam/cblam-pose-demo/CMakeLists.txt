@@ -17,6 +17,7 @@ coffee_application(
         ${CBLAM_TESTING_DIR}/caching/caching.cpp
         ${CBLAM_TESTING_DIR}/caching/resource_creation.cpp
         ${CBLAM_TESTING_DIR}/loading/offline_maps.cpp
+        ${CBLAM_TESTING_DIR}/render/performance.cpp
         ${CBLAM_TESTING_DIR}/render/rendering.cpp
   LIBRARIES Blam Core Image GLeamRHI ComponentBundleSetup
   ICON_ASSET ${CBLAM_TESTING_DIR}/icon_asset_plain.svg
@@ -52,6 +53,7 @@ target_compile_definitions(BlamPoseDemo
     -DDISABLE_CHECKPOINT_SYSTEM=1
     -DDISABLE_FILM_SYSTEM=1
     -DDISABLE_GAMEPLAY_RENDERERS=1
+    -DDISABLE_GAME_SETUP=1
     -DDISABLE_LOADING_SCREEN=1
 )
 
