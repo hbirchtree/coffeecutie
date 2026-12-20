@@ -1491,12 +1491,24 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
         {
             out.senv.bump         = pack;
             out.senv.bump_is_pack = true;
+            out.senv.pack_scale   = shader_model.bump.scale;
         } else if(!shader_model.bump.map.valid())
         {
             out.senv.bump         = bitm_cache.pack_image(shader_model.diffuse.base, TexturePack::normal);
             out.senv.bump_is_pack = out.senv.bump.valid();
+            out.senv.pack_scale   = 1.f;
             if(out.senv.bump_is_pack)
                 out.senv.parallax[0] = parallax_layer(shader_model.diffuse.base);
+            /* A floor's pattern can live in its one detail map, the base only tinting it */
+            auto const& detail = shader_model.diffuse.primary;
+            if(!out.senv.bump_is_pack && detail.map.valid() && !shader_model.diffuse.secondary.map.valid())
+                if(auto pack = bitm_cache.pack_image(detail.map, TexturePack::normal); pack.valid())
+                {
+                    out.senv.bump         = pack;
+                    out.senv.bump_is_pack = true;
+                    out.senv.pack_scale   = detail.scale;
+                    out.senv.parallax[0]  = parallax_layer(detail.map);
+                }
         }
 
         break;
@@ -1796,7 +1808,7 @@ void ShaderCache<V>::populate_material(
             bitm_cache.assign_atlas_data(mat.maps[4], shader.senv.bump);
         if(bump)
         {
-            mat.maps[4].uv_scale = Vecf2(shader.senv.bump_is_pack && !info->bump.map.valid() ? 1.f : info->bump.scale);
+            mat.maps[4].uv_scale = Vecf2(shader.senv.bump_is_pack ? shader.senv.pack_scale : info->bump.scale);
             mat.maps[4].bias     = bump->image.bias;
         }
 

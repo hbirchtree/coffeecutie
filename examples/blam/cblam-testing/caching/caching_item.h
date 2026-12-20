@@ -413,8 +413,10 @@ struct ShaderItem
         generation_idx_t micro_bitm;
 
         generation_idx_t bump;
-        /* bump is the TexturePack normals of the base map, for want of a bump map */
-        bool bump_is_pack{false};
+        /* bump is TexturePack normals: of the bump map, else the base map, else
+         * a lone detail map, tiled by pack_scale */
+        bool            bump_is_pack{false};
+        libc_types::f32 pack_scale{1.f}; /*!< Set wherever bump_is_pack is: the item is zeroed */
 
         generation_idx_t self_illum;
 
