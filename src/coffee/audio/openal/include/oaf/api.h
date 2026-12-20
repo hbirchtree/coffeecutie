@@ -346,6 +346,9 @@ struct api
 
     bool m_output_modes{false}; /*!< ALC_SOFT_output_mode */
     bool m_hrtf_allowed{true};  /*!< DeviceHandle::enable_hrtf */
+    bool m_limiter{false};      /*!< ALC_SOFT_output_limiter */
+
+    static constexpr ALCint wanted_sends{3};
 
     ALCdevice*  m_device{nullptr};
     ALCcontext* m_context{nullptr};
