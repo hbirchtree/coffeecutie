@@ -2957,6 +2957,10 @@ struct ResourceLoader
                 .flying    = biped.has_value() &&
                           (biped.value()->biped_flags & blam::scn::biped::biped_flags_t::flying) !=
                               blam::scn::biped::biped_flags_t::none,
+                .passes_bipeds = biped.has_value() &&
+                                 (biped.value()->biped_flags &
+                                  blam::scn::biped::biped_flags_t::passes_through_other_bipeds) !=
+                                     blam::scn::biped::biped_flags_t::none,
                 .max_slope = biped.has_value() ? biped.value()->maximum_slope_angle : 0.f,
             };
         }

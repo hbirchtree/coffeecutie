@@ -1545,6 +1545,7 @@ struct PhysicsSystem
                     .mass      = follower ? 0.f : physics.mass,
                     .shape     = shape,
                     .group     = physics.item          ? Shape::Item
+                                 : physics.passes_bipeds ? Shape::Swarm
                                  : physics.upright     ? Shape::Character
                                  : physics.mass_points ? Shape::Grounded
                                  : moves               ? Shape::Vehicle
@@ -1963,7 +1964,7 @@ struct PhysicsSystem
     {
         for(auto& [id, body] : m_bodies)
         {
-            if(body.group != Physics::BodyCreationShape::Character || !body.world_body ||
+            if(!body.is_biped() || !body.world_body ||
                body.world_body->getInvMass() <= 0.f || !body.world_body->isActive() ||
                m_corpses.contains(id))
                 continue;
@@ -2748,7 +2749,7 @@ struct PhysicsSystem
             {
                 /* What doesn't move under its own power keeps a hollow
                  * node hollow, as a mesh */
-                if(!node.concave.empty() && body_create.group != Physics::BodyCreationShape::Character &&
+                if(!node.concave.empty() && !Physics::BodyCreationShape::is_biped(body_create.group) &&
                    (body_create.kinematic || body_create.mass <= 0.f))
                 {
                     auto mesh = std::make_unique<btTriangleMesh>();
@@ -2783,7 +2784,7 @@ struct PhysicsSystem
                 }
                 /* Moving and hollow: a thin slab per surface, so a bay or
                  * cockpit stays open where one hull would fill it in */
-                if(!node.polygons.empty() && !body_create.posed && body_create.group != Physics::BodyCreationShape::Character)
+                if(!node.polygons.empty() && !body_create.posed && !Physics::BodyCreationShape::is_biped(body_create.group))
                 {
                     btTransform identity;
                     identity.setIdentity();
@@ -3055,7 +3056,7 @@ struct PhysicsSystem
         for(auto& [id, body] : m_bodies)
         {
             btRigidBody* const rigid = body.world_body.get();
-            if(body.group != Physics::BodyCreationShape::Character || !rigid)
+            if(!body.is_biped() || !rigid)
                 continue;
             auto const* status = p.template get<BipedStatus>(id);
             bool const  dead   = status && status->dead;
@@ -3148,6 +3149,11 @@ struct PhysicsSystem
         case Physics::BodyCreationShape::Character:
             m_world->addRigidBody(
                 &body, filter::CharacterFilter, all ^ filter::DebrisFilter);
+            break;
+        case Physics::BodyCreationShape::Swarm:
+            /* Shots, vehicles and the level still meet it */
+            m_world->addRigidBody(
+                &body, filter::CharacterFilter, all ^ filter::DebrisFilter ^ filter::CharacterFilter);
             break;
         case Physics::BodyCreationShape::Vehicle:
             m_world->addRigidBody(
@@ -3696,7 +3702,7 @@ struct PhysicsSystem
     void record_bipeds(u64 tick)
     {
         auto const standing = [this](u64 id, auto const& body) {
-            return body.group == Physics::BodyCreationShape::Character && body.world_body &&
+            return body.is_biped() && body.world_body &&
                    !m_corpses.contains(id);
         };
         std::erase_if(m_biped_history, [&](auto const& e) {
@@ -4229,6 +4235,10 @@ struct PhysicsSystem
         DebugMarkers::strip_slot_t debug_slot{};
         Physics::BodyCreationShape::group_t group{
             Physics::BodyCreationShape::AnyGroup};
+        bool is_biped() const
+        {
+            return Physics::BodyCreationShape::is_biped(group);
+        }
         std::shared_ptr<MassPoints const> mass_points;
         std::unique_ptr<MassPointAction>  action;
         std::unique_ptr<TipUpAction>      tip_up;
