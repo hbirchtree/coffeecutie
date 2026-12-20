@@ -2,9 +2,12 @@
 
 #include <debug.h>
 #include <gccore.h>
+#include <ogc/machine/processor.h>
 #include <ogc/usbgecko.h>
+#include <platforms/gekko/paged_mmap.h>
 
 #include <string_view>
+#include <utility>
 
 /* libogc's stub asks for its transport through these two. Its own for the
  * Gecko stops reading at a pause in a packet if the Gecko can't tell whether
@@ -99,6 +102,16 @@ int stub_write(dbginterface*, void const* from, int size)
     return size;
 }
 
+/* From here on what would be a crash stops in gdb */
+void start_stub()
+{
+    static bool started = false;
+    if(std::exchange(started, true))
+        return;
+    DEBUG_Init(GDBSTUB_DEVICE_USB, slot);
+    platform::file::gekko::vmem::keep_faults();
+}
+
 int nothing(dbginterface*)
 {
     return 0;
@@ -123,7 +136,7 @@ bool find()
     return g_there;
 }
 
-void write(char const* ptr, std::size_t len)
+static void send_log(char const* ptr, std::size_t len)
 {
     if(!g_attached)
     {
@@ -155,6 +168,15 @@ void write(char const* ptr, std::size_t len)
     }
 }
 
+void write(char const* ptr, std::size_t len)
+{
+    send_log(ptr, len);
+    // Lets gdb in between frames too, as while loading; not from within an
+    // exception or interrupt, such as the crash dump
+    if(mfmsr() & MSR_EE)
+        poll();
+}
+
 void poll()
 {
     char ch;
@@ -165,11 +187,8 @@ void poll()
             g_unread = ch;
         else if(ch != ctrl_c)
             continue;
-        if(!g_attached)
-        {
-            g_attached = true;
-            DEBUG_Init(GDBSTUB_DEVICE_USB, slot);
-        }
+        start_stub();
+        g_attached = true;
         _break();
     }
 }
