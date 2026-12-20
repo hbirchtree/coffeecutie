@@ -39,6 +39,46 @@ uniform vec4 vision_views[4];
 uniform vec4 vision_strengths;
 uniform int  vision_count;
 
+// FXAA: one texel of the source, 0 for off
+uniform vec2 fxaa_texel;
+
+// Into 0..1 and back, so that one bright texel does not outweigh the rest
+vec3 fxaa_squeeze(vec2 uv)
+{
+    vec3 c = max(texture2D(source, uv).rgb, vec3(0.0));
+    return c / (c + vec3(1.0));
+}
+
+float fxaa_luma(vec3 c)
+{
+    return sqrt(dot(c, vec3(0.299, 0.587, 0.114)));
+}
+
+// Blurs along an edge, found by the brightness of the corners around a texel
+vec4 fxaa_sample()
+{
+    vec2  uv  = offset + in_tex * scale;
+    vec3  mid = fxaa_squeeze(uv);
+    float m   = fxaa_luma(mid);
+    float nw  = fxaa_luma(fxaa_squeeze(uv + fxaa_texel * vec2(-1.0, -1.0)));
+    float ne  = fxaa_luma(fxaa_squeeze(uv + fxaa_texel * vec2(1.0, -1.0)));
+    float sw  = fxaa_luma(fxaa_squeeze(uv + fxaa_texel * vec2(-1.0, 1.0)));
+    float se  = fxaa_luma(fxaa_squeeze(uv + fxaa_texel * vec2(1.0, 1.0)));
+    float lo  = min(m, min(min(nw, ne), min(sw, se)));
+    float hi  = max(m, max(max(nw, ne), max(sw, se)));
+    if(hi - lo > max(0.03, hi * 0.1))
+    {
+        vec2  dir    = vec2((sw + se) - (nw + ne), (nw + sw) - (ne + se));
+        float reduce = max((nw + ne + sw + se) * 0.03125, 0.0078125);
+        dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + reduce), -8.0, 8.0) * fxaa_texel;
+        vec3  near   = 0.5 * (fxaa_squeeze(uv - dir / 6.0) + fxaa_squeeze(uv + dir / 6.0));
+        vec3  far    = 0.5 * near + 0.25 * (fxaa_squeeze(uv - dir * 0.5) + fxaa_squeeze(uv + dir * 0.5));
+        float l      = fxaa_luma(far);
+        mid          = l < lo || l > hi ? near : far;
+    }
+    return vec4(mid / max(vec3(1.0) - mid, vec3(1e-4)), texture2D(source, uv).a) * tint;
+}
+
 // Creates chromatic aberration
 vec4 rgb_defocus()
 {
@@ -152,7 +192,9 @@ vec4 plain_sample()
 void main()
 {
     vec4 color =
-        mode == 2
+        fxaa_texel.x > 0.0
+        ? fxaa_sample()
+        : mode == 2
         ? rgb_defocus()
         : mode == 1
           ? gaussian_blur_sample()

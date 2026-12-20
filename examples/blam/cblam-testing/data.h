@@ -199,6 +199,7 @@ struct PostProcessParameters : compo::SubsystemBase
     Vecf4 rgb_comp{};
     f32   camo_scale{0.05f};
     bool  bloom{true}; /*!< Halo 3 */
+    bool  fxaa{false}; /*!< Smooths edges as the world is drawn to the window */
 
     /*! A scope's radial blur over one local view: its screen effect's
      *  convolution, as strong as its mask's alpha */
