@@ -233,6 +233,36 @@ def groove_normals(groove, cfg, size):
     return (np.clip(n[..., :2] * 0.5 + 0.5, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
+def band_noise(size, cycles, rng, stretch=1.0):
+    """Tiling noise of about `cycles` waves across, unit spread; stretched
+    along u by `stretch`"""
+    f = np.hypot(np.fft.fftfreq(size)[:, None], np.fft.fftfreq(size)[None, :] * stretch) * size
+    band = np.exp(-0.5 * ((f - cycles) / max(cycles * 0.35, 0.75)) ** 2)
+    n = np.real(np.fft.ifft2(np.fft.fft2(rng.standard_normal((size, size))) * band))
+    return n / max(n.std(), 1e-6)
+
+
+def valleys(size, cfg):
+    """Flat-bottomed troughs along u where stretched noise runs low, each
+    "troughs" entry [cycles, depth, stretch]; and "scores", thin grooves along u that
+    wander a little and come and go: count, width and wander in texels, depth"""
+    rng = np.random.default_rng(cfg.get("seed", 1))
+    h = np.zeros((size, size))
+    for cycles, depth, stretch in cfg.get("troughs", []):
+        h -= depth * step(-0.4, -1.0, band_noise(size, cycles, rng, stretch))
+    sc = cfg.get("scores")
+    if sc:
+        y = np.arange(size)[:, None]
+        x = np.arange(size)
+        line = lambda: np.real(np.fft.ifft(np.fft.fft(rng.standard_normal(size)) * (np.abs(np.fft.fftfreq(size) * size) <= 3)))
+        for _ in range(sc["count"]):
+            path = rng.uniform(0, size) + sc.get("wander", 2) * line() / max(line().std(), 1e-6)
+            fade = np.clip(line() * 4 + 0.3, 0, 1) * rng.uniform(0.5, 1)
+            d = (y - path[None, :] + size / 2) % size - size / 2
+            h -= sc["depth"] * fade[None, :] * np.clip(1 - np.abs(d) / sc["width"], 0, 1)
+    return h
+
+
 def normalise(h):
     lo, hi = np.percentile(h, [1, 99])
     return np.clip((h - lo) / max(hi - lo, 1e-6), 0, 1)
@@ -844,6 +874,11 @@ def main():
             h = blur(height_from_normals(rgba, cfg.get("flip_green", False)), cfg.get("blur", 0))
         else:
             h = height_from_brightness(rgba, cfg.get("blur", 1.0))
+        if "highpass" in cfg and source != "grooves":
+            # Without the broad swells a near-flat map integrates to
+            h = h - blur(h, cfg["highpass"])
+        if "troughs" in cfg or "scores" in cfg:
+            h = normalise(h) * cfg.get("grain", 1.0) + valleys(h.shape[0], cfg)
         if source != "grooves":
             h = normalise(h)
         if cfg.get("invert"):
@@ -852,6 +887,11 @@ def main():
         h = np.clip(resample(h, args.height_size), 0, 1)
         if "max_slope" in cfg:
             h = eased(h, cfg["max_slope"], DEPTHS[source])
+        if "lit" in cfg:
+            # Normals of the new relief, in place of the map's own bump map
+            rg = groove_normals(1 - h, {"slope": cfg["lit"] * h.shape[0] / 64}, args.normal_size)
+            entries.setdefault(tag, []).append((KIND_NORMAL, rg))
+            preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
         cones = cone_ratios(h, cone_max)
         rg = (np.clip(np.stack([h, np.sqrt(cones / cone_max)], -1), 0, 1) * 255 + 0.5).astype(np.uint8)
         entries.setdefault(tag, []).append((KIND_HEIGHT, rg))
