@@ -413,6 +413,8 @@ struct ShaderItem
         generation_idx_t micro_bitm;
 
         generation_idx_t bump;
+        /* bump is the TexturePack normals of the base map, for want of a bump map */
+        bool bump_is_pack{false};
 
         generation_idx_t self_illum;
 

@@ -36,7 +36,7 @@ import sys
 import tempfile
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 CONE_RADIUS = 24  # texels searched around each texel; cones are clamped to it
 KIND_HEIGHT = 1
@@ -137,6 +137,7 @@ def parse_senv(text):
         shaders.append({
             "name": block.split(" id=")[0],
             "type": re.search(r"type=(\w+)", block).group(1),
+            "base": slot("base"),
             "primary": slot("primary"),
             "secondary": slot("secondary"),
             "bump": slot("bump"),
@@ -203,6 +204,35 @@ def height_from_brightness(rgba, detail_blur):
     return blur(luma - blur(luma, max(rgba.shape[0] // 16, 2)), detail_blur)
 
 
+def painted_grooves(rgba, cfg):
+    """1 where a thin dark line is painted, against what lies either side of
+    it; stains fade out too slowly to count. "copy" takes one strip's from
+    another of the same design, as u0, u1 and the way back to it"""
+    def wrapped(img, reach, kind):
+        pad = Image.fromarray((np.pad(img, reach, mode="wrap") * 255).astype(np.uint8))
+        return np.asarray(pad.filter(kind(2 * reach + 1)), np.float32)[reach:-reach, reach:-reach] / 255
+
+    lum = wrapped(rgba[..., :3].mean(-1), 1, ImageFilter.MedianFilter)
+    reach = cfg.get("reach", 6)
+    around = wrapped(wrapped(lum, reach, ImageFilter.MaxFilter), reach, ImageFilter.MinFilter)
+    groove = step(*cfg.get("contrast", [0.3, 0.55]), (around - lum) / np.maximum(around, 0.12))
+    w = groove.shape[1]
+    out = groove.copy()
+    for u0, u1, back in cfg.get("copy", []):
+        cols = np.arange(int(u0 * w), int(u1 * w))
+        out[:, cols] = groove[:, (cols - int(round(back * w))) % w]
+    return blur(out, cfg.get("blur", 0.7))
+
+
+def groove_normals(groove, cfg, size):
+    """Slopes down into painted grooves; the texture's texels are square"""
+    slope = [(np.roll(groove, -1, axis) - np.roll(groove, 1, axis)) / 2 * cfg.get("slope", 1.6) for axis in (1, 0)]
+    xy = np.stack([resized(s, (size, size)) for s in slope], -1)
+    n = np.concatenate([xy, np.ones_like(xy[..., :1])], -1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    return (np.clip(n[..., :2] * 0.5 + 0.5, 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
 def normalise(h):
     lo, hi = np.percentile(h, [1, 99])
     return np.clip((h - lo) / max(hi - lo, 1e-6), 0, 1)
@@ -218,7 +248,7 @@ DETAIL_REPEATS = 2
 
 # How deep the shader takes a height map, in tiles: PARALLAX_BUMP_DEPTH and
 # PARALLAX_DETAIL_DEPTH
-DEPTHS = {"normals": 0.035, "brightness": 0.05}
+DEPTHS = {"normals": 0.035, "grooves": 0.035, "brightness": 0.05}
 
 
 def eased(h, degrees, depth):
@@ -764,6 +794,9 @@ def main():
                 if s["primary"] and s["secondary"]:
                     for slot in ("primary", "secondary"):
                         heights.setdefault(s[slot], (map_path, "brightness"))
+                # The engine shows these on shaders with no bump map; only those asked for
+                if s["base"] and not s["bump"] and "grooves" in overrides.get(s["base"], {}):
+                    heights.setdefault(s["base"], (map_path, "grooves"))
         if not args.no_normals:
             soso = volta(args.volta, map_path, "--halo-version", args.halo_version, "-c", "soso")
             for tag, multi in parse_soso(soso).items():
@@ -801,11 +834,18 @@ def main():
         if rgba is None:
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
             continue
-        if source == "normals":
+        if source == "grooves":
+            groove = painted_grooves(rgba, cfg["grooves"])
+            rg = groove_normals(groove, cfg["grooves"], args.normal_size)
+            entries.setdefault(tag, []).append((KIND_NORMAL, rg))
+            preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
+            h = 1 - groove
+        elif source == "normals":
             h = blur(height_from_normals(rgba, cfg.get("flip_green", False)), cfg.get("blur", 0))
         else:
             h = height_from_brightness(rgba, cfg.get("blur", 1.0))
-        h = normalise(h)
+        if source != "grooves":
+            h = normalise(h)
         if cfg.get("invert"):
             h = 1 - h
         h = cfg.get("base", 0.0) + cfg.get("range", 1.0) * h

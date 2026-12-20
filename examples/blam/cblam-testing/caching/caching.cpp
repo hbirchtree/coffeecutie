@@ -1486,6 +1486,13 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
         out.senv.parallax[0] = parallax_layer(shader_model.bump.map);
         out.senv.parallax[1] = parallax_layer(shader_model.diffuse.primary.map);
         out.senv.parallax[2] = parallax_layer(shader_model.diffuse.secondary.map);
+        if(!shader_model.bump.map.valid())
+        {
+            out.senv.bump         = bitm_cache.pack_image(shader_model.diffuse.base, TexturePack::normal);
+            out.senv.bump_is_pack = out.senv.bump.valid();
+            if(out.senv.bump_is_pack)
+                out.senv.parallax[0] = parallax_layer(shader_model.diffuse.base);
+        }
 
         break;
     }
@@ -1784,7 +1791,7 @@ void ShaderCache<V>::populate_material(
             bitm_cache.assign_atlas_data(mat.maps[4], shader.senv.bump);
         if(bump)
         {
-            mat.maps[4].uv_scale = Vecf2(info->bump.scale);
+            mat.maps[4].uv_scale = Vecf2(shader.senv.bump_is_pack ? 1.f : info->bump.scale);
             mat.maps[4].bias     = bump->image.bias;
         }
 
@@ -1793,6 +1800,7 @@ void ShaderCache<V>::populate_material(
                              static_cast<u32>(info->shader_type) << 4;
 
         mat.material.flags |= (primary && secondary ? 1 : 0) << 9;
+        mat.material.flags |= (bump && shader.senv.bump_is_pack ? 1 : 0) << 24;
 
         mat.material.flags |= static_cast<u32>(info->diffuse.detail_function)
                               << 20;
@@ -1858,6 +1866,7 @@ void ShaderCache<V>::populate_material(
          * 11:    Live mirror (reflection.flags dynamic_mirror)
          * 20-21: Detail map function
          * 22-23: Micro map function
+         * 24:    The bump map is a TexturePack normal map
          *          * Texture scrolling animation:
          * 12-15: U-animation function
          * 16-19: V-animation function
