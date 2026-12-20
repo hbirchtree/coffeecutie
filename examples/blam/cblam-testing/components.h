@@ -1249,6 +1249,10 @@ struct Actor
     libc_types::u8  dodges{0};          /*!< Dodges begun, which its animation follows */
     bool            diving{false};      /*!< The dodge is from a grenade, not a shot */
     f32             evade_in{0.f};      /*!< s until it sidesteps another shot */
+    bool            leaping{false};     /*!< In the air, at its target */
+    Vecf3           leap{};             /*!< How it left the ground, wu/s */
+    f32             leap_time{0.f};     /*!< s into the leap */
+    f32             leap_in{0.f};       /*!< s until it considers another */
     bool            fallen{false};      /*!< Its death has been seen by those it led */
     bool            panicking{false};   /*!< Fleeing in a panic: it runs in its flee stance */
     bool            toughened{false};   /*!< Its vitality scaled for the difficulty */
