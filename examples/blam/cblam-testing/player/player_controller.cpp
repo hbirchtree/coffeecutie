@@ -74,11 +74,34 @@ struct PlayerController
         libc_types::u32    unzooms{0}; /*!< CinematicState::unzooms last acted on */
     };
 
+    /* Seconds a menu's left and right have been held */
+    struct menu_held_t
+    {
+        f32 left{0.f}, right{0.f};
+    };
+
     struct menu_pad_t
     {
         debounced_button_t accept, back, option, option_2, copy, pick_map;
         debounced_button_t up, down, left, right;
+        menu_held_t        held;
     };
+
+    /* Held, a direction goes on after a moment, and later faster */
+    static constexpr f32 repeat_after      = .4f;  /* s */
+    static constexpr f32 repeat_every      = .12f; /* s */
+    static constexpr f32 repeat_fast_after = 1.6f; /* s */
+    static constexpr f32 repeat_fast       = .04f; /* s */
+
+    static bool repeats(f32& held, debounced_button_t const& button, f32 dt)
+    {
+        f32 const before = held;
+        held             = button.current ? held + dt : 0.f;
+        if(held < repeat_after)
+            return false;
+        f32 const every = held < repeat_fast_after ? repeat_every : repeat_fast;
+        return std::floor((held - repeat_after) / every) != std::floor((before - repeat_after) / every);
+    }
 
     PlayerController()
     {
@@ -89,6 +112,7 @@ struct PlayerController
     void start_restricted(Proxy& p, time_point const& t)
     {
         duration const dt          = frame_delta(t);
+        m_frame_dt                 = std::chrono::duration<f32>(dt).count();
         auto const [ticks, tick_dt] = ticks_elapsed(p);
         /* Plugs and recordings read sticks by the tick, so input replays
          * the same at any frame rate; a recording at the 8 bits it keeps */
@@ -736,8 +760,11 @@ struct PlayerController
                 main_menu && cam.controller.index && *cam.controller.index >= 0
                     ? static_cast<u32>(*cam.controller.index)
                     : info.seat_idx,
-                ui);
-        }
+                ui,
+                m_menu_held[id],
+                m_frame_dt);
+        } else
+            m_menu_held.erase(id);
         /* Route even with the menu open (intents cleared) so things stop */
         switch(seat_of(info))
         {
@@ -820,7 +847,7 @@ struct PlayerController
 
     /* This seat's menu gets its button presses */
     static void route_menu(
-        PlayerInput const& input, u32 seat, UIEventBus& ui)
+        PlayerInput const& input, u32 seat, UIEventBus& ui, menu_held_t& held, f32 dt)
     {
         std::pair<debounced_button_t const*, UINavigation::action_t> const
             actions[] = {
@@ -838,6 +865,10 @@ struct PlayerController
         for(auto const& [button, action] : actions)
             if(*button)
                 navigate(ui, seat, action);
+        if(repeats(held.left, input.left, dt))
+            navigate(ui, seat, UINavigation::left);
+        if(repeats(held.right, input.right, dt))
+            navigate(ui, seat, UINavigation::right);
     }
 
     /* A spectator's camera around a player: swap goes on to the next one,
@@ -1221,6 +1252,10 @@ struct PlayerController
                     {&pad.left, UINavigation::left},
                     {&pad.right, UINavigation::right},
                 };
+            if(repeats(pad.held.left, pad.left, m_frame_dt))
+                navigate(ui, idx, UINavigation::left);
+            if(repeats(pad.held.right, pad.right, m_frame_dt))
+                navigate(ui, idx, UINavigation::right);
             for(auto const& [button, action] : actions)
             {
                 if(*button)
@@ -1258,6 +1293,8 @@ struct PlayerController
     std::map<u64, zoom_t>     m_zooms;
     static constexpr f32      zoom_rate = 25.f; /*!< Per second; most of the way in ~0.12 s */
     std::array<menu_pad_t, 4> m_pads{};
+    std::map<u64, menu_held_t> m_menu_held;
+    f32                        m_frame_dt{0.f};
 };
 
 void alloc_player_controller(compo::EntityContainer& e)
