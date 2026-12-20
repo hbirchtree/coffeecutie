@@ -1067,6 +1067,20 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      state["objects"] = nlohmann::json::array();
                      for(auto& [_, object] : objects)
                          state["objects"].push_back(std::move(object));
+                     /* How many of what is in view is at each detail level */
+                     std::map<std::string, std::array<int, 5>> lods;
+                     for(auto const& entity : e.select<Model, Visibility>())
+                     {
+                         auto const& model = entity.template get<Model>();
+                         auto const& vis   = entity.template get<Visibility>();
+                         if(model.lod_built == 0 || !vis.visible_any())
+                             continue;
+                         auto const* kind = e.get<HeldObject>(entity.id())   ? "held"
+                                            : e.get<PlayerInfo>(entity.id()) ? "players"
+                                                                             : "objects";
+                         lods[kind][model.lod_resolve(vis.lod_for())]++;
+                     }
+                     state["lods"]          = lods;
                      state["netgame_flags"] = nlohmann::json::array();
                      for(auto const& flag : e.subsystem_cast<BlamFiles<halo_version>>().netgame_flags)
                          state["netgame_flags"].push_back(

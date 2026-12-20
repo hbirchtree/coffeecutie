@@ -107,7 +107,6 @@ struct ResourceLoader
     struct player_biped_t
     {
         u32              load_generation{};
-        std::vector<u64>   parts;
         u64                held{0}; /*!< Its weapon */
         blam::tag_t const* held_tag{nullptr};
         bool               dropped{false}; /*!< Let go of its things on dying */
@@ -3215,7 +3214,6 @@ struct ResourceLoader
                 ++it;
                 continue;
             }
-            doomed.insert(it->second.parts.begin(), it->second.parts.end());
             if(Model const* held = p.template get<Model>(it->second.held))
                 for(auto const& part : held->parts)
                     doomed.insert(part.id());
@@ -3223,7 +3221,11 @@ struct ResourceLoader
             if(auto* equip = p.template get<BipedEquipment>(it->first))
                 *equip = {};
             if(Model* model = p.template get<Model>(it->first))
+            {
+                for(auto const& part : model->parts)
+                    doomed.insert(part.id());
                 unmount(*model);
+            }
             it = player_bipeds.erase(it);
         }
         if(!doomed.empty())
@@ -3910,6 +3912,10 @@ struct ResourceLoader
         model.model     = mesh.models.at(0);
         model.transform = glm::identity<Matf4>();
 
+        /* The object it belongs to says how large it is, for its LODs */
+        auto const* object = mount.first_person ? nullptr : overlay_object(p, model);
+        if(object)
+            init_lods(p, model, *object);
         for(auto const& model_id : mesh.models)
             build_submodels(
                 p,
@@ -3919,16 +3925,8 @@ struct ResourceLoader
                 shared_recipes::submodel,
                 mount.first_person ? render_layer::first_person
                                    : render_layer::world,
-                0x1F,
-                mount.first_person ? nullptr : overlay_object(p, model));
-
-        if(auto biped = player_bipeds.find(mount.entity_id);
-           biped != player_bipeds.end())
-        {
-            biped->second.parts.clear();
-            for(auto const& part : model.parts)
-                biped->second.parts.push_back(part.id());
-        }
+                object ? 1 : 0x1F,
+                object);
     }
 };
 
