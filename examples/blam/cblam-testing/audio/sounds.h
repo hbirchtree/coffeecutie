@@ -110,6 +110,11 @@ struct SoundPreferences : compo::SubsystemBase
     f32 master_volume{1.f};
     /* Play the permutations the tags skip: lines recorded and left out */
     bool cut_lines{false};
+    /* dB over the mix: lows raised, highs cut */
+    f32  bass{0.f};
+    f32  treble{0.f};
+    bool tone_controls{false}; /*!< Whether the device can do either */
+    static constexpr f32 max_bass{12.f}, min_treble{-12.f};
     /* Applied by resetting the device */
     semantic::concepts::sound::output_mode_t output{semantic::concepts::sound::output_mode_t::headphones};
 };

@@ -120,7 +120,12 @@ struct effect_slot_t
     effect_slot_t();
 
     void set_reverb(reverb_t const& reverb);
+    /*! Passes only the lows on, raised by bass_boost: mixed back in by the
+     *  slot's gain, a bass control. Falls off with distance as its sources */
+    void set_bass();
     void set_gain(f32 gain);
+
+    static constexpr f32 bass_boost{7.94f};
 
     effect_handle_t      m_effect{};
     effect_slot_handle_t m_handle{};

@@ -145,6 +145,8 @@ void save_settings(compo::EntityContainer& e)
     if(!sound.is_object())
         sound = json::object();
     sound["cutLines"] = e.subsystem_cast<SoundPreferences>().cut_lines;
+    sound["bass"]     = e.subsystem_cast<SoundPreferences>().bass;
+    sound["treble"]   = e.subsystem_cast<SoundPreferences>().treble;
     sound["output"]   = std::string(magic_enum::enum_name(e.subsystem_cast<SoundPreferences>().output));
     auto& network = config["network"];
     if(!network.is_object())
@@ -241,6 +243,8 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         };
         config["sound"] = {
             {"cutLines", e.subsystem_cast<SoundPreferences>().cut_lines},
+            {"bass", e.subsystem_cast<SoundPreferences>().bass},
+            {"treble", e.subsystem_cast<SoundPreferences>().treble},
             {"output", std::string(magic_enum::enum_name(e.subsystem_cast<SoundPreferences>().output))},
         };
         config["network"] = {
@@ -314,6 +318,8 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         {
             auto& sound     = e.subsystem_cast<SoundPreferences>();
             sound.cut_lines = config["sound"].value("cutLines", sound.cut_lines);
+            sound.bass   = std::clamp(config["sound"].value("bass", sound.bass), 0.f, SoundPreferences::max_bass);
+            sound.treble = std::clamp(config["sound"].value("treble", sound.treble), SoundPreferences::min_treble, 0.f);
             if(auto output = magic_enum::enum_cast<semantic::concepts::sound::output_mode_t>(
                    config["sound"].value("output", std::string())))
                 sound.output = *output;

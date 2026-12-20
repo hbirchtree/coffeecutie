@@ -713,6 +713,31 @@ void alloc_profile_provider(compo::EntityContainer& e)
         };
     };
 
+    /* dB over the whole mix */
+    auto tone = [&e, unavailable](std::u16string label, f32 step, f32 SoundPreferences::*field) {
+        if(!e.subsystem_cast<SoundPreferences>().tone_controls)
+            return unavailable(std::move(label));
+        std::vector<std::u16string> shown;
+        for(int i = 0; i <= 6; i++)
+        {
+            auto const text = std::to_string(static_cast<int>(step) * i) + " DB";
+            shown.emplace_back(text.begin(), text.end());
+        }
+        return row_t{
+            .label  = std::move(label),
+            .values = std::move(shown),
+            .get    = [&e, step, field] {
+                return static_cast<u16>(std::clamp<long>(std::lround(e.subsystem_cast<SoundPreferences>().*field / step), 0, 6));
+            },
+            .set = [&e, step, field](u16 value) {
+                e.subsystem_cast<SoundPreferences>().*field = step * static_cast<f32>(std::min<u16>(value, 6));
+                save_settings(e);
+            },
+        };
+    };
+    auto bass   = [&] { return tone(u"BASS BOOST", 2.f, &SoundPreferences::bass); };
+    auto treble = [&] { return tone(u"TREBLE CUT", -2.f, &SoundPreferences::treble); };
+
     auto graphics = [&] {
         if(legacy)
             return std::vector<row_t>{enhanced(), resolution(), auto_quality(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
@@ -742,7 +767,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
         };
         std::vector<row_t> pages;
         pages.push_back(page("graphics", u"GRAPHICS", graphics()));
-        pages.push_back(page("audio", u"AUDIO", {output(), cut_dialogue()}));
+        pages.push_back(page("audio", u"AUDIO", {output(), bass(), treble(), cut_dialogue()}));
         std::vector<row_t> network{gateway()};
         if constexpr(NetworkConfig::direct_capable)
             network.push_back(relay_only());
@@ -771,6 +796,8 @@ void alloc_profile_provider(compo::EntityContainer& e)
     data.bind_extra_rows("network_options_menu", std::move(network));
     std::vector<row_t> audio;
     audio.push_back(output());
+    audio.push_back(bass());
+    audio.push_back(treble());
     audio.push_back(cut_dialogue());
     data.bind_extra_rows("audio_options_menu", std::move(audio));
 }
