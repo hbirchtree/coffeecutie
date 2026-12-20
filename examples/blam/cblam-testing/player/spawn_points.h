@@ -25,6 +25,9 @@ using spot_t = std::optional<std::pair<Vecf3, f32>>;
 constexpr f32    clearance = 1.f; /* wu */
 constexpr f32    height    = 1.f; /* wu */
 constexpr size_t choices   = 3;
+constexpr int    beside_rings = 4; /* around a taken start point, this far apart */
+constexpr f32    beside_step  = 1.5f; /* wu */
+constexpr int    beside_ways  = 8;
 constexpr f32    enemy_reach = 10.f; /* wu; an enemy closer makes a spot unsafe */
 constexpr f32    death_reach = 6.f;  /* wu; so does someone just killed there */
 constexpr f32    sight_reach = 40.f; /* wu an enemy's view counts out to */
@@ -104,7 +107,38 @@ struct around_t
     std::vector<std::pair<Vecf3, Vecf3>> views;
     /*! Whether nothing stands between two points */
     std::function<bool(Vecf3 const&, Vecf3 const&)> clear;
+    /*! The level's floor within a step of a point, if any */
+    std::function<std::optional<Vecf3>(Vecf3 const&)> floor;
 };
+
+inline bool taken(around_t const& around, Vecf3 const& spot)
+{
+    return std::any_of(around.standing.begin(), around.standing.end(), [&spot](Vecf3 const& at) {
+        Vecf3 const d = at - spot;
+        return glm::length(Vecf2(d)) < clearance && std::abs(d.z) < height;
+    });
+}
+
+/* Open floor next to a start point someone stands on, the nearest first */
+inline spot_t beside(std::mt19937& random, around_t const& around, std::vector<std::pair<Vecf3, f32>> points)
+{
+    if(!around.clear || !around.floor)
+        return std::nullopt;
+    std::shuffle(points.begin(), points.end(), random);
+    Vecf3 const chest{0.f, 0.f, height * .6f};
+    for(int ring = 1; ring <= beside_rings; ring++)
+        for(auto const& [pos, facing] : points)
+            for(int way = 0; way < beside_ways; way++)
+            {
+                f32 const   angle = glm::two_pi<f32>() * static_cast<f32>(way) / beside_ways;
+                Vecf3 const at    = pos + Vecf3{std::cos(angle), std::sin(angle), 0.f} * (beside_step * ring);
+                if(taken(around, at) || !around.clear(pos + chest, at + chest))
+                    continue;
+                if(auto const ground = around.floor(at + chest); ground && !taken(around, *ground))
+                    return std::pair{*ground, facing};
+            }
+    return std::nullopt;
+}
 
 /* In view of an enemy: within its reach and view cone, unobstructed */
 inline bool seen(around_t const& around, Vecf3 const& at)
@@ -122,7 +156,7 @@ inline bool seen(around_t const& around, Vecf3 const& at)
 /* Of the start points for this game type and team that nobody stands on,
  * any safe one at random: no enemy near or looking at it, nobody just
  * killed close by, not where it last put this player. None safe: one of the
- * few out of sight and furthest from the enemy. None free and it waits */
+ * few out of sight and furthest from the enemy. None free: beside one */
 inline std::optional<std::pair<spot_t, size_t>> pick(
     BlamFiles<halo_version> const& files,
     std::mt19937&                  random,
@@ -142,7 +176,7 @@ inline std::optional<std::pair<spot_t, size_t>> pick(
     };
     std::vector<std::pair<f32, size_t>> ranked;
     std::vector<size_t>                 safe;
-    bool                                any_fit = false;
+    std::vector<std::pair<Vecf3, f32>>  fitting;
     for(size_t i = 0; i < spots.value().size(); i++)
     {
         auto const& spot = spots.value()[i];
@@ -151,12 +185,9 @@ inline std::optional<std::pair<spot_t, size_t>> pick(
                               return spawn_points::fits(t, mode);
                           });
         bool const ours  = team < 0 || spot.team_index == static_cast<u16>(team);
-        bool const taken = std::any_of(around.standing.begin(), around.standing.end(), [&spot](Vecf3 const& at) {
-            Vecf3 const d = at - spot.pos;
-            return glm::length(Vecf2(d)) < clearance && std::abs(d.z) < height;
-        });
-        any_fit = any_fit || (fits && ours);
-        if(!fits || !ours || taken)
+        if(fits && ours)
+            fitting.push_back({spot.pos, spot.rot});
+        if(!fits || !ours || taken(around, spot.pos))
             continue;
         f32 nearest = std::numeric_limits<f32>::max();
         for(Vecf3 const& enemy : around.enemies)
@@ -167,8 +198,11 @@ inline std::optional<std::pair<spot_t, size_t>> pick(
         if(nearest >= enemy_reach && !watched && !within(around.deaths, spot.pos, death_reach))
             safe.push_back(i);
     }
-    if(ranked.empty() && any_fit)
-        return std::nullopt;
+    if(ranked.empty() && !fitting.empty())
+    {
+        auto const spot = beside(random, around, std::move(fitting));
+        return spot ? std::optional{std::pair{spot, spots.value().size()}} : std::nullopt;
+    }
     if(ranked.empty())
         for(size_t i = 0; i < spots.value().size(); i++)
             ranked.push_back({0.f, i});

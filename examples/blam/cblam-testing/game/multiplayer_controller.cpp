@@ -823,6 +823,12 @@ struct MultiplayerController
             p.template subsystem<PhysicsBus>().process(ev, &ray);
             return !ray.hit || ray.entity_id != 0;
         };
+        around.floor = [&p](Vecf3 const& from) -> std::optional<Vecf3> {
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{.from = from, .to = from - Vecf3{0.f, 0.f, 1.2f}};
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            return ray.hit && ray.entity_id == 0 ? std::optional{ray.point} : std::nullopt;
+        };
         /* Infection's sides share the free for all start points */
         i16 const team = me && state.game_type != GameSetup::game_type_t::infection ? me->team : i16(-1);
         auto picked = spawn_points::pick(files, m_random, around, spawn_points::game_mode_of(state.game_type), team);
