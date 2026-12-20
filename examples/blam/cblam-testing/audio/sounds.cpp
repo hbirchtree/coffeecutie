@@ -182,6 +182,8 @@ struct SoundSystem
         blam::tagref_t const* ref{nullptr};
         bool                  initialized{false};
         bool                  enabled{true};
+        /* The bass control, every source's third send */
+        std::shared_ptr<oaf::effect_slot_t> bass_slot;
     } environment;
 
     Vecf3 listener_pos{};
@@ -663,6 +665,8 @@ struct SoundSystem
         snd.listener().template set_property<oaf::listener_property::gain>(
             sound_pref->master_volume);
         m_cut_lines = sound_pref->cut_lines;
+        if(m_bass != sound_pref->bass || m_treble != sound_pref->treble)
+            set_tone(sound_pref->bass, sound_pref->treble);
         if(std::exchange(m_output, sound_pref->output) != sound_pref->output)
             snd.set_output(sound_pref->output);
 
@@ -864,15 +868,19 @@ struct SoundSystem
                 oaf::source_property::rolloff_factor>(1.f);
             meta.max_distance = max_distance;
         }
-        return sound_unit_t{
+        sound_unit_t unit{
             .index  = sound,
             .tracks = std::move(tracks),
             .usage  = usage,
         };
+        if(m_bass != 0.f || m_treble != 0.f)
+            apply_filters(unit);
+        return unit;
     }
 
     std::minstd_rand m_permutation_rng{std::random_device{}()};
     bool m_cut_lines{false}; /*!< SoundPreferences::cut_lines, as of this frame */
+    f32  m_bass{0.f}, m_treble{0.f}; /*!< The same for the tone, dB */
     /* What the device was opened for, see oaf::api::load */
     semantic::concepts::sound::output_mode_t m_output{semantic::concepts::sound::output_mode_t::headphones};
 
@@ -1054,6 +1062,57 @@ struct SoundSystem
         }
     }
 
+    void set_tone(f32 bass, f32 treble)
+    {
+        m_bass     = bass;
+        m_treble   = treble;
+        auto& slot = environment.bass_slot;
+        if(!slot && bass > 0.f && snd.features().efx_sends >= 3)
+            if(slot = snd.alloc_effect_slot(); slot)
+                slot->set_bass();
+        if(slot)
+            slot->set_gain((glm::pow(10.f, bass / 20.f) - 1.f) / oaf::effect_slot_t::bass_boost);
+        for(auto* sounds : {&active_sounds, &fading_sounds})
+            for(auto& [id, unit] : *sounds)
+                apply_filters(unit);
+        for(auto& unit : singleshot_sounds)
+            apply_filters(unit);
+    }
+
+    /* Occlusion and the tone controls on each track's way out. A source
+     * takes a filter's values as it is set, so it is set again each time */
+    void apply_filters(sound_unit_t& unit)
+    {
+        if(!snd.features().efx)
+            return;
+        auto const& tune      = occlusion_tuning;
+        f32 const   occlusion = occlusion_uses_efx() ? unit.occlusion : 0.f;
+        f32 const   dry       = 1.f - tune.dry_gain * std::pow(occlusion, tune.curve);
+        f32 const   hf        = (1.f - tune.dry_hf * occlusion) * glm::pow(10.f, m_treble / 20.f);
+        /* The reverb only goes once the sound is properly enclosed */
+        f32 const   wet       = std::pow(occlusion, tune.curve * 2.f);
+        auto const& bass      = environment.bass_slot;
+        for(auto& track : unit.tracks)
+        {
+            if(!track.filter)
+                track.filter = snd.alloc_filter();
+            if(!track.filter)
+                continue;
+            track.filter->set_lowpass(dry, hf);
+            track.source->set_direct_filter(track.filter.get());
+            if(bass)
+                track.source->set_send(2, m_bass > 0.f ? bass.get() : nullptr, track.filter.get());
+            if(!unit.has_sends)
+                continue;
+            if(!track.send_filter)
+                track.send_filter = snd.alloc_filter();
+            track.send_filter->set_lowpass(
+                1.f - tune.wet_gain * wet, 1.f - tune.dry_hf * wet);
+            for(u32 i : {0u, 1u})
+                track.source->set_send(i, environment.slots[i].get(), track.send_filter.get());
+        }
+    }
+
     void transition_environment(blam::tagref_t const* ref)
     {
         auto& env = environment;
@@ -1232,34 +1291,9 @@ struct SoundSystem
         unit.occlusion_applied = unit.occlusion;
         bool const  efx       = occlusion_uses_efx();
         auto const& tune      = occlusion_tuning;
-        f32 const   occlusion = efx ? unit.occlusion : 0.f;
-        f32 const   shaped    = std::pow(occlusion, tune.curve);
-        /* The reverb only goes once the sound is properly enclosed */
-        f32 const wet = std::pow(occlusion, tune.curve * 2.f);
+        apply_filters(unit);
         for(auto& track : unit.tracks)
         {
-            if(efx && !track.filter)
-            {
-                track.filter = snd.alloc_filter();
-                if(track.filter)
-                    track.source->set_direct_filter(track.filter.get());
-            }
-            if(track.filter)
-                track.filter->set_lowpass(
-                    1.f - tune.dry_gain * shaped, 1.f - tune.dry_hf * occlusion);
-            if(efx && unit.has_sends && !track.send_filter)
-            {
-                track.send_filter = snd.alloc_filter();
-                if(track.send_filter)
-                    for(u32 i : {0u, 1u})
-                        track.source->set_send(
-                            i,
-                            environment.slots[i].get(),
-                            track.send_filter.get());
-            }
-            if(track.send_filter)
-                track.send_filter->set_lowpass(
-                    1.f - tune.wet_gain * wet, 1.f - tune.dry_hf * wet);
             if(efx)
             {
                 track.source->template set_property<

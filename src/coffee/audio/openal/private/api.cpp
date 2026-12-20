@@ -395,6 +395,23 @@ void effect_slot_t::set_reverb(reverb_t const& r)
 #endif
 }
 
+void effect_slot_t::set_bass()
+{
+#if defined(OAF_HAS_EFX)
+    if(!m_handle)
+        return;
+    efx.effecti(m_effect, AL_EFFECT_TYPE, AL_EFFECT_EQUALIZER);
+    efx.effectf(m_effect, AL_EQUALIZER_LOW_GAIN, bass_boost);
+    efx.effectf(m_effect, AL_EQUALIZER_LOW_CUTOFF, 200.f);
+    efx.effectf(m_effect, AL_EQUALIZER_MID1_GAIN, AL_EQUALIZER_MIN_MID1_GAIN);
+    efx.effectf(m_effect, AL_EQUALIZER_MID2_GAIN, AL_EQUALIZER_MIN_MID2_GAIN);
+    efx.effectf(m_effect, AL_EQUALIZER_HIGH_GAIN, AL_EQUALIZER_MIN_HIGH_GAIN);
+    efx.sloti(m_handle, AL_EFFECTSLOT_AUXILIARY_SEND_AUTO, AL_FALSE);
+    efx.sloti(m_handle, AL_EFFECTSLOT_EFFECT, static_cast<ALint>(m_effect.hnd));
+    detail::check_error("alEffectf(equalizer)");
+#endif
+}
+
 void effect_slot_t::set_gain(f32 gain)
 {
 #if defined(OAF_HAS_EFX)

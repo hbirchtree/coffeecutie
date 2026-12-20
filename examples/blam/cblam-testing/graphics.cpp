@@ -732,6 +732,10 @@ i32 blam_main()
                 auto& sound_pref = e.subsystem_cast<SoundPreferences>();
                 sound_pref.master_volume =
                     arguments.count("no-sound") > 0 ? 0.f : 1.f;
+#if defined(FEATURE_ENABLE_OAF)
+                auto const& sound_features = e.subsystem_cast<oaf::system>().features();
+                sound_pref.tone_controls   = sound_features.efx && sound_features.efx_sends >= 3;
+#endif
             }
 
             {
