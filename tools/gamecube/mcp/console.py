@@ -5,14 +5,18 @@ import contextlib
 import fcntl
 import os
 import re
+import select
 import shutil
 import socket
 import struct
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 
 import power
+from gdb import Gdb, GdbError, same_program
 
 RIG_PORT, GECKO_PORT = 27900, 2828
 MAGIC = b"GCR1"
@@ -34,6 +38,7 @@ OURS = re.compile(r"0-mcp-\d+\.dol")
 LEFT_ON = "[switched it on]"
 # Swiss says when it has read its settings, not when its list is up
 SWISS_READY = re.compile(r"config_file_read: reading|Config file not found", re.I)
+SWISS_STARTS = re.compile(r"GIT Revision|Testing device")
 SWISS_LISTS_S = 6
 SWISS_DEVICES_S = 2
 
@@ -72,7 +77,9 @@ class Console:
         self.gecko = None
         self.log, self.log_start = "", 0  # text kept, and where it begins
         self.we_switched_on = False
-        self.program = None
+        self.program = self.elf = None
+        self.gdb = None
+        self.kept = tempfile.TemporaryDirectory(prefix="gamecube-mcp-")
         self.used = time.monotonic()
 
     # One at a time
@@ -199,32 +206,52 @@ class Console:
         self.pump(0.4)  # what it kept from before
 
     def close_gecko(self):
+        self.close_gdb()
         if self.gecko:
             self.gecko.close()
             self.gecko = None
 
-    def pump(self, seconds=0.0):
-        """Takes in the log for that long; every wait goes through here"""
-        end = time.monotonic() + seconds
-        while True:
-            left = end - time.monotonic()
-            if self.gecko:
+    def sources(self):
+        """What to read from, for who waits by select()"""
+        found = [self.gecko] if self.gecko else []
+        return found + (self.gdb.sources() if self.gdb else [])
+
+    def take(self, ready):
+        for source in ready:
+            if source is not self.gecko:
                 try:
-                    self.gecko.settimeout(max(left, 0) or 0)
-                    data = self.gecko.recv(65536)
-                except (TimeoutError, BlockingIOError):
-                    data = None
-                except OSError:
-                    data = b""
-                if data == b"":
-                    self.close_gecko()
-                elif data:
-                    self.keep(data)
-                    continue
-            elif left > 0:
+                    self.gdb.ready(source)
+                except (GdbError, OSError):
+                    self.close_gdb()
+                    raise
+                return  # what there is to read may be another now
+            try:
+                data = self.gecko.recv(65536)
+            except (TimeoutError, BlockingIOError):
+                continue
+            except OSError:
+                data = b""
+            if data == b"":
+                self.close_gecko()
+            elif self.gdb and self.gdb.attached():
+                self.gdb.from_console(data)
+            else:
+                self.keep(data)
+
+    def pump(self, seconds=0.0, until=lambda: False):
+        """Takes in the log, and serves gdb, for that long or until then; every
+        wait goes through here"""
+        end = time.monotonic() + seconds
+        while not until():
+            left = max(0.0, end - time.monotonic())
+            sources = self.sources()
+            if not sources:
                 time.sleep(left)
-            if time.monotonic() >= end:
                 return
+            ready, _, _ = select.select(sources, [], [], left)
+            if not ready:
+                return
+            self.take(ready)
 
     def keep(self, data):
         # An SD card probe of the slot comes out as ff
@@ -304,12 +331,16 @@ class Console:
     def to_swiss(self):
         """Swiss starting up, with its list read anew"""
         at = self.log_end()
+        self.close_gdb()
         if self.program and self.status()["on"]:
-            # What gdb sends to kill it: the program then goes back by itself
-            self.gecko.settimeout(2)
-            self.gecko.sendall(b"+$k#6b")
-            if self.wait_for(SWISS_READY, 15, at):
+            # What gdb sends to kill it, stopped first if it runs: it goes back
+            # to Swiss by itself. From its crash screen Z does that
+            self.send_gecko(b"\x03+$k#6b")
+            if not self.wait_for(SWISS_STARTS, 5, at):
+                self.press(["Z"])
+            if self.wait_for(SWISS_STARTS, 5, at) and self.wait_for(SWISS_READY, 20, at):
                 return
+        at = self.log_end()
         if self.status()["on"]:
             self.restart()
         else:
@@ -331,10 +362,17 @@ class Console:
         # Folders come first in Swiss's list, below the way up
         return name, 1 + sum(p.is_dir() for p in folder.iterdir())
 
-    def run(self, dol, wait_for=None, seconds=60):
+    def run(self, dol, wait_for=None, seconds=60, debug=False):
         dol = Path(dol).expanduser().resolve()
         if dol.suffix.lower() != ".dol" or not dol.is_file():
             raise ConsoleError(f"{dol} isn't a .dol file")
+        # As they are now, whatever gets built meanwhile
+        elf, self.elf = dol.with_suffix(".elf"), None
+        if elf.is_file() and same_program(dol, elf):
+            self.elf = Path(self.kept.name) / elf.name
+            shutil.copyfile(elf, self.elf)
+        elif debug:
+            raise ConsoleError(f"to debug it, {elf} has to be there, of the same build")
         self.open_gecko()
         name, down = self.share(dol)
         self.to_swiss()
@@ -354,5 +392,71 @@ class Console:
                 f"{name} didn't log anything in 25 s. Either it doesn't log to a USB"
                 " Gecko and runs, or Swiss showed something else: take a screenshot")
         self.program = str(dol)
+        if debug:
+            self.debug()
+            self.gdb.command("continue")
         found = self.wait_for(wait_for, seconds, at) if wait_for else None
         return at, first, found
+
+    # gdb
+
+    def send_gecko(self, data):
+        self.gecko.settimeout(2)
+        self.gecko.sendall(data)
+        self.gecko.settimeout(0)
+
+    def close_gdb(self):
+        if self.gdb:
+            self.gdb.close()
+            self.gdb = None
+
+    def debug(self, elf=None, seconds=30):
+        """gdb on what runs, which stops"""
+        if self.gdb and self.gdb.attached():
+            return
+        self.close_gdb()
+        if elf:
+            elf = Path(elf).expanduser().resolve()
+            if not elf.is_file():
+                raise ConsoleError(f"{elf} isn't there")
+            if self.program and not same_program(self.program, elf):
+                raise ConsoleError(f"{elf} isn't the program that runs")
+        elif not (elf := self.elf):
+            raise ConsoleError("which .elf is it? Only of what `run` started, with the"
+                               " .elf beside the .dol, is that known")
+        if not self.status()["on"]:
+            raise ConsoleError("the console is off")
+        self.open_gecko()
+        self.gdb = Gdb(elf, self.pump, self.send_gecko, self.keep)
+        try:
+            self.gdb.connect(seconds)
+        except GdbError as e:
+            self.close_gdb()
+            raise ConsoleError("the program didn't let gdb in. It has to draw frames or"
+                               f" log, and to take gdb on a USB Gecko. gdb said: {e}") from None
+
+    def debugger(self):
+        if not (self.gdb and self.gdb.attached()):
+            raise ConsoleError("gdb isn't attached: `debug` first")
+        return self.gdb
+
+    def core_dump(self, path):
+        """Of what runs, which then goes on, or of what is stopped in gdb"""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import gccore
+
+        stopped = bool(self.gdb and self.gdb.attached())
+        if stopped and self.gdb.running:
+            raise ConsoleError("it runs in gdb: `interrupt` first")
+        self.open_gecko()
+        self.pump(0.1)
+        # gdb is silent while the program is stopped: its line is free
+        stub = gccore.Stub(self.gecko)
+        try:
+            said = gccore.save(stub, path, stay=stopped)
+            if stopped and self.gdb.thread:
+                stub.ask(self.gdb.thread)
+        finally:
+            self.gecko.settimeout(0)
+            self.keep(stub.data)
+        return said

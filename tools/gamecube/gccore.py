@@ -42,9 +42,8 @@ def packet(body):
 
 
 class Stub:
-    def __init__(self, address):
-        host, port = address.rsplit(":", 1)
-        self.sock = socket.create_connection((host, int(port)), timeout=5)
+    def __init__(self, connection):
+        self.sock = connection
         self.sock.settimeout(1)
         self.data, self.resyncs = b"", 0
 
@@ -155,13 +154,13 @@ def write_core(path, threads, signal, memory):
     os.replace(path + ".part", path)
 
 
-def dump(address, path, stay):
-    stub = Stub(address)
+def save(stub, path, stay, progress=lambda done: None):
+    """The dump; a line about it"""
     began = time.monotonic()
     stopped = stub.ask(b"?")
     current = THREAD.search(stopped)
     if not current:
-        sys.exit(f"not a stopped program: {stopped!r}")
+        raise ConnectionError(f"not a stopped program: {stopped!r}")
     signal = int(stopped[1:3], 16)
 
     listed = stub.ask(b"qfThreadInfo")[1:].split(b",")
@@ -171,11 +170,22 @@ def dump(address, path, stay):
         stub.ask(b"Hg" + t)
         g = bytes.fromhex(stub.ask(b"g").decode())
         if len(g) != G_SIZE:
-            sys.exit(f"{len(g)} bytes of registers, not {G_SIZE}")
+            raise ConnectionError(f"{len(g)} bytes of registers, not {G_SIZE}")
         threads.append((int(t, 16), g))
     stub.ask(b"Hg" + current[1])
 
-    shown = -1
+    memory = stub.memory(MEM1, MEM1_SIZE, progress)
+    if not stay:
+        stub.ask(b"D")
+    write_core(path, threads, signal, memory)
+    return (f"{path}: signal {signal}, {len(threads)} threads, {len(memory) >> 20} MiB"
+            f" in {time.monotonic() - began:.0f} s, {stub.resyncs} times out of step")
+
+
+def dump(address, path, stay):
+    host, port = address.rsplit(":", 1)
+    stub = Stub(socket.create_connection((host, int(port)), timeout=5))
+    began, shown = time.monotonic(), -1
 
     def progress(done):
         nonlocal shown
@@ -184,14 +194,7 @@ def dump(address, path, stay):
             rate = done / (time.monotonic() - began) / 1024
             print(f"\r{percent:3}% {rate:.0f} KiB/s", end="", file=sys.stderr)
 
-    memory = stub.memory(MEM1, MEM1_SIZE, progress)
-    if not stay:
-        stub.ask(b"D")
-    write_core(path, threads, signal, memory)
-    seconds = time.monotonic() - began
-    print(f"\r{path}: signal {signal}, {len(threads)} threads, "
-          f"{len(memory) >> 20} MiB in {seconds:.0f} s, "
-          f"{stub.resyncs} times out of step", file=sys.stderr)
+    print("\r" + save(stub, path, stay, progress), file=sys.stderr)
 
 
 def read_core(path):
