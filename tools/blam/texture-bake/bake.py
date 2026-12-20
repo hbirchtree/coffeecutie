@@ -260,6 +260,24 @@ def valleys(size, cfg):
             fade = np.clip(line() * 4 + 0.3, 0, 1) * rng.uniform(0.5, 1)
             d = (y - path[None, :] + size / 2) % size - size / 2
             h -= sc["depth"] * fade[None, :] * np.clip(1 - np.abs(d) / sc["width"], 0, 1)
+    wrap = lambda d: (d + size / 2) % size - size / 2
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32)
+    dp = cfg.get("dips")
+    for _ in range(dp["count"] if dp else 0):
+        # Small soft pits, in texels
+        r = dp["radius"] * rng.uniform(0.5, 1.5)
+        dist = np.hypot(wrap(x - rng.uniform(0, size)), wrap(y - rng.uniform(0, size)))
+        h -= dp["depth"] * rng.uniform(0.5, 1) * np.exp(-0.5 * (dist / r) ** 2)
+    sf = cfg.get("scuffs")
+    for _ in range(sf["count"] if sf else 0):
+        # Short shallow scrapes any way, fading at their ends
+        cx, cy, a = rng.uniform(0, size), rng.uniform(0, size), rng.uniform(0, np.pi)
+        half = sf["length"] * rng.uniform(0.4, 1) / 2
+        dx, dy = wrap(x - cx), wrap(y - cy)
+        along = dx * np.cos(a) + dy * np.sin(a)
+        across = -dx * np.sin(a) + dy * np.cos(a)
+        ends = np.clip(1 - np.abs(along) / half, 0, 1) ** 0.5
+        h -= sf["depth"] * rng.uniform(0.4, 1) * ends * np.clip(1 - np.abs(across) / sf["width"], 0, 1)
     return h
 
 
@@ -877,9 +895,11 @@ def main():
         if "highpass" in cfg and source != "grooves":
             # Without the broad swells a near-flat map integrates to
             h = h - blur(h, cfg["highpass"])
-        if "troughs" in cfg or "scores" in cfg:
+        if any(k in cfg for k in ("troughs", "scores", "dips", "scuffs")):
             h = normalise(h) * cfg.get("grain", 1.0) + valleys(h.shape[0], cfg)
-        if source != "grooves":
+            # Full range: the marks are the deepest, the rest stays flat
+            h = (h - h.min()) / max(h.max() - h.min(), 1e-6)
+        elif source != "grooves":
             h = normalise(h)
         if cfg.get("invert"):
             h = 1 - h
