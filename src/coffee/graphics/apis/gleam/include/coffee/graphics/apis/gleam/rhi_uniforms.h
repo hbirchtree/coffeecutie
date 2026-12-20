@@ -382,6 +382,49 @@ inline void set_sampler_unit(
         program, stage, {{uname, ulocation}, SpanOne<const i32>(uindex)});
 }
 
+/* Without fixed bindings every sampler starts out on unit 0, and a draw with
+ * two sampler types on a unit is refused: each gets a unit of its own, also
+ * the ones a draw never sets */
+inline void park_samplers(program_t& program)
+{
+    if(std::exchange(program.m_samplers_parked, true))
+        return;
+    i32 count = 0;
+    cmd::get_programiv(program.m_handle, group::program_property_arb::active_uniforms, SpanOne(count));
+    auto& units = program.m_sampler_units;
+    for(i32 i = 0; i < count; i++)
+    {
+        std::array<char, 128> name{};
+        i32                   length = 0, size = 0;
+        GLenum                type = 0;
+        cmd::get_active_uniform(
+            program.m_handle, static_cast<u32>(i), length, size, type, semantic::Span<char>(name.data(), name.size()));
+        switch(static_cast<group::uniform_type>(type))
+        {
+        case group::uniform_type::sampler_2d:
+        case group::uniform_type::sampler_cube:
+#if GLEAM_MAX_VERSION_ES != 0x200
+        case group::uniform_type::sampler_3d:
+        case group::uniform_type::sampler_2d_shadow:
+        case group::uniform_type::sampler_2d_array:
+        case group::uniform_type::sampler_2d_array_shadow:
+        case group::uniform_type::sampler_cube_shadow:
+#endif
+            break;
+        default:
+            continue;
+        }
+        std::string_view const key(name.data(), static_cast<size_t>(length));
+        if(std::any_of(units.begin(), units.end(), [key](auto const& u) { return u.first == key; }))
+            continue;
+        u32 unit = 0;
+        while(std::any_of(units.begin(), units.end(), [unit](auto const& u) { return u.second == unit; }))
+            unit++;
+        units.emplace_back(std::string(key), unit);
+        set_sampler_unit(program, typing::graphics::ShaderStage::Fragment, uniform_key{.name = key}, unit);
+    }
+}
+
 inline void apply_sampler_uniform(
     program_t&                    program,
     typing::graphics::ShaderStage stage,
@@ -450,6 +493,9 @@ inline bool apply_command_modifier(
         }
     }
 #endif
+
+    if(!features.sampler_binding)
+        park_samplers(program);
 
     for(auto const& sampler : samplers)
     {
