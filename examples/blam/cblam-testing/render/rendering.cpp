@@ -2593,6 +2593,59 @@ struct MeshRenderer
 
     /* The opaque BSP around each seat into its cascades' occluder tiles, at
      * their resolution: thin ledges and roofs the world map misses */
+    /* Where in a tile the casters are, so that a level's hundreds of chunks
+     * need not each be held against hundreds of casters */
+    struct caster_grid_t
+    {
+        static constexpr i32 cells = 32;
+
+        explicit caster_grid_t(std::vector<Vecf3> const& casters)
+        {
+            for(Vecf3 const& c : casters)
+            {
+                low  = glm::min(low, Vecf2(c) - c.z);
+                high = glm::max(high, Vecf2(c) + c.z);
+            }
+            for(Vecf3 const& c : casters)
+            {
+                auto const [from, to] = span(c);
+                for(i32 y = from.y; y <= to.y; y++)
+                    rows[static_cast<size_t>(y)] |= mask(from.x, to.x);
+            }
+        }
+
+        /* A footprint: its centre, and how far it reaches each way */
+        bool touches(Vecf3 const& at) const
+        {
+            if(at.x + at.z < low.x || at.y + at.z < low.y || at.x - at.z > high.x || at.y - at.z > high.y)
+                return false;
+            auto const [from, to] = span(at);
+            for(i32 y = from.y; y <= to.y; y++)
+                if(rows[static_cast<size_t>(y)] & mask(from.x, to.x))
+                    return true;
+            return false;
+        }
+
+      private:
+        static u32 mask(i32 from, i32 to)
+        {
+            return (~0u >> (cells - 1 - (to - from))) << from;
+        }
+
+        std::pair<Veci2, Veci2> span(Vecf3 const& at) const
+        {
+            Vecf2 const scale = static_cast<f32>(cells) / glm::max(high - low, Vecf2(1e-6f));
+            auto const  cell  = [&](Vecf2 const& v) {
+                return Veci2(glm::clamp((v - low) * scale, Vecf2(0.f), Vecf2(static_cast<f32>(cells - 1))));
+            };
+            return {cell(Vecf2(at) - at.z), cell(Vecf2(at) + at.z)};
+        }
+
+        Vecf2                  low{std::numeric_limits<f32>::max()};
+        Vecf2                  high{std::numeric_limits<f32>::lowest()};
+        std::array<u32, cells> rows{};
+    };
+
     void render_occluder_tiles(Proxy& p, u32 views)
     {
         if(!m_shadows.occluder_tiles_target())
@@ -2618,16 +2671,13 @@ struct MeshRenderer
                 m_shadow_draws.clear();
                 /* Read only where something casts a shadow */
                 auto const& casters = m_shadow_casters[tile];
+                if(casters.empty())
+                    continue;
+                caster_grid_t const grid(casters);
                 for(auto const& chunk : m_static_chunks)
-                {
-                    if(casters.empty() || !m_shadows.covers(tile, chunk.center, chunk.radius))
-                        continue;
-                    Vecf3 const at = m_shadows.footprint(tile, chunk.center, chunk.radius);
-                    if(std::any_of(casters.begin(), casters.end(), [&at](Vecf3 const& c) {
-                           return std::abs(c.x - at.x) <= c.z + at.z && std::abs(c.y - at.y) <= c.z + at.z;
-                       }))
+                    if(m_shadows.covers(tile, chunk.center, chunk.radius) &&
+                       grid.touches(m_shadows.footprint(tile, chunk.center, chunk.radius)))
                         m_shadow_draws.push_back(chunk.draw);
-                }
                 if(m_shadow_draws.empty())
                     continue;
                 Matf4 const light = m_shadows.light_matrix(tile);
