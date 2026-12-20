@@ -117,7 +117,13 @@ struct BodyCreationShape
         Vehicle,
         Grounded, /*!< A vehicle meeting the world through `mass_points` */
         Item,
+        Swarm, /*!< A character other characters go through */
     } group{AnyGroup};
+
+    static bool is_biped(group_t group)
+    {
+        return group == Character || group == Swarm;
+    }
 
     /*!< Overlap sensor: detected but never collided with
      * (CF_NO_CONTACT_RESPONSE); pairs touching a sensor emit
