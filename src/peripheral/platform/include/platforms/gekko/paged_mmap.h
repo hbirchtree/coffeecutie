@@ -425,6 +425,14 @@ inline void dsi_handler(unsigned exid, PPCContext* ctx)
     g_prev_panic(exid, ctx);
 }
 
+/* Ahead of whoever handles exceptions now, who gets what isn't the pager's */
+inline void hook_panic()
+{
+    g_prev_panic       = PPCExcptCurPanicFn;
+    PPCExcptCurPanicFn = dsi_handler;
+    PPCSyncInner();
+}
+
 inline void ensure_init()
 {
     if(g_init)
@@ -444,9 +452,7 @@ inline void ensure_init()
     PPCIsync();
     set_sr(kWindowBase >> 28, kWindowVsid);
 
-    g_prev_panic       = PPCExcptCurPanicFn;
-    PPCExcptCurPanicFn = dsi_handler;
-    PPCSyncInner();
+    hook_panic();
     g_init = true;
 }
 
@@ -542,6 +548,14 @@ inline void clear_pte(u32 va)
 }
 
 } // namespace detail
+
+/* After another has taken over the exceptions, as libogc's debugger does: page
+ * faults stay ours, and it gets the rest */
+inline void keep_faults()
+{
+    if(detail::g_init)
+        detail::hook_panic();
+}
 
 /* ------------------------------------------------------------------ public API
  * A mapped view: `base` points into the demand-paged window; read base[0..size)
