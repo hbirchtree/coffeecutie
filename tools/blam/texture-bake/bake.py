@@ -283,9 +283,10 @@ def resized(img, shape):
     return np.asarray(Image.fromarray(img.astype(np.float32)).resize(shape[1::-1], Image.BILINEAR))
 
 
-def background(rgba):
+def background(rgba, cfg={}):
     """Where a texture is the blank colour between its pieces: one shade, flat,
-    over a fair share of it"""
+    over a fair share of it, and no brighter than "blank" where pieces are as
+    smooth"""
     rgb = rgba[..., :3]
     flat = np.ones(rgb.shape[:2], bool)
     for axis in (0, 1):
@@ -296,7 +297,7 @@ def background(rgba):
     for shade, count in zip(*np.unique(shades[flat], return_counts=True)):
         if count > 0.02 * flat.size:
             out |= flat & (shades == shade)
-    return out
+    return out & (rgb.max(-1) <= cfg.get("blank", 1.0))
 
 
 def filled(rgba):
@@ -350,7 +351,7 @@ def cloth_normals(xy, rgba, cfg):
         cloth = 1 - step(0.2, 0.34, blur(rgb.mean(-1), size // 128))
     else:
         cloth = 1 - resized(flesh_mask(rgba, None, 128)[..., 0] / 255.0, xy.shape)
-    cloth = cloth * (1 - background(rgba))
+    cloth = cloth * (1 - background(rgba, cfg))
     lum = rgb.mean(-1)
     band = blur(lum, size // 400) - blur(lum, size // 64)
     # Even out the contrast, so that the pattern carries into the shade
@@ -514,7 +515,7 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         xy *= (0.15 + 0.85 * step(lo, hi, resized(local, (h, w))))[..., None]
     if cfg.get("islands", True):
         # The rim of each piece is where the paint stops, not an edge of the model
-        near = blur(background(rgba).astype(np.float32), rgba.shape[0] / 128)
+        near = blur(background(rgba, cfg).astype(np.float32), rgba.shape[0] / 128)
         xy *= (1 - step(0.02, 0.2, resized(near, (h, w))))[..., None]
     if "bark" in cfg:
         xy = bark_normals(rgba, cfg["bark"], h)
