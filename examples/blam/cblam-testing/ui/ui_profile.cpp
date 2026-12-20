@@ -558,6 +558,19 @@ void alloc_profile_provider(compo::EntityContainer& e)
             },
         };
     };
+    auto antialiasing = [&e, post = [](compo::EntityContainer& e) -> PostProcessParameters& {
+                                 return e.subsystem_cast<PostProcessParameters>();
+                             }] {
+        return row_t{
+            .label  = u"ANTI-ALIASING",
+            .values = {u"OFF", u"FXAA"},
+            .get    = [&e, post] { return static_cast<u16>(post(e).fxaa); },
+            .set    = [&e, post](u16 value) {
+                post(e).fxaa = value != 0;
+                save_settings(e);
+            },
+        };
+    };
     /* Eases resolution and particles while frames run long of a frame rate */
     auto auto_quality = [&e, params] {
         static constexpr std::array<u32, 4> rates{0, 30, 60, 120};
@@ -741,7 +754,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto graphics = [&] {
         if(legacy)
             return std::vector<row_t>{enhanced(), resolution(), auto_quality(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
-        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
         if constexpr(compile_info::platform::is_android)
             rows.push_back(hdr());
         rows.push_back(legacy_renderer());

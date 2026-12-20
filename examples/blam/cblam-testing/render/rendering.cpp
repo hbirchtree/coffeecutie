@@ -6105,6 +6105,11 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
     if(auto* fb = e.service<comp_app::GraphicsFramebuffer>(); headroom > 0.f && fb)
         headroom = std::clamp(fb->hdr_headroom(), 1.f, headroom);
     i32   no_test         = 0;
+    /* One sample's reach, 0 for none; the other effects take samples of their own */
+    Vecf2       fxaa_texel{0.f};
+    Vecf2 const no_fxaa{0.f};
+    if(postprocess.fxaa && postprocess.blur <= 0.f && postprocess.rgb_comp == Vecf4(0.f) && resources.color)
+        fxaa_texel = 1.f / glm::max(Vecf2(resources.offscreen_size), Vecf2(1.f));
 
     /* Scopes' blurs, all with the first's mask */
     std::array<Vecf4, 4> zoom_views{};
@@ -6154,6 +6159,7 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"hdr_headroom"}, semantic::SpanOne(headroom)},
         gfx::uniform_pair{{"hdr_highlights"}, semantic::SpanOne(postprocess.hdr_highlights)},
         gfx::uniform_pair{{"hdr_test"}, semantic::SpanOne(postprocess.hdr_test)},
+        gfx::uniform_pair{{"fxaa_texel"}, semantic::SpanOne(fxaa_texel)},
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
         gfx::uniform_pair{{"zoom_masks"}, semantic::Span<const Vecf4>(zoom_masks.data(), zoom_masks.size())},
@@ -6216,6 +6222,7 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"hdr_headroom"}, semantic::SpanOne(sdr_only)},
         gfx::uniform_pair{{"hdr_highlights"}, semantic::SpanOne(sdr_only)},
         gfx::uniform_pair{{"hdr_test"}, semantic::SpanOne(no_test)},
+        gfx::uniform_pair{{"fxaa_texel"}, semantic::SpanOne(no_fxaa)},
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
         gfx::uniform_pair{{"zoom_masks"}, semantic::Span<const Vecf4>(zoom_masks.data(), zoom_masks.size())},
