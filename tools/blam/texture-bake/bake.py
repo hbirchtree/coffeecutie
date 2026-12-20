@@ -513,6 +513,135 @@ def scuffs(rgba, cfg, size):
     return -np.stack([np.gradient(h, axis=1), np.gradient(h, axis=0)], -1) * size * paint
 
 
+def model_triangles(text, base, soso):
+    """Triangles of the model's most detailed parts drawn with a base map:
+    their corners' positions, and texture coordinates"""
+    shader_bases = dict(re.findall(r"=== \[soso\] (.*?) id=.*?\n\s*base\s+= (.*?)\s*\n", soso, re.S))
+    shaders = [shader_bases.get(s) == base for s in re.findall(r"^    shader \d+: (.*) \[\w+\]$", text, re.M)]
+    detailed = {int(lods.split(",")[-1]) for lods in re.findall(r" lods=([\d,]+)$", text, re.M)}
+    xyz, uv = [], []
+    for geometry in re.split(r"^    geometry ", text, flags=re.M)[1:]:
+        if int(geometry.split(":")[0]) not in detailed:
+            continue
+        for part in re.split(r"^      part ", geometry, flags=re.M)[1:]:
+            if not shaders[int(re.search(r"shader_idx=(\d+)", part).group(1))]:
+                continue
+            verts = np.array([[float(x) for x in v.split()] for v in re.findall(r"^        v (.*)$", part, re.M)])
+            strip = np.array(re.search(r"^        strip (.*)$", part, re.M).group(1).split(), int)
+            tris = verts[np.stack([strip[:-2], strip[1:-1], strip[2:]], -1)]
+            xyz.append(tris[..., :3])
+            uv.append(tris[..., 3:])
+    return np.concatenate(xyz), np.concatenate(uv)
+
+
+def cross(a, b):
+    """Twice the area two flat vectors span, by which way round they are"""
+    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+
+def unrolled(xyz, uv, outlines):
+    """Lays the surface inside the outlines out flat, each triangle as near its
+    own size and shape as its neighbours let it (as rigid as possible).
+    Triangles: texture coordinates, flat coordinates in the model's units, and
+    how fast u and v go over the surface"""
+    uv = uv - np.floor(uv.mean(1, keepdims=True))  # the texture repeats
+    inside = Image.new("L", (1024, 1024))
+    for outline in outlines:
+        ImageDraw.Draw(inside).polygon([(u * 1024, v * 1024) for u, v in outline], fill=255)
+    mid = np.clip((uv.mean(1) * 1024).astype(int), 0, 1023)
+    area = cross(uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0])
+    keep = (np.asarray(inside)[mid[:, 1], mid[:, 0]] > 0) & (np.abs(area) > 1e-7)
+    xyz, uv = xyz[keep], uv[keep]
+    # Both halves of a mirrored model share one piece of the texture
+    _, first = np.unique(np.sort((uv * 4096).round().astype(int) @ [1, 8192], axis=1), axis=0, return_index=True)
+    xyz, uv = xyz[first], uv[first]
+    area = cross(uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0])
+    # Each triangle's true shape, the same way round as in the texture
+    e1, e2 = xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0]
+    length = np.linalg.norm(e1, axis=-1)
+    x = (e1 * e2).sum(-1) / length
+    y = np.sqrt(np.maximum((e2 * e2).sum(-1) - x * x, 1e-12)) * np.sign(area)
+    zero = np.zeros_like(x)
+    shape = np.stack([np.stack([zero, zero], -1), np.stack([length, zero], -1), np.stack([x, y], -1)], 1)
+    texture = np.stack([uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]], -1)
+    stretch = np.stack([shape[:, 1], shape[:, 2]], -1) @ np.linalg.inv(texture)
+    rates = np.sqrt(np.diagonal(np.linalg.inv(stretch.transpose(0, 2, 1) @ stretch), axis1=1, axis2=2))
+    _, corner = np.unique((uv.reshape(-1, 2) * 4096).round().astype(int), axis=0, return_inverse=True)
+    corner = corner.reshape(-1, 3)
+    count = corner.max() + 1
+    flat = np.zeros((count, 2))
+    flat[corner.ravel()] = uv.reshape(-1, 2) / np.median(rates, 0)
+    edges = [(0, 1, 2), (1, 2, 0), (2, 0, 1)]
+    cot = np.stack([((shape[:, i] - shape[:, k]) * (shape[:, j] - shape[:, k])).sum(-1)
+                    / np.maximum(np.abs(cross(shape[:, i] - shape[:, k], shape[:, j] - shape[:, k])), 1e-9)
+                    for i, j, k in edges], -1).clip(0.05, 20)
+    lap = np.eye(count) * 1e-9
+    for n, (i, j, _) in enumerate(edges):
+        a, b, w = corner[:, i], corner[:, j], cot[:, n]
+        for p, q, sign in ((a, a, 1), (b, b, 1), (a, b, -1), (b, a, -1)):
+            np.add.at(lap, (p, q), sign * w)
+    for _ in range(200):
+        spin = sum(cot[:, n, None, None] * (flat[corner[:, i]] - flat[corner[:, j]])[:, :, None]
+                   * (shape[:, i] - shape[:, j])[:, None] for n, (i, j, _) in enumerate(edges))
+        a, b = spin[:, 0, 0] + spin[:, 1, 1], spin[:, 1, 0] - spin[:, 0, 1]
+        turn = np.stack([np.stack([a, -b], -1), np.stack([b, a], -1)], 1) / np.maximum(np.hypot(a, b), 1e-12)[:, None, None]
+        rhs = flat * 1e-9
+        for n, (i, j, _) in enumerate(edges):
+            pull = cot[:, n, None] * (turn @ (shape[:, i] - shape[:, j])[..., None])[..., 0]
+            np.add.at(rhs, corner[:, i], pull)
+            np.add.at(rhs, corner[:, j], -pull)
+        flat = np.linalg.solve(lap, rhs)
+    return uv, flat[corner], rates
+
+
+def hexagons(cfg, size, surface=None):
+    """Slopes of a shell of hexagonal plates, "across" of them to the texture's
+    width: grooves between them, and each tilted a little its own way. On a
+    model's surface they keep their shape where the texture is stretched"""
+    scale = 4
+    full = size * scale
+    v, u = (np.mgrid[0:full, 0:full] + 0.5) / full * cfg["across"]
+    grid = np.array([1.0, np.sqrt(3)])
+    at = np.stack([u, v], -1)
+    if surface is not None:
+        uv, flat, rates = surface
+        plates = cfg["across"] * np.median(rates[:, 0])
+        nearest = np.full((full, full), -np.inf)
+        turned = np.zeros((full, full, 2, 2), np.float32)
+        for corners, laid, rate in zip(uv * full, flat * plates, rates):
+            # A margin around each, for the texture's smaller levels
+            lo = np.maximum(np.floor(corners.min(0)).astype(int) - 6 * scale, 0)
+            hi = np.minimum(np.ceil(corners.max(0)).astype(int) + 6 * scale, full)
+            back = np.linalg.inv(np.stack([corners[1] - corners[0], corners[2] - corners[0]], -1))
+            y, x = np.mgrid[lo[1]:hi[1], lo[0]:hi[0]] + 0.5
+            ab = np.stack([x - corners[0, 0], y - corners[0, 1]], -1) @ back.T
+            away = np.minimum(np.minimum(ab[..., 0], ab[..., 1]), 1 - ab.sum(-1)) / np.abs(back).max()
+            box = np.s_[lo[1]:hi[1], lo[0]:hi[0]]
+            better = away > nearest[box]
+            nearest[box] = np.where(better, away, nearest[box])
+            warp = np.stack([laid[1] - laid[0], laid[2] - laid[0]], -1) @ back
+            at[box] = np.where(better[..., None], ab @ (laid[1:] - laid[0]) + laid[0], at[box])
+            turned[box] = np.where(better[..., None, None], warp.T * full / plates * rate[:, None], turned[box])
+    # Two offset grids of centres; the nearest one's cell is the hexagon
+    near = [np.round((at - o) / grid) * grid + o for o in (np.zeros(2), grid / 2)]
+    first = ((at - near[0]) ** 2).sum(-1) < ((at - near[1]) ** 2).sum(-1)
+    centre = np.where(first[..., None], near[0], near[1])
+    d = np.abs(at - centre)
+    edge = 0.5 - np.maximum(d[..., 0], d[..., 0] / 2 + d[..., 1] * np.sqrt(3) / 2)
+    # The slope of step() over the groove's width, straight away from the edge
+    width = cfg.get("groove", 0.12)
+    t = np.clip(edge / width, 0, 1)
+    slope = 6 * t * (1 - t) / width * cfg.get("depth", 0.05)
+    side = d[..., 0] >= d[..., 0] / 2 + d[..., 1] * np.sqrt(3) / 2
+    xy = np.where(side[..., None], [1.0, 0.0], [0.5, np.sqrt(3) / 2]) * np.sign(at - centre) * slope[..., None]
+    for i, key in enumerate(((12.9898, 78.233), (39.346, 11.135))):
+        xy[..., i] += (np.sin(centre @ np.array(key)) * 43758.5453 % 1 - 0.5) * cfg.get("tilt", 0.05)
+    if surface is not None:
+        # From the flat layout's axes to the texture's, as the shader reads them
+        xy = (turned @ xy[..., None])[..., 0]
+    return xy.reshape(size, scale, size, scale, 2).mean((1, 3)).astype(np.float32)
+
+
 def finish_normals(n, rgba, cfg, size, reflect=None):
     """Keep detail, drop the broad bulges a model's own shape already has"""
     xy = n[..., :2] / np.maximum(n[..., 2:3], 0.1)
@@ -546,6 +675,17 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         local = np.sqrt(blur((lum - soft) ** 2, rgba.shape[0] // 40)) / np.maximum(soft, 0.1)
         lo, hi = cfg["contrast"]
         xy *= (0.15 + 0.85 * step(lo, hi, resized(local, (h, w))))[..., None]
+    if "hex" in cfg.get("hull", {}):
+        # On the paint alone, not what glows in the same colours
+        glow = step(0.6, 0.75, resized(blur(rgba[..., :3].max(-1), rgba.shape[0] // 128), (h, w)))
+        on = resized(shell, (h, w)) * (1 - glow)
+        if "within" in cfg["hull"]["hex"]:
+            # Outlines of the pieces that have them, as u, v
+            pieces_on = Image.new("L", (w, h))
+            for outline in cfg["hull"]["hex"]["within"]:
+                ImageDraw.Draw(pieces_on).polygon([(u0 * w, v0 * h) for u0, v0 in outline], fill=255)
+            on = on * np.asarray(pieces_on, np.float32) / 255
+        xy = xy + hexagons(cfg["hull"]["hex"], h, cfg["hull"]["hex"].get("surface")) * on[..., None]
     if cfg.get("islands", True):
         # The rim of each piece is where the paint stops, not an edge of the model
         near = blur(background(rgba, cfg).astype(np.float32), rgba.shape[0] / 128)
@@ -684,6 +824,15 @@ def main():
             continue
         pixels = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi and "mirror" in cfg else None
         reflect = None if pixels is None else pixels[..., REFLECT_CHANNEL.get(args.halo_version, 2)]
+        hexes = cfg.get("hull", {}).get("hex", {})
+        if "model" in hexes:
+            # Laid out on the model itself, not its stretched texture
+            about = ("--halo-version", args.halo_version, "-c")
+            kind = "mode" if args.halo_version == "xbox" else "mod2"
+            mesh = volta(args.volta, map_path, *about, kind, "-n", hexes["model"], "--dump-meshes")
+            mesh = next(m for m in mesh.split(f"=== [{kind}] ") if m.startswith(hexes["model"] + " id="))
+            xyz, uv = model_triangles(mesh, tag, volta(args.volta, map_path, *about, "soso"))
+            hexes["surface"] = unrolled(xyz, uv, hexes["within"])
         repeats = DETAIL_REPEATS if cfg.get("detail_map") else 1
         rg = model_normals(rgba, cfg, deepbump, args.normal_size // repeats, reflect)
         rg = np.tile(rg, (repeats, repeats, 1))
