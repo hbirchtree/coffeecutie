@@ -1344,6 +1344,19 @@ struct debounced_button_t
         previous = current;
         current  = false;
     }
+
+    /* Held, it presses again after a moment, and later faster. `held` is how
+     * long it has been, kept by the caller; call once a frame */
+    bool repeats(libc_types::f32& held, libc_types::f32 dt) const
+    {
+        constexpr libc_types::f32 after = .4f, every_slow = .12f, fast_after = 1.6f, every_fast = .04f; /* s */
+        libc_types::f32 const before = held;
+        held = current ? held + dt : 0.f;
+        if(held < after)
+            return false;
+        libc_types::f32 const every = held < fast_after ? every_slow : every_fast;
+        return std::floor((held - after) / every) != std::floor((before - after) / every);
+    }
 };
 
 struct PlayerInput
