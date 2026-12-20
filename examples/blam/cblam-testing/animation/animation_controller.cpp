@@ -485,13 +485,16 @@ struct AnimationController
 
         /* Brief gaps (steps, seams) are not a fall */
         walker.air_time = grounded ? 0.f : walker.air_time + dt;
-        if(walker.state != walker_t::air && walker.air_time > air_delay &&
-           st[Slot::airborne] >= 0)
+        /* The tag's "lean" animations are a leap's */
+        auto const* actor   = p.template get<Actor>(id);
+        bool const  leaping = actor && actor->leaping;
+        i32 const   aloft   = leaping && st[Slot::lean_airborne] >= 0 ? st[Slot::lean_airborne] : st[Slot::airborne];
+        if(walker.state != walker_t::air && walker.air_time > (leaping ? 0.f : air_delay) && aloft >= 0)
         {
             walker.state      = walker_t::air;
             walker.fall_speed = 0.f;
             if(!custom_playing(id, anim))
-                anim.crossfade(graph, st[Slot::airborne], blend_time);
+                anim.crossfade(graph, aloft, blend_time);
         }
         if(walker.state == walker_t::air)
         {

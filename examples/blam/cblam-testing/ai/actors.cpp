@@ -290,6 +290,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             {
                 actor.swinging  = false;
                 actor.strike_in = 0.f;
+                actor.leaping   = false;
                 /* What it last walked at, it would keep walking at */
                 stop(p, ent.id(), actor);
                 actor.board = 0;
@@ -324,6 +325,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                     stop(p, ent.id(), actor);
                 continue;
             }
+            if(actor.leaping && in_leap(p, ent.id(), actor, model, *kind, physics.grounded, dt))
+                continue;
             /* A grenade coming: it runs from it, whatever it was doing, and
              * then takes up its command list or its fight again */
             if(kind->actor)
@@ -519,6 +522,15 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     static constexpr f32 stuck_time      = 2.f;  /* s between progress checks */
     static constexpr f32 stuck_distance  = .5f;  /* wu less than which is no progress */
     static constexpr f32 unstick_time    = .7f;  /* s spent stepping aside after stalling */
+    static constexpr f32 leap_gravity    = 9.81f / 3.048f; /* wu/s^2, as the physics world's */
+    static constexpr f32 leap_hop        = 1.f;  /* wu/s up, at the least: off a ledge too */
+    static constexpr f32 leap_drop       = 8.f;  /* wu down it leaps, my pick */
+    static constexpr f32 leap_higher     = 1.2f;  /* wu/s up, per arc tried over what is in the way */
+    static constexpr f32 leap_again      = .4f;  /* s until it tries anew after finding no way */
+    static constexpr f32 leap_short      = .4f;  /* wu short of its target it aims to land */
+    static constexpr f32 leap_height     = .4f;  /* wu over its feet, the arc is traced */
+    static constexpr f32 leap_step       = .1f;  /* s per traced segment */
+    static constexpr f32 leap_longest    = 4.f;  /* s */
     static constexpr std::string_view trigger_marker = "primary trigger";
 
     void think(
@@ -540,6 +552,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         actor.fire_in -= dt;
         actor.stance_in -= dt;
         actor.evade_in -= dt;
+        actor.leap_in -= dt;
         actor.state_in -= dt;
         actor.reposition_in -= dt;
         react(p, id, actor, status, actr);
@@ -674,6 +687,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             bool const strikes = actor.charging || actor.berserk || !holds_gun(p, id);
             bool const held    = holding(actor);
             bool const charge  = strikes || (!held && actor.position < 0);
+            /* A combat form leaps at whoever it sees, gun or no gun */
+            if(seen && !actor.no_melee && !(held && !strikes) &&
+               (strikes || kind.actor->type == blam::scn::actor_type_t::combat_form) &&
+               leap_at(p, id, actor, model, kind))
+                break;
             if(held && !strikes)
                 actor.goal = actor.post;
             else if(!strikes && actor.reposition_in <= 0.f)
@@ -3137,6 +3155,106 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             return nullptr;
         auto data = (*it).template data<blam::scn::unit_dialogue>(*s_magic);
         return data.has_value() ? data.value() : nullptr;
+    }
+
+    /* A target within its tag's leaping range, or that far out and below:
+     * by its chance it jumps there, if nothing is in the way of the arc.
+     * "melee leap ballistic" is not understood, and not used */
+    bool leap_at(Proxy& p, u64 id, Actor& actor, Model const& model, kind_t const& kind)
+    {
+        auto const& tag     = kind.actor->berserk;
+        auto const* physics = p.template get<ObjectPhysics>(id);
+        auto const* target  = p.template get<Model>(actor.target);
+        if(actor.leap_in > 0.f || actor.swinging || tag.melee_leap_velocity <= 0.f || !target || !physics ||
+           !physics->grounded || physics->flying)
+            return false;
+        Vecf3 to       = target->position - model.position;
+        f32 const up   = to.z;
+        to.z           = 0.f;
+        f32 const flat = glm::length(to);
+        if(flat < tag.melee_leap_range.x || flat > tag.melee_leap_range.y || up < -leap_drop)
+            return false;
+        /* As fast as its tag says over the ground, rising enough to come
+         * down on the target; slower where that would be no jump at all */
+        f32 const fastest = tag.melee_leap_velocity * tick_rate;
+        f32 const reach   = flat - leap_short;
+        f32       pace    = fastest;
+        f32       time    = reach / pace;
+        f32       rise    = up / time + .5f * leap_gravity * time;
+        auto const rising = [&](f32 speed) {
+            rise = speed;
+            time = (rise + std::sqrt(std::max(rise * rise - 2.f * leap_gravity * up, 0.f))) / leap_gravity;
+            pace = std::min(fastest, reach / time);
+        };
+        if(rise > fastest)
+            return false;
+        if(rise < leap_hop)
+            rising(leap_hop);
+        actor.leap_in = std::max(tag.melee_attack_delay, .5f);
+        if(!chance(tag.melee_leap_chance))
+            return false;
+        /* Over a railing or a ledge's edge it jumps higher */
+        while(!arc_clear(p, id, actor, model.position, to / flat * pace, rise, time))
+        {
+            if(rise + leap_higher > fastest)
+            {
+                /* Nearer the edge, or past what it is, it may do */
+                actor.leap_in = leap_again;
+                return false;
+            }
+            rising(rise + leap_higher);
+        }
+        Vecf3 const way = to / flat * pace;
+        Physics::Event    ev{Physics::Event::Velocity};
+        Physics::Velocity off{.entity_id = id, .velocity = way, .preserve_z = true, .jump = rise, .tick = m_tick_no};
+        p.template subsystem<PhysicsBus>().process(ev, &off);
+        actor.leaping   = true;
+        actor.leap      = {way.x, way.y, rise};
+        actor.leap_time = 0.f;
+        actor.moving    = true;
+        return true;
+    }
+
+    /* Nothing but the target along a jump's arc, up to where it lands */
+    bool arc_clear(Proxy& p, u64 id, Actor const& actor, Vecf3 const& from, Vecf3 const& way, f32 rise, f32 time)
+    {
+        auto const at = [&](f32 t) {
+            return from + way * t + Vecf3{0.f, 0.f, leap_height + rise * t - .5f * leap_gravity * t * t};
+        };
+        for(f32 t = 0.f; t < time; t += leap_step)
+        {
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{.from = at(t), .to = at(std::min(t + leap_step, time)), .ignore = id};
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            if(ray.hit)
+                return ray.entity_id != 0 && ray.entity_id == actor.target;
+        }
+        return true;
+    }
+
+    /* Carried on by its leap until it is down, striking at what it reaches.
+     * False once it has landed */
+    bool in_leap(Proxy& p, u64 id, Actor& actor, Model& model, kind_t const& kind, bool grounded, f32 dt)
+    {
+        actor.leap_time += dt;
+        /* Ground felt on the way up is what it left */
+        if((grounded && actor.leap_time > actor.leap.z / leap_gravity) || actor.leap_time > leap_longest)
+        {
+            actor.leaping = false;
+            stop(p, id, actor);
+            return false;
+        }
+        Physics::Event    ev{Physics::Event::Velocity};
+        Physics::Velocity on{.entity_id = id, .velocity = {actor.leap.x, actor.leap.y, 0.f}, .preserve_z = true, .tick = m_tick_no};
+        p.template subsystem<PhysicsBus>().process(ev, &on);
+        if(auto const* target = p.template get<Model>(actor.target); target && alive(p, actor.target))
+        {
+            actor.last_seen = target->position;
+            turn(actor, model, actor.last_seen, dt, true);
+            if(kind.variant && kind.actor)
+                strike(p, id, actor, model, kind);
+        }
+        return true;
     }
 
     /* Within arm's reach of its target it strikes with what it holds */
