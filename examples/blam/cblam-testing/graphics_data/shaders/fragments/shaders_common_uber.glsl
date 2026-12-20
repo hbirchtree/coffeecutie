@@ -602,6 +602,22 @@ vec2 parallax_aspect()
     return density / max(max(density.x, density.y), 1e-12);
 }
 
+#if USE_NORMALMAP == 1
+/* A TexturePack normal map, in world space by the frame above */
+vec3 pack_normal(in uint map_id, in vec2 offset, in Material mat)
+{
+    vec3 t, b, n;
+    parallax_frame(t, b, n);
+    vec2 xy = get_color_with_offset(map_id, offset, mat).ra * 2.0 - 1.0;
+    /* The atlas stops at its third level; past it bumps average out */
+    vec2  uv        = frag.tex * mat.maps[map_id].uv_scale;
+    vec2  texels    = vec2(textureSize(source_rg8, 0).xy) * mat.maps[map_id].atlas_scale;
+    float footprint = max(length(dFdx(uv) * texels), length(dFdy(uv) * texels));
+    xy *= min(1.0, 4.0 / max(footprint, 1e-4));
+    return normalize(t * xy.x + b * xy.y + n * sqrt(max(1.0 - dot(xy, xy), 0.0)));
+}
+#endif
+
 /* Where the view ray first meets one height map, as an offset in its uv;
  * each step jumps as far as the cone over the current texel allows, and far
  * enough that the last one reaches the bottom */
@@ -862,6 +878,9 @@ vec4 shader_environment(in Material mat)
     bool has_secondary = (uint(mat.maps[secondary_map_id].layer) >> 24) != 0u;
     bool has_bump      = (uint(mat.maps[bump_map_id].layer) >> 24) != 0u;
 
+    /* A TexturePack normal map of the base, for want of a bump map */
+    bool pack_bump     = ((mat.material.flags >> 24) & 0x1) != 0;
+
     vec2 scroll_uv = mat.material.input4.xy;
 
     /* Parallax: an offset in base uv where the view ray meets the height
@@ -913,7 +932,7 @@ vec4 shader_environment(in Material mat)
     vec4 secondary = get_color_with_offset(secondary_map_id, parallax * mat.maps[secondary_map_id].uv_scale, mat);
     base.rgb *= mix(0.75, 1.0, px_height);
 
-    if((flags & SENV_FLAG_ALPHA_TESTED) != 0u && has_bump)
+    if((flags & SENV_FLAG_ALPHA_TESTED) != 0u && has_bump && !pack_bump)
     {
         vec4 bump_texel = get_color(bump_map_id, mat);
         if(bump_texel.a < 0.05)
@@ -951,9 +970,14 @@ vec4 shader_environment(in Material mat)
 
 #if USE_NORMALMAP == 1
     /* The alpha test above still reads the bump map's alpha */
-    vec4 normal = has_bump && (render_flags & RENDER_FLAG_NO_BUMP) == 0
+    vec4 normal = has_bump && !pack_bump && (render_flags & RENDER_FLAG_NO_BUMP) == 0
         ? get_bump(bump_map_id, parallax * mat.maps[bump_map_id].uv_scale, mat)
         : vec4(0, 0, 1, dot(vec3(0, 0, 1), light_direction()));
+    if(pack_bump && (render_flags & RENDER_FLAG_NO_BUMP) == 0)
+    {
+        vec3 ts = normalize(transpose(tbn_matrix()) * pack_normal(bump_map_id, parallax, mat));
+        normal  = vec4(ts, dot(ts, light_direction()));
+    }
     if(px_weight >= 0.0)
     {
         /* Terrain slope from its heights, into the vertex tangent frame; a
@@ -1503,16 +1527,7 @@ vec4 shader_model(in Material mat)
     if((render_flags & RENDER_FLAG_MODEL_NORMALS) != 0 && (render_flags & RENDER_FLAG_NO_BUMP) == 0 &&
        mat.material.input12.x > 0.0)
     {
-        vec3 t, b, n;
-        parallax_frame(t, b, n);
-        vec2 xy = get_color(normal_map_id, mat).ra * 2.0 - 1.0;
-        /* The atlas stops at its third level; past it bumps average out */
-        vec2  uv        = frag.tex * mat.maps[normal_map_id].uv_scale;
-        vec2  texels    = vec2(textureSize(source_rg8, 0).xy) * mat.maps[normal_map_id].atlas_scale;
-        float footprint = max(length(dFdx(uv) * texels), length(dFdy(uv) * texels));
-        xy *= min(1.0, 4.0 / max(footprint, 1e-4));
-        vec3 ts = vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
-        surface_normal = normalize(t * ts.x + b * ts.y + n * ts.z);
+        surface_normal = pack_normal(normal_map_id, vec2(0), mat);
     }
 #endif
     vec4 multi = get_color(multi_map_id, mat);
