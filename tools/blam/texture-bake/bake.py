@@ -535,6 +535,10 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         # Polished parts are smooth; only what the artists left dull has relief
         lo, hi = cfg["mirror"]
         xy *= (1 - step(lo, hi, resized(blur(reflect, reflect.shape[0] // 256), (h, w))))[..., None]
+    if "hull" in cfg:
+        # Painted shell is smooth, told by its colour; the machinery in it is not
+        shell = hue_mask(rgba, 512, cfg["hull"])[..., 0] / 255.0
+        xy *= (1 - (1 - cfg["hull"].get("keep", 0.2)) * resized(shell, (h, w)))[..., None]
     if "contrast" in cfg:
         # Folds only where the paint has them: local contrast of the shading
         lum = blur(rgba[..., :3].mean(-1), rgba.shape[0] // 256)
