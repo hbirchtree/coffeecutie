@@ -64,6 +64,8 @@
     "weapons\\*fuel*": {"mirror": [0.12, 0.32], "relief": 0.35, "core": 0.2, "denoise": 1, "detail": 1.0, "highpass": 24, "blank": 0.03},
     "weapons\\*": {"relief": 0.35, "core": 0.2, "denoise": 1, "detail": 1.0, "highpass": 24, "blank": 0.03, "surface": {"scatter": [0, 0, 0], "strength": 0, "sheen": 0.12, "power": 16}},
     "vehicles\\warthog\\bitmaps\\warthog tires": {"relief": 0.5, "detail": 1.0, "highpass": 12, "surface": {"scatter": [0, 0, 0], "strength": 0, "sheen": 0.15, "power": 8}},
+    "vehicles\\scorpion\\bitmaps\\scorpion_treads": {"relief": 0.5, "detail": 1.0, "highpass": 12, "surface": {"scatter": [0, 0, 0], "strength": 0, "sheen": 0.15, "power": 8}},
+    "vehicles\\scorpion\\bitmaps\\scorpion_body": {"relief": 0.36, "core": 0.28, "denoise": 1, "detail": 1.0, "highpass": 32, "islands": false, "scuffs": {"scratch": 0.004, "dent": 0.5}, "surface": {"scatter": [0, 0, 0], "strength": 0, "sheen": 0.1, "power": 16}},
     "characters\\hunter\\bitmaps\\fuel_gun": {"mirror": [0.12, 0.32]},
 
     "characters\\floodcarrier\\*": {"relief": 0.45, "detail": 0.6, "highpass": 16, "islands": false, "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6, "sheen": 0.35, "power": 32, "mask": "flesh"}},
