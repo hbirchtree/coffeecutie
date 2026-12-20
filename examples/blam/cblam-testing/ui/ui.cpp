@@ -1609,6 +1609,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         }
         if(screen.stack.empty())
             return;
+        if(auto const& top = screen.stack.back(); m_data && !top.keyboard && top.page.empty())
+        {
+            auto const* item = top.canvas.empty() ? find_item(top.widget) : nullptr;
+            if(m_data->grabbed(item ? std::string_view(item->tag_name) : std::string_view(top.canvas), nav.action))
+                return;
+        }
         if(auto const* canvas = m_data ? m_data->canvas(screen.stack.back().canvas) : nullptr)
         {
             navigate_canvas(screen, *canvas, nav.action);
@@ -3339,7 +3345,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 for(auto const& entity : e.select<UIScreen>())
                     if(auto& screen = e.ref<Proxy>(entity.id()).get<UIScreen>();
                        screen.accepts(open.seat_idx) && !screen.stack.empty() && m_keyboard.valid())
-                        ask_password(screen, join_password_function);
+                    {
+                        if(auto const ask = asks_text(open.ask))
+                            ask_text(screen, open.ask, ask->first, ask->second);
+                        else
+                            ask_password(screen, open.ask);
+                    }
                 continue;
             }
             bool const canvas = m_data->canvas(open.widget) != nullptr;
