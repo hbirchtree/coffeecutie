@@ -1369,6 +1369,7 @@ struct PlayerInput
     debounced_button_t start{};
     debounced_button_t accept{};
     debounced_button_t back{};
+    debounced_button_t cancel{}; /*!< B in play, for prompts that name it */
     debounced_button_t option{};
     debounced_button_t option_2{};
     debounced_button_t copy{};
@@ -1453,6 +1454,7 @@ struct PlayerInput
         option_2.frame_end();
         copy.frame_end();
         pick_map.frame_end();
+        cancel.frame_end();
         back.frame_end();
         accept.frame_end();
         left.frame_end();

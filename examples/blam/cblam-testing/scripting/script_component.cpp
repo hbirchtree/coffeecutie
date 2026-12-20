@@ -3747,9 +3747,9 @@ struct BlamScript
             m_tests.down    = std::max(m_tests.down, -pitch);
             m_tests.action |= input.intent.use;
             /* Presses; the controller has ended its frame, leaving what was
-             * held in `previous`. B melees in play, and backs out too. */
+             * held in `previous` */
             m_accept_button = input.accept.previous;
-            m_back_button   = input.back.previous || input.melee.previous;
+            m_back_button   = input.back.previous || input.cancel.previous;
             m_tests.accept |= static_cast<bool>(m_accept_button);
             m_skip.pressed = m_skip.pressed || (m_skip.open && static_cast<bool>(m_accept_button));
             m_tests.back |= static_cast<bool>(m_back_button);

@@ -257,7 +257,7 @@ struct PlayerController
                                                       NetworkState::ClientState::None;
                 if(!over)
                     m_postgame_sent = false;
-                else if(!info.is_remote() && !m_postgame_sent && (pick || input.back || input.melee))
+                else if(!info.is_remote() && !m_postgame_sent && (pick || input.back || input.cancel))
                 {
                     m_postgame_sent = true;
                     postgame        = PostgameChoiceEvent{.pick_game = pick};
@@ -505,10 +505,9 @@ struct PlayerController
         bool const keyboard = cam.keyboard.enabled;
         bool const in_menu =
             input.input_mode == PlayerInput::input_mode_t::menu;
-        CIControllerState const state =
-            pad ? in_menu ? pad_state(*controllers, *cam.controller.index, coarse)
-                          : laid_out(pad_state(*controllers, *cam.controller.index, coarse), input)
-                : CIControllerState{};
+        CIControllerState const as_labelled =
+            pad ? pad_state(*controllers, *cam.controller.index, coarse) : CIControllerState{};
+        CIControllerState const state = pad && !in_menu ? laid_out(as_labelled, input) : as_labelled;
         auto const& b   = state.buttons.e;
         auto        key = [&input](u16 k) {
             return StandardCamera::has_key(input.keys, k);
@@ -558,7 +557,9 @@ struct PlayerController
         if(pad)
         {
             input.start |= b.start;
-            input.accept |= b.a;
+            /* Prompts name A and B, whatever the layout plays with */
+            input.accept |= as_labelled.buttons.e.a;
+            input.cancel |= !in_menu && as_labelled.buttons.e.b;
             input.option |= b.y;
             input.option_2 |= b.x;
             input.copy |= b.b_l;
@@ -602,6 +603,7 @@ struct PlayerController
             input.reload |= key(CK_r);
             input.grenade_switch |= key(CK_g);
             input.melee |= key(CK_f);
+            input.cancel |= key(CK_f);
             input.flashlight |= key(CK_q);
             input.zoom |= key(CK_z) || (input.mouse_buttons & CIMouseButtonEvent::MiddleButton) != 0;
             /* Grabs in forge, throws in physics mode */
