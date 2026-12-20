@@ -1,7 +1,7 @@
 # GameCube MCP server
 
 Gives Claude the console in the test rig: runs a build on it, reads its log,
-looks at its screen, presses its buttons. Python's standard library only, and
+looks at its screen, presses its buttons, debugs it. Python's standard library only, and
 `ffmpeg` for the screen.
 
 ```sh
@@ -14,6 +14,8 @@ claude mcp add gamecube -- python3 /path/to/tools/gamecube/mcp/server.py
 | `log`, `wait_for` | What Swiss and the program print to the USB Gecko |
 | `screenshot` | The capture card's picture, several seconds behind |
 | `press`, `hold` | The pad in port 1 |
+| `debug`, `gdb`, `wait_stop`, `interrupt`, `detach` | gdb on the program, below |
+| `core_dump` | Its memory and registers to a file, about 2 min 20 s |
 | `power`, `status`, `release` | |
 
 It needs the rig's Pico with its USB Gecko in slot B
@@ -32,6 +34,7 @@ environment wins.
 | `RIG_HOST` | The rig's Pico |
 | `VIDEO_HOST` | The capture, anything `ffmpeg` opens |
 | `GC_FSP_DIR` | What FSP shares; `/tmp/fsp_root` |
+| `GC_GDB` | `powerpc-eabi-gdb`, else from `PATH` or a `multi_build` upwards of here |
 | `GC_IDLE_MINUTES` | Let go of the console after this long unused; 10, 0 for never |
 | `GC_POWER` | What switches it on and off, below |
 
@@ -46,6 +49,22 @@ environment wins.
 Another is a class with `on()` and `off()` in `power.py`. Whether the console
 is on comes from the Pico, whatever switches it.
 
+## gdb
+
+For programs that take gdb on a USB Gecko, as BlamGX does. `debug` attaches to
+what runs, and `run` with `debug` right as it starts, so that a crash stops in
+gdb: `wait_stop` then has the backtrace. `gdb` takes any command; after
+`continue` the program runs on between calls, and `interrupt` is Ctrl-C.
+
+`run` keeps its own copy of the `.elf` beside the `.dol`, if the code in both
+is the same, so a rebuild doesn't get in the way. Release builds have function
+names only.
+
+gdb connects to this server, which passes it on to the Gecko and picks the
+log out, so `log` and `wait_for` work as usual. `core_dump` of a program
+stopped in gdb leaves it stopped there; of a running one, running. Open the
+file with `gccore.py serve`.
+
 ## One at a time, and off again
 
 A server takes the console with its first tool that does something, and others
@@ -54,5 +73,5 @@ are told who has it. It gives it back on `release`, when unused for
 had switched it on. If a server dies first, the next one to start does that.
 A console that someone else switched on is left on.
 
-The Gecko has one connection too: `rig.py log`, `gdb` and `gccore.py` can't
-connect while a server has the console, nor it while they are.
+The Gecko has one connection too: `rig.py log`, another `gdb` and `gccore.py`
+can't connect while a server has the console, nor it while they are.

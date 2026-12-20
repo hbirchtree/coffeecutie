@@ -4,12 +4,14 @@ README.md."""
 
 import base64
 import json
+import re
 import select
 import signal
 import sys
 import time
 
 from console import Console, ConsoleError
+from gdb import GdbError
 from power import PowerError
 
 TOOLS = {}
@@ -47,6 +49,9 @@ STRING = {"type": "string"}
 def status(c):
     c.pump()
     state = c.status()
+    g = c.gdb
+    state |= {"gdb": "not attached" if not (g and g.attached()) else
+              "attached, running" if g.running else "attached, stopped"}
     state |= {"program": c.program, "ours": c.lock is not None,
               "log_position": c.log_end(), "power_control": c.power_name}
     if (left := c.idle_left()) is not None:
@@ -61,9 +66,12 @@ def status(c):
       dol={**STRING, "description": "Path of the .dol"},
       wait_for={**STRING, "default": "", "description":
                 "Regular expression to wait for in its log, e.g. 'fps='"},
-      timeout_s={**NUMBER, "default": 60, "description": "How long to wait for that"})
-def run(c, dol, wait_for="", timeout_s=60):
-    at, first, found = c.run(dol, wait_for or None, timeout_s)
+      timeout_s={**NUMBER, "default": 60, "description": "How long to wait for that"},
+      debug={"type": "boolean", "default": False, "description":
+             "Attach gdb as it starts and let it go on, so that a crash stops in gdb"
+             " (then `wait_stop`). Needs the .elf of the same build beside the .dol"})
+def run(c, dol, wait_for="", timeout_s=60, debug=False):
+    at, first, found = c.run(dol, wait_for or None, timeout_s, debug)
     said = f"Running; its log starts at position {at} with: {first}\n"
     if wait_for:
         said += (f"Matched: {found}\n" if found is not None
@@ -79,7 +87,6 @@ def run(c, dol, wait_for="", timeout_s=60):
       lines={**WHOLE, "default": 100, "description": "At most this many, the latest"},
       match={**STRING, "default": "", "description": "Only lines with this regular expression"})
 def log(c, since=-1, lines=100, match=""):
-    import re
     c.open_gecko()
     c.pump(0.1)
     kept = c.log_from(max(since, 0)).rstrip("\n").split("\n")
@@ -146,6 +153,85 @@ def hold(c, x=0, y=0, c_x=0, c_y=0, l=0, r=0, buttons=(), ms=500):
     return [text(f"Held for {ms} ms")]
 
 
+STOPS = ("It is stopped until `gdb` is given `continue`, or `detach`.")
+
+
+def where(c, stops=None):
+    g = c.debugger()
+    if g.running:
+        return "It runs."
+    return f"Stopped: {g.stop or 'it was already'}\n{g.command('bt 25')}{STOPS}"
+
+
+@tool("Attaches gdb to the program that runs on the console, which stops it. What `run`"
+      " started is known; for another give its .elf.",
+      elf={**STRING, "default": "", "description": "Path of the program's .elf"})
+def debug(c, elf=""):
+    c.debug(elf or None)
+    return [text(where(c))]
+
+
+@tool("A command as typed in gdb, and what it printed: bt, info registers, break, x/8i"
+      " $pc, thread apply all bt. After one that lets the program run (continue, next,"
+      " finish) it waits 2 s for it to stop again; if it hasn't, `wait_stop` or"
+      " `interrupt`. The console's stub can't write memory or registers. Release builds"
+      " have function names only.",
+      command=STRING,
+      timeout_s={**NUMBER, "default": 20})
+def gdb(c, command, timeout_s=20):
+    g = c.debugger()
+    if g.running:
+        raise ConsoleError("it runs: `interrupt` it or `wait_stop` first")
+    stops = g.stops
+    said = g.command(command, timeout_s)
+    if g.running:
+        g.wait(lambda: not g.running, 2)
+    if not g.attached():
+        said += "\nIt is no longer attached."
+    elif g.running:
+        said += "\nIt runs."
+    elif g.stops != stops:
+        said += f"\nStopped: {g.stop}"
+    return [text(said.strip() or "(nothing printed)")]
+
+
+@tool("Waits for the program in gdb to stop, at a breakpoint or a crash; its backtrace.",
+      timeout_s={**NUMBER, "default": 60})
+def wait_stop(c, timeout_s=60):
+    g = c.debugger()
+    if not g.wait(lambda: not g.running, timeout_s):
+        raise ConsoleError(f"still running after {timeout_s} s")
+    return [text(where(c))]
+
+
+@tool("Stops the program in gdb where it is, as Ctrl-C does: at its next frame or log"
+      " line.", timeout_s={**NUMBER, "default": 10})
+def interrupt(c, timeout_s=10):
+    if not c.debugger().interrupt(timeout_s):
+        raise ConsoleError(f"it didn't stop in {timeout_s} s: it is busy with something"
+                           " that neither draws nor logs")
+    return [text(where(c))]
+
+
+@tool("Takes gdb off the program, which goes on.")
+def detach(c):
+    g = c.debugger()
+    if g.running and not g.interrupt(10):
+        raise ConsoleError("it can't be stopped to take gdb off it")
+    g.command("detach")
+    c.close_gdb()
+    return [text("Detached; it goes on")]
+
+
+@tool("Saves the program's memory (24 MiB) and all threads' registers to a file, in"
+      " about 2 min 20 s. It may be running, and then goes on after, or stopped in gdb,"
+      " and then stays so. Opened with tools/gamecube/gccore.py serve.",
+      path={**STRING, "description": "The file to write"})
+def core_dump(c, path):
+    import os
+    return [text(c.core_dump(os.path.abspath(os.path.expanduser(path))))]
+
+
 @tool("Switches the console on or off, or both. `run` does what it needs of this"
       " itself.", action={**STRING, "enum": ["on", "off", "restart"]})
 def power(c, action):
@@ -169,8 +255,9 @@ def answer(console, method, params):
                 "serverInfo": {"name": "gamecube", "version": "0.1"},
                 "instructions":
                 "The real GameCube in the test rig. `run` a .dol, watch it with `log`,"
-                " `wait_for` and `screenshot`, drive it with `press` and `hold`, and"
-                " `release` the console when done. One user at a time."}
+                " `wait_for` and `screenshot`, drive it with `press` and `hold`, debug it"
+                " with `debug` and `gdb`, and `release` the console when done. To look"
+                " into a crash `run` it with debug. One user at a time."}
     if method == "ping":
         return {}
     if method == "tools/list":
@@ -183,7 +270,8 @@ def answer(console, method, params):
             content = f(console, **params.get("arguments") or {})
             console.used = time.monotonic()
             return {"content": content}
-        except (ConsoleError, PowerError, OSError, TypeError, ValueError) as e:
+        except (ConsoleError, GdbError, PowerError, OSError, TypeError, ValueError,
+                re.error) as e:
             return {"content": [text(f"{type(e).__name__}: {e}"
                                      if isinstance(e, (TypeError, ValueError, OSError))
                                      else str(e))], "isError": True}
@@ -219,12 +307,13 @@ def main():
         while True:
             # The log is taken in meanwhile, and the console let go when idle
             ready, _, _ = select.select(
-                [sys.stdin.buffer, *([console.gecko] if console.gecko else [])], [], [],
-                console.idle_left())
+                [sys.stdin.buffer, *console.sources()], [], [], console.idle_left())
             if console.idle_left() == 0:
                 console.release()
-            if console.gecko in ready:
+            try:
                 console.pump()
+            except (GdbError, OSError):
+                pass  # the next call finds gdb gone
             if sys.stdin.buffer not in ready:
                 continue
             data = sys.stdin.buffer.raw.read(65536)
