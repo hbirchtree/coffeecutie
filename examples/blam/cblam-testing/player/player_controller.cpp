@@ -179,6 +179,7 @@ struct PlayerController
                 worn.insert(pick);
             }
         }
+        resume_view(p);
         std::optional<PostgameChoiceEvent> postgame;
         for(auto player : p.select<
                           PlayerCamera,
@@ -777,6 +778,12 @@ struct PlayerController
         case seat_t::freecam:
             if(!info.permissions.spectator || !orbit(p, input, cam, net, !in_menu))
                 route_freecam(input, cam, info, net, !in_menu);
+            /* The zoom button has nothing to zoom here: it holds the world still */
+            if(!in_menu && input.zoom)
+            {
+                m_view_paused = !p.template subsystem<TickClock>().paused();
+                pause_for_menus(p);
+            }
             break;
         }
 
@@ -816,7 +823,20 @@ struct PlayerController
         input.accel    = 1.f;
     }
 
-    /* A local game stands still while any seat has its menu open, as does
+    /* Back in a body, the world goes on */
+    void resume_view(Proxy& p)
+    {
+        if(!m_view_paused)
+            return;
+        for(auto ent : p.select<PlayerInfo>())
+            if(auto const& info = ent.template get<PlayerInfo>(); !info.is_remote() && seat_of(info) == seat_t::freecam)
+                return;
+        m_view_paused = false;
+        pause_for_menus(p);
+    }
+
+    /* A local game stands still while any seat has its menu open or holds
+     * it still from freecam, as does
      * a hosted one with nobody joined or a hosted campaign, whose clients
      * follow its clock; a multiplayer game with peers runs on */
     void pause_for_menus(Proxy& p)
@@ -829,7 +849,7 @@ struct PlayerController
             for(auto ent : p.select<PlayerInfo>())
                 if(ent.template get<PlayerInfo>().is_remote())
                     return;
-        bool in_menu = p.subsystem<GameState>().film_paused;
+        bool in_menu = p.subsystem<GameState>().film_paused || m_view_paused;
         for(auto ent : p.select<PlayerInput>())
             in_menu |= ent.template get<PlayerInput>().input_mode == PlayerInput::input_mode_t::menu;
         GameEvent            ev{.type = GameEvent::SimulationPause};
@@ -1295,6 +1315,7 @@ struct PlayerController
     std::array<menu_pad_t, 4> m_pads{};
     std::map<u64, menu_held_t> m_menu_held;
     f32                        m_frame_dt{0.f};
+    bool                       m_view_paused{false}; /*!< Held still from freecam or Forge */
 };
 
 void alloc_player_controller(compo::EntityContainer& e)
