@@ -128,7 +128,15 @@ struct PlayerController
         /* A cutscene's single view covers the whole window */
         auto const cutscene = cutscene_seat(p, p.template subsystem<CinematicState>().playing);
         auto const& profiles = p.template subsystem<PlayerProfile>();
-        auto const& lobby    = p.template subsystem<LocalLobby>();
+        auto&       lobby    = p.template subsystem<LocalLobby>();
+        if(lobby.keyboard_apart && !lobby.keyboard_joined())
+        {
+            u32 const pads = controllers ? controllers->count() : 0;
+            lobby.keyboard_slot =
+                pads > 0 && pads < lobby.joined.size() ? std::optional{pads} : std::nullopt;
+        }
+        m_keys_apart = lobby.keyboard_apart && lobby.keyboard_slot &&
+                       p.template subsystem<GameState>().kind == GameState::kind_t::none;
         for(auto player : p.select<PlayerCamera, PlayerInfo>())
         {
             auto [cam, info] = player.components();
@@ -137,7 +145,8 @@ struct PlayerController
             /* The seat's profile decides how its stick looks */
             if(!info.is_remote())
             {
-                auto const&          profile  = profiles.at(lobby.profile_of(cam.controller.index.value_or(info.seat_idx)));
+                auto const&          profile  = profiles.at(lobby.profile_of(
+                    lobby.slot_of(cam.keyboard.enabled, cam.controller.index, info.seat_idx)));
                 auto const&          controls = profile.controls;
                 if(!info.bot)
                     info.color = profile.color;
@@ -198,7 +207,8 @@ struct PlayerController
                     by_tick ? tick_dt : dt,
                     info.mode.physics,
                     recording,
-                    info.offered.weapon != 0);
+                    info.offered.weapon != 0,
+                    m_keys_apart);
                 if(by_tick && controllers && cam.controller.index)
                     look_past_tick(p, player.id(), input, cam, *controllers, recording);
                 /* Freecam's step is for one reference frame: as many as time
@@ -498,13 +508,14 @@ struct PlayerController
         duration const&                        dt,
         bool                                   physics,
         bool                                   coarse,
-        bool                                   weapon_offered)
+        bool                                   weapon_offered,
+        bool                                   keys_apart)
     {
         using namespace Coffee::Input;
         bool const pad      = controllers && cam.controller.index.has_value();
-        bool const keyboard = cam.keyboard.enabled;
         bool const in_menu =
             input.input_mode == PlayerInput::input_mode_t::menu;
+        bool const keyboard = cam.keyboard.enabled && !(in_menu && keys_apart);
         CIControllerState const as_labelled =
             pad ? pad_state(*controllers, *cam.controller.index, coarse) : CIControllerState{};
         CIControllerState const state = pad && !in_menu ? laid_out(as_labelled, input) : as_labelled;
@@ -1261,29 +1272,60 @@ struct PlayerController
             pad.left |= buttons.p_left;
             pad.right |= buttons.p_right;
 
-            std::pair<debounced_button_t*, UINavigation::action_t> const
-                actions[] = {
-                    {&pad.accept, UINavigation::accept},
-                    {&pad.back, UINavigation::back},
-                    {&pad.option, UINavigation::option},
-                    {&pad.option_2, UINavigation::option_2},
-                    {&pad.copy, UINavigation::copy},
-                    {&pad.pick_map, UINavigation::pick_map},
-                    {&pad.up, UINavigation::up},
-                    {&pad.down, UINavigation::down},
-                    {&pad.left, UINavigation::left},
-                    {&pad.right, UINavigation::right},
-                };
-            if(repeats(pad.held.left, pad.left, m_frame_dt))
-                navigate(ui, idx, UINavigation::left);
-            if(repeats(pad.held.right, pad.right, m_frame_dt))
-                navigate(ui, idx, UINavigation::right);
-            for(auto const& [button, action] : actions)
-            {
-                if(*button)
-                    navigate(ui, idx, action);
-                button->frame_end();
-            }
+            drive_menu(ui, idx, pad);
+        }
+        using namespace Coffee::Input;
+        if(!m_keys_apart)
+        {
+            m_keys = {};
+            return;
+        }
+        for(auto player : p.select<PlayerCamera, PlayerInput>())
+        {
+            auto [cam, input] = player.components();
+            if(!cam.keyboard.enabled || input.input_mode != PlayerInput::input_mode_t::menu)
+                continue;
+            auto const key = [&held = input.keys](u16 k) { return StandardCamera::has_key(held, k); };
+            m_keys.accept |= key(CK_EnterCR);
+            m_keys.back |= key(CK_BackSpace);
+            m_keys.option |= key(CK_HTab);
+            m_keys.option_2 |= key(CK_x);
+            m_keys.copy |= key(CK_c);
+            m_keys.pick_map |= key(CK_m);
+            m_keys.up |= key(CK_Up);
+            m_keys.down |= key(CK_Down);
+            m_keys.left |= key(CK_Left);
+            m_keys.right |= key(CK_Right);
+            drive_menu(ui, *p.template subsystem<LocalLobby>().keyboard_slot, m_keys);
+            break;
+        }
+    }
+
+    /* A menu's presses, from what no seat reads */
+    void drive_menu(UIEventBus& ui, u32 idx, menu_pad_t& pad)
+    {
+        std::pair<debounced_button_t*, UINavigation::action_t> const
+            actions[] = {
+                {&pad.accept, UINavigation::accept},
+                {&pad.back, UINavigation::back},
+                {&pad.option, UINavigation::option},
+                {&pad.option_2, UINavigation::option_2},
+                {&pad.copy, UINavigation::copy},
+                {&pad.pick_map, UINavigation::pick_map},
+                {&pad.up, UINavigation::up},
+                {&pad.down, UINavigation::down},
+                {&pad.left, UINavigation::left},
+                {&pad.right, UINavigation::right},
+            };
+        if(repeats(pad.held.left, pad.left, m_frame_dt))
+            navigate(ui, idx, UINavigation::left);
+        if(repeats(pad.held.right, pad.right, m_frame_dt))
+            navigate(ui, idx, UINavigation::right);
+        for(auto const& [button, action] : actions)
+        {
+            if(*button)
+                navigate(ui, idx, action);
+            button->frame_end();
         }
     }
 
@@ -1315,6 +1357,8 @@ struct PlayerController
     std::map<u64, zoom_t>     m_zooms;
     static constexpr f32      zoom_rate = 25.f; /*!< Per second; most of the way in ~0.12 s */
     std::array<menu_pad_t, 4> m_pads{};
+    menu_pad_t                m_keys{};            /*!< The keyboard, in a quadrant of its own */
+    bool                      m_keys_apart{false};
     std::map<u64, menu_held_t> m_menu_held;
     f32                        m_frame_dt{0.f};
     bool                       m_view_paused{false}; /*!< Held still from freecam or Forge */
