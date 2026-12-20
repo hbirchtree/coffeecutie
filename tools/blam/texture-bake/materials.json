@@ -74,7 +74,7 @@
     "vehicles\\wraith\\bitmaps\\wraith": {"relief": 0.5, "core": 0.3, "denoise": 1, "detail": 1.0, "highpass": 32, "contrast": [0.28, 0.5], "islands": false, "hull": {"hue": [235, 380], "min_saturation": 0.2, "min_light": 0.06, "keep": 0.2, "hex": {"across": 56}}},
     "vehicles\\c gun turret\\bitmaps\\gun turret weapon": {"relief": 0.5, "core": 0.3, "denoise": 1, "detail": 1.0, "highpass": 32, "contrast": [0.28, 0.5], "islands": false, "hull": {"hue": [235, 380], "min_saturation": 0.2, "min_light": 0.06, "keep": 0.2, "hex": {"across": 24}}},
     "vehicles\\c gun turret\\bitmaps\\gun turret *": {"relief": 0.5, "core": 0.3, "denoise": 1, "detail": 1.0, "highpass": 32, "contrast": [0.28, 0.5], "islands": false, "hull": {"hue": [235, 380], "min_saturation": 0.2, "min_light": 0.06, "keep": 0.2}},
-    "vehicles\\c_dropship\\bitmaps\\c_dropship": {"relief": 0.5, "core": 0.3, "denoise": 1, "detail": 1.0, "highpass": 32, "contrast": [0.28, 0.5], "islands": false, "mirror": [0.35, 0.7]},
+    "vehicles\\c_dropship\\bitmaps\\c_dropship": {"relief": 0.5, "core": 0.3, "denoise": 1, "detail": 1.0, "highpass": 32, "contrast": [0.28, 0.5], "islands": false, "mirror": [0.35, 0.7], "hull": {"keep": 1.0, "hex": {"across": 80, "within": [[[0, 0.24], [0.1, 0.24], [0.14, 0.39], [0.74, 0.39], [0.74, 0.61], [0, 0.61]], [[0.555, 0.815], [0.925, 0.815], [0.925, 0.99], [0.555, 0.99]]]}}},
     "characters\\hunter\\bitmaps\\fuel_gun": {"mirror": [0.12, 0.32]},
 
     "characters\\floodcarrier\\*": {"relief": 0.45, "detail": 0.6, "highpass": 16, "islands": false, "surface": {"scatter": [1.0, 0.35, 0.2], "strength": 1.0, "wrap": 0.6, "sheen": 0.35, "power": 32, "mask": "flesh"}},
