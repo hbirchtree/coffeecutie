@@ -10,6 +10,7 @@
 #include "ticks.h"
 #include "types.h"
 
+#include <unordered_map>
 #include <coffee/core/debug/formatting.h>
 #include <magic_enum/magic_enum.hpp>
 #include <functional>
@@ -951,13 +952,34 @@ struct PhysicsSystem
     using type  = PhysicsSystem<V>;
     using Proxy = compo::proxy_of<PhysicsManifest<V>>;
 
+    using contact_list_t = std::vector<btPersistentManifold const*>;
+
+    /* Counts the comings and goings of contacts, for what is kept of them */
+    struct dispatcher_t : btCollisionDispatcher
+    {
+        using btCollisionDispatcher::btCollisionDispatcher;
+
+        btPersistentManifold* getNewManifold(btCollisionObject const* a, btCollisionObject const* b) override
+        {
+            revision++;
+            return btCollisionDispatcher::getNewManifold(a, b);
+        }
+        void releaseManifold(btPersistentManifold* manifold) override
+        {
+            revision++;
+            btCollisionDispatcher::releaseManifold(manifold);
+        }
+
+        u32 revision{0};
+    };
+
     PhysicsSystem()
     {
         /* After everything that moves bodies or asks the world questions;
          * PhysicsStep and PhysicsApply follow */
         this->priority = 3069;
         m_config       = std::make_unique<btDefaultCollisionConfiguration>();
-        m_dispatcher = std::make_unique<btCollisionDispatcher>(m_config.get());
+        m_dispatcher = std::make_unique<dispatcher_t>(m_config.get());
         m_broadphase = std::make_unique<btDbvtBroadphase>();
         m_solver     = std::make_unique<btSequentialImpulseConstraintSolver>();
         m_world      = std::make_unique<btDiscreteDynamicsWorld>(
@@ -2078,6 +2100,27 @@ struct PhysicsSystem
         return ground_under(body, bipeds_count) != nullptr;
     }
 
+    /* A body's own contacts, kept by body: going through the world's for
+     * each of hundreds of bodies costs more than stepping them */
+    contact_list_t const& contacts_of(btCollisionObject const& body) const
+    {
+        if(std::exchange(m_contacts_revision, m_dispatcher->revision) != m_dispatcher->revision)
+        {
+            for(auto& [_, list] : m_contacts)
+                list.clear();
+            for(int i = 0; i < m_dispatcher->getNumManifolds(); ++i)
+            {
+                btPersistentManifold const* manifold = m_dispatcher->getManifoldByIndexInternal(i);
+                m_contacts[manifold->getBody0()].push_back(manifold);
+                m_contacts[manifold->getBody1()].push_back(manifold);
+            }
+            std::erase_if(m_contacts, [](auto const& c) { return c.second.empty(); });
+        }
+        static contact_list_t const none;
+        auto const                  it = m_contacts.find(&body);
+        return it != m_contacts.end() ? it->second : none;
+    }
+
     /* What a body stands on */
     btCollisionObject const* ground_under(
         btRigidBody const& body, bool bipeds_count) const
@@ -2090,15 +2133,10 @@ struct PhysicsSystem
                       filter::CharacterFilter));
         };
 
-        auto* dispatcher = m_world->getDispatcher();
-        for(int i = 0; i < dispatcher->getNumManifolds(); ++i)
+        for(btPersistentManifold const* manifold : contacts_of(body))
         {
-            btPersistentManifold const* manifold =
-                dispatcher->getManifoldByIndexInternal(i);
             btCollisionObject const* a = manifold->getBody0();
             btCollisionObject const* b = manifold->getBody1();
-            if(a != &body && b != &body)
-                continue;
             if(!counts(a == &body ? b : a))
                 continue;
             for(int j = 0; j < manifold->getNumContacts(); j++)
@@ -3416,14 +3454,9 @@ struct PhysicsSystem
             return out;
         btRigidBody const* self    = body.world_body.get();
         btVector3 const    current = self->getLinearVelocity();
-        auto*              dispatcher = m_world->getDispatcher();
-        for(int i = 0; i < dispatcher->getNumManifolds(); ++i)
+        for(btPersistentManifold const* manifold : contacts_of(*self))
         {
-            btPersistentManifold const* manifold =
-                dispatcher->getManifoldByIndexInternal(i);
             bool const first = manifold->getBody0() == self;
-            if(!first && manifold->getBody1() != self)
-                continue;
             auto const* other = first ? manifold->getBody1() : manifold->getBody0();
             if(!other->hasContactResponse())
                 continue;
@@ -3464,13 +3497,9 @@ struct PhysicsSystem
         if(!m_world_body || !body.world_body)
             return std::nullopt;
         btRigidBody const* self       = body.world_body.get();
-        auto*              dispatcher = m_world->getDispatcher();
-        for(int i = 0; i < dispatcher->getNumManifolds(); ++i)
+        for(btPersistentManifold const* manifold : contacts_of(*self))
         {
-            btPersistentManifold const* manifold = dispatcher->getManifoldByIndexInternal(i);
             bool const first = manifold->getBody0() == self;
-            if(!first && manifold->getBody1() != self)
-                continue;
             if((first ? manifold->getBody1() : manifold->getBody0()) != m_world_body.get())
                 continue;
             for(int j = 0; j < manifold->getNumContacts(); j++)
@@ -4149,7 +4178,9 @@ struct PhysicsSystem
             return !oa || !ob || !oa->isStaticOrKinematicObject() || !ob->isStaticOrKinematicObject();
         }
     } m_pair_filter;
-    std::unique_ptr<btCollisionDispatcher>               m_dispatcher;
+    std::unique_ptr<dispatcher_t>                        m_dispatcher;
+    mutable std::unordered_map<btCollisionObject const*, contact_list_t> m_contacts;
+    mutable u32                                          m_contacts_revision{0};
     std::unique_ptr<btDbvtBroadphase>                    m_broadphase;
     std::unique_ptr<btSequentialImpulseConstraintSolver> m_solver;
     std::unique_ptr<btDiscreteDynamicsWorld>             m_world;
