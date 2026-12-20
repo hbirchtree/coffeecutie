@@ -272,6 +272,7 @@ struct program_t
         m_buffer_locations.clear();
         m_uniform_locations.clear();
         m_sampler_units.clear();
+        m_samplers_parked = false;
         m_explicit_uniform_state.clear();
         m_uniform_values.clear();
         m_block_bindings.clear();
@@ -702,6 +703,8 @@ struct program_t
     by_name<u32>                 m_uniform_locations;
     /* Unit each sampler uniform was last given; linking resets them */
     std::vector<std::pair<std::string, u32>> m_sampler_units;
+    /* Samplers no draw has set yet were given units of their own */
+    bool m_samplers_parked{false};
     /* Last value written per location; linking resets them */
     std::vector<std::vector<std::byte>> m_uniform_values;
     /* Binding point + 1 set per uniform block index; linking resets them */
