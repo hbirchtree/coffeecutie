@@ -230,6 +230,10 @@
             {
                 "source": "mesh/lightning.obj",
                 "name": "lightning"
+            },
+            {
+                "source": "mesh/cursed_portal.obj",
+                "name": "cursed_portal"
             }
         ],
         "text": [

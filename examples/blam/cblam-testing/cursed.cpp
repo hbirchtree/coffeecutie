@@ -15,6 +15,8 @@
 #include "coffee/graphics/apis/gleam/rhi_texture.h"
 #include "coffee/graphics/apis/gleam/rhi_vertex.h"
 #include "components.h"
+#include "crunched/loading_screen.h"
+#include "loading/blam_files.h"
 #include "network/networking.h"
 #include "data.h"
 #include "entity_container.h"
@@ -24,6 +26,7 @@
 #include "peripherals/typing/enum/graphics/shader_stage.h"
 #include "physics.h"
 #include "render/rendering.h"
+#include "selected_version.h"
 #include "caching/resource_creation.h"
 #include "types.h"
 #include <coffee/core/task_queue/task.h>
@@ -44,8 +47,13 @@
 namespace cursed {
 
 using RS2CacheLoaderManifest = compo::SubsystemManifest<
-    compo::type_list_t<PlayerCamera, PlayerInfo>,
-    compo::type_list_t<BlamResources, GameEventBus, NetworkState const>,
+    compo::type_list_t<PlayerCamera, PlayerInfo, Model>,
+    compo::type_list_t<
+        BlamResources,
+        GameEventBus,
+        NetworkState const,
+        LoadingStatus const,
+        BlamFiles<halo_version>>,
     compo::empty_list_t>;
 
 struct RS2CacheLoader
@@ -69,47 +77,51 @@ struct RS2CacheLoader
         /* The RS2 world lies far outside the Halo section's box */
         Physics::Event open{.type = Physics::Event::OpenBounds};
         physics.process(open, nullptr);
-        region_vao = api.alloc_vertex_array();
-        region_vao->alloc();
-        region_vao->add(
-            gfx::vertex_attribute{
-                .index = 0,
-                .value =
-                    {
-                        .offset = 0,
-                        .stride = sizeof(rs2::Vertex),
-                        .count  = 3,
-                    },
+        for(auto* vao : {&region_vao, &portal_vao})
+        {
+            auto& array = *vao;
+            array = api.alloc_vertex_array();
+            array->alloc();
+            array->add(
+                gfx::vertex_attribute{
+                    .index = 0,
+                    .value =
+                        {
+                            .offset = 0,
+                            .stride = sizeof(rs2::Vertex),
+                            .count  = 3,
+                        },
+                });
+            array->add(
+                gfx::vertex_attribute{
+                    .index = 1,
+                    .value =
+                        {
+                            .offset = sizeof(f32) * 3 + sizeof(u8) * 4,
+                            .stride = sizeof(rs2::Vertex),
+                            .count  = 2,
+                        },
+                });
+            array->add(
+                gfx::vertex_attribute{
+                    .index = 2,
+                    .value =
+                        {
+                            .offset = sizeof(f32) * 3,
+                            .stride = sizeof(rs2::Vertex),
+                            .count  = 4,
+                            .type   = semantic::type_t::u8,
+                            .flags =
+                                gfx::vertex_attribute::attribute_flags::packed |
+                                gfx::vertex_attribute::attribute_flags::normalized,
+                        },
+                });
+            array->set_attribute_names({
+                {"position", 0},
+                {"texcoord", 1},
+                {"color", 2},
             });
-        region_vao->add(
-            gfx::vertex_attribute{
-                .index = 1,
-                .value =
-                    {
-                        .offset = sizeof(f32) * 3 + sizeof(u8) * 4,
-                        .stride = sizeof(rs2::Vertex),
-                        .count  = 2,
-                    },
-            });
-        region_vao->add(
-            gfx::vertex_attribute{
-                .index = 2,
-                .value =
-                    {
-                        .offset = sizeof(f32) * 3,
-                        .stride = sizeof(rs2::Vertex),
-                        .count  = 4,
-                        .type   = semantic::type_t::u8,
-                        .flags =
-                            gfx::vertex_attribute::attribute_flags::packed |
-                            gfx::vertex_attribute::attribute_flags::normalized,
-                    },
-            });
-        region_vao->set_attribute_names({
-            {"position", 0},
-            {"texcoord", 1},
-            {"color", 2},
-        });
+        }
 
         vertex_buf = api.alloc_buffer(
             gfx::buffers::vertex,
@@ -741,6 +753,7 @@ struct RS2CacheLoader
 
     virtual void start_restricted(Proxy& p, time_point const&) final
     {
+        place_portals(p);
         update_centers(p);
         PlayerCamera* camera{};
         for(auto e : p.select<PlayerCamera, PlayerInfo>())
@@ -848,6 +861,200 @@ struct RS2CacheLoader
         last_region = to_rs2_region(camera->camera.position);
     }
 
+    using flag_t = blam::scn::multiplayer_flag;
+
+    /* Solid ground under a point: `body` is the region's, or 0 for the map */
+    std::optional<Vecf3> ground(Vecf2 at, f32 from, u64 body)
+    {
+        Physics::Event   ev{.type = Physics::Event::Raycast};
+        Physics::Raycast ray{.from = {at, from}, .to = {at, from - 30.f}};
+        physics.process(ev, &ray);
+        return ray.hit && ray.entity_id == body ? std::optional{ray.point} : std::nullopt;
+    }
+
+    /* Blood Gulch has a portal to Lumbridge, and Lumbridge one back: pairs of
+     * the map's own teleporter flags, so players go through, the server checks
+     * and Forge moves them as it does those */
+    void place_portals(Proxy& p)
+    {
+        if(p.template subsystem<LoadingStatus const>().loaded_map != LoadingStatus::loaded)
+            return;
+        auto& files = p.template subsystem<BlamFiles<halo_version>>();
+        if(portal_generation != files.load_generation)
+        {
+            portal_generation = files.load_generation;
+            portal_map        = files.container.internal_name() == "bloodgulch";
+            portals_placed    = false;
+        }
+        if(portal_map && !portals_placed)
+        {
+            Veci2 const region = to_rs2_region(lumbridge);
+            u64 const   body   = region_key(region.x, region.y);
+            struct end_t
+            {
+                Vecf2               at;
+                f32                 yaw;
+                flag_t::flag_type_t type;
+                u16                 channel;
+                bool                away; /*!< In Gielinor */
+            };
+            std::array<end_t, 4> const ends = {{
+                {gulch, gulch_yaw, flag_t::teleport_from, portal_there, false},
+                {lumbridge, lumbridge_yaw, flag_t::teleport_to, portal_there, true},
+                {lumbridge_path, lumbridge_path_yaw, flag_t::teleport_from, portal_back, true},
+                {gulch + heading(gulch_yaw) * portal_gap, gulch_yaw, flag_t::teleport_to, portal_back, false},
+            }};
+            std::vector<flag_t> flags;
+            for(auto const& end : ends)
+            {
+                auto const at = ground(end.at, end.away ? lumbridge_above : gulch_above, end.away ? body : 0);
+                if(!at)
+                    return;
+                flag_t flag{};
+                flag.pos        = *at;
+                flag.yaw        = end.yaw;
+                flag.type       = end.type;
+                flag.team_index = end.channel;
+                flags.push_back(flag);
+            }
+            files.netgame_flags.insert(files.netgame_flags.end(), flags.begin(), flags.end());
+            files.flags_revision++;
+            portals_placed = true;
+            cDebug("RS2: portal at {} {} {}", flags[0].pos.x, flags[0].pos.y, flags[0].pos.z);
+        }
+        if(portals_revision != files.flags_revision)
+        {
+            portals_revision = files.flags_revision;
+            build_portals(files.netgame_flags);
+            place_planes(p, files);
+        }
+    }
+
+    static Vecf2 heading(f32 yaw)
+    {
+        return {std::cos(yaw), std::sin(yaw)};
+    }
+
+    static bool is_portal(flag_t const& flag)
+    {
+        return flag.type == flag_t::teleport_from &&
+               (flag.team_index == portal_there || flag.team_index == portal_back);
+    }
+
+    /* The model at each entrance, as regions are drawn. It is in metres,
+     * Y up as Blender writes it, and opens toward its +X */
+    void build_portals(std::vector<flag_t> const& flags)
+    {
+        std::vector<rs2::Vertex> vertices;
+        std::vector<u16>         indices;
+        /* It has no colours of its own; the shader is dim beside Halo's */
+        struct part_t
+        {
+            semantic::Span<crunch::vertex const> vertices;
+            semantic::Span<u16 const>            indices;
+            std::array<u8, 3>                    color;
+        };
+        namespace mesh = blam::loading;
+        std::array<part_t, 4> const parts = {{
+            {mesh::cursed_portal_cube_vertices, mesh::cursed_portal_cube_indices, {128, 128, 128}},
+            {mesh::cursed_portal_cylinder_vertices, mesh::cursed_portal_cylinder_indices, {225, 215, 195}},
+            {mesh::cursed_portal_cylinder_001_vertices, mesh::cursed_portal_cylinder_001_indices, {225, 215, 195}},
+            {mesh::cursed_portal_cube_001_vertices, mesh::cursed_portal_cube_001_indices, {200, 185, 160}},
+        }};
+        for(auto const& flag : flags)
+        {
+            if(!is_portal(flag))
+                continue;
+            Vecf2 const ahead = heading(flag.yaw), side{ahead.y, -ahead.x};
+            for(auto const& part : parts)
+            {
+                u16 const first = static_cast<u16>(vertices.size());
+                for(auto const& v : part.vertices)
+                {
+                    Vecf3 const at   = v.position / metres_per_unit;
+                    Vecf2 const flat = ahead * at.x + side * at.z;
+                    vertices.push_back({
+                        .x = (flag.pos.x + flat.x) * world_scale,
+                        .y = (flag.pos.y + flat.y) * world_scale,
+                        .z = (flag.pos.z + at.y) * world_scale,
+                        .r = part.color[0],
+                        .g = part.color[1],
+                        .b = part.color[2],
+                    });
+                }
+                for(u16 i : part.indices)
+                    indices.push_back(first + i);
+            }
+        }
+        portal_draws.clear();
+        if(indices.empty())
+            return;
+        auto const bytes_v = semantic::Span<rs2::Vertex const>(vertices.data(), vertices.size());
+        auto const bytes_i = semantic::Span<u16 const>(indices.data(), indices.size());
+        portal_vertices = api.alloc_buffer(gfx::buffers::vertex, semantic::RSCA::ReadOnly);
+        portal_elements = api.alloc_buffer(gfx::buffers::element, semantic::RSCA::ReadOnly);
+        portal_vertices->alloc();
+        portal_elements->alloc();
+        portal_vertices->commit(bytes_v.size_bytes());
+        portal_elements->commit(bytes_i.size_bytes());
+        portal_vertices->update(0, bytes_v);
+        portal_elements->update(0, bytes_i);
+        portal_vao->set_buffer(gfx::buffers::vertex, portal_vertices, 0);
+        portal_vao->set_buffer(gfx::buffers::element, portal_elements);
+        portal_draws.push_back({
+            .elements =
+                {
+                    .count = static_cast<u32>(indices.size()),
+                    .type  = semantic::type_t::u16,
+                },
+            .instances = {.count = 1},
+        });
+    }
+
+    /* Halo's own teleporter plane in each portal: every peer has its own,
+     * and moves it along when the portal is moved */
+    void place_planes(Proxy& p, BlamFiles<halo_version> const& files)
+    {
+        blam::tag_index_view<halo_version> index(files.container);
+        auto const tag = index.tag_of("scenery\\teleporter_shield\\teleporter");
+        if(!tag.has_value())
+            return;
+        std::vector<Vecf3> at;
+        for(auto const& flag : files.netgame_flags)
+        {
+            if(!is_portal(flag))
+                continue;
+            Quatf const turn = glm::angleAxis(flag.yaw, Vecf3{0.f, 0.f, 1.f});
+            Vecf3 const spot = flag.pos + Vecf3{0.f, 0.f, plane_lift};
+            at.push_back(spot);
+            if(portal_planes_generation == files.load_generation && at.size() <= portal_planes.size())
+            {
+                for(auto ent : p.template select<Model>())
+                    if(auto& model = ent.template get<Model>();
+                       model.origin_object == *tag && model.position == portal_planes[at.size() - 1])
+                    {
+                        model.position  = spot;
+                        model.rotation  = turn;
+                        model.transform = glm::translate(Matf4(1), spot) * glm::mat4_cast(turn) *
+                                          glm::scale(Matf4(1), Vecf3(model.scale));
+                        break;
+                    }
+                continue;
+            }
+            GameEvent        ev{.type = GameEvent::SpawnObject};
+            SpawnObjectEvent plane{
+                .object     = (*tag)->as_ref(),
+                .position   = spot,
+                .rotation   = turn,
+                .local_only = true,
+                .scale      = plane_scale,
+            };
+            p.template subsystem<GameEventBus>().inject(ev, &plane);
+        }
+        portal_planes            = std::move(at);
+        portal_planes_generation = files.load_generation;
+    }
+
     /* The local views' regions, and the regions of everyone this peer
      * simulates: its seats and bots, and on a server the remote players */
     void update_centers(Proxy& p)
@@ -866,10 +1073,20 @@ struct RS2CacheLoader
                 continue;
             Veci2 const region = to_rs2_region(cam.camera.position);
             if(info.is_local_seat() && cam.is_active())
+            {
                 add(draw, region);
+                /* About to go through: what is there is ready by then */
+                if(std::ranges::any_of(portal_planes, [&cam](Vecf3 const& at) {
+                       return glm::distance(at, cam.camera.position) < portal_near;
+                   }))
+                    add(draw, to_rs2_region(lumbridge));
+            }
             if(info.mode.physics || info.mode.simulated || (info.is_remote() && !client))
                 add(physics, region);
         }
+        /* Ground to arrive on has to be there before anyone does */
+        if(portal_map)
+            add(physics, to_rs2_region(lumbridge));
         auto const by_key = [](Veci2 c) { return region_key(c.x, c.y); };
         std::ranges::sort(draw, {}, by_key);
         std::ranges::sort(physics, {}, by_key);
@@ -883,7 +1100,18 @@ struct RS2CacheLoader
     /* Drawn with the opaque world, so the sky, transparents and effects go over it */
     void draw(stage_t, view_t const& view) override
     {
-        if(region_draws.empty())
+        static std::vector<i32> const untextured{-1};
+        draw_meshes(view, portal_vao, portal_draws, untextured);
+        draw_meshes(view, region_vao, region_draws, region_draw_textures);
+    }
+
+    void draw_meshes(
+        view_t const&                                 view,
+        std::shared_ptr<gfx::vertex_array_t> const&   vao,
+        std::vector<gfx::draw_command::data_t> const& draws,
+        std::vector<i32> const&                       textures)
+    {
+        if(draws.empty())
             return;
         auto vert_u = gfx::make_uniform_list(
             typing::graphics::ShaderStage::Vertex,
@@ -896,8 +1124,8 @@ struct RS2CacheLoader
             gfx::uniform_pair<const i32>{
                 {"f_texture_ids"},
                 semantic::Span<const i32>(
-                    region_draw_textures.data(),
-                    std::min<size_t>(region_draw_textures.size(), 256)),
+                    textures.data(),
+                    std::min<size_t>(textures.size(), 256)),
             });
         auto frag_sampler = gfx::make_sampler_list(
             gfx::sampler_definition_t{
@@ -911,10 +1139,10 @@ struct RS2CacheLoader
         auto               res     = api.submit(
             {
                 .program  = region_program,
-                .vertices = region_vao,
+                .vertices = vao,
                 .render_target = view.target,
                 .call = {.indexed = true, .instanced = true},
-                .data = region_draws,
+                .data = draws,
             },
             vert_u,
             frag_u,
@@ -967,6 +1195,37 @@ struct RS2CacheLoader
 
     RangeAllocator vertex_alloc{vertex_capacity};
     RangeAllocator element_alloc{element_capacity};
+
+    std::shared_ptr<gfx::vertex_array_t>   portal_vao;
+    std::shared_ptr<gfx::buffer_t>         portal_vertices;
+    std::shared_ptr<gfx::buffer_t>         portal_elements;
+    std::vector<gfx::draw_command::data_t> portal_draws;
+    std::vector<Vecf3>                     portal_planes; /*!< Where each was last put */
+    u32                                    portal_planes_generation{0};
+    u32                                    portal_generation{0};
+    u32                                    portals_revision{0};
+    bool                                   portal_map{false};
+    bool                                   portals_placed{false};
+
+    static constexpr f32 portal_near = 15.f; /* wu */
+    static constexpr f32 metres_per_unit = 3.048f;
+    /* As high as the portal's opening; its sides end inside the pillars */
+    static constexpr f32 plane_scale = 2.2f;
+    static constexpr f32 plane_lift  = .1f; /* wu */
+    /* Teleporter channels no map uses */
+    static constexpr u16 portal_there = 96;
+    static constexpr u16 portal_back  = 97;
+    static constexpr f32 portal_gap   = 3.f; /* wu from the portal one comes back beside it */
+    /* The middle of the valley, as far from either base */
+    const Vecf2 gulch{56.5f, -127.f};
+    static constexpr f32   gulch_yaw   = .6f;
+    static constexpr f32   gulch_above = 20.f; /* wu, over any ground there */
+    const Vecf2 lumbridge{2060.f, 2060.f};
+    static constexpr f32   lumbridge_yaw   = 0.f;
+    static constexpr f32   lumbridge_above = 5.f;
+    /* On the path between the fountains, beside where one arrives */
+    const Vecf2          lumbridge_path{2062.2f, 2063.f};
+    static constexpr f32 lumbridge_path_yaw = -1.5708f;
 
     std::map<u64, ResidentRegion> resident;
     std::set<u64>                 pending;
