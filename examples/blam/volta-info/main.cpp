@@ -78,6 +78,7 @@ bool          g_dump_player   = false;
 bool          g_dump_scenario = false;
 bool          g_dump_encounters = false;
 bool          g_dump_bones    = false;
+bool          g_dump_meshes   = false;
 bool          g_dump_recanim  = false;
 bool          g_check_lookup  = false;
 bool          g_spawn_hex     = false;
@@ -3007,7 +3008,7 @@ void dump_mode(blam::mod2::header<Ver> const* info)
      * mod2_uncompressed(4) or mod2_compressed(5), so a part listed here with
      * another type is geometry the renderer never sees. */
     fmt::print("  geometries={}\n", count_of(g_magic, info->geometries));
-    each(g_magic, info->geometries, [](size_t gi, auto const& geom) {
+    each(g_magic, info->geometries, [uvscale = info->uvscale](size_t gi, auto const& geom) {
         auto parts = geom.meshes(g_magic);
         fmt::print("    geometry {}: parts={}\n", gi, parts.size());
         for(auto [pi, part] : stl_types::enumerate(parts))
@@ -3037,6 +3038,23 @@ void dump_mode(blam::mod2::header<Ver> const* info)
                         hi = glm::max(hi, uv);
                     }
                     fmt::print("        uv u={:.3f}..{:.3f} v={:.3f}..{:.3f} verts={}\n", lo.x, hi.x, lo.y, hi.y, verts.value().size());
+                    if(g_dump_meshes)
+                        for(auto const& v : verts.value())
+                            fmt::print(
+                                "        v {:.6f} {:.6f} {:.6f} {:.6f} {:.6f}\n",
+                                v.position.x,
+                                v.position.y,
+                                v.position.z,
+                                v.texcoord.x / 32767.f * uvscale.x,
+                                v.texcoord.y / 32767.f * uvscale.y);
+                }
+                /* One triangle strip */
+                if(auto strip = part.data.index_segment(*tags).data(g_vertex_magic); g_dump_meshes && strip.has_value())
+                {
+                    fmt::print("        strip");
+                    for(auto const& index : strip.value())
+                        fmt::print(" {}", blam::from_le(index));
+                    fmt::print("\n");
                 }
             }
         }
@@ -5398,6 +5416,10 @@ int inspect_main()
          "For model tags, print the bone tree with bind-pose axes in model "
          "space")
         //
+        ("dump-meshes",
+         "For models, print each part's vertices (position, texcoord) and its "
+         "triangle strip")
+        //
         ("dump-recorded-animations",
          "Decode the scenario's recorded animations and their event streams")
         //
@@ -5434,6 +5456,7 @@ int inspect_main()
     g_spawn_hex_limit = static_cast<u32>(
         arguments.as_optional<int>("spawn-hex-count").value_or(3));
     g_dump_bones    = arguments.count("dump-bones") > 0;
+    g_dump_meshes   = arguments.count("dump-meshes") > 0;
     g_dump_recanim  = arguments.count("dump-recorded-animations") > 0;
     g_check_lookup  = arguments.count("check-lookup") > 0;
     g_scan_window   = static_cast<size_t>(
