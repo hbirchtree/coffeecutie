@@ -842,6 +842,10 @@ def main():
                 if s["primary"] and s["secondary"]:
                     for slot in ("primary", "secondary"):
                         heights.setdefault(s[slot], (map_path, "brightness"))
+                # A lone detail map's own relief, taken from a bump map drawn for it
+                for slot in ("base", "primary"):
+                    if s[slot] and "bump_from" in overrides.get(s[slot], {}):
+                        heights.setdefault(s[slot], (map_path, "bump_from"))
                 # The engine shows these on shaders with no bump map; only those asked for
                 if s["base"] and not s["bump"] and "grooves" in overrides.get(s["base"], {}):
                     heights.setdefault(s["base"], (map_path, "grooves"))
@@ -878,10 +882,12 @@ def main():
         cfg = {**defaults.get(source, {}), **override(tag)}
         if cfg.get("skip"):
             continue
-        rgba = dump_bitmap(args.volta, map_path, args.halo_version, tag)
+        rgba = dump_bitmap(args.volta, map_path, args.halo_version, cfg.get("bump_from", tag))
         if rgba is None:
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
             continue
+        if source == "bump_from":
+            source = "normals"
         if source == "grooves":
             groove = painted_grooves(rgba, cfg["grooves"])
             rg = groove_normals(groove, cfg["grooves"], args.normal_size)
