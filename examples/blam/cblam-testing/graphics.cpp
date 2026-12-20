@@ -602,7 +602,8 @@ i32 blam_main()
                         return;
                     }
                 }
-                snd.set_distance_model(oaf::api::exponential);
+                /* Clamped: no louder than its tag within the minimum distance */
+                snd.set_distance_model(oaf::api::exponential, true);
                 snd.collect_info(*e.service<comp_app::AppInfo>());
             }
 #endif

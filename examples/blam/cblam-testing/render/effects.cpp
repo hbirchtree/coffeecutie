@@ -361,6 +361,7 @@ struct EffectSystem
 
     void start_restricted(Proxy& p, time_point const&)
     {
+        m_sounded.clear();
         /* Effects step with the simulation, and move on between ticks */
         f32 dt = 0.f;
         for(auto const& tick : m_ticks->take())
@@ -1375,6 +1376,11 @@ struct EffectSystem
         auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
         if(!sounds || !sound.valid())
             return;
+        /* Twin barrels, or the parts of one blast: the same sound at once only adds up */
+        for(auto const& [tag, where] : m_sounded)
+            if(tag == sound.tag_id && glm::distance(where, at) < same_sound_reach)
+                return;
+        m_sounded.push_back({sound.tag_id, at});
         SoundEvent     ev{.type = SoundEvent::play_sound};
         PlaySoundEvent play{.sound = &sound, .position = at};
         auto const*    held = parent ? p.template get<Attachment>(parent) : nullptr;
@@ -3320,6 +3326,9 @@ struct EffectSystem
     std::vector<lightning_instance_t> m_lightning;
     std::vector<sprite_particle_t>   m_particles;
     std::set<u64>                    m_attached;
+
+    static constexpr f32 same_sound_reach = 2.f; /* wu */
+    std::vector<std::pair<blam::tag_index<>, Vecf3>> m_sounded; /*!< Started this frame, and where */
     u64                              m_light_ids{0};
 
     struct flare_seen_t

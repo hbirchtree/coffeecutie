@@ -53,6 +53,9 @@ constexpr u32 ALC_STEREO_HRTF_SOFT  = 0x19B2;
 constexpr u32 ALC_SURROUND_5_1_SOFT = 0x1504;
 constexpr u32 ALC_SURROUND_7_1_SOFT = 0x1506;
 #endif
+#if !defined(ALC_OUTPUT_LIMITER_SOFT)
+constexpr u32 ALC_OUTPUT_LIMITER_SOFT = 0x199A;
+#endif
 #if !defined(AL_DIRECT_CHANNELS_SOFT)
 constexpr u32 AL_DIRECT_CHANNELS_SOFT = 0x1033;
 #endif
@@ -542,6 +545,18 @@ std::optional<std::string> api::load(DeviceHandle&& device)
         get_proc("alcDevicePauseSOFT", devicePauseSOFT);
         get_proc("alcDeviceResumeSOFT", deviceResumeSOFT);
     }
+    /* Two for the reverbs, one for the bass */
+#if defined(OAF_HAS_EFX)
+    attrs.push_back(ALC_MAX_AUXILIARY_SENDS);
+    attrs.push_back(wanted_sends);
+#endif
+    /* Eases peaks down instead of clipping them; not the default for float outputs */
+    m_limiter = has_extension("ALC_SOFT_output_limiter");
+    if(m_limiter)
+    {
+        attrs.push_back(ALC_OUTPUT_LIMITER_SOFT);
+        attrs.push_back(ALC_TRUE);
+    }
 #if defined(ALC_SOFT_loopback)
     if(m_loopback.has_value())
     {
@@ -674,13 +689,18 @@ bool api::set_output(output_mode_t mode)
                         : hrtf                                ? ALC_STEREO_HRTF_SOFT
                         : mode == output_mode_t::stereo       ? ALC_STEREO_UHJ_SOFT
                                                               : ALC_STEREO_BASIC_SOFT;
-    std::array<ALCint, 5> const attrs{
+    std::vector<ALCint> attrs{
         static_cast<ALCint>(ALC_OUTPUT_MODE_SOFT),
         out,
         static_cast<ALCint>(ALC_HRTF_SOFT),
         hrtf ? ALC_TRUE : ALC_FALSE,
-        0,
     };
+#if defined(OAF_HAS_EFX)
+    attrs.insert(attrs.end(), {ALC_MAX_AUXILIARY_SENDS, wanted_sends});
+#endif
+    if(m_limiter)
+        attrs.insert(attrs.end(), {static_cast<ALCint>(ALC_OUTPUT_LIMITER_SOFT), ALC_TRUE});
+    attrs.push_back(0);
     if(!resetDeviceSOFT(m_device, attrs.data()))
     {
         cWarning("OpenAL: output mode {:#x} refused: {}", out, current_error());
