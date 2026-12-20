@@ -4,6 +4,7 @@
 #include "loading/blam_files.h"
 #include "physics.h"
 #include "components.h"
+#include "animation/animation.h"
 #include "crunched/loading_screen.h"
 #include "data.h"
 #include "network/networking.h"
@@ -25,6 +26,7 @@
 using ForgeControllerManifest = compo::SubsystemManifest<
     type_list_t<
         Model,
+        const AnimationPlayback,
         const NetworkInfo,
         const PhysicsData,
         const PlayerCamera,
@@ -65,9 +67,16 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             m_spawn_queue->poll();
         if(auto const generation = p.subsystem<BlamFiles<halo_version>>().load_generation;
            std::exchange(m_forged_generation, generation) != generation)
+        {
             m_forged.clear();
+            m_poses.clear();
+            m_unposed.clear();
+        }
         for(auto const& [net_id, respawns] : std::exchange(m_spawned, {}))
             m_forged[net_id] = respawns;
+        pose_placed(p);
+        f32 const dt = m_last_time == compo::time_point{} ? 0.f : std::chrono::duration<f32>(t - m_last_time).count();
+        m_last_time  = t;
 
         PostProcessParameters* postproc;
         p.subsystem(postproc);
@@ -120,6 +129,9 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
              * closes does not count as pressed */
             auto& buttons = m_buttons[player.id()];
             sample_buttons(buttons, input, camera, controllers);
+            /* Held, left and right run on through a biped's values */
+            buttons.again_left  = buttons.left.repeats(buttons.held_left, dt);
+            buttons.again_right = buttons.right.repeats(buttons.held_right, dt);
             /* Only in game: this player's open menu owns the buttons */
             if(info.mode.physics ||
                     !camera.is_active() ||
@@ -190,6 +202,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         debounced_button_t right{};
         debounced_button_t accept{};
         debounced_button_t cancel{};
+        f32                held_left{0.f}, held_right{0.f}; /*!< s */
+        bool               again_left{false}, again_right{false};
 
         void frame_end()
         {
@@ -244,7 +258,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         spawns, /*!< Weapons that come back once taken */
         flags,  /*!< The map's netgame flags, picked up and put down */
         layout, /*!< What was placed, kept on disk per map */
-        bipeds, /*!< The colours and variant of the biped aimed at */
+        bipeds, /*!< The colours, variant and pose of the biped aimed at */
     };
     static constexpr std::array<std::u16string_view, 5> section_titles = {u"Objects", u"Spawns", u"Flags", u"Layout", u"Bipeds"};
     static constexpr std::array<std::u16string_view, 2> layout_rows    = {u"Save layout", u"Load layout"};
@@ -257,6 +271,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         u32       scroll{0};
         u64       biped{0}; /*!< Last one aimed at */
         std::vector<u32> colors; /*!< The change colours its shaders show, A = 0 */
+        blam::antr::header const* graph{nullptr};
+        std::vector<u32> poses; /*!< The graph's whole-body animations */
     };
 
     static std::u16string widen(std::string_view text)
@@ -380,7 +396,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         if(menu.section == section_t::layout)
             return static_cast<u32>(layout_rows.size());
         if(menu.section == section_t::bipeds)
-            return menu.biped ? static_cast<u32>(menu.colors.size()) + 1 : 0u; /* The variant last */
+            return menu.biped ? static_cast<u32>(menu.colors.size()) + (menu.poses.empty() ? 1 : 3) : 0u; /* The variant, then pose and frame */
         if(menu.group < 0)
             return static_cast<u32>(m_groups.size());
         return static_cast<u32>(m_groups[menu.group].entries.size());
@@ -416,8 +432,9 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         {
             if(pressed.cancel || (pressed.left && !rows))
                 menu = {.row = static_cast<u32>(menu.section)};
-            else if(rows && may_spawn && (pressed.left || pressed.right || pressed.accept))
-                modify(p, menu, pressed.left ? -1 : 1);
+            else if(bool const less = pressed.left || pressed.again_left;
+                    rows && may_spawn && (less || pressed.right || pressed.again_right || pressed.accept))
+                modify(p, menu, less ? -1 : 1);
         } else if(menu.section == section_t::flags)
         {
             /* A picks the flag up, and A again puts it where it is shown */
@@ -513,7 +530,79 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
         if(!unit)
             menu.biped = 0;
         menu.colors = unit ? colors_of(p, *unit) : std::vector<u32>{};
-        menu.row    = std::min(menu.row, static_cast<u32>(menu.colors.size()));
+        auto const* anim  = unit ? p.template get<AnimationPlayback>(menu.biped) : nullptr;
+        auto const* graph = anim ? anim->graph : nullptr;
+        if(std::exchange(menu.graph, graph) != graph)
+            menu.poses = poses_of(p, graph);
+        menu.row = std::min(menu.row, std::max(rows_of(menu), 1u) - 1);
+    }
+
+    static auto clips_of(Proxy& p, blam::antr::header const* graph)
+    {
+        return graph->animations.data(p.subsystem<BlamFiles<halo_version>>().container.magic);
+    }
+
+    /* Cutscenes' place the body in the world, and would carry it off */
+    static std::vector<u32> poses_of(Proxy& p, blam::antr::header const* graph)
+    {
+        std::vector<u32> out;
+        if(!graph)
+            return out;
+        if(auto clips = clips_of(p, graph); clips.has_value())
+            for(u32 i = 0; i < clips.value().size(); i++)
+                if(auto const& clip = clips.value()[i];
+                   clip.type == blam::antr::anim_type::base && clip.frame_count > 0 && !clip.is_world_relative())
+                    out.push_back(i);
+        return out;
+    }
+
+    /* Which animation a biped was posed in, and the frame it holds */
+    struct pose_t
+    {
+        i32 animation{-1};
+        i32 frame{-1}; /*!< -1 plays it, over and over */
+    };
+
+    pose_t pose_of(u64 id) const
+    {
+        auto it = m_poses.find(id);
+        return it != m_poses.end() ? it->second : pose_t{};
+    }
+
+    void set_pose(Proxy& p, u64 id, blam::antr::header const* graph, pose_t pose)
+    {
+        PlayModelAnimationEvent play{.entity = id, .animation = pose.animation, .loop = true, .fade = 0.f};
+        if(pose.animation < 0)
+            m_poses.erase(id);
+        else
+        {
+            auto clips = clips_of(p, graph);
+            if(!clips.has_value() || static_cast<size_t>(pose.animation) >= clips.value().size())
+                return;
+            auto const& clip = clips.value()[pose.animation];
+            if(pose.frame >= 0)
+            {
+                play.time = static_cast<f32>(pose.frame) / clip.frame_rate();
+                play.rate = 0.f;
+            }
+            m_poses[id] = pose;
+        }
+        GameEvent ev{.type = GameEvent::PlayModelAnimation};
+        p.subsystem<GameEventBus>().inject(ev, &play);
+    }
+
+    /* Poses from a layout, once their bipeds have an animation graph */
+    void pose_placed(Proxy& p)
+    {
+        if(m_unposed.empty())
+            return;
+        for(auto object : p.select<NetworkInfo, AnimationPlayback>())
+            if(auto it = m_unposed.find(object.get<NetworkInfo>().instance_id); it != m_unposed.end())
+                if(auto const* graph = object.get<AnimationPlayback>().graph)
+                {
+                    set_pose(p, object.id(), graph, it->second);
+                    m_unposed.erase(it);
+                }
     }
 
     std::vector<u32> colors_of(Proxy& p, blam::scn::unit const& unit)
@@ -586,6 +675,28 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             color               = next ? pack_color(palette[next - 1].rgb) : 0u;
             return;
         }
+        if(menu.row > menu.colors.size())
+        {
+            pose_t pose = pose_of(menu.biped);
+            if(menu.row == menu.colors.size() + 1)
+            {
+                /* Past either end it moves by itself again */
+                auto const at    = std::ranges::find(menu.poses, static_cast<u32>(pose.animation));
+                i32 const  count = static_cast<i32>(menu.poses.size()) + 1;
+                i32 const  now   = at == menu.poses.end() ? 0 : static_cast<i32>(at - menu.poses.begin()) + 1;
+                i32 const  next  = (now + way + count) % count;
+                pose.animation   = next ? static_cast<i32>(menu.poses[next - 1]) : -1;
+                pose.frame       = std::min(pose.frame, 0);
+            } else if(pose.animation < 0)
+                return;
+            else if(auto clips = clips_of(p, menu.graph); clips.has_value())
+            {
+                i32 const count = clips.value()[pose.animation].frame_count + 1;
+                pose.frame      = (pose.frame + 1 + way + count) % count - 1;
+            }
+            set_pose(p, menu.biped, menu.graph, pose);
+            return;
+        }
         auto const [now, looks] = variant_of(p, menu.biped);
         u32 const   next        = (now + looks + static_cast<u32>(way)) % looks;
         auto const& magic       = p.subsystem<BlamFiles<halo_version>>().container.magic;
@@ -621,6 +732,20 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             return std::u16string(u"Colour ") + static_cast<char16_t>(u'A' + menu.colors[row]) + u": " +
                    (color ? PlayerProfile::colors[color - 1].name : own ? u"Custom" : u"Default");
         }
+        if(row > menu.colors.size())
+        {
+            pose_t const pose  = pose_of(menu.biped);
+            bool const   named = row == menu.colors.size() + 1;
+            auto         clips = clips_of(p, menu.graph);
+            if(pose.animation < 0 || !clips.has_value() || static_cast<size_t>(pose.animation) >= clips.value().size())
+                return named ? u"Pose: Default" : u"Frame: -";
+            auto const& clip = clips.value()[pose.animation];
+            if(named)
+                return widen(clip.name.str()); /* Alone, they are long */
+            return pose.frame < 0 ? std::u16string(u"Frame: Playing")
+                                  : u"Frame: " + widen(std::to_string(pose.frame + 1)) + u"/" +
+                                        widen(std::to_string(static_cast<i32>(clip.frame_count)));
+        }
         auto const [now, looks] = variant_of(p, menu.biped);
         return u"Variant " + widen(std::to_string(now + 1)) + u"/" + widen(std::to_string(looks));
     }
@@ -654,6 +779,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 {"rotation", {rot.w, rot.x, rot.y, rot.z}},
                 {"scale", model.scale},
                 {"colors", model.change_colors},
+                {"pose", pose_of(object.id()).animation},
+                {"pose_frame", pose_of(object.id()).frame},
                 {"respawns", it->second},
             });
         }
@@ -716,6 +843,8 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 .respawns     = entry.value("respawns", false),
                 .forged       = true,
                 .scale        = entry.value("scale", 1.f),
+                .pose         = entry.value("pose", -1),
+                .pose_frame   = entry.value("pose_frame", -1),
                 .change_colors = entry.value("colors", std::array<u32, 4>{}),
             };
             GameEvent ev{.type = GameEvent::SpawnObject};
@@ -1091,6 +1220,9 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     std::shared_ptr<spawn_queue_t> m_spawn_queue;
     std::map<u32, bool>            m_forged; /*!< Net ids placed in Forge, and whether each respawns */
     u32                            m_forged_generation{0};
+    std::map<u64, pose_t>          m_poses;
+    std::map<u32, pose_t>          m_unposed; /*!< By net id, from a layout just loaded */
+    compo::time_point              m_last_time{};
     static constexpr f32     flag_reach = 40.f;
 };
 
@@ -1101,6 +1233,10 @@ void alloc_forge_controller(compo::EntityContainer &e)
     forge.m_spawn_queue = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<SpawnObjectEvent>(
         200, [&forge](GameEvent&, SpawnObjectEvent* spawn) {
             if(spawn->forged && !spawn->deferred && spawn->net_id && !SpawnObjectEvent::is_impostor(spawn->net_id))
+            {
                 forge.m_spawned.push_back({spawn->net_id, spawn->respawns});
+                if(spawn->pose >= 0)
+                    forge.m_unposed[spawn->net_id] = {spawn->pose, spawn->pose_frame};
+            }
         });
 }

@@ -437,6 +437,9 @@ struct SpawnObjectEvent
     /*! Forge: placed there, kept in its layout */
     bool            forged{false};
     libc_types::f32 scale{1.f}; /*!< Model::scale */
+    /*! Forge: the animation it is posed in, and the frame it holds; -1 plays it */
+    libc_types::i32 pose{-1}, pose_frame{-1};
+
     /*! A unit's own change colours, see Model::change_colors */
     std::array<libc_types::u32, 4> change_colors{};
     bool camouflaged{false}; /*!< A unit born under active camouflage */

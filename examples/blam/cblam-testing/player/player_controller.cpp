@@ -87,22 +87,6 @@ struct PlayerController
         menu_held_t        held;
     };
 
-    /* Held, a direction goes on after a moment, and later faster */
-    static constexpr f32 repeat_after      = .4f;  /* s */
-    static constexpr f32 repeat_every      = .12f; /* s */
-    static constexpr f32 repeat_fast_after = 1.6f; /* s */
-    static constexpr f32 repeat_fast       = .04f; /* s */
-
-    static bool repeats(f32& held, debounced_button_t const& button, f32 dt)
-    {
-        f32 const before = held;
-        held             = button.current ? held + dt : 0.f;
-        if(held < repeat_after)
-            return false;
-        f32 const every = held < repeat_fast_after ? repeat_every : repeat_fast;
-        return std::floor((held - repeat_after) / every) != std::floor((before - repeat_after) / every);
-    }
-
     PlayerController()
     {
         /* After event pumps, before UI and physics */
@@ -898,9 +882,9 @@ struct PlayerController
         for(auto const& [button, action] : actions)
             if(*button)
                 navigate(ui, seat, action);
-        if(repeats(held.left, input.left, dt))
+        if(input.left.repeats(held.left, dt))
             navigate(ui, seat, UINavigation::left);
-        if(repeats(held.right, input.right, dt))
+        if(input.right.repeats(held.right, dt))
             navigate(ui, seat, UINavigation::right);
     }
 
@@ -1317,9 +1301,9 @@ struct PlayerController
                 {&pad.left, UINavigation::left},
                 {&pad.right, UINavigation::right},
             };
-        if(repeats(pad.held.left, pad.left, m_frame_dt))
+        if(pad.left.repeats(pad.held.left, m_frame_dt))
             navigate(ui, idx, UINavigation::left);
-        if(repeats(pad.held.right, pad.right, m_frame_dt))
+        if(pad.right.repeats(pad.held.right, m_frame_dt))
             navigate(ui, idx, UINavigation::right);
         for(auto const& [button, action] : actions)
         {
