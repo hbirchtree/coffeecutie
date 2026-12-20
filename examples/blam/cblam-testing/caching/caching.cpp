@@ -1486,7 +1486,12 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
         out.senv.parallax[0] = parallax_layer(shader_model.bump.map);
         out.senv.parallax[1] = parallax_layer(shader_model.diffuse.primary.map);
         out.senv.parallax[2] = parallax_layer(shader_model.diffuse.secondary.map);
-        if(!shader_model.bump.map.valid())
+        /* The pack's own normals for a bump map replace it, at its scale */
+        if(auto pack = bitm_cache.pack_image(shader_model.bump.map, TexturePack::normal); pack.valid())
+        {
+            out.senv.bump         = pack;
+            out.senv.bump_is_pack = true;
+        } else if(!shader_model.bump.map.valid())
         {
             out.senv.bump         = bitm_cache.pack_image(shader_model.diffuse.base, TexturePack::normal);
             out.senv.bump_is_pack = out.senv.bump.valid();
@@ -1791,7 +1796,7 @@ void ShaderCache<V>::populate_material(
             bitm_cache.assign_atlas_data(mat.maps[4], shader.senv.bump);
         if(bump)
         {
-            mat.maps[4].uv_scale = Vecf2(shader.senv.bump_is_pack ? 1.f : info->bump.scale);
+            mat.maps[4].uv_scale = Vecf2(shader.senv.bump_is_pack && !info->bump.map.valid() ? 1.f : info->bump.scale);
             mat.maps[4].bias     = bump->image.bias;
         }
 
