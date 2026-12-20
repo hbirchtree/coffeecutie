@@ -4,6 +4,7 @@
 
 #include "data.h"
 #include "selected_version.h"
+#include "ui/ui_data.h"
 
 #include <string>
 
@@ -83,7 +84,8 @@ struct UIOpenWidget
     static constexpr auto event_type = UIEvent::open_widget;
 
     libc_types::u32 seat_idx{};
-    std::string     widget; /*!< None asks for a join's password instead */
+    std::string     widget; /*!< None brings up the keyboard, for `ask` */
+    blam::ui_element::function_t ask{join_password_function};
 };
 
 using UIEventBus = comp_app::BasicEventBus<UIEvent>;

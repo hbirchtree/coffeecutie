@@ -304,18 +304,52 @@ std::u16string break_lines(std::u16string_view text)
     return out;
 }
 
-/* Who else is in the server's game, its own players first */
-std::vector<std::string> remote_players(compo::EntityContainer& e)
+/* Their names by player index */
+std::map<libc_types::u32, std::string> remote_names(compo::EntityContainer& e)
 {
     std::map<libc_types::u32, std::string> found;
     for(auto player : e.select<PlayerInfo>())
         if(auto const& info = player.get<PlayerInfo>(); info.is_remote())
             found[info.player_idx] = info.name;
+    return found;
+}
+
+/* Who else is in the server's game, its own players first */
+std::vector<std::string> remote_players(compo::EntityContainer& e)
+{
     std::vector<std::string> out;
-    for(auto& [_, name] : found)
+    for(auto& [_, name] : remote_names(e))
         out.push_back(std::move(name));
     return out;
 }
+
+constexpr size_t xbox_machines = 3; /*!< Other machines its lobby has room for */
+
+/* The joined player the host picked in its lobby, and whether it is asked
+ * to remove them */
+struct lobby_pick_t
+{
+    std::optional<libc_types::u32> player;
+    bool                           asked{false};
+
+    /* Their row among the joined, if they are still there */
+    std::optional<size_t> row(std::map<libc_types::u32, std::string> const& names)
+    {
+        auto const it = player ? names.find(*player) : names.end();
+        if(it != names.end())
+            return std::distance(names.begin(), it);
+        player.reset();
+        asked = false;
+        return std::nullopt;
+    }
+
+    /* The first of the joined shown, where `rows` fit */
+    size_t top(std::map<libc_types::u32, std::string> const& names, size_t rows)
+    {
+        auto const at = row(names);
+        return at && *at >= rows ? *at + 1 - rows : 0;
+    }
+};
 
 bool in_menu(compo::EntityContainer& e)
 {
@@ -549,9 +583,40 @@ std::vector<std::u16string> lobby_players(compo::EntityContainer& e)
     return players;
 }
 
+std::u16string picked_name(compo::EntityContainer& e, lobby_pick_t& pick)
+{
+    auto const names = remote_names(e);
+    return pick.row(names) ? utf8::utf8to16(utf8::replace_invalid(names.at(*pick.player))) : std::u16string();
+}
+
+std::u16string lobby_hint(compo::EntityContainer& e, lobby_pick_t& pick)
+{
+    auto const name = picked_name(e, pick);
+    return name.empty() ? u"Up and down pick a player" : u"Accept to remove " + name;
+}
+
+/* Over a lobby, once its host chose to remove the player picked */
+std::vector<UIDataSource::canvas_t::element_t> removal_dialog(compo::EntityContainer& e, lobby_pick_t& pick)
+{
+    auto const name = picked_name(e, pick);
+    if(name.empty() || !pick.asked)
+        return {};
+    return {
+        /* The alert's own pane is see-through */
+        {.box = {192, 158, 256, 160}, .bitmap = "ui\\shell\\bitmaps\\list_field", .content = {315, 322}},
+        {.box = {192, 158, 256, 160}, .bitmap = "ui\\shell\\bitmaps\\alert_bkd", .content = {238, 158}},
+        {.box = {204, 161, 236, 24}, .text = u"REMOVE PLAYER"},
+        {.box = {204, 194, 236, 80}, .text = u"Remove " + name + u" from the game?", .bright = true},
+        {.box = {204, 291, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\a_butn"},
+        {.box = {226, 290, 100, 24}, .text = u"=REMOVE"},
+        {.box = {328, 291, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\b_butn"},
+        {.box = {350, 290, 96, 24}, .text = u"=CANCEL"},
+    };
+}
+
 /* PC's lobby, out of its server list's pieces */
 std::vector<UIDataSource::canvas_t::element_t> lobby_elements(
-    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup, bool joined)
+    compo::EntityContainer& e, UIDataSource const& data, GameSetup const& setup, bool joined, lobby_pick_t& pick)
 {
     auto const& words = lobby_words(e);
     auto const  word  = [&](i32 at) {
@@ -568,16 +633,29 @@ std::vector<UIDataSource::canvas_t::element_t> lobby_elements(
     out.push_back(
         {.box  = {30, 405, 580, 24},
          .text = joined ? u"Waiting for the host to start"
-                        : word(players.size() < 2 ? pregame_text::waiting_for_player : pregame_text::blank)});
-    for(size_t i = 0; i < std::min<size_t>(players.size(), 9); i++)
+                 : players.size() < 2 ? word(pregame_text::waiting_for_player)
+                                      : lobby_hint(e, pick)});
+    /* This machine's first, and as many of the joined as fit under them */
+    constexpr size_t shown  = 9;
+    auto const       names  = remote_names(e);
+    size_t const     locals = std::min(players.size() - names.size(), shown - 1);
+    size_t const     top    = pick.top(names, shown - locals);
+    auto const       picked = pick.row(names);
+    for(size_t i = 0; i < std::min(players.size(), shown); i++)
     {
-        libc_types::f32 const y = 96.f + 30.f * static_cast<libc_types::f32>(i);
-        out.push_back({.box = {24, y, 256, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm"});
-        out.push_back({.box = {38, y + 4.f, 240, 24}, .text = players[i], .bright = true});
+        libc_types::f32 const y      = 96.f + 30.f * static_cast<libc_types::f32>(i);
+        bool const            remote = i >= locals;
+        size_t const          row    = remote ? i - locals + top : 0;
+        if(remote && row >= names.size())
+            break;
+        out.push_back({.box = {24, y, 256, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm",
+                       .image = static_cast<libc_types::u16>(remote && picked == row)});
+        out.push_back({.box = {38, y + 4.f, 240, 24}, .text = players[remote ? players.size() - names.size() + row : i],
+                       .bright = true});
     }
-    auto const button = [&out](libc_types::f32 x, std::u16string text) {
+    auto const button = [&out, &picked](libc_types::f32 x, std::u16string text) {
         out.push_back({.box = {x, 450, 128, 24}, .bitmap = "ui\\shell\\bitmaps\\text_button_background",
-                       .text = std::move(text), .bright = true, .centred = true, .button = true});
+                       .text = std::move(text), .bright = true, .centred = true, .button = !picked});
     };
     if(!joined)
     {
@@ -585,6 +663,7 @@ std::vector<UIDataSource::canvas_t::element_t> lobby_elements(
         button(384, u"SETTINGS");
     }
     button(512, u"BACK");
+    std::ranges::move(removal_dialog(e, pick), std::back_inserter(out));
     return out;
 }
 
@@ -890,10 +969,59 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         if(!joined_lobby())
             call_off();
     });
+    /* Up and down pick a joined player in the host's, accept removes them
+     * once it is confirmed */
+    auto const pick = std::make_shared<lobby_pick_t>();
+    data.bind_grab(
+        xbox_menus ? std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1)
+                   : std::string_view(lobby_screen),
+        [&e, pick, joined_lobby, call_off](u32 action) {
+            auto const names = joined_lobby() ? std::map<u32, std::string>() : remote_names(e);
+            auto const at    = pick->row(names);
+            auto const move  = [&](size_t row) { pick->player = std::next(names.begin(), static_cast<std::ptrdiff_t>(row))->first; };
+            if(pick->asked)
+            {
+                if(action == UINavigation::accept)
+                {
+                    GameEvent       ev{GameEvent::KickPlayer};
+                    KickPlayerEvent kick{.player_idx = *pick->player};
+                    e.subsystem_cast<GameEventBus>().inject(ev, &kick);
+                    *pick = {};
+                } else if(action == UINavigation::back)
+                    pick->asked = false;
+                return true;
+            }
+            switch(action)
+            {
+            case UINavigation::down:
+                if(!names.empty())
+                    move(at ? std::min(*at + 1, names.size() - 1) : 0);
+                return !names.empty();
+            case UINavigation::up:
+                if(at && *at > 0)
+                    move(*at - 1);
+                else
+                    pick->player.reset();
+                return at.has_value();
+            case UINavigation::accept:
+                if(at)
+                {
+                    call_off();
+                    pick->asked = true;
+                }
+                return at.has_value();
+            case UINavigation::back:
+                pick->player.reset();
+                return at.has_value();
+            default:
+                pick->player.reset();
+                return false;
+            }
+        });
     /* The host's says who it still waits for, as the split screen one does,
      * or how long until the start; the clock runs while it is shown */
     data.bind_text("choose_teams_text",
-                   [&e, &setup, joined_lobby, countdown, announce, beep, start_lobby](std::u16string_view) {
+                   [&e, &setup, joined_lobby, countdown, announce, beep, start_lobby, pick](std::u16string_view) {
                        auto const seconds = [](i32 left) {
                            return utf8::utf8to16(fmt::format("Game starts in {}", left));
                        };
@@ -920,6 +1048,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                            }
                            return seconds(static_cast<i32>(left));
                        }
+                       if(setup.in_lobby && !remote_names(e).empty())
+                           return lobby_hint(e, *pick);
                        auto const words = strings_of(e, "ui\\multiplayer_game_text");
                        auto const at    = static_cast<size_t>(pregame_directions(e));
                        return at < words.size() ? words[at] : std::u16string();
@@ -994,7 +1124,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     data.bind_canvas(
         "lobby",
         {
-            .elements = [&e, &data, &setup, joined_lobby] { return lobby_elements(e, data, setup, joined_lobby()); },
+            .elements = [&e, &data, &setup, joined_lobby, pick] { return lobby_elements(e, data, setup, joined_lobby(), *pick); },
             .press =
                 [&e, start_lobby, joined_lobby](u16 button) {
                     if(button == 0 && !joined_lobby())
@@ -1021,8 +1151,11 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         setup.server_name = utf8::utf16to8(call.text);
         return ui_result_t::ok;
     });
-    data.on_function(func_t::ss_edit_server_password, [&setup](UIFunctionCall const& call) {
+    data.on_function(func_t::ss_edit_server_password, [&e, &setup](UIFunctionCall const& call) {
         setup.server_password = utf8::utf16to8(call.text);
+        GameEvent           ev{GameEvent::ServerPassword};
+        ServerPasswordEvent change{.password = setup.server_password};
+        e.subsystem_cast<GameEventBus>().inject(ev, &change);
         return ui_result_t::ok;
     });
     /* Unnamed, it lists as the host player's profile */
@@ -1440,7 +1573,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                          });
     /* The host's hints for these, under the screen's own */
     for(auto const* screen : {"connected_pregame_screen", "splitscreen_pregame_screen"})
-        data.bind_overlay(screen, [&e, &data, &setup, joined_lobby, copied, screen]()
+        data.bind_overlay(screen, [&e, &data, &setup, joined_lobby, copied, screen, pick]()
                                       -> std::vector<UIDataSource::canvas_t::element_t> {
             /* Beside Xbox's player list, the game about to start */
             std::vector<UIDataSource::canvas_t::element_t> out;
@@ -1457,17 +1590,28 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             }
             if(joined_lobby())
                 return out;
+            if(auto const names = remote_names(e); xbox_menus && std::string_view(screen) == "connected_pregame_screen")
+                if(auto const row = pick->row(names))
+                {
+                    libc_types::f32 const y = 119.f + 97.f * static_cast<libc_types::f32>(*row - pick->top(names, xbox_machines));
+                    out.push_back({.box = {326, y, 132, 26}, .bitmap = "ui\\shell\\bitmaps\\option_bkds", .image = 1, .content = {512, 32}});
+                    out.push_back({.box = {334, y + 2, 124, 24}, .text = picked_name(e, *pick).substr(0, 13), .bright = true});
+                }
             out.push_back({.box = {130, 444, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\y_butn"});
             out.push_back({.box = {152, 444, 120, 24}, .text = u"=SETTINGS"});
             auto const& join = e.subsystem_cast<NetworkState>().join_string;
             if(!join)
+            {
+                std::ranges::move(removal_dialog(e, *pick), std::back_inserter(out));
                 return out;
+            }
             bool const shown = *copied && std::chrono::steady_clock::now() - **copied < std::chrono::seconds(4);
             out.push_back({.box = {290, 444, 150, 24}, .text = shown ? u"COPIED" : u"LB=COPY JOIN"});
             if constexpr(xbox_menus)
                 out.push_back({.box = {450, 444, 180, 24}, .text = u"RB=CHANGE MAP"});
             if(shown && !e.service<comp_app::Clipboard>())
                 out.push_back({.box = {20, 386, 600, 24}, .text = utf8::utf8to16(*join), .bright = true});
+            std::ranges::move(removal_dialog(e, *pick), std::back_inserter(out));
             return out;
         });
     /* Forge: the free camera and spawning, for clients and the host's own
@@ -1484,6 +1628,11 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             if(!on && !info.permissions.spectator)
                 info.mode.physics = true;
         }
+    };
+    auto const ask_password = [&e] {
+        UIEvent      ev{.type = UIEvent::open_widget};
+        UIOpenWidget ask{.ask = func_t::ss_edit_server_password};
+        e.subsystem_cast<UIEventBus>().inject(ev, &ask);
     };
     if constexpr(xbox_menus)
     {
@@ -1520,6 +1669,13 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                         .get    = [&e] { return u16(e.subsystem_cast<NetworkState>().allow_freecam ? 1 : 0); },
                         .set    = [set_forge](u16 value) { set_forge(value != 0); },
                     },
+                    row_t{
+                        .label  = u"PASSWORD",
+                        .values = {u"NONE", u"SET"},
+                        .get    = [&setup] { return u16(setup.server_password.empty() ? 0 : 1); },
+                        .set    = [](u16) {},
+                        .press  = ask_password,
+                    },
                 },
             });
     } else
@@ -1534,7 +1690,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                             {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\gradient_big"},
                             {.box = {0, 0, 640, 480}, .bitmap = "ui\\shell\\bitmaps\\join_game_border"},
                             {.box = {40, 40, 560, 40}, .text = u"HOST SETTINGS", .bright = true},
-                            {.box = {40, 330, 560, 60}, .text = u"Bots are server-side players played by the AI. Forge lets players leave their bodies to place objects."},
+                            {.box = {40, 340, 560, 60}, .text = u"Bots are server-side players played by the AI. Forge lets players leave their bodies to place objects."},
                         };
                         auto const row = [&out](libc_types::f32 y, std::u16string label) {
                             out.push_back({.box = {160, y, 320, 32}, .bitmap = "ui\\shell\\bitmaps\\option_bkds_sm",
@@ -1543,12 +1699,13 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                         row(160, text(fmt::format("BOTS: {}", setup.bots)));
                         row(200, text(fmt::format("SKILL: {}", bot_skills[std::min<size_t>(setup.bot_skill, 3)])));
                         row(240, text(fmt::format("FORGE: {}", e.subsystem_cast<NetworkState>().allow_freecam ? "ON" : "OFF")));
+                        row(280, setup.server_password.empty() ? u"PASSWORD: NONE" : u"PASSWORD: SET");
                         out.push_back({.box = {256, 450, 128, 24}, .bitmap = "ui\\shell\\bitmaps\\text_button_background",
                                        .text = u"DONE", .bright = true, .centred = true, .button = true});
                         return out;
                     },
                 .press =
-                    [&e, &setup, set_forge](u16 button) {
+                    [&e, &setup, set_forge, ask_password](u16 button) {
                         if(button == 0)
                         {
                             /* One at a time to 16, then in bigger steps up to the cap */
@@ -1558,6 +1715,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                             setup.bot_skill = static_cast<u16>((setup.bot_skill + 1) % 4);
                         else if(button == 2)
                             set_forge(!e.subsystem_cast<NetworkState>().allow_freecam);
+                        else if(button == 3)
+                            ask_password();
                         else
                         {
                             UIEvent      ev{.type = UIEvent::navigation};
@@ -1612,17 +1771,18 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         return row < seats.size() ? std::optional<u32>(seats[row]) : std::nullopt;
     };
     auto const game_text   = std::make_shared<std::vector<std::u16string>>();
-    auto const player_rows = [&e, &setup, &profiles, &lobby, joined, game_text] {
+    auto const player_rows = [&e, &setup, &profiles, &lobby, joined, game_text, pick] {
         return UIDataSource::list_t{
             .count = [&e, &lobby] {
                 return static_cast<u16>(std::max({lobby.seated_controllers().size(), remote_players(e).size(), size_t(1)}));
             },
             .get   = [] { return u16(0); },
             .set   = [](u16) {},
-            .text  = [&e, &setup, &profiles, &lobby, joined, game_text](std::string_view widget, u16 row) -> std::u16string {
+            .text  = [&e, &setup, &profiles, &lobby, joined, game_text, pick](std::string_view widget, u16 row) -> std::u16string {
                 if(widget == "remote_machine_name")
                 {
                     auto const others = remote_players(e);
+                    row += static_cast<u16>(pick->top(remote_names(e), xbox_machines));
                     /* As much as fits beside the controller */
                     return row < others.size() ? utf8::utf8to16(utf8::replace_invalid(others[row])).substr(0, 13)
                                                : std::u16string();

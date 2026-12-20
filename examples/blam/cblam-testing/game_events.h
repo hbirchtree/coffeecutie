@@ -117,6 +117,8 @@ struct GameEvent
         LobbyDelay,
         FramePressure,
         FrameCause,
+        ServerPassword,
+        KickPlayer,
     };
 
     EventType type{None};
@@ -1047,6 +1049,22 @@ struct ServerCameraControl
 struct ServerDisconnectEvent
 {
     static constexpr auto event_type = GameEvent::ServerDisconnect;
+};
+
+/*! Hosting: what joiners must give from now on, empty for none; who has joined stays */
+struct ServerPasswordEvent
+{
+    static constexpr auto event_type = GameEvent::ServerPassword;
+
+    std::string password;
+};
+
+/*! Hosting: removes a player, and with them who shares their connection */
+struct KickPlayerEvent
+{
+    static constexpr auto event_type = GameEvent::KickPlayer;
+
+    libc_types::u32 player_idx{0};
 };
 
 /*! A joined player's X in a lobby counting down: the host calls it off */

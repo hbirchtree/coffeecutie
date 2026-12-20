@@ -1837,6 +1837,24 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 cDebug("Leaving server ({})", remote_name());
                 close_server_connection(m_connection, true);
             });
+        m_game_bus.addEventFunction<ServerPasswordEvent>(0, [this](GameEvent&, ServerPasswordEvent* change) {
+            if(!is_server())
+                return;
+            m_server_password = change->password;
+            m_password_key.reset();
+        });
+        m_game_bus.addEventFunction<KickPlayerEvent>(0, [this](GameEvent&, KickPlayerEvent* kick) {
+            if(!is_server())
+                return;
+            for(auto const& [connection, state] : m_connections)
+                for(auto const& [_, player] : state.players)
+                    if(player.idx == kick->player_idx)
+                    {
+                        journal("net_kick", {{"peer", client_name(connection)}});
+                        server_close_peer_connection(connection, close_removed, true, "removed by the host");
+                        return;
+                    }
+        });
         m_game_bus.addEventFunction<MapListingEvent>(
             0, [this](GameEvent&, MapListingEvent* listing) {
                 m_map_directory = listing->directory;

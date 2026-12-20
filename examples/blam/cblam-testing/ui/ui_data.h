@@ -264,6 +264,20 @@ struct UIDataSource : compo::SubsystemBase
         return it != m_buttons.end() && it->second(seat);
     }
 
+    /* Asked of every press on a screen or canvas before it is, by name; true
+     * keeps it from them */
+    using grab_t = std::function<bool(libc_types::u32 action)>;
+    void bind_grab(std::string_view screen, grab_t&& grab)
+    {
+        m_grabs[std::string(screen)] = std::move(grab);
+    }
+
+    bool grabbed(std::string_view screen, libc_types::u32 action) const
+    {
+        auto it = m_grabs.find(std::string(screen));
+        return it != m_grabs.end() && it->second(action);
+    }
+
     /* Called when back takes a split screen panel off a widget, by tag name */
     void bind_back(std::string_view widget, back_t&& left)
     {
@@ -394,6 +408,7 @@ struct UIDataSource : compo::SubsystemBase
     std::unordered_map<std::string, index_t>        m_images;
     std::unordered_map<std::string, back_t>         m_backs;
     std::unordered_map<std::string, button_t>       m_buttons;
+    std::unordered_map<std::string, grab_t> m_grabs;
     libc_types::u32                                 m_panel_seat{any_seat};
     std::unordered_map<data_function_t, list_t>     m_lists;
     std::unordered_map<std::string, std::function<bool()>> m_shown;
