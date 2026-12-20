@@ -9,7 +9,7 @@
     "levels\\a30\\bitmaps\\detail grass": {"base": 0.6, "range": 0.4},
     "levels\\b30\\bitmaps\\metal strips narrow ext": {"base": 0.55, "range": 0.45, "grooves": {"copy": [[0.755, 0.94, 0.746]]}},
     "levels\\b30\\bitmaps\\metal plate floor ext": {"bump_from": "levels\\b30\\bitmaps\\metal plate floor bump", "lit": 1.2},
-    "levels\\b30\\bitmaps\\metal flat generic bump": {"highpass": 6, "grain": 0.1, "dips": {"count": 14, "radius": 2.5, "depth": 0.3}, "scuffs": {"count": 30, "length": 30, "width": 1.5, "depth": 0.25}, "lit": 0.8},
+    "levels\\b30\\bitmaps\\metal flat generic bump": {"highpass": 6, "grain": 0.1, "dips": {"count": 7, "radius": 2.5, "depth": 0.3}, "scuffs": {"count": 5, "length": 30, "width": 1.5, "depth": 0.05}, "base": 0.5, "range": 0.5, "lit": 0.8},
     "levels\\b30\\bitmaps\\detail sand": {"base": 0.0, "range": 0.15, "blur": 2.0},
 
     "levels\\b40\\bitmaps\\b40_cliff_snow_detail": {"base": 0.4, "range": 0.6, "blur": 4.0, "max_slope": 6},
