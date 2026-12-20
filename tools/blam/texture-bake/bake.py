@@ -36,7 +36,7 @@ import sys
 import tempfile
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 CONE_RADIUS = 24  # texels searched around each texel; cones are clamped to it
 KIND_HEIGHT = 1
@@ -484,6 +484,35 @@ def bark_normals(rgba, cfg, size):
     return xy * cfg["relief"] / max(np.abs(xy).mean(), 1e-6)
 
 
+def scuffs(rgba, cfg, size):
+    """Scratches in bunches and shallow dents, where the paint is light enough
+    to be a bare panel. The same ones every bake"""
+    rng = np.random.default_rng(cfg.get("seed", 1))
+    scale = 2
+    full = size * scale
+    scratches = Image.new("L", (full, full))
+    draw = ImageDraw.Draw(scratches)
+    for _ in range(cfg.get("bunches", 90)):
+        centre, angle = rng.random(2) * full, rng.random() * np.pi
+        for _ in range(rng.integers(2, 9)):
+            at = centre + rng.normal(0, 0.012, 2) * full
+            turn = angle + rng.normal(0, 0.15)
+            half = rng.uniform(0.004, 0.035) * full * np.array([np.cos(turn), np.sin(turn)])
+            bend = rng.normal(0, 0.06) * half[::-1]
+            draw.line([tuple(at - half), tuple(at + bend), tuple(at + half)],
+                      fill=int(rng.integers(90, 256)), width=int(rng.integers(2, 5)))
+    depth = np.asarray(scratches.resize((size, size), Image.BOX), np.float32) / 255
+    dents = np.zeros((size, size), np.float32)
+    v, u = np.mgrid[0:size, 0:size] / size
+    for _ in range(cfg.get("dents", 60)):
+        cu, cv, radius = *rng.random(2), rng.uniform(0.004, 0.014)
+        dents = np.maximum(dents, np.exp(-((u - cu) ** 2 + (v - cv) ** 2) / radius ** 2) * rng.uniform(0.3, 1) * radius)
+    h = -(depth * cfg.get("scratch", 0.0012) + dents * cfg.get("dent", 0.35))
+    lum = resized(blur(rgba[..., :3].mean(-1), rgba.shape[0] // 128), (size, size))
+    paint = step(0.12, 0.22, lum)[..., None]
+    return -np.stack([np.gradient(h, axis=1), np.gradient(h, axis=0)], -1) * size * paint
+
+
 def finish_normals(n, rgba, cfg, size, reflect=None):
     """Keep detail, drop the broad bulges a model's own shape already has"""
     xy = n[..., :2] / np.maximum(n[..., 2:3], 0.1)
@@ -525,6 +554,12 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         # Their own colours, where the surface's mask covers more than the cords
         skin = hue_mask(rgba, 256, cfg["strands"].get("mask", cfg["surface"]))[..., 0] / 255.0
         xy = strand_normals(xy, rgba, cfg["strands"], resized(skin, (h, w)))
+    if "scuffs" in cfg:
+        if h < size:
+            xy = np.stack([resized(xy[..., i], (size, size)) for i in (0, 1)], -1)
+            h, w = size, size
+            v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
+        xy = xy + scuffs(rgba, cfg["scuffs"], size)
     for u0, v0, u1, v1 in cfg.get("flat", []):
         # A painted edge that is no shape at all
         away = np.hypot(np.maximum(np.maximum(u0 - u, u - u1), 0), np.maximum(np.maximum(v0 - v, v - v1), 0))
