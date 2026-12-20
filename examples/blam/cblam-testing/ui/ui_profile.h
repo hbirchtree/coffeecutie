@@ -5,6 +5,7 @@
 #include <peripherals/typing/vectors/vector_types.h>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -83,6 +84,23 @@ struct LocalLobby : compo::SubsystemBase
     std::array<libc_types::i16, 4> team{0, 1, 0, 1};
     /*! Controllers as they joined, or picked a profile for a campaign */
     std::vector<libc_types::u32> order;
+    /*! In the split screen lobby the keyboard is a player of its own, in the
+     *  first quadrant without a controller; none when all have one */
+    bool                           keyboard_apart{false};
+    std::optional<libc_types::u32> keyboard_slot;
+
+    bool keyboard_joined() const
+    {
+        return keyboard_slot && *keyboard_slot < joined.size() && joined[*keyboard_slot];
+    }
+
+    /*! The quadrant a seat came from, whose profile and team it has */
+    libc_types::u32 slot_of(bool keyboard, std::optional<libc_types::i32> controller, libc_types::u32 seat) const
+    {
+        if(keyboard && keyboard_joined())
+            return *keyboard_slot;
+        return controller ? static_cast<libc_types::u32>(*controller) : seat;
+    }
 
     void join(libc_types::u32 controller)
     {

@@ -360,7 +360,8 @@ void alloc_profile_provider(compo::EntityContainer& e)
             lobby.profile_chosen[seat] = false;
     });
     data.on_function(func_t::clear_multiplayer_player_joins, [&lobby](UIFunctionCall const&) {
-        lobby = {};
+        lobby                = {};
+        lobby.keyboard_apart = true;
         return ui_result_t::ok;
     });
     data.on_function(func_t::join_controller_to_mp_game, [&lobby](UIFunctionCall const& call) {
@@ -389,6 +390,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
         lobby.profile        = {};
         lobby.profile_chosen = {};
         lobby.order.clear();
+        /* A campaign's first player has the keyboard and a controller */
+        lobby.keyboard_apart = false;
+        lobby.keyboard_slot.reset();
         return ui_result_t::ok;
     });
     data.on_function(func_t::sp_set_p1_controller_choice, [](UIFunctionCall const&) { return ui_result_t::ok; });

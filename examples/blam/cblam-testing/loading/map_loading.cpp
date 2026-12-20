@@ -366,8 +366,21 @@ static void load_resources(
                                    : PlayerInput::input_mode_t::game;
         /* A game starts in the body; the free camera is a toggle away */
         info.mode.physics = !in_menu;
+        if(in_menu)
+            camera.keyboard.enabled = info.seat_idx == 0;
         if(!in_menu && info.seat_idx < lobby_controllers.size())
+        {
+            auto const& lobby       = e.subsystem_cast<LocalLobby>();
             camera.controller.index = lobby_controllers[info.seat_idx];
+            if(lobby.keyboard_joined())
+            {
+                camera.keyboard.enabled = lobby_controllers[info.seat_idx] == *lobby.keyboard_slot;
+                /* Playing alone, the first controller is theirs as well */
+                if(camera.keyboard.enabled)
+                    camera.controller.index =
+                        lobby_controllers.size() == 1 ? std::optional<i32>{0} : std::nullopt;
+            }
+        }
     }
 
     rq::runtime_queue::Queue(

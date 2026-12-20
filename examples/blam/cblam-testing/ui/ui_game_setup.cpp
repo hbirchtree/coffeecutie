@@ -1278,6 +1278,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         auto& lobby  = e.subsystem_cast<LocalLobby>();
         lobby.joined = {};
         lobby.order.clear();
+        lobby.keyboard_apart = false;
+        lobby.keyboard_slot.reset();
         for(auto controller : film::controllers(e))
             lobby.join(controller);
         setup.start(film.map);

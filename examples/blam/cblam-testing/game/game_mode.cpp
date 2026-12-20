@@ -5,6 +5,7 @@
 #include "game/ctf.h"
 #include "game/teleporters.h"
 #include "game/variants.h"
+#include "ui/ui_profile.h"
 #include "data.h"
 #include "game_events.h"
 #include "network/networking.h"
@@ -23,6 +24,7 @@ using GameModeManifest = compo::SubsystemManifest<
         GameEventBus,
         const NetworkState,
         const LoadingStatus,
+        const LocalLobby,
         const BlamFiles<halo_version>>,
     empty_list_t>;
 
@@ -100,7 +102,8 @@ struct GameModeSystem : compo::RestrictedSubsystem<GameModeSystem, GameModeManif
                 continue;
             /* A local seat plays on the team its controller chose; anyone
              * else joins the smaller team (a peer's seats number from 4n) */
-            auto const pad  = cam.controller.index.value_or(info.seat_idx);
+            auto const pad  = p.template subsystem<LocalLobby>().slot_of(
+                cam.keyboard.enabled, cam.controller.index, info.seat_idx);
             i16        team = 0;
             if(setup.game_type == GameSetup::game_type_t::infection)
                 team = 0; /* everyone starts human; the rules infect one */

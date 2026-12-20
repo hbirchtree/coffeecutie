@@ -42,7 +42,7 @@ using PlayerControllerManifest = compo::SubsystemManifest<
         const NetworkState,
         const TickClock,
         const PlayerProfile,
-        const LocalLobby,
+        LocalLobby,
         const BlamFiles<halo_version>>,
     type_list_t<
         comp_app::ControllerInput,

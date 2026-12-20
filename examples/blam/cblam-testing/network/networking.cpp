@@ -3451,11 +3451,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                m_net_state.remote_seats.contains(info.seat_idx) ||
                !m_pending_seats.insert(info.seat_idx).second)
                 continue;
-            info.name = seat_name(p, cam.controller.index.value_or(info.seat_idx), player.id(), info.name);
+            info.name = seat_name(p, p.subsystem<LocalLobby>().slot_of(cam.keyboard.enabled, cam.controller.index, info.seat_idx), player.id(), info.name);
             /* The seat's profile colour, whether or not it was set on the
              * seat yet */
             info.color = p.subsystem<PlayerProfile>()
-                             .at(p.subsystem<LocalLobby>().profile_of(cam.controller.index.value_or(info.seat_idx)))
+                             .at(p.subsystem<LocalLobby>().profile_of(
+                                 p.subsystem<LocalLobby>().slot_of(cam.keyboard.enabled, cam.controller.index, info.seat_idx)))
                              .color;
             send_single(
                 m_connection,

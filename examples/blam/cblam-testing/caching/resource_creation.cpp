@@ -39,6 +39,7 @@
 #include <url/url.h>
 
 #include "tag_json.h"
+#include "ui/ui_profile.h"
 
 #if defined(FEATURE_ENABLE_ComponentBundleSetup_DummyPlug)
 #include <coffee/comp_app/dummy_plug.h>
@@ -473,6 +474,10 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                          * controller must be able to join seat 0, which
                          * always has the keyboard) */
                         if(cam.controller.index.has_value())
+                            continue;
+                        /* Nor to a keyboard that is a player of its own */
+                        if(auto const& lobby = e.subsystem_cast<LocalLobby>();
+                           cam.keyboard.enabled && lobby.keyboard_joined() && lobby.seated_controllers().size() > 1)
                             continue;
                         cDebug(
                             "Assigning controller {} to player {} (seat {})",
