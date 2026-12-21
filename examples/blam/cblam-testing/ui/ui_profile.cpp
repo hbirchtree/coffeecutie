@@ -571,6 +571,22 @@ void alloc_profile_provider(compo::EntityContainer& e)
             },
         };
     };
+    auto bloom = [&e, &gpu = e.subsystem_cast<gfx::system>(), post = [](compo::EntityContainer& e) -> PostProcessParameters& {
+                                 return e.subsystem_cast<PostProcessParameters>();
+                             }] {
+        /* Drawn in the composite, which GL ES 2 does without */
+        if(std::get<0>(gpu.api_version()) == 2)
+            return row_t{.label = u"BLOOM", .values = {u"N/A"}, .get = [] { return u16(0); }, .set = [](u16) {}};
+        return row_t{
+            .label  = u"BLOOM",
+            .values = {u"OFF", u"WEAK", u"MEDIUM", u"STRONG"},
+            .get    = [&e, post] { return static_cast<u16>(std::clamp(post(e).glow, 0, 3)); },
+            .set    = [&e, post](u16 value) {
+                post(e).glow = std::min<i32>(value, 3);
+                save_settings(e);
+            },
+        };
+    };
     /* Eases resolution and particles while frames run long of a frame rate */
     auto auto_quality = [&e, params] {
         static constexpr std::array<u32, 4> rates{0, 30, 60, 120};
@@ -754,7 +770,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto graphics = [&] {
         if(legacy)
             return std::vector<row_t>{enhanced(), resolution(), auto_quality(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
-        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), bloom(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
         if constexpr(compile_info::platform::is_android)
             rows.push_back(hdr());
         rows.push_back(legacy_renderer());

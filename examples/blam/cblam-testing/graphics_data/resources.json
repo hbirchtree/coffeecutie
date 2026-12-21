@@ -241,6 +241,7 @@
             {"source":"shaders/screen_clear.frag", "name": "screen_clear_frag"},
             {"source":"shaders/blur_down.frag", "name": "blur_down_frag"},
             {"source":"shaders/blur_up.frag", "name": "blur_up_frag"},
+            {"source":"shaders/bloom_bright.frag", "name": "bloom_bright_frag"},
             {"source":"shaders/loading_screen.vert", "name": "loading_screen_vert"},
             {"source":"shaders/loading_screen_background.frag", "name": "loading_screen_background"},
             {"source":"shaders/loading_screen_spinner.frag", "name": "loading_screen_spinner"},

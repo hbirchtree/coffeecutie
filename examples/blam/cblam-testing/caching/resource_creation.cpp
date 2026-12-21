@@ -141,6 +141,7 @@ void save_settings(compo::EntityContainer& e)
     graphics["brightness"]    = e.subsystem_cast<PostProcessParameters>().user_exposure;
     graphics["gamma"]         = e.subsystem_cast<PostProcessParameters>().user_gamma;
     graphics["fxaa"]          = e.subsystem_cast<PostProcessParameters>().fxaa;
+    graphics["bloom"]         = e.subsystem_cast<PostProcessParameters>().glow;
     graphics["hdrHeadroom"]   = rp.hdr_headroom;
     auto& sound = config["sound"];
     if(!sound.is_object())
@@ -243,6 +244,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"brightness", e.subsystem_cast<PostProcessParameters>().user_exposure},
             {"gamma", e.subsystem_cast<PostProcessParameters>().user_gamma},
             {"fxaa", e.subsystem_cast<PostProcessParameters>().fxaa},
+            {"bloom", e.subsystem_cast<PostProcessParameters>().glow},
             {"hdrHeadroom", render_params.hdr_headroom},
         };
         config["sound"] = {
@@ -311,6 +313,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             auto& post              = e.subsystem_cast<PostProcessParameters>();
             post.user_exposure      = std::clamp(graphics.value("brightness", post.user_exposure), .25f, 4.f);
             post.fxaa               = graphics.value("fxaa", post.fxaa);
+            post.glow               = std::clamp(graphics.value("bloom", post.glow), 0, 3);
             post.user_gamma         = std::clamp(graphics.value("gamma", post.user_gamma), .5f, 2.f);
             render_params.hdr_headroom = graphics.value("hdrHeadroom", render_params.hdr_headroom);
         }
@@ -707,6 +710,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("doom_mode", pp.doom_mode);
                      set_val("bloom", pp.bloom);
                      set_val("fxaa", pp.fxaa);
+                     set_val("glow", pp.glow);
                      set_val("forge_overlay", pp.forge_overlay);
                  }
                  if(ev.event == "camera")

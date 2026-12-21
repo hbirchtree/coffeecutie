@@ -6028,6 +6028,111 @@ void ScreenClear::present_es2(gfx::system& api)
         cWarning("Presenting the scaled world failed: {}", std::get<1>(*result));
 }
 
+std::shared_ptr<gfx::sampler_t> ScreenClear::bloom_pass(gfx::system& api, BlamResources& resources, f32 exposure)
+{
+    using namespace std::string_view_literals;
+    using stage_t = typing::graphics::ShaderStage;
+    if(!bloom_bright_program || !blur_down_program || !blur_up_program || !offscreen_sampler)
+        return {};
+    auto const size   = resources.offscreen_size;
+    auto const shrunk = [size](std::size_t shift) {
+        return Veci2(std::max(size.x >> shift, 1), std::max(size.y >> shift, 1));
+    };
+    auto const resize = [&](level_t& level, std::size_t shift) {
+        if(!level.texture)
+        {
+            level.texture = api.alloc_texture(gfx::textures::d2, resources.color->m_format, 1);
+            level.target  = api.alloc_rendertarget();
+            level.target->alloc();
+        }
+        level.size = shrunk(shift);
+        level.texture->alloc(size_3d<u32>{static_cast<u32>(level.size.x), static_cast<u32>(level.size.y), 1});
+        level.target->attach(gfx::render_targets::attachment::color, *level.texture, 0);
+        level.target->resize({0, 0, level.size.x, level.size.y});
+        level.sampler = level.texture->sampler();
+        level.sampler->alloc();
+        level.sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear);
+        level.sampler->set_edge_policy(0, typing::WrapPolicy::Clamp);
+        level.sampler->set_edge_policy(1, typing::WrapPolicy::Clamp);
+    };
+    if(bloom_size != size)
+    {
+        bloom_size = size;
+        for(std::size_t i = 0; i < bloom_scene.size(); i++)
+            resize(bloom_scene[i], i + 1);
+        for(std::size_t i = 0; i < bloom_chain.size(); i++)
+            resize(bloom_chain[i], i + 2);
+    }
+
+    Matf4 const transform = glm::scale(glm::translate(glm::identity<Matf4>(), Vecf3{-1, -1, 0}), Vecf3{2, 2, 1});
+    auto        vertex_u  = gfx::make_uniform_list(stage_t::Vertex, gfx::uniform_pair{{"transform"sv}, semantic::SpanOne(transform)});
+    bool        failed    = false;
+    auto draw = [&](auto const& program, level_t const& into, auto samplers, auto fragment_u, bool additive = false) {
+        /* Tilers load what a target held unless it is cleared first */
+        if(!additive)
+            into.target->clear(Vecf4(0.f));
+        auto result = api.submit(
+            gfx::draw_command{
+                .program       = program,
+                .vertices      = quad_vao,
+                .render_target = into.target,
+                .call          = {.indexed = false, .mode = gfx::drawing::primitive::triangle_fan},
+                .data          = {{.arrays = {.count = 4}}},
+            },
+            samplers,
+            vertex_u,
+            fragment_u,
+            gfx::view_state{.view = typing::vector_types::Veci4{0, 0, into.size.x, into.size.y}},
+            gfx::blend_state{.additive = additive});
+        if(result.has_value() && !failed)
+        {
+            cWarning("ScreenClear bloom failed: {}", std::get<1>(*result));
+            failed = true;
+        }
+    };
+    /* Dual Kawase, halving or doubling `from` into `into` */
+    f32 const one  = 1.f;
+    auto      blur = [&](auto const& program, std::shared_ptr<gfx::sampler_t> const& from, level_t const& into, bool additive = false) {
+        Vecf2 const halfpixel = .5f / Vecf2(into.size);
+        draw(
+            program,
+            into,
+            gfx::make_sampler_list(gfx::sampler_definition_t{stage_t::Fragment, {"source"sv, 0}, from}),
+            gfx::make_uniform_list(
+                stage_t::Fragment,
+                gfx::uniform_pair{{"halfpixel"sv}, semantic::SpanOne(halfpixel)},
+                gfx::uniform_pair{{"blur_offset"sv}, semantic::SpanOne(one)}),
+            additive);
+    };
+
+    /* The world at 1/2 to 1/32 size: 1/4 is what may bloom, 1/32 its surroundings */
+    blur(blur_down_program, offscreen_sampler, bloom_scene[0]);
+    for(std::size_t i = 1; i < bloom_scene.size(); i++)
+        blur(blur_down_program, bloom_scene[i - 1].sampler, bloom_scene[i]);
+
+    /* GLSL 100 has no binding layout, and gleam leaves units to it where GL has them */
+    i32 const surroundings_unit = 1;
+    /* Exposure, the least that blooms, how far over its surroundings it fully blooms */
+    Vecf3 const curve{exposure, 1.2f, .6f};
+    draw(
+        bloom_bright_program,
+        bloom_chain[0],
+        gfx::make_sampler_list(
+            gfx::sampler_definition_t{stage_t::Fragment, {"source"sv, 0}, bloom_scene[1].sampler},
+            gfx::sampler_definition_t{stage_t::Fragment, {"surroundings"sv, 1}, bloom_scene[4].sampler}),
+        gfx::make_uniform_list(
+            stage_t::Fragment,
+            gfx::uniform_pair{{"bloom_curve"sv}, semantic::SpanOne(curve)},
+            gfx::uniform_pair{{"surroundings"sv}, semantic::SpanOne(surroundings_unit)}));
+
+    /* Halved to 1/32, then doubled back to 1/4, each size adding to the next */
+    for(std::size_t i = 1; i < bloom_chain.size(); i++)
+        blur(blur_down_program, bloom_chain[i - 1].sampler, bloom_chain[i]);
+    for(std::size_t i = bloom_chain.size() - 1; i > 0; i--)
+        blur(blur_up_program, bloom_chain[i].sampler, bloom_chain[i - 1], true);
+    return failed ? nullptr : bloom_chain[0].sampler;
+}
+
 void ScreenClear::end_restricted(Proxy& e, const time_point&)
 {
     auto& api       = e.subsystem<gfx::system>();
@@ -6111,6 +6216,18 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
     if(postprocess.fxaa && postprocess.blur <= 0.f && postprocess.rgb_comp == Vecf4(0.f) && resources.color)
         fxaa_texel = 1.f / glm::max(Vecf2(resources.offscreen_size), Vecf2(1.f));
 
+    static constexpr std::array<f32, 4> bloom_strengths{0.f, .25f, .5f, .9f};
+    f32                             bloom_strength = 0.f;
+    f32 const                       no_bloom       = 0.f;
+    i32 const                       bloom_unit     = 2; /* GLSL 100 has no binding layout */
+    std::shared_ptr<gfx::sampler_t> bloom_sampler  = offscreen_sampler;
+    if(postprocess.glow > 0 && resources.color)
+        if(auto bloomed = bloom_pass(api, resources, exposure))
+        {
+            bloom_sampler  = std::move(bloomed);
+            bloom_strength = bloom_strengths.at(std::min<size_t>(static_cast<size_t>(postprocess.glow), 3));
+        }
+
     /* Scopes' blurs, all with the first's mask */
     std::array<Vecf4, 4> zoom_views{};
     Vecf4                zoom_spans{0.f};
@@ -6160,6 +6277,8 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"hdr_highlights"}, semantic::SpanOne(postprocess.hdr_highlights)},
         gfx::uniform_pair{{"hdr_test"}, semantic::SpanOne(postprocess.hdr_test)},
         gfx::uniform_pair{{"fxaa_texel"}, semantic::SpanOne(fxaa_texel)},
+        gfx::uniform_pair{{"bloom_strength"}, semantic::SpanOne(bloom_strength)},
+        gfx::uniform_pair{{"bloom"}, semantic::SpanOne(bloom_unit)},
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
         gfx::uniform_pair{{"zoom_masks"}, semantic::Span<const Vecf4>(zoom_masks.data(), zoom_masks.size())},
@@ -6188,6 +6307,11 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
                         typing::graphics::ShaderStage::Fragment,
                         {"zoom_mask"sv, 1},
                         zoom_sampler,
+                    },
+                    gfx::sampler_definition_t{
+                        typing::graphics::ShaderStage::Fragment,
+                        {"bloom"sv, 2},
+                        bloom_sampler,
                     }),
                 params_v,
                 std::move(params_f));
@@ -6223,6 +6347,8 @@ void ScreenClear::end_restricted(Proxy& e, const time_point&)
         gfx::uniform_pair{{"hdr_highlights"}, semantic::SpanOne(sdr_only)},
         gfx::uniform_pair{{"hdr_test"}, semantic::SpanOne(no_test)},
         gfx::uniform_pair{{"fxaa_texel"}, semantic::SpanOne(no_fxaa)},
+        gfx::uniform_pair{{"bloom_strength"}, semantic::SpanOne(no_bloom)},
+        gfx::uniform_pair{{"bloom"}, semantic::SpanOne(bloom_unit)},
         gfx::uniform_pair{{"zoom_views"}, semantic::Span<const Vecf4>(zoom_views.data(), zoom_views.size())},
         gfx::uniform_pair{{"zoom_spans"}, semantic::SpanOne(zoom_spans)},
         gfx::uniform_pair{{"zoom_masks"}, semantic::Span<const Vecf4>(zoom_masks.data(), zoom_masks.size())},
@@ -6391,6 +6517,8 @@ void ScreenClear::load_resources(gleam::system& api, BlamResources& resources)
         compile_blur_stage(blam::loading::blur_down_frag, "blur downsample");
     blur_up_program =
         compile_blur_stage(blam::loading::blur_up_frag, "blur upsample");
+    bloom_bright_program =
+        compile_blur_stage(blam::loading::bloom_bright_frag, "bloom");
 
     if(resources.color)
     {
