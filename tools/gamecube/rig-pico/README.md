@@ -78,21 +78,41 @@ CS is ground. `exi_frame` tells the end of a transfer from that.
 
 ## Building
 
-Not part of the main build: the Pico SDK's own CMake project, with the
-standard bare-metal Arm GCC (`arm-none-eabi`, Arm GNU Toolchain 14.2 as
-Waveshare's examples use) and Pico SDK 2.2.0. Waveshare's W6300 port of
-WIZnet's ioLibrary is fetched from their examples repository, pinned.
+Not part of the main build: the Pico SDK's own CMake project. It needs
+`cmake` (3.13 or newer), `ninja`, `git`, `python3` and a host C/C++ compiler
+for the SDK's own tools, plus the two below. Waveshare's W6300 port of
+WIZnet's ioLibrary is fetched from their examples repository, pinned, and the
+SDK builds `picotool` itself when there isn't one installed.
+
+- **Arm GNU Toolchain 14.2.rel1**, bare-metal (`arm-none-eabi`), as Waveshare's
+  examples use. Other hosts' builds are on
+  [Arm's download page](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads).
+- **Pico SDK 2.2.0**, with its `tinyusb` submodule for the USB log.
 
 ```sh
-export PICO_SDK_PATH=/path/to/pico-sdk      # 2.2.0, with lib/tinyusb
-export PICO_TOOLCHAIN_PATH=/path/to/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi
-cmake -S tools/gamecube/rig-pico -B build-rig -G Ninja
-ninja -C build-rig
-# hold BOOT, plug in USB, copy build-rig/gc_rig.uf2 to the drive that appears
+mkdir -p ~/pico && cd ~/pico
+curl -LO https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz
+tar xf arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz
+git clone --branch 2.2.0 --depth 1 https://github.com/raspberrypi/pico-sdk
+git -C pico-sdk submodule update --init --depth 1 lib/tinyusb
 ```
 
+Then, from the repository:
+
+```sh
+export PICO_SDK_PATH=~/pico/pico-sdk
+export PICO_TOOLCHAIN_PATH=~/pico/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi
+cmake -S tools/gamecube/rig-pico -B build-rig -G Ninja
+ninja -C build-rig
+```
+
+To flash it, hold BOOT on the board while plugging it into USB, and copy
+`build-rig/gc_rig.uf2` to the drive that appears; it restarts by itself.
 The USB port prints its log (`rig: <address>, udp 27900`). It takes an
 address over DHCP, else the static one in `config.h`.
+
+`test_gecko_pio.py` checks the USB Gecko's PIO timing against a simulated
+console, without any of the above.
 
 ## Driving it
 
