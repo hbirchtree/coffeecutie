@@ -615,8 +615,10 @@ uniform vec4 parallel;
 void main()
 {
     vec4 color = fetch0();
+#if ALPHA_TESTED
     if(color.a < 0.5)
         discard;
+#endif
 
 #if FORMAT1 != 0
     vec4 multi = fetch1();
