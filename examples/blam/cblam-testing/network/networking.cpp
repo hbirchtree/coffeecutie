@@ -2454,6 +2454,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             return;
         }
 
+#if defined(COFFEE_WASM)
+        hosting_failed("A browser hosts through a gateway: set one in the network settings.");
+        return;
+#endif
         auto                  config = create_callbacks();
         SteamNetworkingIPAddr server;
         if(!server.ParseString(local.c_str()))

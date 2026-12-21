@@ -859,6 +859,11 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         };
         connect.relay_only = e.subsystem_cast<NetworkConfig>().relay_only;
         e.subsystem_cast<NetworkConfig>().register_with_gateway(connect);
+#if defined(COFFEE_WASM)
+        /* A page cannot open a port: it hosts on the gateway its join screen lists */
+        if(auto const& gateway = e.subsystem_cast<NetworkConfig>().gateway_url; !gateway.empty())
+            connect.remote = gateway;
+#endif
         e.subsystem_cast<GameEventBus>().inject(ev, &connect);
     };
     auto const start_lobby = [&setup, start_multiplayer, load_campaign] {
