@@ -422,6 +422,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         f32 const  body    = status->body;
         apply(*status, amount, shield_mult, body_mult, jpt.damage_flags, headshot, leak);
         status->recent_body += std::max(body - status->body, 0.f);
+        glow(p, unit, (before - status->shield) + (body - status->body), -blow);
         maim(p, unit, *status, part, body - status->body);
         if(before > 0.f && status->shield <= 0.f)
             shield_down(p, unit, true);
@@ -827,6 +828,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         {
             auto& flash = player.template get<PlayerInfo>().damage_flash;
             flash.left  = std::max(flash.left - dt, 0.f);
+            for(auto& glow : player.template get<PlayerInfo>().damage_glows)
+                glow.left = std::max(glow.left - dt, 0.f);
         }
         auto const flash = [&](u64 unit, blam::scn::damage_effect const& jpt, f32 scale) {
             auto* info = p.template get<PlayerInfo>(unit);
@@ -1423,6 +1426,22 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         p.template subsystem<GameEventBus>().inject(ev, &vitality);
     }
 
+    /* A local player's view glows red towards what hurt it, by how much */
+    void glow(Proxy& p, u64 unit, f32 lost, Vecf3 from)
+    {
+        auto* info = p.template get<PlayerInfo>(unit);
+        if(!info || info->is_remote() || lost <= 0.f)
+            return;
+        auto& slot = *std::min_element(info->damage_glows.begin(), info->damage_glows.end(), [](auto const& a, auto const& b) {
+            return a.left * a.strength < b.left * b.strength;
+        });
+        slot = {
+            .from     = glm::dot(from, from) > 1e-6f ? glm::normalize(from) : Vecf3(0.f),
+            .strength = std::clamp(.6f + lost * 2.f, .6f, 1.f),
+            .left     = PlayerInfo::damage_glow_seconds,
+        };
+    }
+
     /* Its dialogue's pain line for a blow to the body, one a second at most */
     void wince(Proxy& p, u64 unit, f32 lost)
     {
@@ -1516,6 +1535,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         auto* status = p.template get<BipedStatus>(vitality.unit);
         if(!status || vitality.origin != MapLoadEvent::Remote)
             return;
+        /* The host tells how much, not from where */
+        glow(p, vitality.unit, (status->body - vitality.body) + (status->shield - vitality.shield), Vecf3(0.f));
         status->body       = vitality.body;
         status->overcharge_decay = vitality.overcharge_decay;
         status->stun       = vitality.stun;

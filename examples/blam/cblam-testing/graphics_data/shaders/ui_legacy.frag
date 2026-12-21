@@ -68,7 +68,7 @@ void main()
     vec4 background = sample_color();
     vec4 color      = frag_color;
     if(flag(4.0))
-        gl_FragColor = color;
+        gl_FragColor = flag(128.0) ? vec4(color.rgb, 1.0) * (color.a * frag_tex.y) : color;
     else if(abs(format - TEX_FONT) < 0.5)
         gl_FragColor = background;
     /* Lit where the texel's alpha ramp is under the fill; the shape is in

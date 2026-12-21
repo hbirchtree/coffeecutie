@@ -2152,6 +2152,23 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                     break;
                 }
             }
+            /* Hurts glow towards where they came from, as the sensor turns with the view */
+            if(info && cam)
+            {
+                Vecf3 const look    = glm::transpose(Matf3(cam->rotation)) * Vecf3{0.f, 0.f, -1.f};
+                Vecf2 const forward = glm::dot(Vecf2(look), Vecf2(look)) > 1e-6f ? glm::normalize(Vecf2(look)) : Vecf2{1.f, 0.f};
+                Vecf2 const right{forward.y, -forward.x};
+                for(auto const& glow : info->damage_glows)
+                {
+                    if(glow.left <= 0.f)
+                        continue;
+                    Vecf2 const flat = Vecf2(glow.from);
+                    Vecf2 const dir  = glm::dot(flat, flat) > 1e-6f
+                                           ? glm::normalize(Vecf2(glm::dot(flat, right), -glm::dot(flat, forward)))
+                                           : Vecf2(0.f);
+                    out.glows.push_back({dir, glow.strength * glow.left / PlayerInfo::damage_glow_seconds});
+                }
+            }
             /* A teleporter's white flash, fading */
             if(info && info->teleport_flash > 0.f)
             {
