@@ -101,11 +101,13 @@ using DEVICEPAUSESOFT  = void (*)(ALCdevice*);
 using DEVICERESUMESOFT = void (*)(ALCdevice*);
 
 using RESETDEVICESOFT  = ALCboolean (*)(ALCdevice*, const ALCint*);
+using REOPENDEVICESOFT = ALCboolean (*)(ALCdevice*, const ALCchar*, const ALCint*);
 
 GETSTRINGISOFT   getStringiSOFT;
 DEVICEPAUSESOFT  devicePauseSOFT;
 DEVICERESUMESOFT deviceResumeSOFT;
 RESETDEVICESOFT  resetDeviceSOFT;
+REOPENDEVICESOFT reopenDeviceSOFT{};
 
 const ALCchar* alcGetStringiSOFT(
     ALCdevice* device, ALCenum paramName, ALCsizei index)
@@ -557,6 +559,8 @@ std::optional<std::string> api::load(DeviceHandle&& device)
     m_output_modes = has_extension("ALC_SOFT_output_mode");
     if(has_extension("ALC_SOFT_HRTF"))
         get_proc("alcResetDeviceSOFT", resetDeviceSOFT);
+    if(has_extension("ALC_SOFT_reopen_device"))
+        get_proc("alcReopenDeviceSOFT", reopenDeviceSOFT);
     if(has_extension("ALC_SOFT_pause_device"))
     {
         get_proc("alcDevicePauseSOFT", devicePauseSOFT);
@@ -718,7 +722,10 @@ bool api::set_output(output_mode_t mode)
     if(m_limiter)
         attrs.insert(attrs.end(), {static_cast<ALCint>(ALC_OUTPUT_LIMITER_SOFT), ALC_TRUE});
     attrs.push_back(0);
-    if(!resetDeviceSOFT(m_device, attrs.data()))
+    /* A reset makes a new stream, which PipeWire routes by its channels when
+     * the device was opened as the default: stay on the one playing now */
+    auto const* in_use = reopenDeviceSOFT ? alcGetString(m_device, ALC_ALL_DEVICES_SPECIFIER) : nullptr;
+    if(in_use && *in_use ? !reopenDeviceSOFT(m_device, in_use, attrs.data()) : !resetDeviceSOFT(m_device, attrs.data()))
     {
         cWarning("OpenAL: output mode {:#x} refused: {}", out, current_error());
         return false;
