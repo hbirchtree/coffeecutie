@@ -160,6 +160,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
                 .sampler  = forge_cursor_smp,
             });
             draw_menu(p, player.id(), buttons, camera, bounds, fb_size.h);
+            draw_legend(p, camera, bounds, fb_size.h);
             draw_flags(p, player.id(), camera, bounds);
             if(holding)
                 draw_help(p, bounds, fb_size.h);
@@ -1132,6 +1133,48 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     }
 
     /* Beside the menu while something is carried: how to work it */
+    /* What the buttons do in Forge, by the seat's own input */
+    void draw_legend(Proxy& p, PlayerCamera const& camera, Vecf4 const& bounds, f32 fb_height)
+    {
+        static constexpr std::array<std::u16string_view, 5> pad = {
+            u"RT (hold): grab",
+            u"LB + right stick: scale",
+            u"LB + d-pad: turn",
+            u"R3: pause / resume",
+            u"D-pad, A, B: menu",
+        };
+        static constexpr std::array<std::u16string_view, 3> keys = {
+            u"Right mouse (hold): grab",
+            u"Z / middle mouse: pause",
+            u"Arrows, Enter, Backspace: menu",
+        };
+        bool const  on_pad = camera.controller.index.has_value();
+        auto const* lines  = on_pad ? pad.data() : keys.data();
+        u32 const   count  = on_pad ? pad.size() : keys.size();
+        static constexpr u32 legend_width = 250;
+        f32 const   height = static_cast<f32>(count) * element_spacing * .7f + box_margin * 2;
+        Vecf2 const origin{bounds.x + bounds.z - screen_margin - legend_width, bounds.y + screen_margin};
+        p.subsystem<ScreenClear>().extra_quads.push_back({
+            .position     = origin,
+            .size         = Vecf2{legend_width, height},
+            .atlas_offset = Vecf2{0.22f, 0.22f},
+            .atlas_scale  = Vecf2{0.02f, 0.02f},
+            .tint         = Vecf4{0, 0.75f, 1.f, 0.35f},
+            .sampler      = forge_cursor_smp,
+        });
+        auto& text = p.subsystem<ScreenText>().lines;
+        for(u32 i = 0; i < count; i++)
+        {
+            f32 const y = origin.y + height - box_margin - static_cast<f32>(i + 1) * element_spacing * .7f;
+            text.push_back({
+                .text      = std::u16string(lines[i]),
+                .baseline  = {origin.x + box_margin + 4, fb_height - (y + element_size * .2f)},
+                .color     = Vecf4{0.75f, 0.9f, 1.f, 0.9f},
+                .max_width = legend_width - box_margin * 2,
+            });
+        }
+    }
+
     void draw_help(Proxy& p, Vecf4 const& bounds, f32 fb_height)
     {
         static constexpr std::array<std::u16string_view, 3> lines = {
