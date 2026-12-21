@@ -693,7 +693,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             if(seen && !actor.no_melee && !(held && !strikes) &&
                (strikes || kind.actor->type == blam::scn::actor_type_t::combat_form) &&
                leap_at(p, id, actor, model, kind))
+            {
+                if(auto const* dialogue = dialogue_of(p, id))
+                    say(p, id, dialogue->leap);
                 break;
+            }
             if(held && !strikes)
                 actor.goal = actor.post;
             else if(!strikes && actor.reposition_in <= 0.f)
@@ -3161,6 +3165,18 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         sounds->inject(ev, &play);
     }
 
+    /* One of its dialogue's lines, where it stands */
+    void say(Proxy& p, u64 id, blam::tagref_t const& line)
+    {
+        auto const* model  = p.template get<Model>(id);
+        auto*       sounds = p.template service<comp_app::EventBus<SoundEvent>>();
+        if(!line.valid() || !model || !sounds || !m_dialogue_ok)
+            return;
+        SoundEvent     ev{.type = SoundEvent::play_sound};
+        PlaySoundEvent play{.sound = &line, .position = model->position + Vecf3{0.f, 0.f, .5f}};
+        sounds->inject(ev, &play);
+    }
+
     /* The unit's first dialogue variant */
     blam::scn::unit_dialogue const* dialogue_of(Proxy& p, u64 id)
     {
@@ -3358,6 +3374,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             f32 const key = anim && anim->graph ? melee_key_time(*anim->graph, *s_magic, weapon) : 0.f;
             actor.strike_in = key > 0.f ? key : default_windup;
             actor.swinging  = true;
+            if(auto const* dialogue = dialogue_of(p, id))
+                say(p, id, dialogue->melee);
             return true;
         }
         actor.swinging = false;

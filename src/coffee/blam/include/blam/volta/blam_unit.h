@@ -345,12 +345,17 @@ struct unit_dialogue
     tagref_typed_t<tag_class_t::snd> killed_enemy_cm; /* close/melee */
     tagref_typed_t<tag_class_t::snd> killed_enemy_player;
     tagref_typed_t<tag_class_t::snd> killed_enemy_player_cm;
+    u8                               unmapped[0x790];
+    /* The Flood's lines for these: their sounds are named so */
+    tagref_typed_t<tag_class_t::snd> leap;
+    tagref_typed_t<tag_class_t::snd> melee;
 };
 static_assert(offsetof(unit_dialogue, pain_body_minor) == 0x70);
 static_assert(offsetof(unit_dialogue, death_quiet) == 0xf0);
 static_assert(offsetof(unit_dialogue, death_flying) == 0x140);
 static_assert(offsetof(unit_dialogue, killed_enemy) == 0x360);
 static_assert(offsetof(unit_dialogue, killed_enemy_player) == 0x380);
+static_assert(offsetof(unit_dialogue, leap) == 0xb30);
 
 struct unit : object
 {
