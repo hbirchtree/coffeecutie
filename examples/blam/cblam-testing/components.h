@@ -1266,6 +1266,7 @@ struct Actor
     bool                 walk_done{false}; /*!< walk_to given up as out of reach */
     libc_types::f32 walk_radius{.35f};
     libc_types::f32 taunt_in{0.f};      /*!< Until it crows over a kill, 0 = none due */
+    libc_types::f32 idle_line_in{0.f};  /*!< Until its next idle line: the Flood's grunts and groans */
     bool            timed{false};       /*!< Its squad's timer is set up */
     bool            delay_running{false};
     bool            delay_up{false};    /*!< The timer just ran out */

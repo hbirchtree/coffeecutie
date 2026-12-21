@@ -67,6 +67,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         f32 dt = 0.f;
         for(auto const& tick : m_ticks->take())
             dt += tick.seconds;
+        for(auto it = m_pain_in.begin(); it != m_pain_in.end();)
+            it = (it->second -= dt) <= -pain_spacing ? m_pain_in.erase(it) : std::next(it);
         m_hit_queue->poll();
         m_area_queue->poll();
         m_vitality_queue->poll();
@@ -433,6 +435,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         }
         if(status->dead)
             last_words(p, unit, violent);
+        else if(status->body < body && !p.template get<PlayerInfo>(unit))
+            wince(p, unit, body - status->body);
         tell(p, unit, *status, {}, 0.f, false, false, violent, false, pinged);
         if(status->dead)
             killed(p, unit, killer);
@@ -1419,6 +1423,44 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         p.template subsystem<GameEventBus>().inject(ev, &vitality);
     }
 
+    /* Its dialogue's pain line for a blow to the body, one a second at most */
+    void wince(Proxy& p, u64 unit, f32 lost)
+    {
+        if(auto [it, fresh] = m_pain_in.try_emplace(unit, 0.f); !fresh && it->second > 0.f)
+            return;
+        auto const* dialogue = dialogue_of(p, unit);
+        auto const* model    = p.template get<Model>(unit);
+        auto*       sounds   = p.template service<comp_app::EventBus<SoundEvent>>();
+        if(!dialogue || !model || !sounds)
+            return;
+        auto const& line = lost >= major_pain && dialogue->pain_body_major.valid() ? dialogue->pain_body_major
+                                                                                    : dialogue->pain_body_minor;
+        if(!line.valid())
+            return;
+        m_pain_in[unit] = pain_spacing;
+        SoundEvent     ev{.type = SoundEvent::play_sound};
+        PlaySoundEvent play{
+            .sound    = &static_cast<blam::tagref_t const&>(line),
+            .position = model->position + Vecf3{0.f, 0.f, .5f},
+        };
+        sounds->inject(ev, &play);
+    }
+
+    /* The unit's first dialogue variant */
+    blam::scn::unit_dialogue const* dialogue_of(Proxy& p, u64 unit)
+    {
+        auto const* model = p.template get<Model>(unit);
+        if(!model || !model->origin_object)
+            return nullptr;
+        auto u = model->origin_object->template data<blam::scn::unit>(*m_magic);
+        if(!u.has_value())
+            return nullptr;
+        auto variants = u.value()[0].dialogue_variants.data(*m_magic);
+        if(!variants.has_value() || variants.value().empty())
+            return nullptr;
+        return tag_data<blam::scn::unit_dialogue>(variants.value()[0].dialogue, blam::tag_class_t::udlg);
+    }
+
     /* Its coll's body depleted effect, and its dialogue's death line, loud
      * or quiet by how it went */
     void last_words(Proxy& p, u64 unit, bool violent)
@@ -1788,6 +1830,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     std::vector<AreaDamageEvent>     m_areas;
     std::vector<UnitVitalityEvent>   m_vitality;
     std::map<u64, f32>               m_fall_grace; /*!< s until out of the world kills again */
+    std::map<u64, f32>               m_pain_in;    /*!< s until each unit cries out again */
+    static constexpr f32             pain_spacing = 1.f;  /* s */
+    static constexpr f32             major_pain   = .25f; /* of its body, in one blow */
     std::map<u64, f32>               m_corpse_age; /*!< s each dead NPC has lain */
     static constexpr f32             corpse_time           = 45.f;
     static constexpr size_t          max_corpses           = 48;
