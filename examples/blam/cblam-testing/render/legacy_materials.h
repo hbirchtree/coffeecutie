@@ -383,6 +383,10 @@ struct LegacyMaterials
             c["DETAIL_FUNC"] = flags & 0x2 ? "1" : flags & 0x4 ? "2" : "0";
             c["DETAIL_MASK"] = std::to_string(mask);
             c["REFLECTION"]  = out.cube ? "1" : "0";
+            /* A discard anywhere turns off early Z on Adreno 3xx: only where needed */
+            using model_flags = blam::shader::shader_model::model_flags;
+            auto const* model = item.header->as<blam::shader::shader_model>();
+            c["ALPHA_TESTED"] = model && enum_helpers::feval(model->flags & model_flags::no_alpha_test) ? "0" : "1";
             break;
         }
         case blam::tag_class_t::spla: {
