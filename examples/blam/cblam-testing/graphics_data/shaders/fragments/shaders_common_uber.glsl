@@ -54,6 +54,9 @@ layout(location = 37) uniform vec4 mirror_screen;
 layout(constant_id = 2) const bool SCREEN_SAMPLERS = true;
 /* Off where BC1-3 are decoded into the RGBA8 bucket */
 layout(constant_id = 3) const bool BC_SAMPLERS = true;
+/* Off where any discard turns off early Z for the whole draw (Adreno 3xx);
+ * mirrors are not drawn there */
+layout(constant_id = 4) const bool MIRROR_CLIP = true;
 layout(location = 35, binding = 18) uniform sampler2D mirror_map;
 /* Screen-space reflections from the last frame's opaque world: its colour,
  * depth and view-projection; x of ssr_params turns them on, y is 1 for
@@ -1913,7 +1916,7 @@ vec4 sky_hdr(vec4 c)
 void main()
 {
     /* Behind a mirror being drawn into: none of the reflection */
-    if(dot(mirror_plane.xyz, frag.position) < mirror_plane.w)
+    if(MIRROR_CLIP && dot(mirror_plane.xyz, frag.position) < mirror_plane.w)
         discard;
     out_normal = vec4(octahedral(normalize(frag.normal)), 1.0, 1.0);
     Material material = mats.instance[frag.instanceId];

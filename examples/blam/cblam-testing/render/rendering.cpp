@@ -4319,7 +4319,9 @@ struct MeshRenderer
         auto const& mirror = m_render_params.mirror;
         auto const  view   = builder.mirror_view();
         m_mirror_screen    = Vecf4(0.f);
-        if(!mirror || !view || m_players.size() != 1 || !screen_samplers(*m_api))
+        /* Adreno 3xx shaders go without the mirror's clip, see MIRROR_CLIP */
+        if(!mirror || !view || m_players.size() != 1 || !screen_samplers(*m_api) ||
+           m_api->workarounds().bugs.adreno_3xx)
             return;
         auto _ = m_api->debug().scope("Mirror");
 

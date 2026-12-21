@@ -53,6 +53,8 @@ static void create_shaders(
         constants["SPIRV_CROSS_CONSTANT_ID_2"] = "false";
     if(decodes_bc(api))
         constants["SPIRV_CROSS_CONSTANT_ID_3"] = "false";
+    if(api.workarounds().bugs.adreno_3xx)
+        constants["SPIRV_CROSS_CONSTANT_ID_4"] = "false";
     if(api.api_type() == gfx::api_type_t::es && api.feature_info().draw.clip_distance)
         constants["GLW_CLIP_DISTANCE"] = "1";
 
