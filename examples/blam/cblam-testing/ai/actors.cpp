@@ -310,6 +310,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             actor.dormant    = false;
             auto const* kind = kind_of(p, actor);
             taunt(p, ent.id(), actor, model, dt);
+            grumble(p, ent.id(), actor, model, dt);
             if(!kind || !kind->variant || !kind->actor)
                 continue;
             /* Sent to a vehicle: it runs there, whatever else it was doing,
@@ -495,6 +496,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     static constexpr f32 near_weight     = 8.f;  /* points for staying put while the target is in range */
     static constexpr f32 taunt_chance    = .6f;
     static constexpr f32 taunt_spacing   = 2.5f; /* s between any two taunts */
+    static constexpr f32 idle_line_min = 5.f, idle_line_max = 14.f; /* s between one actor's idle lines */
     static constexpr f32 halo_gravity    = 9.81f / 3.048f; /* wu/s^2 */
     static constexpr f32 tick_rate       = 30.f;
     static constexpr f32 lob_limit       = 1.2217f; /* rad, 70 degrees: steeper lobs fall to the flat shot */
@@ -3128,6 +3130,29 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if(!line.valid())
             return;
         m_taunt_in = taunt_spacing;
+        SoundEvent     ev{.type = SoundEvent::play_sound};
+        PlaySoundEvent play{
+            .sound    = &static_cast<blam::tagref_t const&>(line),
+            .position = model.position + Vecf3{0.f, 0.f, .5f},
+        };
+        sounds->inject(ev, &play);
+    }
+
+    /* Its dialogue's idle line now and then, the fighting one while it has a target */
+    void grumble(Proxy& p, u64 id, Actor& actor, Model const& model, f32 dt)
+    {
+        /* Staggered from the start, so a squad does not groan as one */
+        bool const first = actor.idle_line_in == 0.f;
+        if(!first && (actor.idle_line_in -= dt) > 0.f)
+            return;
+        actor.idle_line_in = std::uniform_real_distribution<f32>(idle_line_min, idle_line_max)(m_random);
+        auto const* dialogue = m_dialogue_ok && !first ? dialogue_of(p, id) : nullptr;
+        auto*       sounds   = p.template service<comp_app::EventBus<SoundEvent>>();
+        if(!dialogue || !sounds)
+            return;
+        auto const& line = actor.target && dialogue->idle_combat.valid() ? dialogue->idle_combat : dialogue->idle_noncombat;
+        if(!line.valid())
+            return;
         SoundEvent     ev{.type = SoundEvent::play_sound};
         PlaySoundEvent play{
             .sound    = &static_cast<blam::tagref_t const&>(line),
