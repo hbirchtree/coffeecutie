@@ -39,6 +39,10 @@ uniform vec4 vision_views[4];
 uniform vec4 vision_strengths;
 uniform int  vision_count;
 
+// Bloom over the world, and how much of it
+uniform sampler2D bloom;
+uniform float     bloom_strength;
+
 // FXAA: one texel of the source, 0 for off
 uniform vec2 fxaa_texel;
 
@@ -199,6 +203,8 @@ void main()
         : mode == 1
           ? gaussian_blur_sample()
           : plain_sample();
+    if(bloom_strength > 0.0)
+        color.rgb += bloom_strength * texture2D(bloom, offset + in_tex * scale).rgb;
     if(zoom_count > 0)
         color = zoom_blur(color);
     if(tone_curve == 1)

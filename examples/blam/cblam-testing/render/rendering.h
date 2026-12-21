@@ -90,6 +90,20 @@ struct ScreenClear
     std::shared_ptr<gfx::program_t> blur_down_program;
     std::shared_ptr<gfx::program_t> blur_up_program;
 
+    /* Bloom: the world at 1/2 to 1/32 size, then what blooms at 1/4 to 1/32 */
+    struct level_t
+    {
+        std::shared_ptr<gfx::texture_t>      texture;
+        std::shared_ptr<gfx::rendertarget_t> target;
+        std::shared_ptr<gfx::sampler_t>      sampler;
+        Veci2                                size{};
+    };
+    std::shared_ptr<gfx::sampler_t> bloom_pass(gfx::system& api, BlamResources& resources, f32 exposure);
+    std::array<level_t, 5>          bloom_scene;
+    std::array<level_t, 4>          bloom_chain;
+    std::shared_ptr<gfx::program_t> bloom_bright_program;
+    Veci2                           bloom_size{};
+
     /* A scope's mask, its alpha in every channel, for the zoom blur */
     bool zoom_mask_for(gfx::system& api, BitmapCache<halo_version>& cache, PostProcessParameters::zoom_blur_t const& blur);
     std::shared_ptr<gfx::texture_2d_t> zoom_mask;
