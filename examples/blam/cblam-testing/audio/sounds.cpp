@@ -667,6 +667,14 @@ struct SoundSystem
         m_cut_lines = sound_pref->cut_lines;
         if(m_bass != sound_pref->bass || m_treble != sound_pref->treble)
             set_tone(sound_pref->bass, sound_pref->treble);
+        if(m_mix != sound_pref->mix)
+        {
+            m_mix = sound_pref->mix;
+            for(auto& [_, unit] : active_sounds)
+                for(auto& track : unit.tracks)
+                    if(track.source)
+                        set_gain(unit, track, track.base_gain);
+        }
         if(std::exchange(m_output, sound_pref->output) != sound_pref->output)
             snd.set_output(sound_pref->output);
 
@@ -881,6 +889,45 @@ struct SoundSystem
     std::minstd_rand m_permutation_rng{std::random_device{}()};
     bool m_cut_lines{false}; /*!< SoundPreferences::cut_lines, as of this frame */
     f32  m_bass{0.f}, m_treble{0.f}; /*!< The same for the tone, dB */
+    std::array<f32, SoundPreferences::mix_count> m_mix{}; /*!< SoundPreferences::mix, dB */
+
+    /* The player's own weapons play at the listener, others' are placed */
+    static SoundPreferences::mix_t mix_of(sound_unit_t const& unit, u16 sound_class)
+    {
+        using t = blam::sound::sound::type_t;
+        using m = SoundPreferences::mix_t;
+        switch(sound_class)
+        {
+        case t::weapon_fire: case t::weapon_ready: case t::weapon_reload: case t::weapon_empty:
+        case t::weapon_charge: case t::weapon_overheat: case t::weapon_idle:
+            return unit.position ? m::weapons : m::first_person;
+        case t::projectile_impact: case t::projectile_detonation: case t::object_impacts:
+        case t::particle_impacts: case t::slow_particle_impacts:
+            return m::impacts;
+        case t::vehicle_collision: case t::vehicle_engine:
+            return m::vehicles;
+        case t::unit_footsteps:
+            return m::footsteps;
+        case t::unit_dialog: case t::scripted_dialog_player: case t::scripted_dialog_other:
+        case t::scripted_dialog_force_unspatialized:
+            return m::dialogue;
+        case t::device_door: case t::device_force_field: case t::device_machinery: case t::device_nature:
+        case t::device_computers:
+            return m::devices;
+        case t::ambient_nature: case t::ambient_machinery: case t::ambient_computers:
+            return m::ambience;
+        case t::music:
+            return m::music;
+        default:
+            return m::other;
+        }
+    }
+
+    f32 mix_gain(sound_unit_t const& unit, sound_unit_t::track_t const& meta) const
+    {
+        f32 const db = m_mix[mix_of(unit, meta.sound_class)];
+        return db == 0.f ? 1.f : glm::pow(10.f, db / 20.f);
+    }
     /* What the device was opened for, see oaf::api::load */
     semantic::concepts::sound::output_mode_t m_output{semantic::concepts::sound::output_mode_t::headphones};
 
@@ -1185,7 +1232,7 @@ struct SoundSystem
         meta.range_applied = range_gain(unit, meta);
         f32 occlusion      = occlusion_uses_efx() ? 0.f : unit.occlusion;
         meta.source->template set_property<oaf::source_property::gain>(
-            gain * meta.range_applied * class_gain(meta.sound_class) *
+            gain * meta.range_applied * class_gain(meta.sound_class) * mix_gain(unit, meta) *
             (1.f - occlusion_tuning.gain_only *
                        std::pow(occlusion, occlusion_tuning.curve)));
     }
@@ -1815,6 +1862,7 @@ using SoundUIManifest = compo::SubsystemManifest<
     empty_list_t,
     type_list_t<
         LoadingStatus,
+        SoundPreferences,
         SoundSystem<halo_version>,
         SoundCache<halo_version>>,
     empty_list_t>;
@@ -1886,6 +1934,12 @@ struct SoundUISystem
                             "Gain-only occlusion", &snd.occlusion_gain_only);
                         ImGui::SameLine();
                         ImGui::Checkbox("Portal routing", &snd.portal_routing);
+                        /* The mix, in dB; the settings file keeps them once a menu saves */
+                        auto& pref = p.subsystem<SoundPreferences>();
+                        ImGui::SliderFloat("Bass boost", &pref.bass, 0.f, SoundPreferences::max_bass, "%.1f dB");
+                        ImGui::SliderFloat("Treble cut", &pref.treble, SoundPreferences::min_treble, 0.f, "%.1f dB");
+                        for(size_t i = 0; i < SoundPreferences::mix_count; i++)
+                            ImGui::SliderFloat(SoundPreferences::mix_names[i], &pref.mix[i], -24.f, 12.f, "%.1f dB");
                         auto& tune = snd.occlusion_tuning;
                         ImGui::SliderFloat("Dry gain cut", &tune.dry_gain, 0.f, 1.f);
                         ImGui::SliderFloat("Dry HF cut", &tune.dry_hf, 0.f, 1.f);
