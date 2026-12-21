@@ -194,6 +194,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                               * color's alpha how much it covers */
         darken = 0x10, /* the texel's brightness is how dark what is behind turns */
         clear_of = 0x40, /* the color where the texel is dark: a tint inside a mask */
+        glow = 0x80, /* solid, its alpha scaled by the vertices' second texture coordinate */
         plasma = 0x20, /* Xbox: noise veins over the texel; y the noise's layer, z/w its atlas rect as halves,
                         * bits 16+ of x the time */
     };
@@ -296,6 +297,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     std::shared_ptr<gfx::sampler_t>      m_legacy_sampler;
     std::shared_ptr<gfx::texture_2d_t>   m_legacy_white;
     std::vector<legacy_vertex_t>         m_legacy_data;
+    static inline Vecf4 const glow_color{.9f, .03f, .02f, .8f}; /*!< Hurt glow at its strongest */
 
     Vecf2                           screen_size;
     Vecf2                           mouse_pos;
@@ -2261,6 +2263,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 }
             } else if(view.tint.a > 0.f)
                 push_solid(data, {0.f, 0.f}, {view.width, HudScene::height}, view.tint);
+            if(!view.glows.empty())
+                push_glow(data, view);
             for(auto const& sprite : view.sprites)
             {
                 if(data.instance_data.size() >= m_instance_slots)
@@ -2384,6 +2388,88 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 pen.x += run.advance;
             }
             bottom = pen.y - ascend + height;
+        }
+    }
+
+    /* Rings in from the view's edges, strongest a little inside the edge and
+     * easing off in steps to clear: the blend between the vertices is the
+     * glow. On the sides it is deepest towards a hurt and tapers off, a
+     * chevron pointing at it; at the top and bottom a band that fades */
+    void push_glow(widget_data_t& data, HudScene::view_t const& view)
+    {
+        constexpr u32 segments = 96;
+        /* Distance in from the edge as a share of the way to the centre, and the strength there */
+        constexpr std::array<std::pair<f32, f32>, 6> steps = {
+            {{1.f, .35f}, {.94f, .85f}, {.89f, 1.f}, {.81f, .55f}, {.72f, .18f}, {.62f, 0.f}}};
+        Vecf2 const centre{view.width * .5f, HudScene::height * .5f};
+        auto const  edge = [&](f32 a) {
+            Vecf2 const d{std::cos(a), std::sin(a)};
+            return centre + d * std::min(centre.x / std::max(std::abs(d.x), 1e-4f), centre.y / std::max(std::abs(d.y), 1e-4f));
+        };
+        /* How deep the band reaches, 0 to 1, and how strong it is there */
+        auto const at = [&](f32 a) {
+            Vecf2 const d{std::cos(a), std::sin(a)};
+            f32         depth = 0.f, strength = 0.f;
+            for(auto const& glow : view.glows)
+            {
+                bool const side = std::abs(glow.dir.x) * centre.y > std::abs(glow.dir.y) * centre.x;
+                if(glm::dot(glow.dir, glow.dir) <= 0.f)
+                {
+                    depth = 1.f;
+                    strength += glow.strength * .5f;
+                } else if(side)
+                {
+                    /* A triangle along that whole side: flat across its middle, then
+                     * tapering to its corners */
+                    constexpr f32 flat = .15f; /* of the half height */
+                    Vecf2 const   e    = edge(a) - centre;
+                    bool const    on   = std::abs(std::abs(e.x) - centre.x) < 1e-3f && (e.x > 0.f) == (glow.dir.x > 0.f);
+                    f32 const     t    = std::abs(e.y) / centre.y;
+                    f32 const     w    = on ? std::min((1.f - t) / (1.f - flat), 1.f) : 0.f;
+                    depth          = std::max(depth, w);
+                    strength += glow.strength * std::min(w * 2.f, 1.f);
+                } else if(f32 const w = std::pow(std::max(glm::dot(d, glow.dir), 0.f), 3.f); w > 0.f)
+                {
+                    /* Top and bottom: a rounded band, fading along the edge */
+                    depth = 1.f;
+                    strength += glow.strength * w;
+                }
+            }
+            return std::pair{depth, std::min(strength, 1.f)};
+        };
+        for(u32 i = 0; i < segments; i++)
+        {
+            f32 const a0 = glm::two_pi<f32>() * static_cast<f32>(i) / segments;
+            f32 const a1 = glm::two_pi<f32>() * static_cast<f32>(i + 1) / segments;
+            auto const [d0, s0] = at(a0);
+            auto const [d1, s1] = at(a1);
+            if(s0 <= 0.f && s1 <= 0.f)
+                continue;
+            Vecf2 const o0 = edge(a0) - centre, o1 = edge(a1) - centre;
+            /* Inwards: straight across from the sides, so a side's triangle has straight
+             * slopes; towards the middle from the top and bottom */
+            auto const in = [&](Vecf2 o, f32 r, f32 d) {
+                bool const side = std::abs(std::abs(o.x) - centre.x) < 1e-3f;
+                return side ? centre + o - Vecf2(o.x * (1.f - r) * d, 0.f) : centre + o * (1.f - (1.f - r) * d);
+            };
+            for(size_t k = 0; k + 1 < steps.size() && data.instance_data.size() < m_instance_slots; k++)
+            {
+                auto const [r0, w0] = steps[k];
+                auto const [r1, w1] = steps[k + 1];
+                Vecf2 const p0 = in(o0, r0, d0), p1 = in(o1, r0, d1), q0 = in(o0, r1, d0), q1 = in(o1, r1, d1);
+                std::array<vertex_t, 6> verts = {{
+                    {.position = q0, .tex_coord = {0.f, s0 * w1}},
+                    {.position = p0, .tex_coord = {0.f, s0 * w0}},
+                    {.position = p1, .tex_coord = {0.f, s1 * w0}},
+                    {.position = q0, .tex_coord = {0.f, s0 * w1}},
+                    {.position = p1, .tex_coord = {0.f, s1 * w0}},
+                    {.position = q1, .tex_coord = {0.f, s1 * w1}},
+                }};
+                data.vertex_data.insert(data.vertex_data.end(), verts.begin(), verts.end());
+                instance_vertex_t inst{.color = glow_color};
+                inst.extra[0] = solid | glow;
+                data.instance_data.push_back(inst);
+            }
         }
     }
 

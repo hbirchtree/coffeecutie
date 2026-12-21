@@ -57,6 +57,7 @@ const uint PREMULTIPLIED = 8u;
 const uint DARKEN    = 16u;
 const uint PLASMA    = 32u;
 const uint CLEAR_OF  = 64u;
+const uint GLOW      = 128u;
 
 vec4 unpack_rgba8(uint v)
 {
@@ -163,7 +164,8 @@ void main()
     uvec4 extra = elements.instances[frag.element_id].extra;
     vec4 color = elements.instances[frag.element_id].color;
     if((extra.x & SOLID) != 0u)
-        out_color = color;
+        /* The HUD blends premultiplied */
+        out_color = (extra.x & GLOW) != 0u ? vec4(color.rgb, 1.0) * (color.a * frag.tex_coord.y) : color;
     else if(source == TEX_FONT)
         out_color = background_color;
     /* Lit where the texel's alpha ramp is under the fill: a bar empties

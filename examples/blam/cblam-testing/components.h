@@ -1143,6 +1143,15 @@ struct PlayerInfo
     } powerups;
     bool night_vision{false}; /*!< A scope's integrated night vision, on while zoomed */
     f32 teleport_flash{0.f}; /*!< A teleporter's flash on its screen: 1 at the hop, fading to 0 */
+    /*! Where its recent hurts came from, for a red glow at that edge of its view */
+    struct damage_glow_t
+    {
+        Vecf3 from{0.f};     /*!< Towards the source, world space; zero all round */
+        f32   strength{0.f}; /*!< 0 to 1 */
+        f32   left{0.f};     /*!< s */
+    };
+    std::array<damage_glow_t, 4> damage_glows{};
+    static constexpr f32         damage_glow_seconds = 1.2f;
     /*! The screen flash of the last damage effect to reach it */
     struct damage_flash_t
     {
