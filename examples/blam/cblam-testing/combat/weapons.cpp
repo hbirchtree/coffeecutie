@@ -761,7 +761,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             auto const* model = p.template get<Model>(info.riding.vehicle);
             u32 const   barrels =
                 model && model->tag
-                    ? std::max(marker_instances(*model->tag, gun_marker, files_of(p).container.magic), 1u)
+                    ? std::max(marker_instances(*model->tag, gun_marker_of(*model->tag, shot.trigger, files_of(p).container.magic), files_of(p).container.magic), 1u)
                     : 1u;
             for(u32 i = 0; i < barrels; i++)
             {
@@ -794,7 +794,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             return;
         auto marker = bind_marker_node(
             *model->tag,
-            gun_marker,
+            gun_marker_of(*model->tag, shot.trigger, p.template subsystem<BlamFiles<halo_version>>().container.magic),
             p.template subsystem<BlamFiles<halo_version>>().container.magic,
             instance);
         if(!marker)
@@ -2242,6 +2242,14 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     static constexpr f32 behind_cos      = .5f;  /* within 60 deg of its facing */
     /* Vehicle guns: where they fire from, and how far the crosshair looks */
     static constexpr std::string_view gun_marker = "primary trigger";
+
+    /* The second trigger fires from its own marker where the model has one: the Banshee's fuel rod, from the middle */
+    template<typename Tag, typename Magic>
+    static std::string_view gun_marker_of(Tag const& tag, u32 trigger, Magic const& magic)
+    {
+        constexpr std::string_view second = "secondary trigger";
+        return trigger == 1 && marker_instances(tag, second, magic) > 0 ? second : gun_marker;
+    }
 
     u32                       m_generation{0};
     blam::tag_t const*        m_flag{nullptr}; /*!< Taken by the game type's rules, not walked over */
