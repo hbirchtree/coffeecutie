@@ -1234,6 +1234,39 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      GameEvent spawn_ev{.type = GameEvent::SpawnObject};
                      e.subsystem_cast<GameEventBus>().inject(spawn_ev, &spawn);
                  }
+                 if(ev.event == "hit")
+                 {
+                     /* {"seat": n, "damage": "<jpt! name>", "from": [x,y,z]}:
+                      * that seat's player struck as by a shot from there */
+                     auto  name  = ev.data.value("damage", std::string{});
+                     auto& files = e.subsystem_cast<BlamFiles<halo_version>>();
+                     blam::tag_index_view<halo_version> index(files.container);
+                     blam::tag_t const*                 found = nullptr;
+                     for(auto const& tag : index)
+                         if(tag.matches(blam::tag_class_t::jpt) && index.name_of(tag) == name)
+                             found = &tag;
+                     auto const from = ev.data.value("from", std::array<f32, 3>{});
+                     for(auto const& en : e.select<PlayerInfo>())
+                     {
+                         auto const& info  = en.template get<PlayerInfo>();
+                         auto const* model = e.get<Model>(en.id());
+                         if(!found || !model || info.is_remote() || info.seat_idx != ev.data.value("seat", 0u))
+                             continue;
+                         Vecf3 const    at = model->position + Vecf3{0.f, 0.f, .5f};
+                         GameEvent      hit_ev{.type = GameEvent::ObjectHit};
+                         ObjectHitEvent hit{
+                             .damage        = found->as_ref(),
+                             .target        = en.id(),
+                             .target_player = info.player_idx,
+                             .point         = at,
+                             .direction     = glm::normalize(at - Vecf3(from[0], from[1], from[2])),
+                         };
+                         e.subsystem_cast<GameEventBus>().inject(hit_ev, &hit);
+                     }
+                     if(!found)
+                         cWarning("hit: no damage named {}", name);
+                     return;
+                 }
                  if(ev.event == "spawn_effect")
                  {
                      /* {"tag": "<effe name>", "position": [x,y,z],
