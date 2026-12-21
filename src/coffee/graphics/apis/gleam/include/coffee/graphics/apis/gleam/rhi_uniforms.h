@@ -375,8 +375,9 @@ inline void set_sampler_unit(
     u32                           index)
 {
     auto [uname, ulocation] = key;
+    /* Through the program's cache: without sampler bindings this runs per draw */
     if(ulocation == invalid_uniform)
-        ulocation = cmd::get_uniform_location(program.m_handle, uname);
+        ulocation = get_program_uniform_location(program, stage, key);
     i32 uindex = static_cast<i32>(index);
     apply_single_uniform<i32>(
         program, stage, {{uname, ulocation}, SpanOne<const i32>(uindex)});
