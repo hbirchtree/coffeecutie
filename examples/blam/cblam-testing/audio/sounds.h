@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include "data.h"
 #include "game_events.h"
 
@@ -114,6 +115,24 @@ struct SoundPreferences : compo::SubsystemBase
     f32  bass{0.f};
     f32  treble{0.f};
     bool tone_controls{false}; /*!< Whether the device can do either */
+    /* dB per kind of sound, by its tag class */
+    enum mix_t : libc_types::u8
+    {
+        first_person, /*!< The player's own weapons, played at the listener */
+        weapons,
+        impacts, /*!< Projectiles hitting and exploding, things knocking about */
+        vehicles,
+        footsteps,
+        dialogue,
+        devices,
+        ambience,
+        music,
+        other,
+        mix_count,
+    };
+    static constexpr std::array<char const*, mix_count> mix_names = {
+        "firstPerson", "weapons", "impacts", "vehicles", "footsteps", "dialogue", "devices", "ambience", "music", "other"};
+    std::array<f32, mix_count> mix{};
     static constexpr f32 max_bass{12.f}, min_treble{-12.f};
     /* Applied by resetting the device */
     semantic::concepts::sound::output_mode_t output{semantic::concepts::sound::output_mode_t::headphones};
