@@ -10,6 +10,28 @@ and gdb over TCP.
 
 ![Wiring](wiring.svg)
 
+How it sits on a breadboard (30 rows, A-E and F-J, the module across the
+middle), drawn by `breadboard.py`:
+
+![Breadboard](breadboard.svg)
+
+### Parts
+
+| Part | Count | For |
+|---|---|---|
+| Waveshare RP2350-POE-ETH | 1 | the rig; power it by PoE or its USB-C, never from the console |
+| PoE switch or injector, Ethernet cable | 1 | power and network |
+| Controller port breakout | 1 | port 1: data, 3.43 V, ground; go by the pin numbers on it, the wire colours vary |
+| 4-channel EL817 optocoupler board | 1 | reset; a channel with a 270 Ω (`271`) input resistor |
+| GC2SD Gen2 SD-to-slot adapter | 1 | slot B, for the USB Gecko |
+| microSD breakout (microSD card shaped, pins out on a cable or header) | 1 | in the GC2SD, wired to the Pico |
+| 10 kΩ resistor | 1 | console-on sense |
+| 47 Ω resistor (22-47 Ω) | 1 | DAT0, tames the edge into the console |
+| Breadboard, 30 rows | 1 | |
+| Jumper wires | about 10 | |
+
+The pad and reset alone need only the first four and the 10 kΩ.
+
 The reset button is a tact switch on the console's front board, behind the
 RESET button: solder the optocoupler's output across its legs. Find its
 ground leg by continuity to the controller port's pin 3 or 4.
@@ -65,7 +87,7 @@ Through a GC2SD Gen2 in slot B with a microSD breakout in it, four wires:
 |---|---|---|
 | CLK | GP10 | clock |
 | CMD (DI, MOSI) | GP12 | data from the console |
-| DAT0 (DO, MISO) | GP13, through 33 Ω | data to the console |
+| DAT0 (DO, MISO) | GP13, through 47 Ω | data to the console |
 | GND | GND | |
 
 Leave the breakout's other pins alone, VDD above all. GP6-9 and GP11 carry

@@ -9,7 +9,7 @@
  * GP6-9 and GP11 carry signals between state machines: leave unconnected */
 #define RIG_EXI_CLK_PIN     10 /* breakout CLK */
 #define RIG_EXI_DATA_PIN    12 /* breakout CMD: what the console sends */
-#define RIG_EXI_REPLY_PIN   13 /* breakout DAT0, through 33 Ω */
+#define RIG_EXI_REPLY_PIN   13 /* breakout DAT0, through 47 Ω */
 #define RIG_EXI_SYNC_PIN    6
 
 /* Over the rated 150: what pico-gecko's programs are timed for */
