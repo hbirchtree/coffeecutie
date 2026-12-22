@@ -197,6 +197,11 @@ inline optional<tuple<error, std::string_view>> api::submit(
          vao->m_applied_vertex_offset != 0);
     draw_cache.vertex_offset_changed =
         uses_vertex_offset && m_workarounds.draw.slow_state_changes;
+    /* Client-side indices only exist in GL ES 2.0; anywhere else the offset
+     * would be read from whatever buffer is bound */
+    if(!command.client_elements.empty() &&
+       !(m_api_type == api_type_t::es && m_api_version == 0x200))
+        Throw(undefined_behavior("client_elements used outside GL ES 2.0"));
     if(m_api_type == api_type_t::es && uses_baseinstance &&
        !m_workarounds.draw.emulated_base_instance)
     {
@@ -298,7 +303,9 @@ inline optional<tuple<error, std::string_view>> api::submit(
         draw_cache.last_vertex_offset = 0;
         vao->m_applied_vertex_offset  = 0;
 
-        if(!vao->m_element_buffer.expired())
+        if(!command.client_elements.empty())
+            cmd::bind_buffer(buffer_target::element_array_buffer, 0);
+        else if(!vao->m_element_buffer.expired())
         {
             element_buf = vao->m_element_buffer.lock();
             cmd::bind_buffer(
@@ -313,7 +320,9 @@ inline optional<tuple<error, std::string_view>> api::submit(
             if(program->m_async_waiting)
                 return std::nullopt;
         }
-        if(!vao->m_element_buffer.expired())
+        if(!command.client_elements.empty())
+            cmd::bind_buffer(buffer_target::element_array_buffer, 0);
+        else if(!vao->m_element_buffer.expired())
             cmd::bind_buffer(
                 buffer_target::element_array_buffer,
                 vao->m_element_buffer.lock()->m_handle);
@@ -646,7 +655,18 @@ inline optional<tuple<error, std::string_view>> api::submit(
                      d.instances.offset + bookkeeping.instanceId),
                  ...);
                 apply_instance_id();
-                detail::legacy_draw(call, d, m_features);
+                if(command.client_elements.empty())
+                    detail::legacy_draw(call, d, m_features);
+                else
+                {
+                    if(d.elements.offset + d.elements.count * detail::element_size(d) >
+                       command.client_elements.size())
+                        Throw(std::out_of_range("draw runs past client_elements"));
+                    /* With no element buffer bound, GL reads the offset as a pointer */
+                    auto in_client = d;
+                    in_client.elements.offset += reinterpret_cast<std::uintptr_t>(command.client_elements.data());
+                    detail::legacy_draw(call, in_client, m_features);
+                }
                 /* We reset the sampler_idx between instances, to not run out
                  * when we exceed 16+ */
                 bookkeeping.sampler_idx = base_sampler_idx;
