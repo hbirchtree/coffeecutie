@@ -84,9 +84,10 @@ uncompressed_formats()
             /* Special formats */
             {P::Depth16,
              {f::depth_component16, b::unsigned_short, p::depth_component}},
-#if GLEAM_MAX_VERSION >= 0x300 || GLEAM_MAX_VERSION_ES >= 0x300
+            /* GL ES 2: a renderbuffer with OES_depth24 */
             {P::Depth24,
              {f::depth_component24, b::unsigned_int, p::depth_component}},
+#if GLEAM_MAX_VERSION >= 0x300 || GLEAM_MAX_VERSION_ES >= 0x300
             {P::Depth32,
              {f::depth_component24, b::unsigned_int, p::depth_component}},
             {P::Depth32F,
