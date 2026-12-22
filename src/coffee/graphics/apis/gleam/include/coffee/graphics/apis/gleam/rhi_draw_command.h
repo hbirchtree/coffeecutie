@@ -294,6 +294,9 @@ struct draw_command
 
     std::vector<data_t>       data;
     std::shared_ptr<buffer_t> data_indirect{};
+    /*! Indices in client memory instead of the vertex array's buffer (GL ES 2
+     *  only): the elements' offsets are into this */
+    std::span<const std::byte> client_elements{};
 
     std::weak_ptr<query_type> conditional_query{};
 };
