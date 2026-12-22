@@ -4446,6 +4446,7 @@ struct LegacyMeshRenderer
         std::vector<gfx::texture_t*>           micro_map;
         std::shared_ptr<gfx::sampler_t>        micro_sampler;
         std::vector<Vecf2>                     micro_map_scale;
+        f32                                    micro_mix{1.f}; /*!< 0: no micro map */
     };
 
     EffectDrawer<Ver> m_effects;
@@ -4454,6 +4455,32 @@ struct LegacyMeshRenderer
 
     LegacyMaterials<Ver> m_materials;
     std::vector<u16>     m_bsp_indices; /*!< This frame's visible BSP chunks, by group */
+
+    /*! GL ES 2 has no base vertex: each chunk is a draw of its own. Chunks
+     *  sharing a vertex block become one draw, indexed from m_bsp_indices */
+    void merge_bsp_chunks(BlamResources const& resources, std::vector<gfx::draw_command::data_t>& data)
+    {
+        std::stable_sort(data.begin(), data.end(), [](auto const& a, auto const& b) {
+            return a.elements.vertex_offset < b.elements.vertex_offset;
+        });
+        std::vector<gfx::draw_command::data_t> merged;
+        for(auto const& chunk : data)
+        {
+            size_t const first = chunk.elements.offset / sizeof(u16);
+            if(first + chunk.elements.count > resources.bsp_indices.size())
+                continue;
+            if(merged.empty() || merged.back().elements.vertex_offset != chunk.elements.vertex_offset)
+            {
+                merged.push_back(chunk);
+                merged.back().elements.count  = 0;
+                merged.back().elements.offset = m_bsp_indices.size() * sizeof(u16);
+            }
+            auto const from = resources.bsp_indices.begin() + static_cast<std::ptrdiff_t>(first);
+            m_bsp_indices.insert(m_bsp_indices.end(), from, from + chunk.elements.count);
+            merged.back().elements.count += chunk.elements.count;
+        }
+        data = std::move(merged);
+    }
 
     struct skinning_t
     {
@@ -4941,35 +4968,12 @@ struct LegacyMeshRenderer
             group.pass     = bsp_draw.current_pass;
             group.data.push_back(bsp_draw.draw.data.front());
         }
-        /* GL ES 2 has no base vertex: each chunk is a draw of its own. The
-         * visible chunks of a group sharing a vertex block go out as one */
         auto bsp_vertices = resources.bsp_attr;
         if(resources.bsp_merged_attr && !resources.bsp_indices.empty())
         {
             m_bsp_indices.clear();
             for(auto& [_, group] : bsp_groups)
-            {
-                std::stable_sort(group.data.begin(), group.data.end(), [](auto const& a, auto const& b) {
-                    return a.elements.vertex_offset < b.elements.vertex_offset;
-                });
-                std::vector<gfx::draw_command::data_t> merged;
-                for(auto const& chunk : group.data)
-                {
-                    size_t const first = chunk.elements.offset / sizeof(u16);
-                    if(first + chunk.elements.count > resources.bsp_indices.size())
-                        continue;
-                    if(merged.empty() || merged.back().elements.vertex_offset != chunk.elements.vertex_offset)
-                    {
-                        merged.push_back(chunk);
-                        merged.back().elements.count  = 0;
-                        merged.back().elements.offset = m_bsp_indices.size() * sizeof(u16);
-                    }
-                    auto const from = resources.bsp_indices.begin() + static_cast<std::ptrdiff_t>(first);
-                    m_bsp_indices.insert(m_bsp_indices.end(), from, from + chunk.elements.count);
-                    merged.back().elements.count += chunk.elements.count;
-                }
-                group.data = std::move(merged);
-            }
+                merge_bsp_chunks(resources, group.data);
             bsp_vertices = resources.bsp_merged_attr;
         }
         auto draw_bsp = [&](bsp_group_t const& group) {
@@ -5520,7 +5524,8 @@ struct LegacyMeshRenderer
         }
 
         ProfContext                       _;
-        std::map<cache_id_t, LegacyBatch> batches;
+        /* By shader too, so a batch's chunks share textures and can merge */
+        std::map<std::pair<cache_id_t, cache_id_t>, LegacyBatch> batches;
         for(auto const& ent :
             p.template select<BspReference, DrawState, Visibility>())
         {
@@ -5538,7 +5543,7 @@ struct LegacyMeshRenderer
             // blam::shader::shader_env const* senv =
             //     reinterpret_cast<blam::shader::shader_env const*>(
             //         shader.header);
-            LegacyBatch& batch = batches[bsp_ref.lightmap.i];
+            LegacyBatch& batch = batches[{bsp_ref.lightmap.i, bsp_ref.shader.i}];
             auto         light_bucket =
                 bitm_cache.template get_bucket<gfx::compat::texture_2da_t>(
                     lightm.image.fmt);
@@ -5572,10 +5577,23 @@ struct LegacyMeshRenderer
                 shader.senv.base_bitm, batch.base_map, batch.base_sampler);
             setup_texture(
                 shader.senv.micro_bitm, batch.micro_map, batch.micro_sampler);
+            batch.micro_mix = shader.senv.micro_bitm.valid() ? 1.f : 0.f;
 
             // Draw call setup
             batch.call = bsp_draw.draw.call;
             batch.data.push_back(bsp_draw.draw.data.front());
+        }
+
+        bool const merge = resources.bsp_merged_attr && !resources.bsp_indices.empty();
+        if(merge)
+        {
+            m_bsp_indices.clear();
+            for(auto& [_, batch] : batches)
+            {
+                merge_bsp_chunks(resources, batch.data);
+                batch.base_map.resize(batch.data.size(), batch.base_map.empty() ? nullptr : batch.base_map.front());
+                batch.micro_map.resize(batch.data.size(), batch.micro_map.empty() ? nullptr : batch.micro_map.front());
+            }
         }
 
         Coffee::Profiler::PushContext("legacy_render: Opaque BSP");
@@ -5597,6 +5615,9 @@ struct LegacyMeshRenderer
                 gfx::uniform_pair{
                     {"micro_map_scale"sv},
                     semantic::SpanOne<const Vecf2>(micro_map_scale)},
+                gfx::uniform_pair{
+                    {"micro_mix"sv},
+                    semantic::SpanOne<const f32>(light_group.micro_mix)},
                 gfx::uniform_pair{
                     {"lightmap_mix"sv},
                     semantic::SpanOne<const f32>(lightmap_mix)});
@@ -5624,14 +5645,16 @@ struct LegacyMeshRenderer
             api->submit(
                 {
                     .program       = resources.bsp_pipeline,
-                    .vertices      = resources.bsp_attr,
+                    .vertices      = merge ? resources.bsp_merged_attr : resources.bsp_attr,
                     .render_target = resources.offscreen,
                     .call =
                         gfx::draw_command::call_spec_t{
                             .indexed = true,
                             .mode    = gfx::drawing::primitive::triangle,
                         },
-                    .data = light_group.data,
+                    .data            = light_group.data,
+                    .client_elements = merge ? std::as_bytes(std::span<const u16>(m_bsp_indices))
+                                             : std::span<const std::byte>{},
                 },
                 vertex_u,
                 fragment_u,
