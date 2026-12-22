@@ -29,6 +29,16 @@
 #include <random>
 #include <set>
 
+/* The BSP's indices as written, while they are still mapped (GL ES 2 only) */
+template<typename Cache>
+static void keep_bsp_indices(BlamResources& gpu, Cache const& cache)
+{
+    if(!gpu.bsp_merged_attr)
+        return;
+    auto const* first = reinterpret_cast<libc_types::u16 const*>(cache.element_buffer.data());
+    gpu.bsp_indices.assign(first, first + std::size_t(cache.element_ptr) * 3);
+}
+
 template<typename Ver>
 using ResourceLoaderManifest = compo::SubsystemManifest<
     type_list_t<
@@ -966,6 +976,7 @@ struct ResourceLoader
             mesh_id = bsp_cache.predict(
                 *bsp_cache.sections[bsp_cache.active_section]);
 
+        keep_bsp_indices(gpu, bsp_cache);
         gpu.bsp_buf->unmap();
         gpu.bsp_index->unmap();
         gpu.bsp_light_buf->unmap();
@@ -1068,6 +1079,7 @@ struct ResourceLoader
         bsp_cache.element_buffer = gpu.bsp_index->map<blam::vert::face>(0);
         bsp_cache.light_buffer   = gpu.bsp_light_buf->map<u8>(0);
         auto mesh_id = bsp_cache.predict(*bsp_cache.sections[section]);
+        keep_bsp_indices(gpu, bsp_cache);
         gpu.bsp_buf->unmap();
         gpu.bsp_index->unmap();
         gpu.bsp_light_buf->unmap();

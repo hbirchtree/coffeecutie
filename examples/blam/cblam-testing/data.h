@@ -67,6 +67,11 @@ struct BlamResources : compo::SubsystemBase
     std::shared_ptr<gfx::buffer_t>       bsp_index;
     std::shared_ptr<gfx::buffer_t>       bsp_light_buf;
     std::shared_ptr<gfx::vertex_array_t> bsp_attr;
+    /* GL ES 2: the BSP's indices kept on the CPU, so the visible chunks of a
+     * material go out as one index list from client memory instead of a
+     * draw each */
+    std::vector<libc_types::u16>         bsp_indices;
+    std::shared_ptr<gfx::vertex_array_t> bsp_merged_attr;
 
     /* Modern uber shaders, so powerful it needs to be split */
     std::shared_ptr<gfx::program_t> bsp_pipeline_base;
