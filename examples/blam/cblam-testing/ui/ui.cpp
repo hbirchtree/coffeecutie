@@ -291,7 +291,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     /* GL ES 2 draws through load_legacy() */
     bool                                 m_legacy{false};
     bool                                 m_legacy_failed{false};
-    std::shared_ptr<gfx::program_t>      m_legacy_program;
+    std::map<u32, std::shared_ptr<gfx::program_t>> m_legacy_programs; /*!< By format << 8 | mode */
     std::shared_ptr<gfx::buffer_t>       m_legacy_vertices;
     std::shared_ptr<gfx::vertex_array_t> m_legacy_array;
     std::shared_ptr<gfx::sampler_t>      m_legacy_sampler;
@@ -3049,25 +3049,13 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     bool load_legacy()
     {
         using namespace Coffee::resource_literals;
-        if(m_legacy_program)
+        if(m_legacy_array)
             return true;
         if(m_legacy_failed)
             return false;
-        m_legacy_failed  = true;
-        m_legacy_program = api.alloc_program();
-        m_legacy_program->add(
-            gfx::program_t::stage_t::Vertex,
-            api.alloc_shader("shaders/ui_legacy.vert"_rsc.data()));
-        m_legacy_program->add(
-            gfx::program_t::stage_t::Fragment,
-            api.alloc_shader("shaders/ui_legacy.frag"_rsc.data()));
-        if(auto res = m_legacy_program->compile(); res.has_error())
-        {
-            cWarning(
-                "Failed to compile UI shader: {}", std::get<0>(res.error()));
-            m_legacy_program.reset();
+        m_legacy_failed = true;
+        if(!legacy_program(0, 0))
             return false;
-        }
         m_legacy_vertices = api.alloc_buffer(
             gfx::buffers::vertex, RSCA::WriteOnly | RSCA::Streaming);
         m_legacy_vertices->alloc();
@@ -3105,6 +3093,48 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             Veci2{1, 1});
         m_legacy_failed = false;
         return true;
+    }
+
+    /* A quad's flags as the MODE of ui_legacy.frag */
+    static u32 legacy_mode(u32 flags)
+    {
+        if(flags & 4)
+            return flags & 128 ? 1 : 2;
+        if(flags & 2)
+            return 3;
+        if(flags & 8)
+            return 4;
+        if(flags & 16)
+            return 5;
+        if(flags & 1)
+            return 6;
+        return 0;
+    }
+
+    /* One program per texture format and quad mode, built when first drawn */
+    std::shared_ptr<gfx::program_t> legacy_program(u32 format, u32 mode)
+    {
+        using namespace Coffee::resource_literals;
+        u32 const key = format << 8 | mode;
+        if(auto it = m_legacy_programs.find(key); it != m_legacy_programs.end())
+            return it->second;
+        gfx::shader_t::constants_t constants;
+        constants["FORMAT"] = std::to_string(format);
+        constants["MODE"]   = std::to_string(mode);
+        auto program        = api.alloc_program();
+        program->add(
+            gfx::program_t::stage_t::Vertex,
+            api.alloc_shader("shaders/ui_legacy.vert"_rsc.data(), constants));
+        program->add(
+            gfx::program_t::stage_t::Fragment,
+            api.alloc_shader("shaders/ui_legacy.frag"_rsc.data(), constants));
+        if(auto res = program->compile(); res.has_error())
+        {
+            cWarning(
+                "Failed to compile UI shader {:x}: {}", key, std::get<0>(res.error()));
+            program.reset();
+        }
+        return m_legacy_programs[key] = program;
     }
 
     /* A texture_source's layer, and the sampler it filters like */
@@ -3211,16 +3241,24 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             for(u32 first = offset; first < offset + count;)
             {
                 u32 const source = instances.at(first / 6).texture_source.x;
+                u32 const mode   = legacy_mode(instances.at(first / 6).extra[0]);
                 u32       last   = first;
                 while(last < offset + count &&
-                      instances.at(last / 6).texture_source.x == source)
+                      instances.at(last / 6).texture_source.x == source &&
+                      legacy_mode(instances.at(last / 6).extra[0]) == mode)
                     last += 6;
 
                 std::shared_ptr<gfx::sampler_t> filtering;
                 auto texture = legacy_texture(source, filtering);
-                f32  format  = static_cast<f32>(source >> 24);
+                u32  format  = source >> 24;
                 if(!texture)
-                    texture = m_legacy_white, format = 0.f;
+                    texture = m_legacy_white, format = 0;
+                auto program = legacy_program(format, mode);
+                if(!program)
+                {
+                    first = last;
+                    continue;
+                }
                 if(!m_legacy_sampler)
                 {
                     m_legacy_sampler = texture->sampler();
@@ -3233,7 +3271,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
                 api.submit(
                     gfx::draw_command{
-                        .program  = m_legacy_program,
+                        .program  = program,
                         .vertices = m_legacy_array,
                         .call =
                             {
@@ -3252,8 +3290,6 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                             {"screen_scale"sv}, semantic::SpanOne(matrix)}),
                     gfx::make_uniform_list(
                         typing::graphics::ShaderStage::Fragment,
-                        gfx::uniform_pair{
-                            {"format"sv}, semantic::SpanOne(format)},
                         gfx::uniform_pair{
                             {"la_textures"sv}, semantic::SpanOne(la_textures)}),
                     gfx::make_sampler_list(
