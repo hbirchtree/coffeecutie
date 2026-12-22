@@ -1678,6 +1678,25 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
         {"tangent", 4},
         {"light_tex", 5},
     });
+    if(legacy)
+    {
+        /* The same vertices, indexed from client memory by the visible
+         * chunks of each frame: no ES2 driver waits on that */
+        resources.bsp_merged_attr = api.alloc_vertex_array();
+        resources.bsp_merged_attr->alloc();
+        for(auto i : range<u32>(6))
+            resources.bsp_merged_attr->add(common_attributes.at(i));
+        resources.bsp_merged_attr->set_buffer(gfx::buffers::vertex, resources.bsp_buf, 0);
+        resources.bsp_merged_attr->set_buffer(gfx::buffers::vertex, resources.bsp_light_buf, 1);
+        resources.bsp_merged_attr->set_attribute_names({
+            {"position", 0},
+            {"tex", 1},
+            {"normal", 2},
+            {"binormal", 3},
+            {"tangent", 4},
+            {"light_tex", 5},
+        });
+    }
 
     using model_vertex_type = std::conditional_t<
         std::is_same_v<halo_version, blam::xbox_version_t>,

@@ -4453,6 +4453,7 @@ struct LegacyMeshRenderer
     bool m_lightmaps{true}; /*!< Off: the BSP drawn unlit, as a workaround */
 
     LegacyMaterials<Ver> m_materials;
+    std::vector<u16>     m_bsp_indices; /*!< This frame's visible BSP chunks, by group */
 
     struct skinning_t
     {
@@ -4768,7 +4769,8 @@ struct LegacyMeshRenderer
         std::vector<gfx::draw_command::data_t>       data,
         Passes                                       pass,
         GeometryList&                                geometry,
-        std::array<u32, 4> const                     own_colors = {})
+        std::array<u32, 4> const                     own_colors = {},
+        std::span<const std::byte>                   client_elements = {})
     {
         using map_t = typename legacy_materials::map_t;
 
@@ -4854,6 +4856,7 @@ struct LegacyMeshRenderer
             .render_target = frame.resources->offscreen,
             .call          = call,
             .data          = std::move(data),
+            .client_elements = client_elements,
         };
         submit_pass(
             *frame.api,
@@ -4938,6 +4941,37 @@ struct LegacyMeshRenderer
             group.pass     = bsp_draw.current_pass;
             group.data.push_back(bsp_draw.draw.data.front());
         }
+        /* GL ES 2 has no base vertex: each chunk is a draw of its own. The
+         * visible chunks of a group sharing a vertex block go out as one */
+        auto bsp_vertices = resources.bsp_attr;
+        if(resources.bsp_merged_attr && !resources.bsp_indices.empty())
+        {
+            m_bsp_indices.clear();
+            for(auto& [_, group] : bsp_groups)
+            {
+                std::stable_sort(group.data.begin(), group.data.end(), [](auto const& a, auto const& b) {
+                    return a.elements.vertex_offset < b.elements.vertex_offset;
+                });
+                std::vector<gfx::draw_command::data_t> merged;
+                for(auto const& chunk : group.data)
+                {
+                    size_t const first = chunk.elements.offset / sizeof(u16);
+                    if(first + chunk.elements.count > resources.bsp_indices.size())
+                        continue;
+                    if(merged.empty() || merged.back().elements.vertex_offset != chunk.elements.vertex_offset)
+                    {
+                        merged.push_back(chunk);
+                        merged.back().elements.count  = 0;
+                        merged.back().elements.offset = m_bsp_indices.size() * sizeof(u16);
+                    }
+                    auto const from = resources.bsp_indices.begin() + static_cast<std::ptrdiff_t>(first);
+                    m_bsp_indices.insert(m_bsp_indices.end(), from, from + chunk.elements.count);
+                    merged.back().elements.count += chunk.elements.count;
+                }
+                group.data = std::move(merged);
+            }
+            bsp_vertices = resources.bsp_merged_attr;
+        }
         auto draw_bsp = [&](bsp_group_t const& group) {
             auto& mat = m_materials.cached(frame, group.shader, Vecf2{1, 1});
             if(!mat.ok)
@@ -4948,11 +4982,14 @@ struct LegacyMeshRenderer
                 mat,
                 light,
                 geometry_t::bsp,
-                resources.bsp_attr,
+                bsp_vertices,
                 bsp_call,
                 group.data,
                 group.pass,
-                no_geometry);
+                no_geometry,
+                {},
+                bsp_vertices == resources.bsp_merged_attr ? std::as_bytes(std::span<const u16>(m_bsp_indices))
+                                                          : std::span<const std::byte>{});
         };
 
         /* Models: opaque parts batched by shader, geometry and lightmap page,
