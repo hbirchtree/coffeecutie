@@ -6009,9 +6009,11 @@ bool ScreenClear::scaled_es2(Proxy& e, gfx::system& api, BlamResources&)
         es2_target->alloc();
         es2_color = api.alloc_texture(gfx::textures::d2, PixDesc(typing::pixels::pix_fmt::RGBA8), 1);
         /* A renderbuffer: GL ES 2 depth textures need OES_depth_texture and an
-         * unsized format, where a DEPTH_COMPONENT16 renderbuffer is core */
+         * unsized format, where a DEPTH_COMPONENT16 renderbuffer is core. 16
+         * bits fight at a distance, so 24 where OES_depth24 offers it */
         es2_target->attach_renderbuffer(
-            gfx::render_targets::attachment::depth, PixDesc(typing::pixels::pix_fmt::Depth16));
+            gfx::render_targets::attachment::depth,
+            PixDesc(api.feature_info().rendertarget.depth24 ? typing::pixels::pix_fmt::Depth24 : typing::pixels::pix_fmt::Depth16));
         es2_sampler = es2_color->sampler();
         es2_sampler->alloc();
         es2_sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear);
