@@ -120,7 +120,13 @@ void GLGPUStatsProvider::ensure_init()
     m_ati_ok = extensions.contains(gl::ati::meminfo::name);
 #endif
 #ifdef GL_AMD_performance_monitor
-    if(extensions.contains(gl::amd::performance_monitor::name))
+    /* Qualcomm's Adreno 3xx drivers corrupt their counter pool across render
+     * target switches: SIGBUS on KitKat, a heap abort on later drivers */
+    std::string const renderer = glw::get_string(string_name::renderer);
+    bool const        broken_pm = renderer.starts_with("Adreno (TM) 3");
+    if(broken_pm)
+        m_strings["GPU stats: AMD_performance_monitor"] = "disabled on Adreno 3xx";
+    if(!broken_pm && extensions.contains(gl::amd::performance_monitor::name))
     {
         amd_setup();
         m_amd_ok = !m_amd_counters.empty();
