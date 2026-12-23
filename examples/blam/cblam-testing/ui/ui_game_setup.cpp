@@ -1466,6 +1466,22 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             {.box = {x + 22, 444, 138, 24}, .text = u"=FILMS"},
         };
     });
+    /* A saved pick is only asked for again when a map fails to load: X picks another */
+    if constexpr(compile_info::platform::is_android)
+        if(e.service<comp_app::FilePicker>())
+        {
+            data.bind_button("main_menu", UINavigation::option_2, [&e](u32) {
+                e.service<comp_app::FilePicker>()->open_directory();
+                return true;
+            });
+            data.bind_overlay("main_menu", [] -> std::vector<UIDataSource::canvas_t::element_t> {
+                f32 const x = xbox_menus ? 40.f : 200.f;
+                return {
+                    {.box = {x, 444, 22, 22}, .bitmap = "ui\\shell\\bitmaps\\x_butn"},
+                    {.box = {x + 22, 444, 180, 24}, .text = u"=MAPS FOLDER"},
+                };
+            });
+        }
     /* Beside the Xbox page's rows, the focused film, on the backdrop of the
      * screen's own description panel, which a page leaves out */
     if constexpr(xbox_menus)
