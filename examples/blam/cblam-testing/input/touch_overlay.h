@@ -92,7 +92,7 @@ struct TouchOverlay
     Vecf2                   screen_size{};
     f32                     stick_radius{1.f};
     bool                    in_game{false};
-    bool                    in_menu{false}; /* Only the D-pad, A and B, pressed as held */
+    bool                    in_menu{false}; /* Only the D-pad and ABXY, pressed as held */
     bool                    hidden{false}; /* A pad is in use, until touched */
     bool                    pad_was_used{false};
     bool                    active{false};
