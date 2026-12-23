@@ -2,6 +2,15 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+/* A release keystore from the environment, else the CMake cache; passwords
+ * only from the environment. Without one, release is signed with the debug key */
+val releaseKeystore = (System.getenv("ANDROID_SIGN_KEYSTORE") ?: "@ANDROID_APK_SIGN_KEY@")
+    .replaceFirst("~", System.getProperty("user.home"))
+val releaseAlias = System.getenv("ANDROID_SIGN_ALIAS") ?: "@ANDROID_APK_SIGN_ALIAS@"
+val releaseStorePassword = System.getenv("ANDROID_SIGN_STORE_PASSWORD")
+val hasReleaseKey = releaseKeystore.isNotEmpty() && file(releaseKeystore).isFile &&
+    releaseAlias.isNotEmpty() && releaseStorePassword != null
+
 android {
     namespace = "@ANDROID_PACKAGE_NAME@"
     compileSdk {
@@ -16,8 +25,26 @@ android {
         // Pre-21 PNG generation can't resolve @color refs; vectors only inflate on 21+
         vectorDrawables.useSupportLibrary = true
     }
+    signingConfigs {
+        /* Android 4.4 checks only v1 (JAR) signatures */
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+        if(hasReleaseKey) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = releaseStorePassword
+                keyAlias = releaseAlias
+                keyPassword = System.getenv("ANDROID_SIGN_KEY_PASSWORD") ?: releaseStorePassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName(if(hasReleaseKey) "release" else "debug")
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -33,6 +60,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+}
+
+if(!hasReleaseKey) {
+    logger.warn("No release keystore (ANDROID_SIGN_KEYSTORE, ANDROID_SIGN_ALIAS, ANDROID_SIGN_STORE_PASSWORD): release APKs are signed with the debug key")
 }
 
 dependencies {
