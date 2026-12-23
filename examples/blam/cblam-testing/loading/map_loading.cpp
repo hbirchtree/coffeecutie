@@ -131,13 +131,21 @@ static void open_texture_pack(compo::EntityContainer& e, TexturePack::resource_t
     auto& textures = e.subsystem_cast<TexturePack>();
     if(!textures.url || (file && file == textures.file))
         return;
+    /* A picked pack is optional: none beside this map is no warning */
+    if(textures.picked && !file)
+    {
+        if(textures.file)
+            textures.open(nullptr);
+        return;
+    }
     if(textures.open(std::move(file)))
         cDebug(
-            "Texture pack: {} height maps, {} normal maps, {} masks from {}",
+            "Texture pack: {} height maps, {} normal maps, {} masks from {}{}",
             textures[TexturePack::height].images.size(),
             textures[TexturePack::normal].images.size(),
             textures[TexturePack::mask].images.size(),
-            textures.url->internUrl);
+            textures.url->internUrl,
+            textures.picked ? " (picked up beside the map)" : "");
     else
         cWarning("Texture pack: could not read {}", textures.url->internUrl);
 }
@@ -721,7 +729,13 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
     auto  pending = std::make_shared<pending_t>();
     auto* main    = rq::runtime_queue::GetCurrentQueue().value();
 
-    auto& textures   = e.subsystem_cast<TexturePack>();
+    auto& textures = e.subsystem_cast<TexturePack>();
+    /* Without --texture-pack, a pack dropped beside the maps (Android has no command line) */
+    if(!textures.url || textures.picked)
+    {
+        textures.url    = (listing.directory.path() / TexturePack::default_name).url(listing.directory.flags);
+        textures.picked = true;
+    }
     pending->pack_in = !textures.url;
 
     /* MapLoadFinished once the map is read and, beside a PC map, bitmaps.map
