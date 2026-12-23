@@ -648,7 +648,8 @@ tuple<features, api_type_t, u32> api::query_native_api_features(
         out.texture.swizzle                = api_version >= 0x300;
         out.texture.texture_3d             = api_version >= 0x300;
         out.texture.tex_layer_query        = api_version >= 0x300;
-        out.texture.tex.gl.etc2            = api_version >= 0x300;
+        /* A format the context decodes, even when fewer features are asked for */
+        out.texture.tex.gl.etc2            = version_tuple_to_u32(query_native_version()) >= 0x300;
         out.vertex.attribute_binding       = api_version >= 0x300;
         out.vertex.vertex_arrays           = api_version >= 0x300;
         out.vertex.vertex_attrib_i_pointer = api_version >= 0x300;
