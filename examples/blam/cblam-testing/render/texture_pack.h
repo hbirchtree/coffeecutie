@@ -65,7 +65,11 @@ struct TexturePack : compo::SubsystemBase
 
     using resource_t = std::shared_ptr<comp_app::FileMapper::Resource>;
 
+    /*! Looked for in the map's directory when no pack is given */
+    static constexpr std::string_view default_name = "textures.bxtp";
+
     std::optional<platform::url::Url> url;  /*!< Fetched with each map; held from then on */
+    bool                              picked{false}; /*!< url is default_name beside the map, not given */
     resource_t                        file; /*!< What the images point into */
     libc_types::u32                   revision{0}; /*!< Moves as another file is opened */
 
