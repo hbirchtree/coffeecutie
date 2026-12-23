@@ -5,10 +5,11 @@
 #include <coffee/image/ktx_load.h>
 
 #include "render/rendering.h"
+#include "ui/ui_profile.h"
 
 using TouchOverlayManifest = compo::SubsystemManifest<
-    compo::type_list_t<const PlayerInfo, const PlayerInput>,
-    compo::type_list_t<gfx::system, ScreenClear>,
+    compo::type_list_t<const PlayerInfo, const PlayerInput, const PlayerCamera>,
+    compo::type_list_t<gfx::system, ScreenClear, const PlayerProfile, const LocalLobby>,
     compo::type_list_t<
         comp_app::GraphicsFramebuffer,
         comp_app::ControllerInput>>;
@@ -96,6 +97,9 @@ struct TouchOverlay
     bool                    hidden{false}; /* A pad is in use, until touched */
     bool                    pad_was_used{false};
     bool                    active{false};
+    /* The camera inverts pad 0 by its controller setting; touch look is
+     * flipped beforehand where the touch setting differs */
+    bool flip_look{false};
 };
 
 void create_touch_overlay(compo::EntityContainer& container);
