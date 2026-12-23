@@ -114,6 +114,21 @@ void TouchOverlay::start_restricted(Proxy& proxy, const time_point&)
     if(pad_used && !pad_was_used)
         hidden = true;
     pad_was_used = pad_used;
+
+    flip_look            = false;
+    auto const& profiles = proxy.subsystem<PlayerProfile>();
+    auto const& lobby    = proxy.subsystem<LocalLobby>();
+    for(auto player : proxy.select<PlayerCamera, PlayerInfo>())
+    {
+        auto [cam, info] = player.components();
+        if(info.is_remote() || cam.controller.index != 0)
+            continue;
+        auto const& controls =
+            profiles.at(lobby.profile_of(lobby.slot_of(cam.keyboard.enabled, cam.controller.index, info.seat_idx)))
+                .controls;
+        flip_look = controls.invert_touch != controls.invert_look;
+    }
+
     active       = (in_game || in_menu) && !hidden;
     if(!active)
     {
@@ -369,7 +384,7 @@ TouchOverlay::controller_map TouchOverlay::touch_state() const
         } else if(finger.role == role_t::look)
         {
             out.axes.e.r_x = to_axis(v.x);
-            out.axes.e.r_y = to_axis(v.y);
+            out.axes.e.r_y = to_axis(flip_look ? -v.y : v.y);
         }
     }
     return out;

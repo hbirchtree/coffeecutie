@@ -18,7 +18,8 @@ struct PlayerProfile : compo::SubsystemBase
 
     struct controls_t
     {
-        libc_types::u16 invert_look{0};   /* YES */
+        libc_types::u16 invert_look{0};   /* YES; a controller's stick */
+        libc_types::u16 invert_touch{0};  /* YES; the touch overlay's look */
         libc_types::u16 sensitivity{2};   /* 3 */
         libc_types::u16 vibration{0};     /* YES */
         libc_types::u16 invert_flight{1}; /* NO */

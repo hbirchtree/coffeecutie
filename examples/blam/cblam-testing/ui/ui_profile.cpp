@@ -127,6 +127,8 @@ void PlayerProfile::load()
         if(auto controls = entry.find("controls"); controls != entry.end() && controls->is_object())
         {
             profile.controls.invert_look   = controls->value("invert_look", profile.controls.invert_look);
+            /* Profiles from before touch had its own follow the controller */
+            profile.controls.invert_touch  = controls->value("invert_touch", profile.controls.invert_look);
             profile.controls.sensitivity   = controls->value("sensitivity", profile.controls.sensitivity);
             profile.controls.vibration     = controls->value("vibration", profile.controls.vibration);
             profile.controls.invert_flight = controls->value("invert_flight", profile.controls.invert_flight);
@@ -153,6 +155,7 @@ void PlayerProfile::save() const
             {"controls",
              {
                  {"invert_look", profile.controls.invert_look},
+                 {"invert_touch", profile.controls.invert_touch},
                  {"sensitivity", profile.controls.sensitivity},
                  {"vibration", profile.controls.vibration},
                  {"invert_flight", profile.controls.invert_flight},
@@ -193,14 +196,29 @@ void alloc_profile_provider(compo::EntityContainer& e)
                 profile.save();
             });
     };
-    bind("invert_joystick_spinner", &controls_t::invert_look);
+    /* YES, NO, then one of controller and touch inverted */
+    data.bind_value(
+        "invert_joystick_spinner",
+        [&profile]() -> u16 {
+            auto const& c = profile.edited().controls;
+            if(c.invert_look == c.invert_touch)
+                return c.invert_look;
+            return c.invert_look == 0 ? 2 : 3;
+        },
+        [&profile](u16 value) {
+            auto& c        = profile.edited().controls;
+            c.invert_look  = value == 0 || value == 2 ? 0 : 1;
+            c.invert_touch = value == 0 || value == 3 ? 0 : 1;
+            profile.save();
+        });
     bind("controller_sensitivity_spinner", &controls_t::sensitivity);
     bind("controller_vibration_spinner", &controls_t::vibration);
     bind("flight_controls_spinner", &controls_t::invert_flight);
     bind("auto_center_spinner", &controls_t::auto_center);
     bind("joystick_config_spinner", &controls_t::sticks);
     bind("button_config_spinner", &controls_t::buttons);
-    /* Past the Xbox's own layouts */
+    /* Past the Xbox's own choices */
+    data.bind_extra_items("invert_joystick_spinner", {u"PAD ONLY", u"TOUCH ONLY"});
     data.bind_extra_items("joystick_config_spinner", {u"ONE STICK"});
     data.bind_extra_items("button_config_spinner", {u"BUMPER JUMPER"});
 
