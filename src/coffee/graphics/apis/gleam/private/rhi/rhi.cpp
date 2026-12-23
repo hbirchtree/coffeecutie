@@ -1523,6 +1523,19 @@ optional<error> api::load(load_options_t options)
 
     [[maybe_unused]] auto _    = debug().scope(__PRETTY_FUNCTION__);
 
+    /* Adreno 3xx offers GL ES 3.0 without the speed or driver quality for it:
+     * GL ES 2 unless a version is asked for */
+    if(!options.api_version && !options.api_extensions && query_native_api() == api_type_t::es)
+    {
+        auto [vendor, renderer] = device();
+        if(vendor.find("Qualcomm") != std::string::npos && renderer.starts_with("Adreno (TM) 3"))
+        {
+            Coffee::Logging::cDebug("{}: using GL ES 2.0", renderer);
+            options.api_version = 0x200;
+            options.api_type    = api_type_t::es;
+        }
+    }
+
     auto [native_features, native_api, native_version] =
         query_native_api_features(m_extensions, options);
 
