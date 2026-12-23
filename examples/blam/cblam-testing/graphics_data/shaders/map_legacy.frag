@@ -25,8 +25,9 @@ void main()
 {
     int instanceId = int(frag_instanceId);
     vec3 base_color = texture2D(base_map, frag_base_tex).rgb;
-    vec3 micro = mix(vec3(1.0), texture2D(micro_map, frag_micro_tex).rgb, micro_mix);
-    vec3 light_color = mix(vec3(1.0), texture2D(lightmap, frag_light_tex).rgb, lightmap_mix);
+    /* Nokia's SGX530 compiler drops the minus in mix(1.0, x, m): x * m + (1.0 - m) */
+    vec3 micro = texture2D(micro_map, frag_micro_tex).rgb * micro_mix + (1.0 - micro_mix);
+    vec3 light_color = texture2D(lightmap, frag_light_tex).rgb * lightmap_mix + (1.0 - lightmap_mix);
 
     gl_FragColor = vec4(base_color * micro * light_color, 1.0);
 }

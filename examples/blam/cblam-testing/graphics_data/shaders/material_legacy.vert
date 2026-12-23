@@ -148,8 +148,14 @@ void main()
     world += n * inflate;
 #endif
 
-    frag_uv01 = vec4(map_coord(0), map_coord(1));
-    frag_uv23 = vec4(map_coord(2), map_coord(3));
+    /* One call per statement: Nokia's SGX530 compiler keeps only the last of
+     * several calls to a function in one expression */
+    vec2 uv0  = map_coord(0);
+    vec2 uv1  = map_coord(1);
+    vec2 uv2  = map_coord(2);
+    vec2 uv3  = map_coord(3);
+    frag_uv01 = vec4(uv0, uv1);
+    frag_uv23 = vec4(uv2, uv3);
     frag_uv4l = vec4(map_coord(4), light_uv);
 
     vec3 view = normalize(eye - world);
@@ -165,7 +171,9 @@ void main()
     float strength = length(light_dir);
     float facing   = strength > 0.0001
         ? max(0.0, dot(n, light_dir / strength)) : 1.0;
-    frag_light = vec4(vec3(mix(1.0, 2.0 * facing, min(strength, 1.0))), 1.0);
+    /* Nokia's SGX530 compiler drops the minus in mix(1.0, x, m): x * m + (1.0 - m) */
+    float reach = min(strength, 1.0);
+    frag_light = vec4(vec3(2.0 * facing * reach + (1.0 - reach)), 1.0);
 #elif OBJECT_LIGHTING
     vec3 lit = ambient;
     for(int i = 0; i < SKY_LIGHTS; i++)

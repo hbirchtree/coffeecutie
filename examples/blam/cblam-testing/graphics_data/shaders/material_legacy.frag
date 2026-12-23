@@ -521,8 +521,18 @@ void stage(
     bool color_mux = flags == 1 || flags == 3 || flags == 5 || flags == 7;
     bool alpha_mux = flags == 2 || flags == 3 || flags == 6 || flags == 7;
 
-    float a_ab  = amap(ain(aa, c0, c1), aam) * amap(ain(ab, c0, c1), abm);
-    float a_cd  = amap(ain(ac, c0, c1), acm) * amap(ain(ad, c0, c1), adm);
+    /* One call per statement: Nokia's SGX530 compiler keeps only the last of
+     * several calls to a function in one expression */
+    float a_a   = ain(aa, c0, c1);
+    float a_b   = ain(ab, c0, c1);
+    float a_c   = ain(ac, c0, c1);
+    float a_d   = ain(ad, c0, c1);
+    a_a         = amap(a_a, aam);
+    a_b         = amap(a_b, abm);
+    a_c         = amap(a_c, acm);
+    a_d         = amap(a_d, adm);
+    float a_ab  = a_a * a_b;
+    float a_cd  = a_c * a_d;
     float a_sum = alpha_mux ? (r1.a >= 0.5 ? a_cd : a_ab) : a_ab + a_cd;
 
     vec3 va   = cmap(cin(ca, c0, c1), cam);
@@ -641,7 +651,9 @@ void main()
     vec3 lit = frag_light.rgb;
 #endif
 
-    color.rgb *= mix(vec3(1.0), change_color.rgb, color_change * change_color.a);
+    /* Nokia's SGX530 compiler drops the minus in mix(1.0, x, m): x * m + (1.0 - m) */
+    float change = color_change * change_color.a;
+    color.rgb *= change_color.rgb * change + (1.0 - change);
     color.rgb = clamp(lit * color.rgb + color.rgb * illum_factor, 0.0, 1.0);
 
 #if REFLECTION
