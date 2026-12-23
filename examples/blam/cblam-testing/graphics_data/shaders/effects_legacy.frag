@@ -78,10 +78,11 @@ void main()
         c = vec4(c.rgb * mix(frag_color.rgb, vec3(1.0), 0.25 * c.rgb * c.rgb), c.a * frag_color.a);
     else
         c *= frag_color;
+    /* Nokia's SGX530 compiler drops the minus in mix(1.0, x, m): x * m + (1.0 - m) */
     if(blend_mode > 2.5)
-        gl_FragColor = vec4(mix(vec3(1.0), 2.0 * c.rgb, c.a), 1.0);
+        gl_FragColor = vec4(2.0 * c.rgb * c.a + (1.0 - c.a), 1.0);
     else if(blend_mode > 1.5)
-        gl_FragColor = vec4(mix(vec3(1.0), c.rgb, c.a), 1.0);
+        gl_FragColor = vec4(c.rgb * c.a + (1.0 - c.a), 1.0);
     else
         gl_FragColor = c;
 }
