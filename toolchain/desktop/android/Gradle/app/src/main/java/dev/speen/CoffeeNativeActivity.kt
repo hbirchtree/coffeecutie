@@ -97,13 +97,17 @@ class CoffeeNativeActivity : NativeActivity() {
     /* A folder's children, or files picked one by one */
     private fun pickedDocuments(): List<Pair<String, Uri>> {
         val tree = picks().getString(FolderPickerActivity.TREE, null)?.let { Uri.parse(it) }
-        if(tree == null)
-            return (picks().getStringSet(FolderPickerActivity.FILES, null) ?: emptySet()).mapNotNull { item ->
+        if(tree == null) {
+            val files = picks().getStringSet(FolderPickerActivity.FILES, null) ?: emptySet()
+            if(files.isNotEmpty())
+                System.err.println("Files picked one by one: files added later, like textures.bxtp, need a folder picked")
+            return files.mapNotNull { item ->
                 val file = Uri.parse(item)
                 contentResolver.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { rows ->
                     if(rows.moveToFirst()) rows.getString(0)?.let { it to file } else null
                 }
             }
+        }
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(
             tree, DocumentsContract.getTreeDocumentId(tree))
         val out = mutableListOf<Pair<String, Uri>>()
