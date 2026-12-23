@@ -375,7 +375,7 @@ TouchOverlay::controller_map TouchOverlay::touch_state() const
     return out;
 }
 
-/* In menus only what moves through them and picks or backs out */
+/* In menus only what moves through them, picks, backs out, and X and Y */
 bool TouchOverlay::shown(button_t const& button) const
 {
     if(!in_menu)
@@ -388,6 +388,8 @@ bool TouchOverlay::shown(button_t const& button) const
     case CK_BUTTON_POV_RIGHT:
     case CK_BUTTON_A:
     case CK_BUTTON_B:
+    case CK_BUTTON_X:
+    case CK_BUTTON_Y:
         return button.kind == kind_t::button;
     default:
         return false;
