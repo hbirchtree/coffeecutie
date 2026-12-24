@@ -198,7 +198,9 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             cDebug("Failed to restore config");
             return json();
         }
-        return json::parse(config.data());
+        /* A blank or broken file reads as no settings */
+        auto parsed = json::parse(config.data(), nullptr, false);
+        return parsed.is_discarded() ? json() : parsed;
     };
     auto update_config = [&e, read_config, get_config](updates_t&& updates) {
         auto const& render_params = e.subsystem_cast<RenderingParameters>();
