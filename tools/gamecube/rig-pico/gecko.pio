@@ -2,19 +2,24 @@
 ; https://github.com/buddyjojo/pico-gecko (e949089), MIT, see
 ; LICENSE.pico-gecko. Changed are the pins; that exitx and exirx look a cycle
 ; later whether it's 0xA or 0xB, as the data is late by the GC2SD's OR gate;
-; and that exi_frame starts command over instead of it waiting for CS. Made for 250 MHz and the console's fastest
+; and that exi_frame starts command over instead of it waiting for CS. A card
+; in the slot (RIG_CARD) has CS and no gate: there exi_cs starts it over.
+; Made for 250 MHz and the console's fastest
 ; EXI clock ("32 MHz"), the one its Gecko software uses.
 ;
 ; command runs in a PIO block of its own and tells the rest what it reads
 ; over four pins: the command's 3rd, 2nd and 1st bit and when to hold the
 ; line up for an ID.
 
-.define public EXI_CLK 10
-.define public EXI_CS 11     ; driven by exi_frame
-.define public EXI_DATA 12
+; Pins on a GC2SD; "card:" are a card's, which CMake and the test put in
+.define public EXI_CLK 10    ; card: 14
+.define public EXI_CS 11     ; card: 13. Driven by exi_frame on a GC2SD
+.define public EXI_DATA 12   ; card: 10
+.define public EXI_REPLY 13  ; card: 12
 .define public EXI_BIT3 6
 .define BIT2    7
 .define ID_HIGH 9
+.define LATE 1               ; card: 0. Cycles the OR gate makes the data late
 
 .program command
 public start:
@@ -64,7 +69,7 @@ done:
 .program exitx
 .side_set 1 opt
 start:
-    wait 1 gpio EXI_BIT3 [1]
+    wait 1 gpio EXI_BIT3 [LATE]
     jmp pin start           ; reject 0xB, handle 0xA
 
     set y, 2 side 1
@@ -100,7 +105,7 @@ inloop:
 
 .wrap_target
 public start:
-    wait 1 gpio EXI_BIT3 [1]
+    wait 1 gpio EXI_BIT3 [LATE]
     jmp pin B               ; reject 0xA, handle 0xB
 .wrap
 
@@ -144,6 +149,16 @@ low:
     mov isr, osr side 1 [7]
     push noblock side 0
     wait 1 gpio EXI_CLK     ; the next transfer
+.wrap
+
+; On a card in the slot CS itself ends a transfer: then the jmp is pushed as
+; exi_frame does it.
+.program exi_cs
+.wrap_target
+    wait 0 gpio EXI_CS
+    wait 1 gpio EXI_CS
+    mov isr, osr
+    push noblock
 .wrap
 
 ; Records each transfer, to see the bus without driving it. Pushed at its

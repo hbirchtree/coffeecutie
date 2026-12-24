@@ -98,6 +98,24 @@ The slot's CS doesn't reach the breakout: the GC2SD's `A32S` chip is an OR
 gate that holds CMD high while the slot isn't selected, and the breakout's
 CS is ground. `exi_frame` tells the end of a transfer from that.
 
+### As a card in slot B
+
+A board of its own in the slot instead of the GC2SD gets the slot's CS, and
+no OR gate making the data late. Built with `-DRIG_CARD=ON` the firmware is
+for that, with the pins placed so the traces run straight to the card edge:
+
+| Slot pin | Pico | |
+|---|---|---|
+| 11 | GP14 | clock |
+| 9 | GP13 | CS |
+| 5 | GP10 | data from the console |
+| 7 | GP12, through 47 Ω | data to the console |
+| 2, 10 | GND | |
+
+Pins 1 and 12 are joined on the card, which tells the console it's there.
+There is no such board yet, so this hasn't been on a console:
+`test_gecko_pio.py --card` checks its timing.
+
 ## Building
 
 Not part of the main build: the Pico SDK's own CMake project. It needs

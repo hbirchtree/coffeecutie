@@ -21,9 +21,23 @@ set(WS_LIB ${waveshare_poe_eth_SOURCE_DIR}/examples/C/01-MQTT/lib)
 add_subdirectory(${WS_LIB}/Config ws_config)
 add_subdirectory(${WS_LIB}/ethchip ws_ethchip)
 
+option(RIG_CARD "For the rig as a card in memory card slot B, not off a GC2SD" OFF)
+
 add_executable(gc_rig main.c gecko.c joybus.c)
 pico_generate_pio_header(gc_rig ${CMAKE_CURRENT_LIST_DIR}/joybus.pio)
-pico_generate_pio_header(gc_rig ${CMAKE_CURRENT_LIST_DIR}/gecko.pio)
+if(RIG_CARD)
+  # gecko.pio with the values its "card:" comments give
+  set(GECKO_PIO ${CMAKE_CURRENT_LIST_DIR}/gecko.pio)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GECKO_PIO})
+  file(READ ${GECKO_PIO} src)
+  string(REGEX REPLACE "(\\.define (public )?[A-Z0-9_]+[ \t]+)[0-9]+([^\n]*card: ([0-9]+))"
+         "\\1\\4\\3" src "${src}")
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/card/gecko.pio "${src}")
+  pico_generate_pio_header(gc_rig ${CMAKE_CURRENT_BINARY_DIR}/card/gecko.pio)
+  target_compile_definitions(gc_rig PRIVATE RIG_CARD=1)
+else()
+  pico_generate_pio_header(gc_rig ${CMAKE_CURRENT_LIST_DIR}/gecko.pio)
+endif()
 target_include_directories(gc_rig PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(gc_rig
   pico_stdlib

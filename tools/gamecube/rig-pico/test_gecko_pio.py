@@ -5,23 +5,30 @@ for, over a sweep of phases. No hardware or SDK needed.
 Pads and wires are taken as 4 ns in and 8 ns out, the inputs' synchronisers
 as two cycles, the GC2SD's OR gate as 12 ns at its slowest, and the console
 as wanting its bit 4 ns before the clock rises and as leaving the slot
-deselected for 300 ns between transfers."""
+deselected for 300 ns between transfers. With --card: the rig as a card in
+the slot, with its pins, CS from the console and no OR gate."""
 
 import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-PAD_IN, PAD_OUT, SETUP, GATE, GAP = 4.0, 8.0, 4.0, 12.0, 300.0
+CARD = "--card" in sys.argv
+SRC = Path(__file__).with_name("gecko.pio").read_text()
+DEFINES = {name: card if CARD and card else value for name, value, card in re.findall(
+    r"^\.define (?:public )?(\w+)\s+(\w+)[^\n]*?(?:card: (\d+))?$", SRC, re.M)}
+
+PAD_IN, PAD_OUT, SETUP, GAP = 4.0, 8.0, 4.0, 300.0
+GATE = 0.0 if CARD else 12.0
 EXI_MHZ, SYS_MHZ = 27.0, 250.0
-CLK, CS, DATA, OUT, SYNC = 10, 11, 12, 13, 6
+CLK, CS, DATA, OUT, SYNC = (int(DEFINES[n]) for n in
+                            ("EXI_CLK", "EXI_CS", "EXI_DATA", "EXI_REPLY", "EXI_BIT3"))
 M32 = 0xFFFFFFFF
 
 
 def load(name):
-    src = Path(__file__).with_name("gecko.pio").read_text()
-    defines = dict(re.findall(r"^\.define (?:public )?(\w+)\s+(\w+)", src, re.M))
-    body = re.search(rf"\.program {name}\n(.*?)(?=\n\.program|\Z)", src, re.S)[1]
+    defines = DEFINES
+    body = re.search(rf"\.program {name}\n(.*?)(?=\n\.program|\Z)", SRC, re.S)[1]
     code, labels, target, wrap = [], {}, 0, None
     for line in body.splitlines():
         line = line.split(";")[0].strip()
@@ -32,11 +39,11 @@ def load(name):
         elif line.endswith(":"):
             labels[line[:-1].split()[-1]] = len(code)
         elif line and line[0] != ".":
-            delay = re.search(r"\[(\d+)\]", line)
+            delay = re.search(r"\[(\w+)\]", line)
             side = re.search(r"side (\d)", line)
-            op = re.sub(r"\[\d+\]|side \d", "", line).replace(",", " ").split()
+            op = re.sub(r"\[\w+\]|side \d", "", line).replace(",", " ").split()
             code.append(([defines.get(w, w) for w in op],
-                         int(delay[1]) if delay else 0,
+                         int(defines.get(delay[1], delay[1])) if delay else 0,
                          int(side[1]) if side else None))
     return code, labels, target, len(code) - 1 if wrap is None else wrap
 
@@ -117,11 +124,11 @@ class Bus:
         self.capture = SM("exi_capture")
         self.sms = [self.tx, self.rx, SM("exi9"), SM("exicd"),
                     SM("command", out_pins=(SYNC, 4)), self.capture,
-                    SM("exi_frame", out_pins=(CS, 1))]
+                    SM("exi_cs") if CARD else SM("exi_frame", out_pins=(CS, 1))]
         self.command = self.sms[4]
         self.frame, self.restart = self.sms[-1], None
         self.t, self.phase = 0.0, phase * self.cycle
-        self.driven = {OUT: 0, CS: 0, **{SYNC + i: 0 for i in range(4)}}
+        self.driven = {OUT: 0, **({} if CARD else {CS: 0}), **{SYNC + i: 0 for i in range(4)}}
         self.synced = []
         self.transfer(0, 0)
         self.transfer(0, 0)
@@ -140,6 +147,7 @@ class Bus:
             self.synced.append({
                 CLK: int(any(r <= at < r + half for r in rises)),
                 DATA: (word >> max(bits - 1 - i, 0) & 1) if selected else 1,
+                **({CS: int(not selected)} if CARD else {}),
                 **self.driven})
             pins = self.synced.pop(0) if len(self.synced) > 2 else self.synced[0]
             # DMA takes a few cycles to carry the jmp
@@ -219,7 +227,8 @@ def main():
     phases = 16
     with ProcessPoolExecutor() as pool:
         bad = [e for e in pool.map(attempt, (p / phases for p in range(phases))) if e]
-    print(f"EXI {EXI_MHZ} MHz, Pico {SYS_MHZ:.0f} MHz: {phases - len(bad)}/{phases} phases")
+    print(f"{'Card' if CARD else 'GC2SD'}, EXI {EXI_MHZ} MHz, Pico {SYS_MHZ:.0f} MHz: "
+          f"{phases - len(bad)}/{phases} phases")
     print("\n".join(sorted(set(bad))))
     sys.exit(bool(bad))
 

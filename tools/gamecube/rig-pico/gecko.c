@@ -25,6 +25,7 @@ enum
 
 _Static_assert(
     EXI_CLK == RIG_EXI_CLK_PIN && EXI_DATA == RIG_EXI_DATA_PIN &&
+        EXI_CS == RIG_EXI_CS_PIN && EXI_REPLY == RIG_EXI_REPLY_PIN &&
         EXI_BIT3 == RIG_EXI_SYNC_PIN,
     "gecko.pio has its own pin numbers");
 
@@ -113,13 +114,18 @@ static void record(void)
         pio, sm, g_seen, DMA_SIZE_32, SEEN_BITS);
 
     uint const frame = pio_claim_unused_sm(pio, true);
-    uint const at    = pio_add_program(pio, &exi_frame_program);
+#if RIG_CARD
+    uint const at = pio_add_program(pio, &exi_cs_program);
+    c             = exi_cs_program_get_default_config(at);
+#else
+    uint const at = pio_add_program(pio, &exi_frame_program);
     pio_gpio_init(pio, EXI_CS);
     pio_sm_set_consecutive_pindirs(pio, frame, EXI_CS, 1, true);
     c = exi_frame_program_get_default_config(at);
     sm_config_set_in_pins(&c, EXI_CLK);
     sm_config_set_in_pin_count(&c, 1);
     sm_config_set_sideset_pins(&c, EXI_CS);
+#endif
     pio_sm_init(pio, frame, at, &c);
     pio_sm_put(pio, frame, pio_encode_jmp(offset + exi_capture_offset_start));
     pio_sm_exec(pio, frame, pio_encode_pull(false, true));
@@ -151,6 +157,10 @@ void gecko_init(void)
     gpio_init_mask(1u << EXI_CLK | 1u << EXI_DATA);
     gpio_disable_pulls(EXI_CLK);
     gpio_disable_pulls(EXI_DATA);
+#if RIG_CARD
+    gpio_init(EXI_CS);
+    gpio_pull_up(EXI_CS); // deselected while the console is off
+#endif
     gpio_init(RIG_EXI_REPLY_PIN); // an input until told to answer
     gpio_disable_pulls(RIG_EXI_REPLY_PIN);
     for(uint i = 0; i < 4; i++)
