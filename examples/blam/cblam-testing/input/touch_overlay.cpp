@@ -196,8 +196,14 @@ void TouchOverlay::layout(Vecf2 const& screen)
     f32 const s  = u * .3f; /* Face button diameter */
     stick_radius = u * .4f;
 
-    Vecf2 const face = {screen.x - 1.9f * s, screen.y - 1.9f * s};
     Vecf2 const dpad = {1.6f * s, 1.6f * s};
+    /* Around the bottom right corner, within reach of a resting right thumb */
+    auto polar = [s](Vecf2 origin, f32 degrees, f32 radius) {
+        f32 const a = glm::radians(degrees);
+        return origin + Vecf2{glm::cos(a), glm::sin(a)} * radius * s;
+    };
+    Vecf2 const corner = {screen.x - .15f * s, screen.y - .1f * s};
+    Vecf2 const face   = {screen.x - .35f * s, screen.y - .3f * s};
 
     auto place = [this, s](CIControllerButtonMapping mapping, Vecf2 center, f32 scale) {
         for(auto& button : buttons)
@@ -207,30 +213,30 @@ void TouchOverlay::layout(Vecf2 const& screen)
                 button.size   = Vecf2(button.atlas.z, button.atlas.w) / 192.f * s * scale;
             }
     };
-    place(CK_BUTTON_A, face + Vecf2{0, 1.15f * s}, 1.f);
-    place(CK_BUTTON_B, face + Vecf2{1.15f * s, 0}, 1.f);
-    place(CK_BUTTON_X, face + Vecf2{-1.15f * s, 0}, 1.f);
-    place(CK_BUTTON_Y, face + Vecf2{0, -1.15f * s}, 1.f);
-    place(CK_BUTTON_RB, {screen.x - .7f * s, .55f * s}, 1.f);
-    place(CK_BUTTON_LB, {screen.x - 1.8f * s, .55f * s}, 1.f);
+    /* Face buttons are only tapped, so they take the corner, where a drag has no room */
+    place(CK_BUTTON_A, polar(face, 190.f, 2.1f), .8f);
+    place(CK_BUTTON_X, polar(face, 215.f, 2.1f), .8f);
+    place(CK_BUTTON_Y, polar(face, 240.f, 2.1f), .8f);
+    place(CK_BUTTON_B, polar(face, 265.f, 2.1f), .8f);
+    place(CK_BUTTON_LS, polar(corner, 199.f, 4.65f), .75f);
+    place(CK_BUTTON_RS, polar(corner, 219.f, 4.65f), .75f);
+    place(CK_BUTTON_LB, polar(corner, 236.f, 4.65f), .75f);
+    place(CK_BUTTON_RB, polar(corner, 261.f, 4.65f), .75f);
     place(CK_BUTTON_START, {screen.x * .5f, .6f * s}, .8f);
     place(CK_BUTTON_BACK, {screen.x * .4f, .6f * s}, .5f);
     place(CK_BUTTON_POV_UP, dpad + Vecf2{0, -.75f * s}, 1.f);
     place(CK_BUTTON_POV_DOWN, dpad + Vecf2{0, .75f * s}, 1.f);
     place(CK_BUTTON_POV_LEFT, dpad + Vecf2{-.75f * s, 0}, 1.f);
     place(CK_BUTTON_POV_RIGHT, dpad + Vecf2{.75f * s, 0}, 1.f);
-    place(CK_BUTTON_LS, {screen.x * .5f - .7f * s, screen.y - .7f * s}, 1.f);
-    place(CK_BUTTON_RS, {screen.x * .5f + .7f * s, screen.y - .7f * s}, 1.f);
 
+    /* Triggers aim while held: far enough from the edges for a full stick drag */
     for(auto& button : buttons)
     {
         if(button.kind == kind_t::button)
             continue;
         bool const right = button.kind == kind_t::trigger_right;
-        button.size      = Vecf2(button.atlas.z, button.atlas.w) / 192.f * s;
-        button.center    = {
-            screen.x - (right ? .7f : 1.9f) * s,
-            face.y - (right ? 2.f : 2.2f) * s - button.size.y * .5f};
+        button.size      = Vecf2(button.atlas.z, button.atlas.w) / 192.f * s * (right ? 1.05f : 1.f);
+        button.center    = right ? polar(corner, 247.f, 3.55f) : polar(corner, 213.f, 3.5f);
     }
 }
 
