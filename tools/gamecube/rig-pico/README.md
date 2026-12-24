@@ -154,6 +154,13 @@ address over DHCP, else the static one in `config.h`.
 `test_gecko_pio.py` checks the USB Gecko's PIO timing against a simulated
 console, without any of the above.
 
+## The LED
+
+The board's RGB LED is off while the console is off, green while it is on,
+blue while gdb is attached through the Gecko and yellow while gdb has the
+program stopped. It blinks as Gecko bytes go by. If green shows as red, the
+LED wants its colours in the other order: `RGB()` in `led.c`.
+
 ## Driving it
 
 `rig.py` speaks `protocol.h` (UDP 27900):

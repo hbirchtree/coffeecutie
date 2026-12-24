@@ -23,8 +23,9 @@ add_subdirectory(${WS_LIB}/ethchip ws_ethchip)
 
 option(RIG_CARD "For the rig as a card in memory card slot B, not off a GC2SD" OFF)
 
-add_executable(gc_rig main.c gecko.c joybus.c)
+add_executable(gc_rig main.c gecko.c joybus.c led.c)
 pico_generate_pio_header(gc_rig ${CMAKE_CURRENT_LIST_DIR}/joybus.pio)
+pico_generate_pio_header(gc_rig ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio)
 if(RIG_CARD)
   # gecko.pio with the values its "card:" comments give
   set(GECKO_PIO ${CMAKE_CURRENT_LIST_DIR}/gecko.pio)

@@ -5,6 +5,7 @@
 #include "config.h"
 #include "gecko.h"
 #include "joybus.h"
+#include "led.h"
 #include "protocol.h"
 
 // ethchip_conf.h first: ethchip_spi.h needs its types
@@ -126,13 +127,19 @@ static bool serve_gecko(void)
         {
             int32_t const n = recv(SOCKET_GECKO, in, (uint16_t)room);
             if(n > 0)
+            {
                 gecko_put(in, (uint32_t)n);
+                led_from_client(in, (uint32_t)n);
+            }
         }
         uint8_t const* out;
         uint32_t const n = gecko_peek(&out, 1024);
         if(n && getSn_TX_FSR(SOCKET_GECKO) >= n &&
            send(SOCKET_GECKO, (uint8_t*)out, (uint16_t)n) == (int32_t)n)
+        {
+            led_to_client(out, n);
             gecko_take(n);
+        }
         return true;
     }
     default:
@@ -173,12 +180,14 @@ int main(void)
     gpio_pull_down(RIG_CONSOLE_ON_PIN);
 
     gecko_init();
+    led_init();
     multicore_launch_core1(joybus_run);
     net_up();
     socket(SOCKET_RIG, Sn_MR_UDP, RIG_UDP_PORT, SF_IO_NONBLOCK);
 
     uint32_t reset_until = 0, last_pad = 0;
-    bool     resetting = false, pad_live = false, was_on = false;
+    bool     resetting = false, pad_live = false, was_on = false,
+         had_client = false;
     uint8_t  buf[64];
     for(;;)
     {
@@ -198,7 +207,12 @@ int main(void)
         bool const on     = gpio_get(RIG_CONSOLE_ON_PIN);
         if(was_on && !on)
             gecko_flush(); // not for whatever boots next
-        was_on = on;
+        if((was_on && !on) || (had_client && !client))
+            led_forget();
+        was_on                      = on;
+        had_client                  = client;
+        struct gecko_stats const gs = gecko_stats();
+        led_update(now, on, gs.from_gc + gs.to_gc);
         if(getSn_RX_RSR(SOCKET_RIG) == 0)
             continue;
 
@@ -230,6 +244,7 @@ int main(void)
             {
                 uint16_t const ms = ((struct rig_reset const*)buf)->ms;
                 gpio_put(RIG_RESET_PIN, 1);
+                led_forget();
                 reset_until = now + (ms ? ms : 250);
                 resetting   = true;
             }

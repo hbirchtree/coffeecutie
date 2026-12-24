@@ -22,6 +22,8 @@
 #endif
 #define RIG_EXI_SYNC_PIN    6
 
+#define RIG_LED_PIN 25 /* the board's WS2812 RGB LED */
+
 /* Over the rated 150: what pico-gecko's programs are timed for */
 #define RIG_SYS_CLOCK_KHZ 250000
 #define RIG_ETH_SPI_HZ    37500000 /* at most */
