@@ -108,6 +108,8 @@ struct PlayerController
         auto&          physics     = p.subsystem<PhysicsBus>();
         auto&          render      = p.subsystem<RenderingParameters>();
         m_remote_queue->poll();
+        if(std::exchange(m_menu_left, false))
+            pause_for_menus(p);
 
         /* A cutscene's single view covers the whole window */
         auto const cutscene = cutscene_seat(p, p.template subsystem<CinematicState>().playing);
@@ -1346,6 +1348,7 @@ struct PlayerController
     std::map<u64, menu_held_t> m_menu_held;
     f32                        m_frame_dt{0.f};
     bool                       m_view_paused{false}; /*!< Held still from freecam or Forge */
+    bool                       m_menu_left{false}; /*!< A menu closed without start; the pause is decided again */
 };
 
 void alloc_player_controller(compo::EntityContainer& e)
@@ -1475,7 +1478,8 @@ void alloc_player_controller(compo::EntityContainer& e)
 
     /* B or a resume button closed the menu without start */
     e.subsystem_cast<UIEventBus>().addEventFunction<UIMenuLeave>(
-        0, [&e](UIEvent&, UIMenuLeave* leave) {
+        0, [&e, &controller](UIEvent&, UIMenuLeave* leave) {
+            controller.m_menu_left = true;
             for(auto player : e.select<PlayerInfo, PlayerInput>())
             {
                 auto [info, input] = player.components();
