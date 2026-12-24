@@ -81,6 +81,9 @@ class Console:
         self.gdb = None
         self.kept = tempfile.TemporaryDirectory(prefix="gamecube-mcp-")
         self.used = time.monotonic()
+        # Over HTTP: whom the lock is held for, and who that is if it isn't
+        # the session that asks
+        self.user = self.others = None
 
     # One at a time
 
@@ -101,7 +104,7 @@ class Console:
 
     def sign(self):
         self.lock.truncate(0)
-        self.lock.write(f"process {os.getpid()} in {os.getcwd()}, since"
+        self.lock.write((self.user or f"process {os.getpid()} in {os.getcwd()}") + ", since"
                         f" {time.strftime('%H:%M')}")
         if self.we_switched_on:
             self.lock.write(" " + LEFT_ON)

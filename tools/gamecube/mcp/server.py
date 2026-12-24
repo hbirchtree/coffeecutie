@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""MCP server for the GameCube in the test rig, over stdin and stdout. See
-README.md."""
+"""MCP server for the GameCube in the test rig, over stdin and stdout, or HTTP.
+See README.md."""
 
+import argparse
 import base64
 import json
+import os
 import re
 import select
 import signal
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 from console import Console, ConsoleError
 from gdb import GdbError
 from power import PowerError
+from web import Web
 
 TOOLS = {}
 
@@ -52,8 +57,11 @@ def status(c):
     g = c.gdb
     state |= {"gdb": "not attached" if not (g and g.attached()) else
               "attached, running" if g.running else "attached, stopped"}
-    state |= {"program": c.program, "ours": c.lock is not None,
+    program = Path(c.program).name if c.program and c.user else c.program
+    state |= {"program": program, "ours": c.lock is not None and not c.others,
               "log_position": c.log_end(), "power_control": c.power_name}
+    if c.others:
+        state["in_use_by"] = c.others
     if (left := c.idle_left()) is not None:
         state["released_when_idle_in_s"] = round(left)
     return [text(json.dumps(state))]
@@ -228,7 +236,6 @@ def detach(c):
       " and then stays so. Opened with tools/gamecube/gccore.py serve.",
       path={**STRING, "description": "The file to write"})
 def core_dump(c, path):
-    import os
     return [text(c.core_dump(os.path.abspath(os.path.expanduser(path))))]
 
 
@@ -248,6 +255,18 @@ def release(c):
     return [text(c.release())]
 
 
+OVER_HTTP = (" This server is on another machine: call `files` first for the curl command that"
+             " sends it a build, .dol and .elf, then give `run` the bare file name.")
+
+
+def add_files_tool():
+    @tool("How to send files to this server and fetch them from it, with curl, and which are"
+          " here. The other tools' paths are names of these files: send a .dol before `run`,"
+          " and its .elf too for gdb; fetch what `core_dump` wrote.", claims=False)
+    def files(_):
+        """Answered in web.py, which knows the address"""
+
+
 def answer(console, method, params):
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
@@ -257,7 +276,8 @@ def answer(console, method, params):
                 "The real GameCube in the test rig. `run` a .dol, watch it with `log`,"
                 " `wait_for` and `screenshot`, drive it with `press` and `hold`, debug it"
                 " with `debug` and `gdb`, and `release` the console when done. To look"
-                " into a crash `run` it with debug. One user at a time."}
+                " into a crash `run` it with debug. One user at a time."
+                + (OVER_HTTP if "files" in TOOLS else "")}
     if method == "ping":
         return {}
     if method == "tools/list":
@@ -294,7 +314,26 @@ def handle(console, line):
     return reply
 
 
+def web(console, args):
+    token = os.environ.pop("GC_MCP_TOKEN", "")
+    if len(token) < 20:
+        sys.exit("GC_MCP_TOKEN, what clients log in with, needs at least 20 characters")
+    add_files_tool()
+    with tempfile.TemporaryDirectory(prefix="gamecube-mcp-files-") as files:
+        Web(console, lambda c, message: handle(c, json.dumps(message)),
+            lambda name: name in TOOLS and TOOLS[name][1],
+            args.http, token, args.files or files, args.cert, args.key).run()
+
+
 def main():
+    ap = argparse.ArgumentParser(description="MCP server for the GameCube in the test rig,"
+                                 " over stdin and stdout unless told otherwise")
+    ap.add_argument("--http", metavar="ADDRESS:PORT", help="over HTTP at /mcp;"
+                    " clients need the token in GC_MCP_TOKEN")
+    ap.add_argument("--cert", help="PEM certificate, for HTTPS")
+    ap.add_argument("--key", help="its key")
+    ap.add_argument("--files", help="folder for what clients send, else a temporary one")
+    args = ap.parse_args()
     try:
         console = Console()
     except PowerError as e:
@@ -304,6 +343,8 @@ def main():
     console.clean_up()
     waiting = b""
     try:
+        if args.http:
+            web(console, args)
         while True:
             # The log is taken in meanwhile, and the console let go when idle
             ready, _, _ = select.select(
