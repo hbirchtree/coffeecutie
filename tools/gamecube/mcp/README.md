@@ -17,6 +17,7 @@ claude mcp add gamecube -- python3 /path/to/tools/gamecube/mcp/server.py
 | `debug`, `gdb`, `wait_stop`, `interrupt`, `detach` | gdb on the program, below |
 | `core_dump` | Its memory and registers to a file, about 2 min 20 s |
 | `power`, `status`, `release` | |
+| `files` | Over HTTP only: how to send builds and fetch dumps |
 
 It needs the rig's Pico with its USB Gecko in slot B
 (`tools/gamecube/rig-pico`), Swiss set to open its FSP share, and the folder
@@ -49,6 +50,25 @@ environment wins.
 Another is a class with `on()` and `off()` in `power.py`. Whether the console
 is on comes from the Pico, whatever switches it.
 
+## Over HTTP
+
+For a server that others reach over the network, on a machine that is always on:
+
+```sh
+GC_MCP_TOKEN=... server.py --http HOST:8544 --cert cert.pem --key key.pem
+claude mcp add --transport http gamecube https://HOST:8544/mcp \
+    --header "Authorization: Bearer ..."
+```
+
+`GC_MCP_TOKEN` may be in `.gamecube_env` too. Without `--cert` the token goes
+over the network in the clear. Paths are then on the server, from a folder that
+each session has for itself. `files` has the `curl` commands to send a build
+there and fetch a core dump. Their address is a secret of its own, so nobody
+needs the token for it, and goes with the session.
+
+Who has the token has gdb, and with that a shell as the server's user, its
+settings included. Run it as a user that may do nothing else.
+
 ## gdb
 
 For programs that take gdb on a USB Gecko, as BlamGX does. `debug` attaches to
@@ -67,8 +87,8 @@ file with `gccore.py serve`.
 
 ## One at a time, and off again
 
-A server takes the console with its first tool that does something, and others
-are told who has it. It gives it back on `release`, when unused for
+A server, over HTTP a session, takes the console with its first tool that does
+something, and others are told who has it. It gives it back on `release`, when unused for
 `GC_IDLE_MINUTES`, or when its session ends, and switches it off then if it
 had switched it on. If a server dies first, the next one to start does that.
 A console that someone else switched on is left on.
