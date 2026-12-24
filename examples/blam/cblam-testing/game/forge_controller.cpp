@@ -245,7 +245,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             buttons.down   |= key(CK_Down);
             buttons.left   |= key(CK_Left);
             buttons.right  |= key(CK_Right);
-            buttons.accept |= key(CK_EnterCR);
+            buttons.accept |= key(CK_EnterCR) || key(CK_EnterNL) || key(CK_KP_Enter);
             buttons.cancel |= key(CK_BackSpace);
         }
     }
