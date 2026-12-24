@@ -586,7 +586,8 @@ struct PlayerController
         if(keyboard)
         {
             input.start |= key(CK_F2);
-            input.accept |= key(CK_EnterCR);
+            /* Android's keyboards send Enter as a newline */
+            input.accept |= key(CK_EnterCR) || key(CK_EnterNL) || key(CK_KP_Enter);
             input.up |= key(CK_Up);
             input.down |= key(CK_Down);
             input.left |= key(CK_Left);
@@ -1272,7 +1273,7 @@ struct PlayerController
             if(!cam.keyboard.enabled || input.input_mode != PlayerInput::input_mode_t::menu)
                 continue;
             auto const key = [&held = input.keys](u16 k) { return StandardCamera::has_key(held, k); };
-            m_keys.accept |= key(CK_EnterCR);
+            m_keys.accept |= key(CK_EnterCR) || key(CK_EnterNL) || key(CK_KP_Enter);
             m_keys.back |= key(CK_BackSpace);
             m_keys.option |= key(CK_HTab);
             m_keys.option_2 |= key(CK_x);
