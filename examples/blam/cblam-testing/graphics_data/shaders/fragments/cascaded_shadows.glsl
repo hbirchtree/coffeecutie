@@ -16,6 +16,12 @@
 #ifndef CSM_OCCLUDER_BINDING
 #define CSM_OCCLUDER_BINDING (CSM_BINDING + 1)
 #endif
+/* Off where the occluder tiles' sampler would not fit: every cascade uses
+ * the world occluder map. Must stay a constant on its own in an if, or GL ES
+ * counts the sampler as used */
+#ifndef CSM_TILES_ENABLED
+#define CSM_TILES_ENABLED true
+#endif
 #ifndef CSM_OCCLUDER_TILES_BINDING
 #define CSM_OCCLUDER_TILES_BINDING (CSM_BINDING + 2)
 #endif
@@ -124,17 +130,22 @@ float cascade_occlusion(vec3 world, vec3 n, vec3 to_light, vec3 eye)
         hidden *= 1.0 / 9.0;
         if(hidden <= 0.0)
             return 0.0;
-        hidden *= i < int(csm_params.w + 0.5)
-                      ? soft_visibility(
-                            csm_occluder_tiles,
-                            p.xy,
-                            p.z,
-                            csm_tiles[i],
-                            texel / csm_texel[i],
-                            csm_bias[i] / csm_texel[i],
-                            bias,
-                            slope)
-                      : world_visibility(world, n, slope);
+        /* The constant alone guards the tiles, so a disabled build drops their sampler */
+        float visible = world_visibility(world, n, slope);
+        if(CSM_TILES_ENABLED)
+        {
+            if(i < int(csm_params.w + 0.5))
+                visible = soft_visibility(
+                    csm_occluder_tiles,
+                    p.xy,
+                    p.z,
+                    csm_tiles[i],
+                    texel / csm_texel[i],
+                    csm_bias[i] / csm_texel[i],
+                    bias,
+                    slope);
+        }
+        hidden *= visible;
         float fade = 1.0 - smoothstep(csm_params.z * 0.8, csm_params.z, dist);
         return hidden * fade * smoothstep(0.0, 0.2, facing);
     }

@@ -107,6 +107,11 @@ layout(location=202) uniform vec4 intensity_scales[2];
 #endif
 /* Past every material sampler; CSM_BINDING + 2 would land on the lightprobe */
 #define CSM_OCCLUDER_TILES_BINDING 17
+/* Off where 16 samplers are all there are: SSR, the shadow occluder tiles,
+ * area specular, the second dynamic cube and the illum detail go, a
+ * constant so the driver drops them and they do not count */
+layout(constant_id = 5) const bool SCREEN_SAMPLERS = true;
+#define CSM_TILES_ENABLED SCREEN_SAMPLERS
 #include "cascaded_shadows.glsl"
 layout(location=232) uniform vec3 sun_direction;
 /* The first person's baked light from the lightmap under the camera: l0-l3,
@@ -162,7 +167,6 @@ layout(location=251) uniform int skip_normal;
 #include "octahedral.glsl"
 
 /* Screen-space reflections, as Halo 1's */
-const bool SCREEN_SAMPLERS = true;
 layout(location=320) uniform mat4 ssr_prev_camera; /* 320-323 */
 layout(location=324) uniform vec4 ssr_params;
 layout(location=325, binding=21) uniform sampler2D ssr_color;
@@ -338,7 +342,7 @@ layout(location=245, binding=20) uniform sampler2D area_specular_d;
 
 /* sh_glossy_ct_2, blended by reflectance as calc_material_cook_torrance_base
  * does, so dark metals keep their Schlick rim */
-vec3 area_specular_ct(baked_light_t light, vec3 n, vec3 v, vec3 r, float roughness, vec3 reflectance)
+vec3 area_specular_ct_lookup(baked_light_t light, vec3 n, vec3 v, vec3 r, float roughness, vec3 reflectance)
 {
     vec3  tangent = v - dot(v, n) * n;
     float sine    = length(tangent);
@@ -355,6 +359,14 @@ vec3 area_specular_ct(baked_light_t light, vec3 n, vec3 v, vec3 r, float roughne
         schlick_part[i]  = dot(d, local) * 0.01;
     }
     return specular_part * reflectance + (1.0 - reflectance) * schlick_part;
+}
+/* Only the constant guards the lookup tables, so a 16-sampler build drops them */
+vec3 area_specular_ct(baked_light_t light, vec3 n, vec3 v, vec3 r, float roughness, vec3 reflectance)
+{
+    vec3 specular = vec3(0.0);
+    if(SCREEN_SAMPLERS)
+        specular = area_specular_ct_lookup(light, n, v, r, roughness, reflectance);
+    return specular;
 }
 
 /* Specular radiance of the material model, and the diffuse scale; Halo 3's
@@ -439,7 +451,10 @@ vec3 material_specular(
         vec3 reflection;
         if(env_mode == 1)
         {
-            vec4 a     = texture(env_dynamic, dir), b = texture(env_dynamic2, dir);
+            vec4 a     = texture(env_dynamic, dir);
+            vec4 b     = a;
+            if(SCREEN_SAMPLERS)
+                b = texture(env_dynamic2, dir);
             vec3 ra    = pow(max(a.rgb, vec3(0.0)), vec3(env_dynamic_curve));
             vec3 rb    = pow(max(b.rgb, vec3(0.0)), vec3(env_dynamic_curve));
             reflection = mix(ra * a.a, rb * b.a, env_dynamic_blend) * 256.0;
@@ -496,9 +511,12 @@ vec3 self_illumination()
                 map.g * illum_channels[1].a * illum_channels[1].rgb +
                 map.b * illum_channels[2].a * illum_channels[2].rgb) *
                illum_color.a;
-    if(self_illum_mode == 2)
-        map *= decode(texture(illum_detail_map, f_illum_uv * illum_detail_ratio).rgb, illum_curve) *
-               detail_multiplier;
+    if(SCREEN_SAMPLERS)
+    {
+        if(self_illum_mode == 2)
+            map *= decode(texture(illum_detail_map, f_illum_uv * illum_detail_ratio).rgb, illum_curve) *
+                   detail_multiplier;
+    }
     return map * illum_color.rgb * illum_color.a;
 }
 #endif
