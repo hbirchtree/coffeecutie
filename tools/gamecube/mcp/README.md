@@ -11,7 +11,7 @@ claude mcp add gamecube -- python3 /path/to/tools/gamecube/mcp/server.py
 | Tool | |
 |---|---|
 | `run` | A `.dol` on the console, from whatever it was doing: 30-45 s |
-| `log`, `wait_for` | What Swiss and the program print to the USB Gecko |
+| `log`, `wait_for` | What Swiss and the program print to the USB Gecko; `wait_for` (and `run`'s) gives up as soon as the rig's Pico sees a crash |
 | `screenshot` | The capture card's picture, several seconds behind |
 | `press`, `hold` | The pad in port 1 |
 | `debug`, `gdb`, `wait_stop`, `interrupt`, `detach` | gdb on the program, below |
