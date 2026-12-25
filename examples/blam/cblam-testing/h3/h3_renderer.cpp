@@ -191,8 +191,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     gfx::uniform_pair<Matf4 const>{
                         {"model"}, semantic::SpanOne<const Matf4>(model_matrix)},
                     gfx::uniform_pair<const i32>{{"skinned"}, semantic::SpanOne<const i32>(m_skinned)},
-                    gfx::uniform_pair<Matf4 const>{
-                        {"bones"}, semantic::Span<const Matf4>(m_bones.data(), m_bones.size())});
+                    gfx::uniform_pair<Vecf4 const>{
+                        {"bones", 512}, semantic::Span<const Vecf4>(m_bone_rows.data(), m_bone_rows.size())});
                 i32 alpha_test = !mat.alpha_test ? 0 : mat.alpha_test_map.sampler ? 2 : 1;
                 i32 blended    = pass;
                 auto view = gfx::view_state{
@@ -597,6 +597,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         if(it == m_unit_bones.end())
             return 0;
         m_bones = it->second;
+        world::bone_rows(Span<Matf4 const>(m_bones.data(), m_bones.size()), Span<Vecf4>(m_bone_rows.data(), m_bone_rows.size()));
         return 1;
     }
 
@@ -796,7 +797,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             gfx::uniform_pair<Matf4 const>{{"light", 0}, semantic::SpanOne<const Matf4>(light)},
             gfx::uniform_pair<Matf4 const>{{"model", 4}, semantic::SpanOne<const Matf4>(model)},
             gfx::uniform_pair<const i32>{{"skinned", 250}, semantic::SpanOne<const i32>(m_skinned)},
-            gfx::uniform_pair<Matf4 const>{{"bones", 256}, semantic::Span<const Matf4>(m_bones.data(), m_bones.size())});
+            gfx::uniform_pair<Vecf4 const>{{"bones", 512}, semantic::Span<const Vecf4>(m_bone_rows.data(), m_bone_rows.size())});
         m_skinned = 0;
         auto depth = [&](std::shared_ptr<gfx::rendertarget_t> const& target,
                          typing::vector_types::Veci4 const&          view,
@@ -1493,7 +1494,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     blam_render::ssao_pass_t                    m_ssao;
     blam_render::ssr_capture_t                  m_ssr;
     bool                                        m_scene_copied{false}; /*!< This frame's opaque scene is in m_ssr */
-    std::array<Matf4, world::max_skin_nodes>    m_bones{};    /*!< The skinned draw's, bones in h3.vert */
+    std::array<Matf4, world::max_skin_nodes>    m_bones{};    /*!< The skinned draw's */
+    std::array<Vecf4, world::max_skin_nodes * 3> m_bone_rows{}; /*!< m_bones as h3.vert and shadow_depth.vert take them */
     i32                                         m_skinned{0};
     std::unordered_map<u64, std::array<Matf4, world::max_skin_nodes>> m_unit_bones;
     std::unordered_map<u64, f32>                m_died; /*!< When a unit died, s into the hour */

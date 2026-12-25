@@ -18,6 +18,15 @@ struct skin_clip_t
 /*! The most nodes a skinned draw takes (bones[] in fragments/skin.glsl) */
 inline constexpr u32 max_skin_nodes = 64;
 
+/*! Skinning matrices as the shaders take them: three rows each, as Halo 1's
+ * legacy shader does, so 64 nodes fit in 256 vertex uniform vectors */
+inline void bone_rows(Span<Matf4 const> bones, Span<Vecf4> out)
+{
+    for(size_t b = 0; b < bones.size() && b * 3 + 2 < out.size(); b++)
+        for(u32 r = 0; r < 3; r++)
+            out[b * 3 + r] = Vecf4(bones[b][0][r], bones[b][1][r], bones[b][2][r], bones[b][3][r]);
+}
+
 /*! `clip`'s skinning matrices `seconds` into it, looping or held on its
  * last frame, between frames blended */
 inline void pose_clip(skin_clip_t const& clip, f32 seconds, bool loop, Span<Matf4> out)
