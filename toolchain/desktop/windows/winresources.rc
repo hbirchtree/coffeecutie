@@ -5,7 +5,7 @@
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
-102               ICON                    "icon.ico"
+102               ICON                    "@WINDOWS_APP_ICON@"
 
 /////////////////////////////////////////////////////////////////////////////
 

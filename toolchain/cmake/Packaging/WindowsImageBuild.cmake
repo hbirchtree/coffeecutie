@@ -91,11 +91,32 @@ macro(
 
   configure_file("${MANIFEST_SOURCE_FILE}" "${MANIFEST_FILE}" @ONLY)
 
+  # The app's own icon, rasterized like the Wasm favicon; the stock one without the tools
+  include(InkscapeResize)
+  set(WINDOWS_APP_ICON "${TARGET}_icon.ico")
+  set(WINDOWS_APP_ICON_FILE "${CMAKE_CURRENT_BINARY_DIR}/${WINDOWS_APP_ICON}")
+  if(NOT "${ICON_ASSET}" STREQUAL "" AND INKSCAPE_PROGRAM AND MAGICK_PROGRAM)
+    add_custom_command(
+      OUTPUT "${WINDOWS_APP_ICON_FILE}"
+      COMMAND ${INKSCAPE_COMMAND} -w 256 -h 256 --export-type=png
+              -o "${CMAKE_CURRENT_BINARY_DIR}/${TARGET}_icon.png" "${ICON_ASSET}"
+      COMMAND "${MAGICK_PROGRAM}" "${CMAKE_CURRENT_BINARY_DIR}/${TARGET}_icon.png"
+              -background none -define icon:auto-resize=256,128,96,64,48,32,16
+              "${WINDOWS_APP_ICON_FILE}"
+      DEPENDS "${ICON_ASSET}"
+      VERBATIM
+    )
+  else()
+    configure_file("${WINDOWS_DESKTOP_DIR}/icon.ico" "${WINDOWS_APP_ICON}" COPYONLY)
+  endif()
+  set_source_files_properties(
+    "${CMAKE_CURRENT_BINARY_DIR}/${WINDOWS_BASE_RESOURCE}"
+    PROPERTIES OBJECT_DEPENDS "${WINDOWS_APP_ICON_FILE}"
+  )
+
   configure_file(
     "${WINDOWS_BASE_SOURCE_RESOURCE}" "${WINDOWS_BASE_RESOURCE}" @ONLY
   )
-
-  configure_file("${WINDOWS_DESKTOP_DIR}/icon.ico" "icon.ico" COPYONLY)
 
   if(RESC_NUM STREQUAL "0")
     set(RESOURCE_DESCRIPTOR)
@@ -110,6 +131,7 @@ macro(
     ${INCLUDED_LIBS}
 
     ${WINDOWS_BASE_RESOURCE}
+    ${WINDOWS_APP_ICON_FILE}
   )
   if(HAS_EXTRA_RESOURCES)
     target_sources(${TARGET} PUBLIC ${RESOURCE_DESCRIPTOR})
