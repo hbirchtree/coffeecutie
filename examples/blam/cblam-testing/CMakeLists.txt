@@ -127,7 +127,7 @@ set_target_properties(
              EMSCRIPTEN_HEAP_SIZE 1024
              APP_PRIMARY_COLOR "#081F49"
              APP_SECONDARY_COLOR "#1F0445"
-             APP_GRID_COLOR "#11FFFFFF"
+             APP_GRID_COLOR "#02FFFFFF"
 )
 target_compile_definitions(BlamGraphics
     PUBLIC
