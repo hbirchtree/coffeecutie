@@ -137,7 +137,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         {
             if(pass == 1)
             {
-                m_ssao.draw(*m_api, resources, m_vao, params, {.camera = camera->matrix, .eye = camera->camera.position});
+                m_ssao.draw(*m_api, resources, m_vao, params, {.camera = camera->matrix, .eye = camera->view_eye()});
                 /* Also the scene distortion particles bend; SSR stays off unless asked for */
                 bool const ssr = params.ssr && all_game_samplers(*m_api);
                 m_scene_copied = ssr || m_particles.distorting;
@@ -297,7 +297,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 };
                 auto const& lightprobe = scene.lightprobe_sampler ? scene.lightprobe_sampler
                                                                   : m_fallback.white_array_sampler;
-                Vecf3 const eye   = camera->camera.position;
+                Vecf3 const eye   = camera->view_eye();
                 i32 const   model = static_cast<i32>(mat.model);
                 i32 const   black_point = mat.black_point ? 1 : 0;
                 i32 const   change_color = mat.change_color ? 1 : 0;
@@ -762,7 +762,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         m_shadows.tune(params.shadow_distance, params.shadow_split);
         m_shadows.update_view(
             0,
-            blam_render::CascadedShadowMap::frustum_from(glm::inverse(camera.matrix), camera.camera.position),
+            blam_render::CascadedShadowMap::frustum_from(glm::inverse(camera.matrix), camera.view_eye()),
             scene.sun_direction);
 
         /* The level's opaque geometry: a caster's shadow only takes the sun
@@ -993,7 +993,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         if(scene.decorators.empty() || !scene.decorator_instances_sampler || !m_decorator_program)
             return;
         using stage_t = typing::graphics::ShaderStage;
-        Vecf3 const eye = camera.camera.position;
+        Vecf3 const eye = camera.view_eye();
         Vecf2       fade{0.f};
         i32         first = 0;
         f32         curve = 2.f;
@@ -1180,7 +1180,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         };
         Vecf4 const quad_rect{1.f, 1.f, 0.f, 0.f};
         Matf4 const inverse_camera = glm::inverse(camera.matrix);
-        Vecf3 const eye            = camera.camera.position;
+        Vecf3 const eye            = camera.view_eye();
         i32         zero_to_one    = 0;
 #if GLEAM_MAX_VERSION >= 0x450
         zero_to_one = m_api->feature_info().program.dsa ? 1 : 0;
@@ -1232,7 +1232,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         if(!any || !copy_scene(resources, camera))
             return;
         auto const size = resources.offscreen_size;
-        Vecf3 const eye  = camera.camera.position;
+        Vecf3 const eye  = camera.view_eye();
         Vecf3 const offset{};
         f32 const   scale = 1.f;
         Matf4 const identity(1.f);

@@ -129,7 +129,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         /* The water fan goes around the camera at sea level: the section's
          * planar fog plane when it lies flat, lifted a little so sand at the
          * waterline sinks under it and fades in */
-        Vecf2 const water_eye{camera->camera.position};
+        Vecf2 const water_eye{camera->view_eye()};
         f32 const   sea_level = vis.planar_fog.plane.z > .9f && vis.planar_fog.plane.w > -1e8f
                                     ? vis.planar_fog.plane.w / vis.planar_fog.plane.z + .05f
                                     : 0.f;
@@ -163,7 +163,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         {
             if(pass == 2)
             {
-                m_ssao.draw(*m_api, resources, m_vao, debug, {.camera = camera->matrix, .eye = camera->camera.position});
+                m_ssao.draw(*m_api, resources, m_vao, debug, {.camera = camera->matrix, .eye = camera->view_eye()});
                 m_ssr.capture(*m_api, resources, debug.ssr && all_game_samplers(*m_api), camera->matrix);
             }
             /* Opaque depth done: what the sea measures its depth against */
@@ -175,7 +175,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                     gfx::render_targets::attachment::depth,
                     gfx::render_targets::attachment::depth);
             if(pass == 1 && debug.render_fog)
-                draw_background_fog(vis, camera->camera.position, inverse_camera, resources);
+                draw_background_fog(vis, camera->view_eye(), inverse_camera, resources);
             for(auto const& [mi, mat] : stl_types::enumerate(scene.materials))
             {
                 /* Sky, opaque, the sea, then everything blended over it */
@@ -217,8 +217,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 i32   skinned   = 0;
                 i32 const billboard = mat.billboard ? 1 : 0;
                 Vecf2 const water_fan{mat.water_fan ? 1.f : 0.f, sea_level};
-                Vecf3 offset = mat.sky ? camera->camera.position : Vecf3{};
-                Vecf3 const& eye = camera->camera.position;
+                Vecf3 const eye    = camera->view_eye();
+                Vecf3       offset = mat.sky ? eye : Vecf3{};
                 f32   scale  = mat.sky ? scene.sky_scale : 1.f;
                 auto  vert_u = gfx::make_uniform_list(
                     typing::graphics::ShaderStage::Vertex,
@@ -718,7 +718,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         m_shadows.tune(params.shadow_distance, params.shadow_split);
         m_shadows.update_view(
             0,
-            Shadows::frustum_from(glm::inverse(camera.matrix), camera.camera.position),
+            Shadows::frustum_from(glm::inverse(camera.matrix), camera.view_eye()),
             to_light);
 
         /* The active section's static draws, world space */
@@ -947,7 +947,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         for(auto const& flare : scene.sky_flares)
         {
             Vecf4 const clip = camera.matrix *
-                               Vecf4(camera.camera.position + flare.direction * 50.f, 1.f);
+                               Vecf4(camera.view_eye() + flare.direction * 50.f, 1.f);
             if(clip.w <= 0.f)
                 continue;
             Vecf2 const ndc = Vecf2(clip) / clip.w;
