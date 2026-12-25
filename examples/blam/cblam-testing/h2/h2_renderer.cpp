@@ -164,7 +164,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             if(pass == 2)
             {
                 m_ssao.draw(*m_api, resources, m_vao, debug, {.camera = camera->matrix, .eye = camera->camera.position});
-                m_ssr.capture(*m_api, resources, debug.ssr, camera->matrix);
+                m_ssr.capture(*m_api, resources, debug.ssr && all_game_samplers(*m_api), camera->matrix);
             }
             /* Opaque depth done: what the sea measures its depth against */
             if(pass == 2)
@@ -324,11 +324,11 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 auto samplers = gfx::make_sampler_list(
                     gfx::sampler_definition_t{
                         typing::graphics::ShaderStage::Fragment,
-                        {"ssr_color", 9},
+                        {"ssr_color", 12},
                         m_ssr.color_sampler ? m_ssr.color_sampler : m_fallback.white_sampler},
                     gfx::sampler_definition_t{
                         typing::graphics::ShaderStage::Fragment,
-                        {"ssr_depth", 10},
+                        {"ssr_depth", 13},
                         m_ssr.depth_sampler ? m_ssr.depth_sampler : m_fallback.white_sampler},
                     gfx::sampler_definition_t{
                         typing::graphics::ShaderStage::Fragment,

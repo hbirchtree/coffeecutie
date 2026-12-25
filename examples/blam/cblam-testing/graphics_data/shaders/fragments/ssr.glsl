@@ -4,9 +4,9 @@
 /* The last frame's surface the reflected ray meets, by marching it in world
  * space and checking each step against that frame's depth; alpha is how
  * much to trust it, fading at the screen's edges and with distance */
-vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
+vec4 screen_reflection_traced(vec3 origin, vec3 dir, float clearance)
 {
-    if(!SCREEN_SAMPLERS || ssr_params.x < 0.5)
+    if(ssr_params.x < 0.5)
         return vec4(0.0);
     /* A ray into the actual surface (map normals can disagree with it) only
      * finds what is behind it */
@@ -46,6 +46,15 @@ vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
         return vec4(texture(ssr_color, uv).rgb, fade);
     }
     return vec4(0.0);
+}
+/* Only the constant guards the trace: GL ES counts a sampler referenced
+ * anywhere else as used, even where it never runs */
+vec4 screen_reflection(vec3 origin, vec3 dir, float clearance)
+{
+    vec4 found = vec4(0.0);
+    if(SCREEN_SAMPLERS)
+        found = screen_reflection_traced(origin, dir, clearance);
+    return found;
 }
 /* The screen's reflection in place of the cube map's, at no more than the
  * cube's brightness: materials are tuned to their dim stand-in cubes, and the

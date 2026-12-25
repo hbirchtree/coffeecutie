@@ -139,9 +139,10 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             {
                 m_ssao.draw(*m_api, resources, m_vao, params, {.camera = camera->matrix, .eye = camera->camera.position});
                 /* Also the scene distortion particles bend; SSR stays off unless asked for */
-                m_scene_copied = params.ssr || m_particles.distorting;
+                bool const ssr = params.ssr && all_game_samplers(*m_api);
+                m_scene_copied = ssr || m_particles.distorting;
                 m_ssr.capture(*m_api, resources, m_scene_copied, camera->matrix);
-                if(!params.ssr)
+                if(!ssr)
                     m_ssr.params.x = 0.f;
             }
             if(pass == 1 && params.render_scenery)
