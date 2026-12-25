@@ -1,3 +1,4 @@
+#include "../render/caster_grid.h"
 #include "../render/ssao.h"
 #include "../render/ssr.h"
 #include "h2_scene.h"
@@ -791,17 +792,6 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 m_draws_scratch.push_back(d.cmd);
             depth(m_shadows.occluder_target(), m_shadows.occluder_viewport(), m_draws_scratch);
         }
-        for(u32 c = 0; c < m_shadows.config().view_cascades; c++)
-        {
-            u32 const tile = m_shadows.view_tile(0, c);
-            light          = m_shadows.light_matrix(tile);
-            m_draws_scratch.clear();
-            for(auto const& d : m_static)
-                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w))
-                    m_draws_scratch.push_back(d.cmd);
-            depth(m_shadows.occluder_tiles_target(), m_shadows.viewport(tile), m_draws_scratch);
-        }
-
         /* Casters, each where it stands */
         if(!params.render_scenery)
             return;
@@ -843,6 +833,30 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         });
         m_skinned_from = std::partition_point(
             m_casters.begin(), m_casters.end(), [](auto const& c) { return c.animated < 0; });
+        /* The BSP into the tiles around the camera, only near what casts there:
+         * receivers read it only inside a caster's shadow */
+        skinned = 0;
+        for(u32 c = 0; c < m_shadows.config().view_cascades; c++)
+        {
+            u32 const tile = m_shadows.view_tile(0, c);
+            m_footprints.clear();
+            bool everywhere = false;
+            for(auto const& caster : m_casters)
+                if(caster.bounds.w < 0.f)
+                    everywhere = true;
+                else if(m_shadows.covers(tile, Vecf3(caster.bounds), caster.bounds.w))
+                    m_footprints.push_back(m_shadows.footprint(tile, Vecf3(caster.bounds), caster.bounds.w));
+            if(!everywhere && m_footprints.empty())
+                continue;
+            blam_render::caster_grid_t const grid(m_footprints);
+            light = m_shadows.light_matrix(tile);
+            m_draws_scratch.clear();
+            for(auto const& d : m_static)
+                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w) &&
+                   (everywhere || grid.touches(m_shadows.footprint(tile, Vecf3(d.bounds), d.bounds.w))))
+                    m_draws_scratch.push_back(d.cmd);
+            depth(m_shadows.occluder_tiles_target(), m_shadows.viewport(tile), m_draws_scratch);
+        }
         for(u32 tile = 0; tile < m_shadows.tiles(); tile++)
         {
             light = m_shadows.light_matrix(tile);
@@ -1150,6 +1164,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         Vecf4                     bounds;
     };
     std::vector<static_draw_t>             m_static;
+    std::vector<Vecf3>                     m_footprints; /*!< Casters in one shadow tile, as footprint() */
     static constexpr double first_person_depth = world::first_person_depth;
     bool                 m_first_person{false};
     Matf4                m_view_transform{1.f}; /*!< The view models', this frame */

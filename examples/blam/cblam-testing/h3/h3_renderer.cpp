@@ -1,3 +1,4 @@
+#include "../render/caster_grid.h"
 #include "../render/ssao.h"
 #include "../render/ssr.h"
 #include "h3_scene.h"
@@ -822,13 +823,30 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 m_draws_scratch.push_back(d.draw);
             depth(m_shadows.occluder_target(), m_shadows.occluder_viewport(), m_draws_scratch);
         }
+        /* What casts this frame, as spheres */
+        m_caster_spheres.clear();
+        for(auto const& mat : scene.materials)
+            if(casts(mat))
+                for(auto const& object : mat.object_draws)
+                    if(auto const* placed = shown(p, scene, object.entity))
+                        m_caster_spheres.push_back(object.sphere(placed->transform));
+        /* The BSP into the tiles around the camera, only near what casts there:
+         * receivers read it only inside a caster's shadow */
         for(u32 c = 0; c < m_shadows.config().view_cascades; c++)
         {
             u32 const tile = m_shadows.view_tile(0, c);
-            light          = m_shadows.light_matrix(tile);
+            m_footprints.clear();
+            for(auto const& sphere : m_caster_spheres)
+                if(m_shadows.covers(tile, Vecf3(sphere), sphere.w))
+                    m_footprints.push_back(m_shadows.footprint(tile, Vecf3(sphere), sphere.w));
+            if(m_footprints.empty())
+                continue;
+            blam_render::caster_grid_t const grid(m_footprints);
+            light = m_shadows.light_matrix(tile);
             m_draws_scratch.clear();
             for(auto const& d : m_static)
-                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w))
+                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w) &&
+                   grid.touches(m_shadows.footprint(tile, Vecf3(d.bounds), d.bounds.w)))
                     m_draws_scratch.push_back(d.draw);
             depth(m_shadows.occluder_tiles_target(), m_shadows.viewport(tile), m_draws_scratch);
         }
@@ -1487,6 +1505,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         Vecf4                     bounds;
     };
     std::vector<StaticDraw>                     m_static; /*!< The level's sun occluders */
+    std::vector<Vecf4>                          m_caster_spheres; /*!< What casts this frame */
+    std::vector<Vecf3>                          m_footprints;     /*!< Casters in one shadow tile, as footprint() */
     Vecf3                                       m_static_lo{0.f}, m_static_hi{0.f};
     u32                                         m_static_generation{~0u};
     std::vector<gfx::draw_command::data_t>      m_draws_scratch;
