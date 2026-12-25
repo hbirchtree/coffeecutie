@@ -57,6 +57,8 @@ static void create_shaders(
         constants["SPIRV_CROSS_CONSTANT_ID_4"] = "false";
     if(etc2_on_bc_units(api))
         constants["SPIRV_CROSS_CONSTANT_ID_5"] = "true";
+    if(!all_game_samplers(api))
+        constants["SPIRV_CROSS_CONSTANT_ID_6"] = "false";
     if(api.api_type() == gfx::api_type_t::es && api.feature_info().draw.clip_distance)
         constants["GLW_CLIP_DISTANCE"] = "1";
 
