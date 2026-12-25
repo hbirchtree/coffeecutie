@@ -88,6 +88,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         auto&        resources = p.template subsystem<BlamResources>();
         /* The debug views and switches of the rendering panel */
         auto const& params     = p.template subsystem<RenderingParameters>();
+        m_particles.sim.density = std::clamp(params.particle_density, .1f, 1.f);
         i32 const   debug_view = params.only_diffuse      ? 1
                                  : params.only_normals    ? 2
                                  : params.only_normalmaps ? 3

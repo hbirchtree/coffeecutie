@@ -63,6 +63,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         auto const& scene = p.template subsystem<H2Scene>();
         auto const& vis   = p.template subsystem<H2Visibility>();
         auto const& debug = p.template subsystem<RenderingParameters>();
+        m_particles.sim.density = std::clamp(debug.particle_density, .1f, 1.f);
         if(!scene.loaded)
             return;
         ensure_gpu();

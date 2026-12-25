@@ -206,6 +206,7 @@ struct simulation_t
     u32                     next_id{1};
     std::minstd_rand        rng{1};
     size_t                  budget{4096}; /*!< Particles alive at once */
+    f32                     density{1.f}; /*!< Share of the tags' particles spawned, from the particles setting */
 
     f32 unit()
     {
@@ -249,7 +250,7 @@ struct simulation_t
         auto const in      = system_inputs(running);
         for(u32 e = 0; e < def->emitters.size(); e++)
         {
-            i32 const count = static_cast<i32>(std::lround(def->emitters[e].starting_count.value(in)));
+            i32 const count = static_cast<i32>(std::lround(def->emitters[e].starting_count.value(in) * density));
             for(i32 i = 0; i < count; i++)
                 emit(static_cast<u32>(systems.size() - 1), e);
         }
@@ -319,7 +320,7 @@ struct simulation_t
 
     void emit(u32 system, u32 emitter)
     {
-        if(live.size() >= budget)
+        if(live.size() >= static_cast<size_t>(static_cast<f32>(budget) * density))
             return;
         auto&       s   = systems[system];
         auto const& def = s.def->emitters[emitter];
@@ -378,7 +379,7 @@ struct simulation_t
             auto const in = system_inputs(s);
             for(u32 e = 0; e < s.def->emitters.size(); e++)
             {
-                s.owed[e] += s.def->emitters[e].emission_rate.value(in) * s.def->rate_scale * span;
+                s.owed[e] += s.def->emitters[e].emission_rate.value(in) * s.def->rate_scale * span * density;
                 for(; s.owed[e] >= 1.f; s.owed[e] -= 1.f)
                     emit(i, e);
             }
