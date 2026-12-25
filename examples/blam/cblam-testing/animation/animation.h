@@ -89,6 +89,8 @@ struct AnimationPlayback
 
     /* The entity's own graph, which names in play requests refer to */
     blam::antr::header const* graph{nullptr};
+    /* `pose` is written by its game's loader (Halo 2 devices), left alone here */
+    bool posed_elsewhere{false};
 
     /* The unit (stance) its animations come from, as unit_set_seat picks */
     std::string stance{"stand"};
