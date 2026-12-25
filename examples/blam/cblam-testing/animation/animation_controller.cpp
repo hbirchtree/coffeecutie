@@ -107,6 +107,8 @@ struct AnimationController
         for(auto ent : p.template select<AnimationPlayback>())
         {
             auto& anim = ent.template get<AnimationPlayback>();
+            if(anim.posed_elsewhere)
+                continue;
             for(auto const& tick : ticks)
             {
                 cache.advance_playback(anim, tick.seconds);
