@@ -33,7 +33,7 @@ layout(location=28) uniform vec2 bump_scale;
 layout(location=40) uniform mat4 model;
 /* Units: bind pose to animated pose per model node */
 layout(location=250) uniform int skinned;
-layout(location=256) uniform mat4 bones[64]; /* 256-319 */
+layout(location=512) uniform vec4 bones[192]; /* 512-703, three rows a node */
 
 #include "fragments/skin.glsl"
 

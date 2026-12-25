@@ -47,7 +47,7 @@ layout(location=84) uniform int skinned;
  * corner's offset (along the view, across, up), turned to face `eye` */
 layout(location=85) uniform int billboard;
 layout(location=86) uniform vec3 eye;
-layout(location=96) uniform mat4 bones[64]; /* 96-351 */
+layout(location=96) uniform vec4 bones[192]; /* 96-287, three rows a node */
 
 #include "fragments/skin.glsl"
 

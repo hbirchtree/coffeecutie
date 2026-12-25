@@ -481,6 +481,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                         m_single.back().instances.offset = slot;
                     }
                     m_bones = posed(scene, j);
+                    world::bone_rows(Span<Matf4 const>(m_bones.data(), m_bones.size()), Span<Vecf4>(m_bone_rows.data(), m_bone_rows.size()));
                     submit(m_single, m_instance_list);
                     near = false;
                 }
@@ -879,6 +880,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 if(m_single.empty())
                     continue;
                 m_bones = posed(scene, static_cast<size_t>(animated));
+                world::bone_rows(Span<Matf4 const>(m_bones.data(), m_bones.size()), Span<Vecf4>(m_bone_rows.data(), m_bone_rows.size()));
                 depth(m_shadows.target(), m_shadows.viewport(tile), m_single);
             }
         }
@@ -1186,13 +1188,14 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     static constexpr size_t                instance_block = 64; /*!< H2Instances::data */
     gfx::buffer_list                       m_instance_list;
     gfx::buffer_list                       m_static_list;
+    std::array<Vecf4, 64 * 3> m_bone_rows{}; /*!< m_bones as h2.vert takes them */
     decltype(gfx::make_uniform_list(
         typing::graphics::ShaderStage::Vertex,
-        gfx::uniform_pair<Matf4 const>{{"bones"}, semantic::Span<const Matf4>()})) m_bones_list =
+        gfx::uniform_pair<Vecf4 const>{{"bones"}, semantic::Span<const Vecf4>()})) m_bones_list =
         gfx::make_uniform_list(
             typing::graphics::ShaderStage::Vertex,
-            gfx::uniform_pair<Matf4 const>{
-                {"bones"}, semantic::Span<const Matf4>(m_bones.data(), m_bones.size())});
+            gfx::uniform_pair<Vecf4 const>{
+                {"bones", 96}, semantic::Span<const Vecf4>(m_bone_rows.data(), m_bone_rows.size())});
     std::vector<gfx::draw_command::data_t> m_draws_scratch;
     f32                                    m_seconds{0.f};
     world::view_actions_t                  m_actions;
