@@ -51,7 +51,9 @@ using semantic::RSCA;
 
 using namespace Coffee::resource_literals;
 
-void update_camera_aspect(compo::EntityContainer& e)
+/* A resize hands over its size: on Wasm the window reports the previous one
+ * until the event has passed */
+void update_camera_aspect(compo::EntityContainer& e, std::optional<comp_app::size_2d_t> resized)
 {
     u32 count{0};
     for(auto player : e.select<PlayerCamera, PlayerInfo>())
@@ -60,21 +62,27 @@ void update_camera_aspect(compo::EntityContainer& e)
         if(!info.is_remote() && cam.is_active())
             ++count;
     }
-    auto* window = e.service<comp_app::Windowing>();
+    auto const size = resized.value_or(e.service<comp_app::Windowing>()->size());
+    if(size.w == 0 || size.h == 0)
+        return;
     for(const auto& player : e.select<PlayerCamera>())
     {
         auto& cam = player.get<PlayerCamera>();
-        cam.screen_aspect = window->size().aspect();
+        cam.screen_aspect = size.aspect();
         if(count != 2)
-            cam.camera.aspect = window->size().aspect();
+            cam.camera.aspect = size.aspect();
         else
         {
-            auto size         = window->size();
             cam.camera.aspect = static_cast<f32>(size.w) / (size.h / 2.f);
             cDebug("Assigning aspect ratio {}", cam.camera.aspect);
         }
         cam.split_aspect = cam.camera.aspect;
     }
+}
+
+void update_camera_aspect(compo::EntityContainer& e)
+{
+    update_camera_aspect(e, std::nullopt);
 }
 
 hdr_setting_t hdr_setting()
@@ -584,7 +592,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
 
         eventhandler_w->addEventFunction<ResizeEvent>(
             0, [&e](Event&, ResizeEvent* resize) {
-                update_camera_aspect(e);
+                update_camera_aspect(e, comp_app::size_2d_t{static_cast<i32>(resize->w), static_cast<i32>(resize->h)});
                 cDebug("Window resize: {}x{}", resize->w, resize->h);
             });
 
