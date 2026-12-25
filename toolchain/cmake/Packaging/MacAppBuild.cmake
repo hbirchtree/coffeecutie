@@ -203,7 +203,8 @@ macro(
                  MACOSX_BUNDLE_LONG_VERSION_STRING "${COFFEE_BUILD_STRING}"
     )
 
-    set(RESOURCE_DIR ${CMAKE_BINARY_DIR}/bin/${TARGET}.app/Contents/Resources)
+    # Wherever the bundle is put, not where it used to be
+    set(RESOURCE_DIR "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET}>/Resources")
 
     get_filename_component(ICON_BASENAME "${OSX_ICON}" NAME)
     add_custom_target(
