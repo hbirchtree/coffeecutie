@@ -17,6 +17,29 @@
 
 namespace world {
 
+/* Every point on one side of each surface: its hull is the shape */
+inline bool hull_fits(std::vector<Vecf3> const& points, std::vector<Vecf3> const& triangles)
+{
+    constexpr f32 slack = .02f; /* wu */
+    for(size_t i = 0; i + 2 < triangles.size(); i += 3)
+    {
+        Vecf3 const n = glm::cross(triangles[i + 1] - triangles[i], triangles[i + 2] - triangles[i]);
+        if(glm::length(n) < 1e-6f)
+            continue;
+        Vecf3 const unit  = glm::normalize(n);
+        bool        above = false, below = false;
+        for(Vecf3 const& p : points)
+        {
+            f32 const d = glm::dot(p - triangles[i], unit);
+            above       = above || d > slack;
+            below       = below || d < -slack;
+        }
+        if(above && below)
+            return false;
+    }
+    return true;
+}
+
 /* A level's collision as one static body in the physics world, under `id` */
 inline void submit_static_collision(PhysicsBus& bus, std::shared_ptr<CollisionMesh> mesh, u64 id)
 {

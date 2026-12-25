@@ -18,6 +18,7 @@
 #include "network/networking.h"
 #include "selected_version.h"
 #include "caching/shader_cache.h"
+#include "world/static_collision.h"
 #include "types.h"
 #include "combat/weapons.h"
 #include "player/spawn_points.h"
@@ -2525,28 +2526,6 @@ struct ResourceLoader
         return out;
     }
 
-    /* Every point on one side of each surface: its hull is the shape */
-    static bool convex(std::vector<Vecf3> const& points, std::vector<Vecf3> const& triangles)
-    {
-        constexpr f32 slack = .02f; /* wu */
-        for(size_t i = 0; i + 2 < triangles.size(); i += 3)
-        {
-            Vecf3 const n = glm::cross(triangles[i + 1] - triangles[i], triangles[i + 2] - triangles[i]);
-            if(glm::length(n) < 1e-6f)
-                continue;
-            Vecf3 const unit  = glm::normalize(n);
-            bool        above = false, below = false;
-            for(Vecf3 const& p : points)
-            {
-                f32 const d = glm::dot(p - triangles[i], unit);
-                above       = above || d > slack;
-                below       = below || d < -slack;
-            }
-            if(above && below)
-                return false;
-        }
-        return true;
-    }
 
     std::shared_ptr<CollisionGeometry const> object_collision(
         BlamFiles<Ver> const& files,
@@ -2680,7 +2659,7 @@ struct ResourceLoader
             }
             if(hull.points.empty())
                 continue;
-            if(convex(hull.points, hull.concave))
+            if(world::hull_fits(hull.points, hull.concave))
             {
                 hull.concave.clear();
                 hull.polygons.clear();
