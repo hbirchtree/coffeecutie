@@ -338,9 +338,12 @@ std::future<std::vector<char>> texture_t::software_decode(
     if(m_format.pixfmt == pix_fmt::BCn)
     {
         auto swizzle = m_emulate_swizzle ? m_soft_swizzle : soft_swizzle_t{};
-        auto task    = rq::dependent_task<void, std::vector<char>>::CreateSource(
-            [fmt = m_format, data, size, swizzle]() mutable {
-                return software_decode_bcn(fmt, std::move(data), size, swizzle);
+        /* Copied now: `data` is the caller's, gone once upload() returns */
+        std::vector<char> owned(data.begin(), data.end());
+        auto task = rq::dependent_task<void, std::vector<char>>::CreateSource(
+            [fmt = m_format, owned = std::move(owned), size, swizzle]() mutable {
+                return software_decode_bcn(
+                    fmt, semantic::Span<const char>(owned.data(), owned.size()), size, swizzle);
             });
         auto fut = task->output.get_future();
         auto res = rq::runtime_queue::Queue(m_decoder_queue, std::move(task));
@@ -352,9 +355,11 @@ std::future<std::vector<char>> texture_t::software_decode(
 #if defined(GLEAM_ENABLE_SOFTWARE_PVRTC)
     if(stl_types::any_of(m_format.pixfmt, pix_fmt::PVRTC, pix_fmt::ETC1))
     {
+        std::vector<char> owned(data.begin(), data.end());
         auto task = rq::dependent_task<void, std::vector<char>>::CreateSource(
-            [fmt = m_format, data, size]() mutable {
-                return software_decode_pvrtc_etc1(fmt, std::move(data), size);
+            [fmt = m_format, owned = std::move(owned), size]() mutable {
+                return software_decode_pvrtc_etc1(
+                    fmt, semantic::Span<const char>(owned.data(), owned.size()), size);
             });
         auto fut = task->output.get_future();
         auto res = rq::runtime_queue::Queue(m_decoder_queue, std::move(task));
