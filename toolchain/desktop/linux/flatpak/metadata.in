@@ -21,6 +21,11 @@ filesystems=~/.local/share/@FLATPAK_CONFIG@:create;~/.cache/@FLATPAK_CONFIG@:cre
 version=@FLATPAK_PLATFORM_VER@
 directory=lib/GL
 
+[Extension dev.speen.blamgraphics.GpuPersonality]
+directory=lib/gpu-personality
+no-autodownload=true
+autodelete=true
+
 [Extension org.freedesktop.Platform.Timezones]
 directory=share/zoneinfo
 

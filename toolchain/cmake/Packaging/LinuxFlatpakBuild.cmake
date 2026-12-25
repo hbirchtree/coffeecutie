@@ -117,6 +117,10 @@ macro(
     COMMAND ${CMAKE_COMMAND} -E make_directory "${FLATPAK_ASSET_DIR}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${FLATPAK_BINARY_DIR}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${FLATPAK_LIBRARY_DIR}"
+    # Mount point of the optional GpuPersonality extension (see metadata.in):
+    # it must exist in the app, which is read-only when the app runs
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${FLATPAK_LIBRARY_DIR}/gpu-personality"
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${FLATPAK_EXPORT_DIR}/share/applications"
     COMMAND ${CMAKE_COMMAND} -E make_directory
