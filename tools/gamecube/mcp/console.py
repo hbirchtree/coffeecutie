@@ -47,6 +47,10 @@ class ConsoleError(Exception):
     pass
 
 
+class Crashed(ConsoleError):
+    """The rig's Pico saw the program say it crashed"""
+
+
 def load_env():
     """.gamecube_env, as gamecube_control.py reads it: from here upwards"""
     given = os.environ.get("GAMECUBE_ENV")
@@ -158,10 +162,12 @@ class Console:
         raise ConsoleError("the rig's Pico doesn't answer")
 
     def status(self):
-        on, plugged, rumble, _, polls, since, errors = struct.unpack_from(
-            "<4BIII", self.ask(STATUS), 5)
+        data = self.ask(STATUS)
+        on, plugged, rumble, _, polls, since, errors = struct.unpack_from("<4BIII", data, 5)
         return {"on": bool(on), "pad_plugged": bool(plugged), "rumble": bool(rumble),
-                "pad_polls": polls, "ms_since_poll": since, "pad_errors": errors}
+                "pad_polls": polls, "ms_since_poll": since, "pad_errors": errors,
+                # Firmware from before it looked for crashes leaves it out
+                "crashed": len(data) > 21 and bool(data[21])}
 
     def pad(self, buttons=0, stick=(0.0, 0.0), c=(0.0, 0.0), l=0.0, r=0.0):
         self.send(PAD, struct.pack(
@@ -268,11 +274,20 @@ class Console:
     def log_from(self, at):
         return self.log[max(0, at - self.log_start):]
 
-    def wait_for(self, pattern, seconds, at):
-        """The line it matches in, or None; at: where in the log to begin"""
+    def wait_for(self, pattern, seconds, at, crash=False):
+        """The line it matches in, or None; at: where in the log to begin.
+        crash: raises Crashed as soon as the Pico has seen a crash"""
         pattern = re.compile(pattern) if isinstance(pattern, str) else pattern
         end = time.monotonic() + seconds
+        asked = 0.0
         while True:
+            if crash and time.monotonic() - asked >= 1.0:
+                asked = time.monotonic()
+                if self.status()["crashed"]:
+                    self.pump(0.5)  # the rest of its dump
+                    tail = "\n".join(self.log_from(at).splitlines()[-30:])
+                    raise Crashed("it crashed, as the rig's Pico saw from what it sent."
+                                  " The log ends:\n" + tail)
             text = self.log_from(at)
             # To the line's end, unless nothing more comes
             if m := pattern.search(text):
@@ -395,7 +410,7 @@ class Console:
         if debug:
             self.debug()
             self.gdb.command("continue")
-        found = self.wait_for(wait_for, seconds, at) if wait_for else None
+        found = self.wait_for(wait_for, seconds, at, crash=True) if wait_for else None
         return at, first, found
 
     # gdb

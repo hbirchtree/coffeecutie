@@ -44,8 +44,9 @@ WHOLE = {"type": "integer"}
 STRING = {"type": "string"}
 
 
-@tool("Whether the console is on, what runs on it, who has it, and where the log"
-      " is at. Changes nothing.", claims=False)
+@tool("Whether the console is on, what runs on it, who has it, where the log is at,"
+      " and whether the program has crashed (the rig's Pico watching the USB Gecko for"
+      " libogc's exception dump or a gdb stub's fault). Changes nothing.", claims=False)
 def status(c):
     c.pump()
     state = c.status()
@@ -107,7 +108,7 @@ def log(c, since=-1, lines=100, match=""):
 def wait_for(c, pattern, timeout_s=30, since=-1):
     c.open_gecko()
     at = since if since >= 0 else c.log_end()
-    found = c.wait_for(pattern, timeout_s, at)
+    found = c.wait_for(pattern, timeout_s, at, crash=True)
     if found is None:
         raise ConsoleError(f"not seen in {timeout_s} s. The latest:\n" + excerpt(c, at, 15))
     return [text(f"{found}\n(the log is at position {c.log_end()})")]
