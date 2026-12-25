@@ -74,7 +74,8 @@ class Rig:
             "<4BIII", data, 5)
         return {"console_on": bool(on), "plugged": bool(plugged),
                 "rumble": bool(rumble), "resetting": bool(resetting),
-                "polls": polls, "ms_since_poll": since, "errors": errors}
+                "polls": polls, "ms_since_poll": since, "errors": errors,
+                "crashed": len(data) > 21 and bool(data[21])}
 
     def gecko(self, mode=None):
         self.send(GECKO, bytes([GECKO_MODES[mode]]))

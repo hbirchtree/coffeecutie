@@ -69,6 +69,8 @@ struct __attribute__((packed)) rig_status
     uint32_t          polls;      /* poll commands answered */
     uint32_t          since_poll; /* ms since the last one */
     uint32_t          errors;     /* commands not understood */
+    uint8_t           crashed;    /* a program crashed, as far as the Gecko
+                                   * shows (crash.h); until the next starts */
 };
 
 enum rig_gecko_mode

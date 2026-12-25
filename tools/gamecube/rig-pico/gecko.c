@@ -5,6 +5,7 @@
 #include "gecko.h"
 
 #include "config.h"
+#include "crash.h"
 #include "gecko.pio.h"
 
 #include "hardware/dma.h"
@@ -57,6 +58,12 @@ static uint32_t g_to_in, g_to_out;
 
 static struct gecko_stats g_stats;
 static uint32_t           g_trace_at;
+
+static struct crash_watch g_watch;
+static bool               g_crashed;
+
+/* What a program sends first: is there a Gecko? */
+#define GECKO_ID_CHECK (1u << 16 | 0x9000)
 
 /* Into a ring of 1 << ring_bits bytes, for ever */
 static uint dma_from_fifo(
@@ -207,6 +214,17 @@ struct gecko_stats gecko_stats(void)
     return out;
 }
 
+bool gecko_crashed(void)
+{
+    return g_crashed;
+}
+
+void gecko_forget_crash(void)
+{
+    g_crashed = false;
+    g_watch   = (struct crash_watch){0};
+}
+
 void gecko_flush(void)
 {
     g_to_out = g_to_in;
@@ -236,6 +254,8 @@ static uint32_t given(uint dma)
 static void saw(uint32_t word)
 {
     g_stats.transfers++;
+    if(word == GECKO_ID_CHECK)
+        gecko_forget_crash(); // the next program
     if(word == g_stats.trace[(g_trace_at + GECKO_TRACE - 1) % GECKO_TRACE])
         return;
     g_stats.trace[g_trace_at] = word;
@@ -263,8 +283,20 @@ void gecko_poll(void)
     static uint32_t last;
     uint32_t const  in = given(g_from_dma);
     if(g_answer)
-        g_stats.from_gc += (in - last) % RING_COUNT;
-    else
+    {
+        uint32_t fresh = (in - last) % RING_COUNT;
+        g_stats.from_gc += fresh;
+        if(fresh > FROM_SIZE)
+            fresh = FROM_SIZE;
+        for(uint32_t at = (in - fresh) % RING_COUNT; at != in;)
+        {
+            uint32_t const i    = at % FROM_SIZE;
+            uint32_t const left = (in - at) % RING_COUNT;
+            uint32_t const run  = FROM_SIZE - i < left ? FROM_SIZE - i : left;
+            g_crashed |= crash_watch(&g_watch, &g_from[i], run);
+            at = (at + run) % RING_COUNT;
+        }
+    } else
         g_from_at = in; // nothing was promised
     last                 = in;
     uint32_t const held = (in - g_from_at) % RING_COUNT;

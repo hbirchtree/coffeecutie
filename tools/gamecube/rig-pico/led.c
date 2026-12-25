@@ -116,7 +116,7 @@ void led_forget(void)
     g_attached = g_stopped = false;
 }
 
-void led_update(uint32_t now, bool on, uint32_t bytes)
+void led_update(uint32_t now, bool on, uint32_t bytes, bool crashed)
 {
     static uint32_t last_bytes, blink_until, next_blink;
     if(bytes != last_bytes)
@@ -129,6 +129,7 @@ void led_update(uint32_t now, bool on, uint32_t bytes)
         }
     }
     uint32_t rgb = !on          ? 0
+                   : crashed    ? RGB(64, 0, 0)
                    : g_stopped  ? RGB(48, 32, 0)
                    : g_attached ? RGB(0, 0, 64)
                                 : RGB(0, 40, 0);

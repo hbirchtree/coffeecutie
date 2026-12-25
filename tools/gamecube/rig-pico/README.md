@@ -157,8 +157,16 @@ console, without any of the above.
 ## The LED
 
 The board's RGB LED is off while the console is off, green while it is on,
-blue while gdb is attached through the Gecko and yellow while gdb has the
-program stopped. It blinks as Gecko bytes go by. If green shows as red, the
+blue while gdb is attached through the Gecko, yellow while gdb has the
+program stopped and red once the program has crashed. It blinks as Gecko bytes
+go by.
+
+A crash is told from what any libogc program sends over the Gecko while the
+Pico answers: libogc's exception dump (" Exception (DSI) occurred!"), or its
+gdb stub stopping on SIGSEGV, SIGBUS, SIGILL or SIGFPE. `rig.py status` shows
+it as `crashed`, until the next program asks for the Gecko, the console goes
+off or `reset` is pressed. A program that hangs, or crashes without a word,
+isn't caught. If green shows as red, the
 LED wants its colours in the other order: `RGB()` in `led.c`.
 
 ## Driving it

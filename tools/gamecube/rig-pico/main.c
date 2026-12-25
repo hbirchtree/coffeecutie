@@ -207,12 +207,14 @@ int main(void)
         bool const on     = gpio_get(RIG_CONSOLE_ON_PIN);
         if(was_on && !on)
             gecko_flush(); // not for whatever boots next
+        if(was_on && !on)
+            gecko_forget_crash();
         if((was_on && !on) || (had_client && !client))
             led_forget();
         was_on                      = on;
         had_client                  = client;
         struct gecko_stats const gs = gecko_stats();
-        led_update(now, on, gs.from_gc + gs.to_gc);
+        led_update(now, on, gs.from_gc + gs.to_gc, gecko_crashed());
         if(getSn_RX_RSR(SOCKET_RIG) == 0)
             continue;
 
@@ -245,6 +247,7 @@ int main(void)
                 uint16_t const ms = ((struct rig_reset const*)buf)->ms;
                 gpio_put(RIG_RESET_PIN, 1);
                 led_forget();
+                gecko_forget_crash();
                 reset_until = now + (ms ? ms : 250);
                 resetting   = true;
             }
@@ -264,14 +267,17 @@ int main(void)
             break;
         case RIG_STATUS: {
             struct joybus_stats const s = joybus_stats();
-            struct rig_status out = {
-                .console_on = gpio_get(RIG_CONSOLE_ON_PIN),
-                .plugged    = joybus_plugged(),
-                .rumble     = s.rumble,
-                .resetting  = resetting,
-                .polls      = s.polls,
-                .since_poll = s.polls ? to_ms_since_boot(get_absolute_time()) - s.last_poll_ms : 0,
-                .errors     = s.errors,
+            struct rig_status         out = {
+                        .console_on = gpio_get(RIG_CONSOLE_ON_PIN),
+                        .plugged    = joybus_plugged(),
+                        .rumble     = s.rumble,
+                        .resetting  = resetting,
+                        .polls      = s.polls,
+                        .since_poll = s.polls ? to_ms_since_boot(get_absolute_time()) -
+                                            s.last_poll_ms
+                                              : 0,
+                        .errors  = s.errors,
+                        .crashed = gecko_crashed(),
             };
             memcpy(out.header.magic, RIG_MAGIC, 4);
             out.header.type = RIG_STATUS;

@@ -28,6 +28,11 @@ void gecko_answer(bool answer);
 bool gecko_answers(void);
 struct gecko_stats gecko_stats(void);
 
+/* Whether a program has crashed, by what it sent (crash.h), since the last
+ * one asked for the Gecko or this was told to forget */
+bool gecko_crashed(void);
+void gecko_forget_crash(void);
+
 /* What the console has been sent and has yet to read is dropped */
 void gecko_flush(void);
 
