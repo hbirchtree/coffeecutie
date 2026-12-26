@@ -231,6 +231,24 @@ inline std::optional<Vecf2> vitality(object_t const& object, map_container const
     return Vecf2(info[0].maximum_vitality.value(), std::max(info[0].maximum_shield_vitality.value(), 0.f));
 }
 
+/*! What a projectile's detonation does around where it lands */
+struct detonation_t
+{
+    Vecf2 radius{0.f}; /*!< Full damage within x, none past y */
+    Vecf2 damage{0.f}; /*!< At the core, its range */
+    f32   push{0.f};   /*!< Speed it throws things at */
+};
+
+/*! The barrel's projectile's detonation damage, none when it only hurts what it strikes */
+inline std::optional<detonation_t> detonation(firing_t const& f, map_container const& map)
+{
+    auto const projectile = map.get<projectile_t>(f.barrel->projectile);
+    auto const jpt        = projectile ? map.get<damage_effect_t>(projectile->detonation_damage) : tagged<damage_effect_t>{};
+    if(!jpt || jpt->radius.value().y <= 0.f)
+        return std::nullopt;
+    return detonation_t{jpt->radius.value(), jpt->damage_upper_bound.value(), jpt->instantaneous_acceleration.value()};
+}
+
 /*! How fast the barrel's projectile flies, world units a second; 0 when it
  * has none */
 inline f32 projectile_speed(firing_t const& f, map_container const& map)

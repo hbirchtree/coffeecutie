@@ -330,14 +330,18 @@ struct damage_effect_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::jpt;
 
-    std::array<u8, 0x14> unknown_0;
+    be<Vecf2>            radius; /*!< Full damage within x, none past y */
+    std::array<u8, 0xC>  unknown_0;
     be<damage_flags_t>   flags;
     std::array<u8, 4>    unknown_1;
     be<f32>              damage_lower_bound;
     be<Vecf2>            damage_upper_bound;
+    std::array<u8, 0x18> unknown_2;
+    be<f32>              instantaneous_acceleration;
 };
 
 static_assert(offsetof(damage_effect_t, damage_lower_bound) == 0x1C);
+static_assert(offsetof(damage_effect_t, instantaneous_acceleration) == 0x40);
 
 enum class character_weapons_flags_t : u32
 {
@@ -381,7 +385,9 @@ struct projectile_t
     static constexpr tag_class_t tag_class = tag_class_t::proj;
 
     object_t               object;
-    std::array<u8, 0xF8>   unknown_0;
+    std::array<u8, 0x60>   unknown_0;
+    tag_reference<>        detonation_damage; /*!< jpt!, around where it goes off */
+    std::array<u8, 0x88>   unknown_2;
     tag_reference<>        impact_damage; /*!< jpt! */
     std::array<u8, 0x24>   unknown_3;
     be<f32>                air_gravity_scale;
@@ -390,6 +396,7 @@ struct projectile_t
     be<f32>                final_velocity;
 };
 
+static_assert(offsetof(projectile_t, detonation_damage) == 0x158);
 static_assert(offsetof(projectile_t, impact_damage) == 0x1F0);
 static_assert(offsetof(projectile_t, air_gravity_scale) == 0x224);
 static_assert(offsetof(projectile_t, initial_velocity) == 0x23C);
