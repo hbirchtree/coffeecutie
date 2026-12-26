@@ -52,7 +52,8 @@ void alloc_game_types_provider(compo::EntityContainer& e)
                 types.editing.type = type;
         return ui_result_t::ok;
     });
-    data.on_function(func_t::mp_profile_save_changes, [&types, &profile](UIFunctionCall const&) {
+    auto& setup = e.subsystem_cast<GameSetup>();
+    data.on_function(func_t::mp_profile_save_changes, [&types, &profile, &setup](UIFunctionCall const&) {
         if(!profile.game_setting_name.empty())
             types.editing.name = profile.game_setting_name;
         if(types.editing_slot && *types.editing_slot < types.saved.size())
@@ -63,6 +64,9 @@ void alloc_game_types_provider(compo::EntityContainer& e)
             types.editing_slot = static_cast<u16>(types.saved.size() - 1);
         }
         types.save();
+        /* The one chosen for the next game plays as edited */
+        if(setup.custom == types.editing_slot)
+            gametypes::apply(setup, types.editing, *types.editing_slot);
         return ui_result_t::ok;
     });
     /* Only saved ones can go; the confirmation deletes */
@@ -72,9 +76,19 @@ void alloc_game_types_provider(compo::EntityContainer& e)
         types.editing_slot = *call.selected;
         return ui_result_t::ok;
     });
-    data.on_function(func_t::final_del_playlist_profile, [&types](UIFunctionCall const&) {
+    data.on_function(func_t::final_del_playlist_profile, [&types, &setup](UIFunctionCall const&) {
         if(types.editing_slot && *types.editing_slot < types.saved.size())
+        {
             types.saved.erase(types.saved.begin() + *types.editing_slot);
+            /* The list's pick stays at the same place */
+            auto const at = *types.editing_slot;
+            if(setup.custom == at && at < types.saved.size())
+                gametypes::apply(setup, types.saved[at], at);
+            else if(setup.custom == at)
+                variants::apply(setup, static_cast<u16>(at - types.saved.size()));
+            else if(setup.custom > at)
+                setup.custom = static_cast<u16>(*setup.custom - 1);
+        }
         types.editing_slot = std::nullopt;
         types.save();
         return ui_result_t::ok;
