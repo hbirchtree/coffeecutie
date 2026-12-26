@@ -1526,6 +1526,20 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         f32                     push,
         bool                    level)
     {
+        /* Explosives hurt what is near, wherever they land */
+        if(auto const blast = detonation(mode, map))
+        {
+            f32 const roll = static_cast<f32>(std::minstd_rand(shot.seed)() % 1024) / 1023.f;
+            AreaDamageEvent area{
+                .position = ray.point,
+                .shooter  = shot.shooter,
+                .amount   = glm::mix(blast->damage.x, blast->damage.y, roll),
+                .radius   = blast->radius,
+                .push     = blast->push,
+            };
+            GameEvent area_ev{.type = GameEvent::AreaDamage};
+            p.template subsystem<GameEventBus>().inject(area_ev, &area);
+        }
         if(level)
         {
             auto const hit = static_cast<i16>(ray.material_type);
