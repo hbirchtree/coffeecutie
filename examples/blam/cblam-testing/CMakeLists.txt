@@ -93,6 +93,7 @@ coffee_application(
         ui/chat_input.cpp
         ui/ui.cpp
         ui/ui_game_setup.cpp
+        ui/ui_game_types.cpp
         ui/ui_profile.cpp
         ui/ui_server_browser.cpp
         world/devices.cpp
