@@ -136,6 +136,9 @@ struct MessageBase
 
         /* Server -> client first, if it has a password: the nonce to answer */
         AuthChallenge,
+
+        /* A custom game type's rules, ahead of the GameStateSync naming it */
+        GameRulesSync,
     } type{None};
 
     u32 request{};
@@ -290,7 +293,7 @@ struct MapVerify
 
 /*! What a client and server must agree on to talk at all. Bump it on any
  *  change to a message or network event: layout, type numbering or meaning */
-constexpr libc_types::u32 protocol_version = 1;
+constexpr libc_types::u32 protocol_version = 2;
 
 /*! Server -> client as soon as it is connected */
 struct AuthChallenge
@@ -626,9 +629,31 @@ struct alignas(8) GameStateSync
     u8              no_tracker{0};
     u8              unseen{0};
     u16             variant{0xFFFF}; /*!< GameSetup::variant: its loadout, for the players' own spawns */
-    u16             padding4{0};
+    u16             custom{0};       /*!< 1: a GameRulesSync came before it */
 
     bool operator==(GameStateSync const&) const = default;
+};
+
+/*! A custom game type as the server set it up (GameSetup), before the
+ *  GameStateSync that says so. Trailing: NUL-terminated UTF-8 name,
+ *  weapon_set, `start_weapons` tag names, then `options` name/value pairs */
+struct alignas(8) GameRulesSync
+{
+    static constexpr auto message_type      = MessageBase::GameRulesSync;
+    static constexpr bool has_trailing_data = true;
+
+    u32            byte_length{0};
+    libc_types::u8 game_type{0};
+    libc_types::u8 team_play{0}; /*!< 0: the type's own, 1: no, 2: yes */
+    libc_types::u8 start_weapons{0};
+    libc_types::u8 options{0};
+    i16            start_grenades{-1};
+    u16            padding{0};
+
+    static constexpr u32 GameRulesSync::* trailing_length_member = &GameRulesSync::byte_length;
+    static constexpr auto max_trailing_length = 2048;
+
+    bool operator==(GameRulesSync const&) const = default;
 };
 
 /*! A nav point (GameState::nav_point_t); all of them go out when any
@@ -989,7 +1014,7 @@ static_assert(sizeof(Message<MapVerify>) == 32);
 static_assert(sizeof(Message<ClientAuth>) == sizeof(MessageBase) + ClientAuth::unversioned_size + 4);
 static_assert(sizeof(Message<AuthChallenge>) == sizeof(MessageBase) + 32);
 /* BlamGCGateway answers the challenge by these numbers */
-static_assert(MessageBase::ClientAuth == 42 && MessageBase::AuthChallenge == 44 && protocol_version == 1);
+static_assert(MessageBase::ClientAuth == 42 && MessageBase::AuthChallenge == 44 && protocol_version == 2);
 static_assert(sizeof(EntityTag) == 12);
 static_assert(sizeof(EntitySpawn) == 96);
 static_assert(sizeof(SpawnRequest) == 64);
