@@ -33,6 +33,7 @@
 #include <fstream>
 #include <filesystem>
 #include "game/game_mode.h"
+#include "game/game_types.h"
 #include "game/variants.h"
 #include "ai/actors.h"
 #include "ai/takeover.h"
@@ -814,6 +815,7 @@ i32 blam_main()
             }
             alloc_ui_system(e);
             alloc_profile_provider(e);
+            alloc_game_types(e);
             alloc_game_setup_provider(e);
 #if defined(FEATURE_ENABLE_Net)
             alloc_server_browser(e, e.subsystem_cast<NetworkConfig>().gateway_url, background_worker);
