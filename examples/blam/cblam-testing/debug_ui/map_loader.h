@@ -9,6 +9,9 @@
 #include "game/game_mode.h"
 #include "network/networking.h"
 #include "selected_version.h"
+#if defined(BLAM_DIMETER) || defined(BLAM_ELEGY)
+#include "world/map_lifecycle.h"
+#endif
 
 #include <coffee/core/debug/formatting.h>
 #include <coffee/core/files/cfiles.h>
@@ -590,6 +593,20 @@ struct BlamMapBrowser
                             MapLoadEvent load{.file = m_file};
                             gbus.inject(ev, &load);
                         }
+                    } else if(m_game)
+                    {
+                        ImGui::Separator();
+                        ImGui::Columns(2);
+                        display_property("Filename", m_file.internUrl);
+                        display_property("Game", std::string(*m_game == MapGameEvent::halo2 ? "Halo 2" : "Halo 3"));
+                        ImGui::Columns();
+                        ImGui::Separator();
+                        if(ImGui::Button("Load map"))
+                        {
+                            GameEvent    ev{GameEvent::MapLoadStart};
+                            MapLoadEvent load{.file = m_file};
+                            e.subsystem<GameEventBus>().inject(ev, &load);
+                        }
                     }
                     ImGui::EndTabItem();
                 }
@@ -1088,6 +1105,7 @@ struct BlamMapBrowser
     {
         m_map   = {};
         m_info  = nullptr;
+        m_game  = std::nullopt;
         m_error = std::nullopt;
 
         m_file = map;
@@ -1120,6 +1138,15 @@ struct BlamMapBrowser
             m_error = info.error();
         else
             m_info = info.value();
+#if defined(BLAM_DIMETER) || defined(BLAM_ELEGY)
+        /* Another game's map: the dispatcher loads it by its header */
+        if(!m_info)
+            if(auto const game = world::detect_game(*m_map); game != MapGameEvent::halo1)
+            {
+                m_game  = game;
+                m_error = std::nullopt;
+            }
+#endif
     }
 
     void display_property(std::string name, std::string value)
@@ -1144,6 +1171,7 @@ struct BlamMapBrowser
     blam::file_header_t const*                     m_info{nullptr};
     blam::file_header_t m_info_storage{}; /* normalized header for Trial maps */
     std::optional<blam::map_load_error> m_error;
+    std::optional<MapGameEvent::game_t> m_game; /*!< Another game's map, by its header */
     std::vector<Url>                    m_maps;
     std::string                         remote_address;
     u64                                 m_selected_entity{0};

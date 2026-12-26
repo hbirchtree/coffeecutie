@@ -1,6 +1,8 @@
 #pragma once
 
 #include "components.h"
+#include "render/particle_drawer.h"
+#include "world/skin.h"
 #include "world/types.h"
 
 #include <blam/dimeter/collision.h>
@@ -303,6 +305,8 @@ struct H2Scene : compo::SubsystemBase
     bool loaded{false};
     u32  generation{0}; /*!< Bumped per load, so readers can resync */
     i32  start_section{0};
+    /* Impact particles: each loaded effe's systems, ready to spawn */
+    particles::library_t particles;
 
     std::vector<Section>       sections;
     std::vector<SwitchTrigger> switches;
@@ -329,21 +333,21 @@ struct H2Scene : compo::SubsystemBase
     /*! Entities of the objects with physics; their geometry is in object
      * space and follows the entity's Model */
     std::vector<u64>                            moving_objects;
+    /*! Spawned objects (drops, weapons in hand): the lightmap colour where
+     * they are, as placed objects bake theirs into their vertices */
+    std::unordered_map<u64, Vecf3>              spawned_lights;
 
     /*! One looping animation as skin matrices (bind pose model space to
      * animated model space), frame-major */
-    struct animation_t
-    {
-        u32                frames{0};
-        u32                nodes{0};
-        f32                rate{30.f}; /*!< Frames a second */
-        std::vector<Matf4> palette;
-    };
+    using animation_t = world::skin_clip_t;
     /*! A placed object playing its idle loop; geometry in object space */
     struct animated_t
     {
         Matf4 transform{1.f};
         u32   animation{0};
+        u64   entity{0}; /*!< A unit's: once it is gone, so is this */
+        i32   death{-1}; /*!< A unit's fall once dead, into animations */
+        i32   move{-1};  /*!< A unit's walk forward, into animations */
     };
     std::vector<animation_t> animations;
     std::vector<animated_t>  animated_objects;
@@ -355,6 +359,9 @@ struct H2Scene : compo::SubsystemBase
         i32   weapon{-1};
         i32   body{-1};
         Vecf3 eye{0.f, 0.f, 0.6f}; /*!< Body space, as posed */
+        /*! The weapon's barrel: its node, and where on it in the bind pose */
+        i32   muzzle_node{-1};
+        Vecf4 muzzle{0.f, 0.f, 0.f, 1.f};
         /*! A clip played once over the idle, into animations */
         struct clip_t
         {
@@ -363,6 +370,10 @@ struct H2Scene : compo::SubsystemBase
         };
         clip_t fire, reload_full, reload_empty;
     } first_person;
+    /*! A view model per weapon that can be held, the starting one first; the
+     * body is shared */
+    std::vector<first_person_t> views;
+    std::vector<u32>            view_weapons; /*!< Their weapons' tags */
 };
 
 /* What the occluder decided for this frame */

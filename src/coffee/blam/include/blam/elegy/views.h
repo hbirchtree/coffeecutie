@@ -216,6 +216,9 @@ struct render_method_view
         map_container const& map, tag_t const& method, size_t postprocess = 0);
     static render_method_view of(
         map_container const& map, tag_reference<> const& method, size_t postprocess = 0);
+    /*! One embedded in another tag, as a prt3's */
+    static render_method_view of(
+        map_container const& map, tagged<render_method_t> method, size_t postprocess = 0);
 
     inline explicit operator bool() const
     {

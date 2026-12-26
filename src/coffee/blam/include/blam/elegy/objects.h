@@ -288,6 +288,66 @@ static_assert(offsetof(object_t, model) == 0x34);
 static_assert(offsetof(object_t, material_effects) == 0x80);
 static_assert(offsetof(object_t, attachments) == 0xBC);
 static_assert(offsetof(object_t, change_colors) == 0xD4);
+
+/*! damage effect ("jpt!"), as far as how much it hurts */
+struct damage_effect_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::jpt;
+
+    std::array<u8, 0x14> unknown_0;
+    be<u32>              flags; /*!< 2: can cause headshots */
+    std::array<u8, 4>    unknown_1;
+    be<f32>              damage_lower_bound;
+    be<Vecf2>            damage_upper_bound;
+
+    static constexpr u32 can_cause_headshots = 0x2;
+};
+
+static_assert(offsetof(damage_effect_t, damage_lower_bound) == 0x1C);
+
+struct character_weapons_t
+{
+    be<u32>                flags;
+    tag_reference<>        weapon;
+    std::array<u8, 0xCC>   unknown_0;
+};
+
+static_assert(sizeof(character_weapons_t) == 0xE0);
+
+/*! character ("char"), as far as what it is and what it carries; empty
+ * fields are its parent's */
+struct character_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::char_;
+
+    be<u32>                        flags;
+    tag_reference<>                parent;
+    tag_reference<>                unit;
+    std::array<u8, 0x150>          unknown_0;
+    tag_block<character_weapons_t> weapons;
+};
+
+static_assert(offsetof(character_t, unit) == 0x14);
+static_assert(offsetof(character_t, weapons) == 0x174);
+
+/*! projectile ("proj"), as far as flying goes */
+struct projectile_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::proj;
+
+    object_t               object;
+    std::array<u8, 0xF8>   unknown_0;
+    tag_reference<>        impact_damage; /*!< jpt! */
+    std::array<u8, 0x24>   unknown_3;
+    be<f32>                air_gravity_scale;
+    std::array<u8, 0x14>  unknown_1;
+    be<f32>                initial_velocity; /*!< World units per second */
+    be<f32>                final_velocity;
+};
+
+static_assert(offsetof(projectile_t, impact_damage) == 0x1F0);
+static_assert(offsetof(projectile_t, air_gravity_scale) == 0x224);
+static_assert(offsetof(projectile_t, initial_velocity) == 0x23C);
 static_assert(offsetof(object_t, multiplayer) == 0xEC);
 
 /*! A weapon's first-person model and animations, per player representation */
@@ -305,7 +365,9 @@ struct biped_t
     static constexpr tag_class_t tag_class = tag_class_t::bipd;
 
     object_t              object;
-    std::array<u8, 0x220> unit; /*!< unit_t, not decoded */
+    std::array<u8, 4>     unit_0; /*!< unit_t, mostly not decoded */
+    be<i16>               default_team; /*!< As a squad's team; 0: none */
+    std::array<u8, 0x21A> unit_1;
     be<f32>               jump_velocity; /*!< World units per second */
     std::array<u8, 0x1C>  unknown_0;
     be<f32>               standing_camera_height;
@@ -322,6 +384,7 @@ struct biped_t
     std::array<u8, 0xF0>  unknown_4;
 };
 
+static_assert(offsetof(biped_t, default_team) == 0xFC);
 static_assert(offsetof(biped_t, jump_velocity) == 0x318);
 static_assert(offsetof(biped_t, standing_camera_height) == 0x338);
 static_assert(offsetof(biped_t, height_standing) == 0x390);
@@ -383,6 +446,19 @@ struct trigger_t
 
 static_assert(sizeof(trigger_t) == 0x90);
 
+/*! What a barrel plays as it fires, by shot count */
+struct barrel_firing_effect_t
+{
+    std::array<be<i16>, 2> shot_count; /*!< Lower, upper */
+    tag_reference<>        firing_effect;
+    tag_reference<>        misfire_effect;
+    tag_reference<>        empty_effect;
+    tag_reference<>        secondary_firing_effect;
+    std::array<u8, 0x80>   unknown_0; /*!< Damage effects */
+};
+
+static_assert(sizeof(barrel_firing_effect_t) == 0xC4);
+
 /*! A weapon's barrel: its rate, rounds and magazine */
 struct barrel_t
 {
@@ -404,15 +480,32 @@ struct barrel_t
     be<u16>                firing_noise;
     be<f32>                error_acceleration_time;
     be<f32>                error_deceleration_time;
-    std::array<u8, 0xA0>   unknown_0; /*!< Error, projectile, damage */
+    std::array<u8, 0x24>   unknown_0;
+    be<f32>                minimum_error; /*!< Radians */
+    be<Vecf2>              error_angle;   /*!< Radians, at rest .. firing */
+    be<f32>                dual_wield_damage_scale;
+    be<u16>                distribution_function;
+    be<i16>                projectiles_per_shot;
+    be<f32>                distribution_angle; /*!< Radians */
+    be<f32>                minimum_error_2;
+    be<Vecf2>              error_angle_2;
+    std::array<u8, 0x10>   unknown_1;
+    tag_reference<>        projectile; /*!< proj */
+    std::array<u8, 0x38>   unknown_7; /*!< Secondary projectile, damage */
     be<f32>                illumination_recovery_time;
     be<f32>                heat_generated_per_round;
     be<f32>                age_generated_per_round;
-    std::array<u8, 0x48>   unknown_1; /*!< Angle change, firing effects */
+    std::array<u8, 0x3C>   unknown_2; /*!< Angle change, recovery rates */
+    tag_block<barrel_firing_effect_t> firing_effects;
 };
 
 static_assert(offsetof(barrel_t, magazine) == 0x28);
 static_assert(offsetof(barrel_t, error_acceleration_time) == 0x38);
+static_assert(offsetof(barrel_t, minimum_error) == 0x64);
+static_assert(offsetof(barrel_t, projectiles_per_shot) == 0x76);
+static_assert(offsetof(barrel_t, projectile) == 0x98);
+static_assert(offsetof(barrel_t, error_angle_2) == 0x80);
+static_assert(offsetof(barrel_t, firing_effects) == 0x128);
 static_assert(offsetof(barrel_t, illumination_recovery_time) == 0xE0);
 static_assert(sizeof(barrel_t) == 0x134);
 
@@ -430,7 +523,10 @@ struct weapon_t
     be<f32>                          heat_loss_per_second;
     be<f32>                          heat_illumination;
     be<f32>                          overheated_heat_loss_per_second;
-    std::array<u8, 0x21C>            unknown_1;
+    std::array<u8, 0x1FC>            unknown_1;
+    string_id                        weapon_class; /*!< Its holder's stance, e.g. rifle */
+    string_id                        weapon_name;
+    std::array<u8, 0x18>             unknown_3;
     tag_block<weapon_first_person_t> first_person;
     tag_reference<>                  hud_interface;
     tag_block<u8>                    predicted_resources;
@@ -443,6 +539,7 @@ struct weapon_t
 
 static_assert(offsetof(weapon_t, heat_recovery_threshold) == 0x1E4);
 static_assert(offsetof(weapon_t, heat_loss_per_second) == 0x1F4);
+static_assert(offsetof(weapon_t, weapon_class) == 0x3FC);
 static_assert(offsetof(weapon_t, first_person) == 0x41C);
 static_assert(offsetof(weapon_t, magazines) == 0x444);
 static_assert(offsetof(weapon_t, barrels) == 0x45C);
@@ -496,7 +593,20 @@ static_assert(offsetof(light_t, intensity) == 0x3C);
 static_assert(offsetof(light_t, gel) == 0x60);
 static_assert(offsetof(light_t, lens_flare) == 0x84);
 
-/*! model ("hlmt"): the render model and its LOD */
+/*! A model's damage info, as far as how much it takes */
+struct model_damage_info_t
+{
+    std::array<u8, 0x28> unknown_0;
+    be<f32>              maximum_vitality;
+    std::array<u8, 0x50> unknown_1;
+    be<f32>              maximum_shield_vitality;
+    std::array<u8, 0x80> unknown_2;
+};
+
+static_assert(offsetof(model_damage_info_t, maximum_shield_vitality) == 0x7C);
+static_assert(sizeof(model_damage_info_t) == 0x100);
+
+/*! model ("hlmt"): the render model and its LOD, and how much it takes */
 struct model_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::hlmt;
@@ -507,8 +617,11 @@ struct model_t
     tag_reference<>        physics_model;
     std::array<u8, 0x14> unknown_0;
     tag_reference<>        lod_render_model;
+    std::array<u8, 0x24>   unknown_1;
+    tag_block<model_damage_info_t> damage_info;
 };
 
 static_assert(offsetof(model_t, lod_render_model) == 0x54);
+static_assert(offsetof(model_t, damage_info) == 0x88);
 
 } // namespace blam::elegy

@@ -45,9 +45,11 @@ static void filter_maps(std::vector<platform::file::file_entry_t>& files)
         Path filepath(file.name.data());
         if(filepath.extension() != "map")
             return true;
-        /* Resource maps, not playable ones */
+        /* Resource maps, not playable ones; Halo 2 and 3 share theirs too */
         return file.name.find("bitmaps") != std::string::npos ||
-               file.name == "sounds.map" || file.name == "loc.map";
+               file.name == "sounds.map" || file.name == "loc.map" ||
+               file.name == "shared.map" || file.name == "single_player_shared.map" ||
+               file.name == "campaign.map";
     });
 }
 

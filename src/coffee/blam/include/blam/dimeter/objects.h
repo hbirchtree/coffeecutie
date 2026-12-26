@@ -640,6 +640,37 @@ static_assert(offsetof(biped_t, jump_velocity) == 0x1F8);
 static_assert(offsetof(biped_t, height_standing) == 0x268);
 static_assert(sizeof(biped_t) == 0x314);
 
+/*! What a material sounds or looks like for one kind of effect */
+struct alignas(4) material_response_t
+{
+    tag_reference<> tag; /*!< snd! or effe */
+    tag_reference<> secondary;
+    string_id       material; /*!< Global material name */
+    i16             material_index;
+    u8              sweetener_mode;
+    u8              unknown_0;
+};
+
+static_assert(sizeof(material_response_t) == 0x18);
+
+/*! One kind of effect (a footstep, an impact, ...), per material */
+struct alignas(4) material_effect_t
+{
+    tag_block<u8>                  old_materials; /* elem 0x1C */
+    tag_block<material_response_t> sounds;
+    tag_block<material_response_t> effects;
+};
+
+static_assert(sizeof(material_effect_t) == 0x18);
+
+/*! foot: an object's footsteps and impacts by the material they land on */
+struct alignas(4) material_effects_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::foot;
+
+    tag_block<material_effect_t> effects;
+};
+
 /*! proj, as far as flying, detonating and damaging go */
 struct alignas(4) projectile_t : object_t
 {
@@ -1719,6 +1750,19 @@ enum class shadow_fade_t : u16
     never,
 };
 
+/*! A model's damage info, as far as how much it takes */
+struct alignas(4) model_damage_info_t
+{
+    std::array<u8, 0x28> unknown_0;
+    f32                  maximum_vitality;
+    std::array<u8, 0x60> unknown_1;
+    f32                  maximum_shield_vitality;
+    std::array<u8, 0x68> unknown_2;
+};
+
+static_assert(offsetof(model_damage_info_t, maximum_shield_vitality) == 0x8C);
+static_assert(sizeof(model_damage_info_t) == 0xF8);
+
 /*! hlmt */
 struct alignas(4) hlmt_t
 {
@@ -1741,10 +1785,13 @@ struct alignas(4) hlmt_t
     shadow_fade_t                    shadow_fade_distance;
     i16                              unknown_2;
     tag_block<model_variant_t>       variants;
+    tag_block<u8>                    materials; /*!< 0x14 each */
+    tag_block<model_damage_info_t>   damage_info;
 };
 
 static_assert(offsetof(hlmt_t, physics_model) == 0x20);
 static_assert(offsetof(hlmt_t, variants) == 0x50);
+static_assert(offsetof(hlmt_t, damage_info) == 0x60);
 
 /*! coll: collision model, one winged-edge BSP per region permutation */
 namespace coll {
