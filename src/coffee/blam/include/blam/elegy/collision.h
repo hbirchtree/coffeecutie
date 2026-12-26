@@ -314,4 +314,100 @@ struct bsp_view_t
     }
 };
 
+/*! A collision bsp inside a tag (coll's per-node pieces): the same blocks
+ *  as collision_bsp_t, in the tag heap */
+struct tag_collision_bsp_t
+{
+    tag_block<bsp3d_node_t>      bsp3d_nodes;
+    tag_block<plane_t>           planes;
+    tag_block<leaf_t>            leaves;
+    tag_block<bsp2d_reference_t> bsp2d_references;
+    tag_block<bsp2d_node_t>      bsp2d_nodes;
+    tag_block<surface_t>         surfaces;
+    tag_block<edge_t>            edges;
+    tag_block<vertex_t>          vertices;
+};
+
+static_assert(sizeof(tag_collision_bsp_t) == 0x60);
+
+/*! A tag's collision bsp resolved through the map */
+inline bsp_view_t view_of(map_container const& map, tag_collision_bsp_t const& bsp)
+{
+    return {
+        .nodes            = map.span(bsp.bsp3d_nodes),
+        .planes           = map.span(bsp.planes),
+        .leaves           = map.span(bsp.leaves),
+        .bsp2d_references = map.span(bsp.bsp2d_references),
+        .bsp2d_nodes      = map.span(bsp.bsp2d_nodes),
+        .surfaces         = map.span(bsp.surfaces),
+        .edges            = map.span(bsp.edges),
+        .vertices         = map.span(bsp.vertices),
+    };
+}
+
+struct model_node_t;
+
+/*! One piece of a coll permutation, on its node */
+struct model_bsp_t
+{
+    block_index<model_node_t> node;
+    be<i16>                   unknown_0;
+    tag_collision_bsp_t       bsp;
+};
+
+static_assert(sizeof(model_bsp_t) == 0x64);
+
+struct model_permutation_t
+{
+    string_id              name;
+    tag_block<model_bsp_t> bsps;
+    tag_block<u8>          bsp_physics; /*!< Havok, not decoded */
+    tag_block<u8>          bsp_mopp_codes;
+};
+
+static_assert(sizeof(model_permutation_t) == 0x28);
+
+struct model_region_t
+{
+    string_id                      name;
+    tag_block<model_permutation_t> permutations;
+};
+
+static_assert(sizeof(model_region_t) == 0x10);
+
+struct model_node_t
+{
+    string_id                 name;
+    be<i16>                   unknown_0;
+    block_index<model_node_t> parent;
+    block_index<model_node_t> next_sibling;
+    block_index<model_node_t> first_child;
+};
+
+static_assert(sizeof(model_node_t) == 0xC);
+
+enum class model_flags_t : u32
+{
+    none                = 0x0,
+    contains_open_edges = 0x1,
+};
+C_FLAGS(model_flags_t, u32);
+
+/*! collision model ("coll"): an object's pieces, per region and permutation */
+struct model_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::coll;
+
+    be<u32>                   import_checksum;
+    tag_block<u8>             errors;
+    be<model_flags_t>         flags;
+    tag_block<string_id>      materials;
+    tag_block<model_region_t> regions;
+    tag_block<u8>             pathfinding_spheres;
+    tag_block<model_node_t>   nodes;
+};
+
+static_assert(offsetof(model_t, materials) == 0x14);
+static_assert(sizeof(model_t) == 0x44);
+
 } // namespace blam::elegy::coll
