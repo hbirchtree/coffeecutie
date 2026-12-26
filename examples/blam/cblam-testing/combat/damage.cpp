@@ -630,14 +630,31 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     }
 
     /* Everything near enough takes some, less further out */
-    void splash(Proxy& p, AreaDamageEvent const& area)
+    /* Another game's blast: Halo 1's reach and falloff, its own amount */
+    void splash_by(Proxy& p, AreaDamageEvent const& area)
     {
-        auto const* jpt = damage_of(area.damage);
-        if(!jpt || jpt->radius.y <= 0.f)
+        if(area.radius.y <= 0.f)
             return;
-        bool const flat =
-            (jpt->flags & jpt_t::flags_t::do_not_scale_damage_by_distance) !=
-            jpt_t::flags_t::none;
+        if(area.push > 0.f)
+        {
+            Physics::Event ev{Physics::Event::Blast};
+            Physics::Blast blast{.position = area.position, .radius = area.radius, .speed = area.push};
+            p.template subsystem<PhysicsBus>().inject(ev, &blast);
+        }
+        reach(p, area.position, area.radius, false, [&](u64 unit, f32 scale, Vecf3 const& centre) {
+            auto* status = p.template get<BipedStatus>(unit);
+            if(!status || status->maximum_body() <= 0.f || status->dead || status->invulnerable || forging(p, unit))
+                return;
+            wound(p, unit, *status, area.amount * scale * area.power, 1.f, 1.f, flag_t::none, false, 0.f, -1, false,
+                  player_of(p, area.shooter), centre - area.position, area.position);
+        });
+    }
+
+    /* Units a blast at `at` reaches past the level's cover, each with how
+     * much of it they take */
+    template<typename Fn>
+    void reach(Proxy& p, Vecf3 const& at, Vecf2 const& radius, bool flat, Fn&& take)
+    {
         for(auto unit : p.template select<BipedStatus>())
         {
             auto const centre = centre_of(p, unit.id());
@@ -645,21 +662,32 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 continue;
             /* Measured to the body's bounding sphere, as Halo does: a blast
              * at the muzzle reaches the one holding the gun */
-            auto const* model  = p.template get<Model>(unit.id());
-            auto const* info   = p.template get<PlayerInfo>(unit.id());
-            f32         radius = model ? model->render_radius : 0.f;
+            auto const* model = p.template get<Model>(unit.id());
+            auto const* info  = p.template get<PlayerInfo>(unit.id());
+            f32         r     = model ? model->render_radius : 0.f;
             if(info)
-                radius = std::max(radius, info->biped.height * .5f);
-            f32 const d = std::max(glm::distance(*centre, area.position) - radius, 0.f);
-            if(d > jpt->radius.y || shielded(p, area.position, *centre, unit.id()))
+                r = std::max(r, info->biped.height * .5f);
+            f32 const d = std::max(glm::distance(*centre, at) - r, 0.f);
+            if(d > radius.y || shielded(p, at, *centre, unit.id()))
                 continue;
-            f32 const inner = std::min(jpt->radius.x, jpt->radius.y);
-            f32 const scale =
-                flat || d <= inner
-                    ? 1.f
-                    : 1.f - (d - inner) / std::max(jpt->radius.y - inner, 1e-3f);
-            hurt(p, unit.id(), *jpt, scale * area.power, -1, false, player_of(p, area.shooter), *centre - area.position, area.position);
+            f32 const inner = std::min(radius.x, radius.y);
+            take(unit.id(), flat || d <= inner ? 1.f : 1.f - (d - inner) / std::max(radius.y - inner, 1e-3f), *centre);
         }
+    }
+
+    void splash(Proxy& p, AreaDamageEvent const& area)
+    {
+        if(area.amount >= 0.f)
+            return splash_by(p, area);
+        auto const* jpt = damage_of(area.damage);
+        if(!jpt || jpt->radius.y <= 0.f)
+            return;
+        bool const flat =
+            (jpt->flags & jpt_t::flags_t::do_not_scale_damage_by_distance) !=
+            jpt_t::flags_t::none;
+        reach(p, area.position, jpt->radius, flat, [&](u64 unit, f32 scale, Vecf3 const& centre) {
+            hurt(p, unit, *jpt, scale * area.power, -1, false, player_of(p, area.shooter), centre - area.position, area.position);
+        });
         for(auto ent : p.template select<Model>())
         {
             auto const& model = ent.template get<Model>();

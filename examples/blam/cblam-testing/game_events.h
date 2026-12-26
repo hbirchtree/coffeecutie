@@ -654,6 +654,10 @@ struct AreaDamageEvent
     Vecf3           position{};
     libc_types::u64 shooter{0}; /*!< Player entity, 0 if unknown */
     libc_types::f32 power{1.f}; /*!< How much of the damage it does */
+    /*! Another game's blast: its damage at the core, -1 for Halo 1's (which goes by `damage`) */
+    libc_types::f32 amount{-1.f};
+    Vecf2           radius{0.f}; /*!< Another game's: full damage within x, none past y */
+    libc_types::f32 push{0.f};   /*!< Another game's: speed it throws things at */
 };
 
 /*! A unit's body and shield as the authority has them, fractions of its coll
