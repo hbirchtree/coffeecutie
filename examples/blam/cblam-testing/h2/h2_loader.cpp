@@ -350,11 +350,7 @@ struct H2MapLoader : compo::SubsystemBase
         for(auto const& body : m_posed_bodies)
             if(auto* anim = m_container.get<AnimationPlayback>(body.entity);
                anim && body.animated < m_scene.animated_objects.size())
-            {
-                auto const& clip = playing(body.animated);
-                anim->pose.resize(clip.nodes);
-                world::pose_clip(clip, seconds, true, Span<Matf4>(anim->pose.data(), anim->pose.size()));
-            }
+                world::pose_body(*anim, playing(body.animated), seconds);
     }
 
     void start_frame(ContainerProxy&, time_point const& now) override
@@ -2408,16 +2404,15 @@ struct H2MapLoader : compo::SubsystemBase
         return triangles;
     }
 
-    /* A unit's body from its collision model: a hull per node, posed by its
-     * loop, its head where the coll node says so */
+    /* A unit's hulls from its collision model, one per coll node on its bone */
     template<typename V>
-    std::optional<ObjectPhysics> unit_body(
+    std::shared_ptr<CollisionGeometry> unit_hulls(
         dim::map_container<V> const& map, dim::tag_reference<> const& object, std::unordered_map<u32, i16> const* permutations)
     {
         auto const  view = dim::object_view::of(map, object);
         auto const& coll = view.collision_model;
         if(!coll || !view.render_model)
-            return std::nullopt;
+            return nullptr;
         auto hulls = std::make_shared<CollisionGeometry>();
         append_hulls(map, *coll, Matf4(1.f), dim::rest_frames(map, *view.render_model), permutations, *hulls);
         auto const nodes = map.span(coll->nodes);
@@ -2425,11 +2420,9 @@ struct H2MapLoader : compo::SubsystemBase
         {
             hull.bone = hull.node;
             hull.head = hull.node >= 0 && static_cast<size_t>(hull.node) < nodes.size() &&
-                        map.string(nodes[static_cast<size_t>(hull.node)].name) == "head";
+                        map.string(nodes[static_cast<size_t>(hull.node)].name) == world::head_node;
         }
-        if(hulls->nodes.empty())
-            return std::nullopt;
-        return ObjectPhysics{.collision = std::move(hulls), .mass = 100.f, .upright = true};
+        return hulls;
     }
 
     /* An animated device's collision for a body of its own: each coll node
@@ -3252,7 +3245,7 @@ struct H2MapLoader : compo::SubsystemBase
                 model.position = pos;
                 model.rotation = q;
                 model.update_matrix();
-                auto body = animation && std::abs(scale - 1.f) < 1e-3f ? unit_body(map, *object, &permutations) : std::nullopt;
+                auto body = animation && std::abs(scale - 1.f) < 1e-3f ? world::hull_body(unit_hulls(map, *object, &permutations)) : std::nullopt;
                 if(body)
                     m_posed_bodies.push_back({ref.id(), static_cast<u32>(m_scene.animated_objects.size())});
                 ref.template get<ObjectPhysics>()                   = body ? std::move(*body) : world::standing_body(scale);

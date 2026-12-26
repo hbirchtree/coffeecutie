@@ -1,8 +1,12 @@
 #pragma once
 
+#include "../animation/animation.h"
 #include "../components.h"
+#include "skin.h"
 
 #include <memory>
+#include <optional>
+#include <string_view>
 
 namespace world {
 
@@ -22,6 +26,25 @@ inline ObjectPhysics standing_body(f32 scale)
     box(.15f, 0.f, .55f, false);
     box(.1f, .55f, .72f, true);
     return ObjectPhysics{.collision = std::move(geometry), .mass = 100.f, .upright = true};
+}
+
+/*! The coll node shots on which are headshots, in every game */
+inline constexpr std::string_view head_node = "head";
+
+/*! A unit's body from hulls on its bones: upright, as Halo 1's bipeds, the
+ * hulls following the pose its loader feeds; none without hulls */
+inline std::optional<ObjectPhysics> hull_body(std::shared_ptr<CollisionGeometry> hulls)
+{
+    if(!hulls || hulls->nodes.empty())
+        return std::nullopt;
+    return ObjectPhysics{.collision = std::move(hulls), .mass = 100.f, .upright = true};
+}
+
+/*! A body posed by its loader takes `clip` at `seconds`, looping */
+inline void pose_body(AnimationPlayback& anim, skin_clip_t const& clip, f32 seconds)
+{
+    anim.pose.resize(clip.nodes);
+    pose_clip(clip, seconds, true, Span<Matf4>(anim.pose.data(), anim.pose.size()));
 }
 
 /*! Body points of a unit whose model says none */

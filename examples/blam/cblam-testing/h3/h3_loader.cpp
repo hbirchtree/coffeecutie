@@ -9,6 +9,7 @@
 #include "../world/map_lifecycle.h"
 #include "../world/player_spawn.h"
 #include "../world/static_collision.h"
+#include "animation/animation.h"
 #include "h3_sound.h"
 
 #include "components.h"
@@ -78,7 +79,8 @@ static const auto object_recipe = compo::EntityRecipe{
 
 /* A placed unit: hurt and killed like Halo 1's */
 static const auto unit_recipe = compo::EntityRecipe{
-    .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>(), compo::type_hash_v<BipedStatus>()},
+    .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>(), compo::type_hash_v<BipedStatus>(),
+                   compo::type_hash_v<AnimationPlayback>()},
     .tags       = ObjectGC,
 };
 
@@ -1347,6 +1349,8 @@ struct H3MapLoader : compo::SubsystemBase
         if(m_scene.loaded)
             carry_weapons(now);
         if(m_scene.loaded)
+            pose_units(now);
+        if(m_scene.loaded)
             spawn_drops();
         if(m_scene.loaded)
             arm_players();
@@ -1905,7 +1909,7 @@ struct H3MapLoader : compo::SubsystemBase
                 /* A biped stands still in a body shots can find, head apart */
                 bool const  unit     = !item && object_ref && object_ref->matches(blam::tag_class_t::bipd);
                 if(unit)
-                    physics = world::standing_body(scale);
+                    physics = world::hull_body(unit_hulls(view, scale)).value_or(world::standing_body(scale));
                 /* A weapon is an entity even without a body, to be taken */
                 bool const  weapon   = item && object_ref && object_ref->matches(blam::tag_class_t::weap);
                 if(!physics && weapon)
@@ -2550,6 +2554,51 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* An object that moves, or a unit: its entity, body and geometry; units
      * also their vitality and the idle and fall they are skinned through */
+    /* A unit's hulls from its collision model: each coll node's pieces in the
+     * bind pose, on the render node of the same name */
+    std::shared_ptr<CollisionGeometry> unit_hulls(el::object_view const& view, f32 scale)
+    {
+        auto const& map = *m_map;
+        if(!view.model || !view.render_model || std::abs(scale - 1.f) > 1e-3f)
+            return nullptr;
+        auto const coll = map.get<el::coll::model_t>(view.model->collision_model);
+        if(!coll)
+            return nullptr;
+        auto const render_nodes = map.span(view.render_model->nodes);
+        auto const bind         = el::node_matrices(map, *view.render_model, el::default_pose(map, *view.render_model));
+        auto const coll_nodes   = map.span(coll->nodes);
+        auto       hulls        = std::make_shared<CollisionGeometry>();
+        for(auto const& region : map.span(coll->regions))
+        {
+            auto const permutations = map.span(region.permutations);
+            if(permutations.empty())
+                continue;
+            for(auto const& piece : map.span(permutations[0].bsps))
+            {
+                i16 const node = piece.node.value();
+                if(node < 0 || static_cast<size_t>(node) >= coll_nodes.size())
+                    continue;
+                /* The render node of the same name carries it */
+                auto const name = coll_nodes[static_cast<size_t>(node)].name;
+                i32        bone = -1;
+                for(size_t i = 0; i < render_nodes.size() && i < bind.size(); i++)
+                    if(render_nodes[i].name.raw.value() == name.raw.value())
+                        bone = static_cast<i32>(i);
+                if(bone < 0)
+                    continue;
+                CollisionGeometry::node_t hull;
+                hull.bone = bone;
+                hull.node = node;
+                hull.head = map.string(name) == world::head_node;
+                for(auto const& v : el::coll::view_of(map, piece.bsp).vertices)
+                    hull.points.push_back(Vecf3(bind[static_cast<size_t>(bone)] * Vecf4(v.point.value(), 1.f)));
+                if(hull.points.size() >= 4)
+                    hulls->nodes.push_back(std::move(hull));
+            }
+        }
+        return hulls;
+    }
+
     u64 place_moving(
         el::object_view const&                view,
         el::tagged<el::render_model_t> const& model,
@@ -2565,6 +2614,8 @@ struct H3MapLoader : compo::SubsystemBase
         auto& placed = *m_container.get<Model>(ref.id());
         if(auto* status = unit ? m_container.get<BipedStatus>(ref.id()) : nullptr)
             world::arm_unit(*status, view.object ? el::vitality(*view.object, *m_map) : std::nullopt);
+        if(auto* anim = unit ? m_container.get<AnimationPlayback>(ref.id()) : nullptr)
+            anim->posed_elsewhere = true;
         placed.position      = position;
         placed.rotation      = q;
         placed.tick_position = position;
@@ -2673,7 +2724,7 @@ struct H3MapLoader : compo::SubsystemBase
                     Quatf const q        = glm::angleAxis(start.facing.value().x, Vecf3(0.f, 0.f, 1.f));
                     auto const  light    = m_scene.light_below(position);
                     u64 const   id       = place_moving(
-                        view, model, light ? &*light : nullptr, position, q, 1.f, world::standing_body(1.f), true, {});
+                        view, model, light ? &*light : nullptr, position, q, 1.f, world::hull_body(unit_hulls(view, 1.f)).value_or(world::standing_body(1.f)), true, {});
                     i16 const weapon = start.weapon.value() >= 0 ? start.weapon.value() : team.weapon.value();
                     auto const* gun  = squad_weapon(scnr, weapon, characters[static_cast<size_t>(character)]);
                     /* Standing and walking as its weapon is held */
@@ -2846,19 +2897,41 @@ struct H3MapLoader : compo::SubsystemBase
 
     /* Held weapons follow their units' hands as they are posed; a unit that
      * dies lets go of its weapon */
+    /* A unit's loop as it is drawn: walking while it moves */
+    world::skin_clip_t const& playing(u64 entity, H3Scene::unit_t const& unit) const
+    {
+        auto const* physics = m_container.get<ObjectPhysics>(entity);
+        bool const  walking = unit.move >= 0 && physics && glm::length(physics->walking) > .1f;
+        return m_scene.animations[walking ? static_cast<size_t>(unit.move) : unit.idle];
+    }
+
+    /* Out of step as the renderer has them */
+    static f32 unit_phase(u64 entity)
+    {
+        return static_cast<f32>(entity % 97) * .37f;
+    }
+
+    /* Units' collision takes the pose they are drawn in */
+    void pose_units(time_point const& now)
+    {
+        f32 const seconds = world::pose_seconds(now);
+        for(auto const& [entity, unit] : m_scene.units)
+        {
+            auto* anim    = m_container.get<AnimationPlayback>(entity);
+            auto* physics = m_container.get<ObjectPhysics>(entity);
+            if(!anim || !physics || !physics->collision || physics->collision->nodes.empty() ||
+               physics->collision->nodes[0].bone < 0)
+                continue;
+            world::pose_body(*anim, playing(entity, unit), seconds + unit_phase(entity));
+        }
+    }
+
     void carry_weapons(time_point const& now)
     {
         f32 const seconds = world::pose_seconds(now);
         for(auto& held : m_held_weapons)
             if(auto unit = m_scene.units.find(held.unit); unit != m_scene.units.end())
-            {
-                auto const* physics = m_container.get<ObjectPhysics>(held.unit);
-                bool const  walking = unit->second.move >= 0 && physics && glm::length(physics->walking) > .1f;
-                auto const& clip    = m_scene.animations[walking ? static_cast<size_t>(unit->second.move) : unit->second.idle];
-                /* Out of step as the renderer has them */
-                f32 const phase = static_cast<f32>(held.unit % 97) * .37f;
-                held.hand       = world::pose_node(clip, seconds + phase, true, held.node) * held.rest;
-            }
+                held.hand = world::pose_node(playing(held.unit, unit->second), seconds + unit_phase(held.unit), true, held.node) * held.rest;
         auto& items = m_container.subsystem_cast<world::GameItems>();
         std::erase_if(m_held_weapons, [&](held_t const& held) {
             auto const* unit   = m_container.get<Model>(held.unit);
