@@ -9,7 +9,7 @@ layout(location=0) uniform mat4 light;
 layout(location=4) uniform mat4 model;
 /* Units cast as drawn; same slots as h3.vert */
 layout(location=250) uniform int skinned;
-layout(location=256) uniform mat4 bones[64];
+layout(location=512) uniform vec4 bones[192];
 
 #include "fragments/skin.glsl"
 

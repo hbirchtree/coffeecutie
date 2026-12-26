@@ -240,6 +240,25 @@ inline shot_damage_t shot_damage(firing_t const& f, map_container<V> const& map)
     return {jpt->damage_upper_bound, (jpt->damage_flags & 0x2u) != 0};
 }
 
+/*! What a projectile's detonation does around where it lands */
+struct detonation_t
+{
+    Vecf2 radius{0.f}; /*!< Full damage within x, none past y */
+    Vecf2 damage{0.f}; /*!< At the core, its range */
+    f32   push{0.f};   /*!< Speed it throws things at */
+};
+
+/*! The barrel's projectile's detonation damage, none when it only hurts what it strikes */
+template<typename V>
+inline std::optional<detonation_t> detonation(firing_t const& f, map_container<V> const& map)
+{
+    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
+    auto const jpt = projectile ? map.template get<damage_effect_t>(projectile->detonation_damage.tag_id) : decltype(map.template get<damage_effect_t>(datum_index{})){};
+    if(!jpt || jpt->radius.y <= 0.f)
+        return std::nullopt;
+    return detonation_t{jpt->radius, jpt->damage_upper_bound, jpt->instantaneous_acceleration};
+}
+
 /*! How much a model takes: body and shield vitality, none when it says nothing */
 template<typename V>
 inline std::optional<Vecf2> vitality(object_t const& object, map_container<V> const& map)

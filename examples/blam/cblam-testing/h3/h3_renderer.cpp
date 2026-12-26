@@ -1,3 +1,4 @@
+#include "../render/caster_grid.h"
 #include "../render/ssao.h"
 #include "../render/ssr.h"
 #include "h3_scene.h"
@@ -88,6 +89,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         auto&        resources = p.template subsystem<BlamResources>();
         /* The debug views and switches of the rendering panel */
         auto const& params     = p.template subsystem<RenderingParameters>();
+        m_particles.sim.density = std::clamp(params.particle_density, .1f, 1.f);
         i32 const   debug_view = params.only_diffuse      ? 1
                                  : params.only_normals    ? 2
                                  : params.only_normalmaps ? 3
@@ -135,11 +137,12 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         {
             if(pass == 1)
             {
-                m_ssao.draw(*m_api, resources, m_vao, params, {.camera = camera->matrix, .eye = camera->camera.position});
+                m_ssao.draw(*m_api, resources, m_vao, params, {.camera = camera->matrix, .eye = camera->view_eye()});
                 /* Also the scene distortion particles bend; SSR stays off unless asked for */
-                m_scene_copied = params.ssr || m_particles.distorting;
+                bool const ssr = params.ssr && all_game_samplers(*m_api);
+                m_scene_copied = ssr || m_particles.distorting;
                 m_ssr.capture(*m_api, resources, m_scene_copied, camera->matrix);
-                if(!params.ssr)
+                if(!ssr)
                     m_ssr.params.x = 0.f;
             }
             if(pass == 1 && params.render_scenery)
@@ -189,8 +192,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                     gfx::uniform_pair<Matf4 const>{
                         {"model"}, semantic::SpanOne<const Matf4>(model_matrix)},
                     gfx::uniform_pair<const i32>{{"skinned"}, semantic::SpanOne<const i32>(m_skinned)},
-                    gfx::uniform_pair<Matf4 const>{
-                        {"bones"}, semantic::Span<const Matf4>(m_bones.data(), m_bones.size())});
+                    gfx::uniform_pair<Vecf4 const>{
+                        {"bones", 512}, semantic::Span<const Vecf4>(m_bone_rows.data(), m_bone_rows.size())});
                 i32 alpha_test = !mat.alpha_test ? 0 : mat.alpha_test_map.sampler ? 2 : 1;
                 i32 blended    = pass;
                 auto view = gfx::view_state{
@@ -294,7 +297,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 };
                 auto const& lightprobe = scene.lightprobe_sampler ? scene.lightprobe_sampler
                                                                   : m_fallback.white_array_sampler;
-                Vecf3 const eye   = camera->camera.position;
+                Vecf3 const eye   = camera->view_eye();
                 i32 const   model = static_cast<i32>(mat.model);
                 i32 const   black_point = mat.black_point ? 1 : 0;
                 i32 const   change_color = mat.change_color ? 1 : 0;
@@ -595,6 +598,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         if(it == m_unit_bones.end())
             return 0;
         m_bones = it->second;
+        world::bone_rows(Span<Matf4 const>(m_bones.data(), m_bones.size()), Span<Vecf4>(m_bone_rows.data(), m_bone_rows.size()));
         return 1;
     }
 
@@ -758,7 +762,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         m_shadows.tune(params.shadow_distance, params.shadow_split);
         m_shadows.update_view(
             0,
-            blam_render::CascadedShadowMap::frustum_from(glm::inverse(camera.matrix), camera.camera.position),
+            blam_render::CascadedShadowMap::frustum_from(glm::inverse(camera.matrix), camera.view_eye()),
             scene.sun_direction);
 
         /* The level's opaque geometry: a caster's shadow only takes the sun
@@ -794,7 +798,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             gfx::uniform_pair<Matf4 const>{{"light", 0}, semantic::SpanOne<const Matf4>(light)},
             gfx::uniform_pair<Matf4 const>{{"model", 4}, semantic::SpanOne<const Matf4>(model)},
             gfx::uniform_pair<const i32>{{"skinned", 250}, semantic::SpanOne<const i32>(m_skinned)},
-            gfx::uniform_pair<Matf4 const>{{"bones", 256}, semantic::Span<const Matf4>(m_bones.data(), m_bones.size())});
+            gfx::uniform_pair<Vecf4 const>{{"bones", 512}, semantic::Span<const Vecf4>(m_bone_rows.data(), m_bone_rows.size())});
         m_skinned = 0;
         auto depth = [&](std::shared_ptr<gfx::rendertarget_t> const& target,
                          typing::vector_types::Veci4 const&          view,
@@ -821,13 +825,30 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 m_draws_scratch.push_back(d.draw);
             depth(m_shadows.occluder_target(), m_shadows.occluder_viewport(), m_draws_scratch);
         }
+        /* What casts this frame, as spheres */
+        m_caster_spheres.clear();
+        for(auto const& mat : scene.materials)
+            if(casts(mat))
+                for(auto const& object : mat.object_draws)
+                    if(auto const* placed = shown(p, scene, object.entity))
+                        m_caster_spheres.push_back(object.sphere(placed->transform));
+        /* The BSP into the tiles around the camera, only near what casts there:
+         * receivers read it only inside a caster's shadow */
         for(u32 c = 0; c < m_shadows.config().view_cascades; c++)
         {
             u32 const tile = m_shadows.view_tile(0, c);
-            light          = m_shadows.light_matrix(tile);
+            m_footprints.clear();
+            for(auto const& sphere : m_caster_spheres)
+                if(m_shadows.covers(tile, Vecf3(sphere), sphere.w))
+                    m_footprints.push_back(m_shadows.footprint(tile, Vecf3(sphere), sphere.w));
+            if(m_footprints.empty())
+                continue;
+            blam_render::caster_grid_t const grid(m_footprints);
+            light = m_shadows.light_matrix(tile);
             m_draws_scratch.clear();
             for(auto const& d : m_static)
-                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w))
+                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w) &&
+                   grid.touches(m_shadows.footprint(tile, Vecf3(d.bounds), d.bounds.w)))
                     m_draws_scratch.push_back(d.draw);
             depth(m_shadows.occluder_tiles_target(), m_shadows.viewport(tile), m_draws_scratch);
         }
@@ -972,7 +993,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         if(scene.decorators.empty() || !scene.decorator_instances_sampler || !m_decorator_program)
             return;
         using stage_t = typing::graphics::ShaderStage;
-        Vecf3 const eye = camera.camera.position;
+        Vecf3 const eye = camera.view_eye();
         Vecf2       fade{0.f};
         i32         first = 0;
         f32         curve = 2.f;
@@ -1159,7 +1180,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         };
         Vecf4 const quad_rect{1.f, 1.f, 0.f, 0.f};
         Matf4 const inverse_camera = glm::inverse(camera.matrix);
-        Vecf3 const eye            = camera.camera.position;
+        Vecf3 const eye            = camera.view_eye();
         i32         zero_to_one    = 0;
 #if GLEAM_MAX_VERSION >= 0x450
         zero_to_one = m_api->feature_info().program.dsa ? 1 : 0;
@@ -1211,7 +1232,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         if(!any || !copy_scene(resources, camera))
             return;
         auto const size = resources.offscreen_size;
-        Vecf3 const eye  = camera.camera.position;
+        Vecf3 const eye  = camera.view_eye();
         Vecf3 const offset{};
         f32 const   scale = 1.f;
         Matf4 const identity(1.f);
@@ -1474,7 +1495,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     blam_render::ssao_pass_t                    m_ssao;
     blam_render::ssr_capture_t                  m_ssr;
     bool                                        m_scene_copied{false}; /*!< This frame's opaque scene is in m_ssr */
-    std::array<Matf4, world::max_skin_nodes>    m_bones{};    /*!< The skinned draw's, bones in h3.vert */
+    std::array<Matf4, world::max_skin_nodes>    m_bones{};    /*!< The skinned draw's */
+    std::array<Vecf4, world::max_skin_nodes * 3> m_bone_rows{}; /*!< m_bones as h3.vert and shadow_depth.vert take them */
     i32                                         m_skinned{0};
     std::unordered_map<u64, std::array<Matf4, world::max_skin_nodes>> m_unit_bones;
     std::unordered_map<u64, f32>                m_died; /*!< When a unit died, s into the hour */
@@ -1486,6 +1508,8 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
         Vecf4                     bounds;
     };
     std::vector<StaticDraw>                     m_static; /*!< The level's sun occluders */
+    std::vector<Vecf4>                          m_caster_spheres; /*!< What casts this frame */
+    std::vector<Vecf3>                          m_footprints;     /*!< Casters in one shadow tile, as footprint() */
     Vecf3                                       m_static_lo{0.f}, m_static_hi{0.f};
     u32                                         m_static_generation{~0u};
     std::vector<gfx::draw_command::data_t>      m_draws_scratch;

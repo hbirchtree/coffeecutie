@@ -474,6 +474,9 @@ struct program_t
         cmd::link_program(m_handle);
         m_uniform_values.clear();
         m_block_bindings.clear();
+        /* Linking resets every sampler to unit 0: park them again */
+        m_samplers_parked = false;
+        m_sampler_units.clear();
         m_attribute_names = names;
         if(m_features.khr.parallel_shader_compile && !m_features.separable_programs)
         {

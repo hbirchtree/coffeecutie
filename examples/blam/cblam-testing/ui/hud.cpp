@@ -2007,6 +2007,92 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     static inline Vecf4 const red{1.f, .45f, .4f, 1.f};
     static inline Vecf4 const blue{.45f, .65f, 1.f, 1.f};
 
+    /* What colours a seat's whole view: a damage effect's flash, the glow
+     * towards recent hurts, a teleporter's flash. Any game's players */
+    void screen_effects(HudScene::view_t& out, PlayerInfo const* info, PlayerCamera const* cam) const
+    {
+        /* A damage effect's flash, fading: lighten adds its colour,
+         * darken dims, the rest lay their colour over */
+        if(info && info->damage_flash.left > 0.f && info->damage_flash.duration > 0.f)
+        {
+            using type_t      = blam::scn::damage_effect::screen_flash_type_t;
+            auto const& flash = info->damage_flash;
+            f32 const   a     = flash.intensity * flash.left / flash.duration;
+            switch(static_cast<type_t>(flash.type))
+            {
+            case type_t::lighten:
+                out.tint += Vecf4(flash.color * a, 0.f);
+                break;
+            case type_t::darken:
+                out.tint = out.tint * (1.f - a) + Vecf4(0.f, 0.f, 0.f, a);
+                break;
+            default:
+                out.tint = out.tint * (1.f - a) + Vecf4(flash.color * a, a);
+                break;
+            }
+        }
+        /* Hurts glow towards where they came from, as the sensor turns with the view */
+        if(info && cam)
+        {
+            Vecf3 const look    = glm::transpose(Matf3(cam->rotation)) * Vecf3{0.f, 0.f, -1.f};
+            Vecf2 const forward = glm::dot(Vecf2(look), Vecf2(look)) > 1e-6f ? glm::normalize(Vecf2(look)) : Vecf2{1.f, 0.f};
+            Vecf2 const right{forward.y, -forward.x};
+            for(auto const& glow : info->damage_glows)
+            {
+                if(glow.left <= 0.f)
+                    continue;
+                Vecf2 const flat = Vecf2(glow.from);
+                Vecf2 const dir  = glm::dot(flat, flat) > 1e-6f
+                                       ? glm::normalize(Vecf2(glm::dot(flat, right), -glm::dot(flat, forward)))
+                                       : Vecf2(0.f);
+                out.glows.push_back({dir, glow.strength * glow.left / PlayerInfo::damage_glow_seconds});
+            }
+        }
+        /* A teleporter's white flash, fading */
+        if(info && info->teleport_flash > 0.f)
+        {
+            f32 const a = teleport_flash_peak * info->teleport_flash;
+            out.tint    = out.tint * (1.f - a) + Vecf4(a);
+        }
+    }
+
+    /* The local seats shown, in seat order: only the cutscene's while one plays */
+    static std::vector<std::pair<u32, u64>> local_seats(Proxy& p, std::optional<u32> cutscene)
+    {
+        std::vector<std::pair<u32, u64>> seats;
+        for(auto player : p.template select<PlayerInfo, PlayerCamera>())
+        {
+            auto [info, cam] = player.components();
+            if(!info.is_remote() && cam.is_active() && (!cutscene || info.seat_idx == *cutscene))
+                seats.emplace_back(info.seat_idx, player.id());
+        }
+        std::sort(seats.begin(), seats.end());
+        return seats;
+    }
+
+    /* One seat's view of the screen: the same split as the world's viewports */
+    static Vecf2 view_size(Vecf2 const& screen, size_t seats)
+    {
+        return seats <= 1 ? screen : seats == 2 ? Vecf2(screen.x, screen.y / 2) : screen / 2.f;
+    }
+
+    /* Without a Halo 1 map (Halo 2 and 3 play): no HUD, only what colours each view */
+    void bare_views(Proxy& p, HudScene& scene)
+    {
+        auto* fb = p.template service<comp_app::GraphicsFramebuffer>();
+        if(!fb)
+            return;
+        Vecf2 const screen(fb->size().w, fb->size().h);
+        auto const  seats = local_seats(p, std::nullopt);
+        Vecf2 const view  = view_size(screen, seats.size());
+        for(auto const& [seat, id] : seats)
+        {
+            HudScene::view_t out{.seat = seat, .width = HudScene::height * view.x / std::max(view.y, 1.f)};
+            screen_effects(out, p.template get<PlayerInfo>(id), p.template get<PlayerCamera>(id));
+            scene.views.push_back(std::move(out));
+        }
+    }
+
     /* ---- Frame ---- */
 
     void start_restricted(Proxy& p, time_point const& t)
@@ -2062,6 +2148,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         {
             if(m_magic)
                 unload();
+            if(!files.container.map)
+                bare_views(p, scene);
             return;
         }
         if(files.container.map->map_type == blam::maptype_t::ui)
@@ -2074,17 +2162,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         if(!fb)
             return;
 
-        std::vector<std::pair<u32, u64>> seats;
-        auto const cutscene = cutscene_seat(p, cinematic.playing);
-        for(auto player : p.template select<PlayerInfo, PlayerCamera>())
-        {
-            auto [info, cam] = player.components();
-            if(!info.is_remote() && cam.is_active() &&
-               (!cutscene || info.seat_idx == *cutscene))
-                seats.emplace_back(info.seat_idx, player.id());
-        }
-        std::sort(seats.begin(), seats.end());
-        /* Same split as the world's viewports */
+        auto const  seats = local_seats(p, cutscene_seat(p, cinematic.playing));
         Vecf2 const screen(fb->size().w, fb->size().h);
         auto const& game = p.template subsystem<GameState>();
         bool const  asked = std::any_of(seats.begin(), seats.end(), [&p](auto const& seat) {
@@ -2099,9 +2177,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         }
         if(game.kind == GameState::kind_t::multiplayer && asked)
             scoreboard(p, game, screen);
-        Vecf2 const view = seats.size() <= 1   ? screen
-                           : seats.size() == 2 ? Vecf2(screen.x, screen.y / 2)
-                                               : screen / 2.f;
+        Vecf2 const view = view_size(screen, seats.size());
 
         for(auto const& [seat, id] : seats)
         {
@@ -2132,49 +2208,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                     .strength = strength,
                 });
             }
-            /* A damage effect's flash, fading: lighten adds its colour,
-             * darken dims, the rest lay their colour over */
-            if(info && info->damage_flash.left > 0.f && info->damage_flash.duration > 0.f)
-            {
-                using type_t      = blam::scn::damage_effect::screen_flash_type_t;
-                auto const& flash = info->damage_flash;
-                f32 const   a     = flash.intensity * flash.left / flash.duration;
-                switch(static_cast<type_t>(flash.type))
-                {
-                case type_t::lighten:
-                    out.tint += Vecf4(flash.color * a, 0.f);
-                    break;
-                case type_t::darken:
-                    out.tint = out.tint * (1.f - a) + Vecf4(0.f, 0.f, 0.f, a);
-                    break;
-                default:
-                    out.tint = out.tint * (1.f - a) + Vecf4(flash.color * a, a);
-                    break;
-                }
-            }
-            /* Hurts glow towards where they came from, as the sensor turns with the view */
-            if(info && cam)
-            {
-                Vecf3 const look    = glm::transpose(Matf3(cam->rotation)) * Vecf3{0.f, 0.f, -1.f};
-                Vecf2 const forward = glm::dot(Vecf2(look), Vecf2(look)) > 1e-6f ? glm::normalize(Vecf2(look)) : Vecf2{1.f, 0.f};
-                Vecf2 const right{forward.y, -forward.x};
-                for(auto const& glow : info->damage_glows)
-                {
-                    if(glow.left <= 0.f)
-                        continue;
-                    Vecf2 const flat = Vecf2(glow.from);
-                    Vecf2 const dir  = glm::dot(flat, flat) > 1e-6f
-                                           ? glm::normalize(Vecf2(glm::dot(flat, right), -glm::dot(flat, forward)))
-                                           : Vecf2(0.f);
-                    out.glows.push_back({dir, glow.strength * glow.left / PlayerInfo::damage_glow_seconds});
-                }
-            }
-            /* A teleporter's white flash, fading */
-            if(info && info->teleport_flash > 0.f)
-            {
-                f32 const a = teleport_flash_peak * info->teleport_flash;
-                out.tint    = out.tint * (1.f - a) + Vecf4(a);
-            }
+            screen_effects(out, info, cam);
             if(!info || !cam || !net || !equip || !status || !cinematic.show_hud ||
                cam->cinematic || !biped_shown(*info, *cam, *net) || !info->mode.physics ||
                status->dead)

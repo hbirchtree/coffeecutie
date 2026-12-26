@@ -17,22 +17,8 @@ std::shared_ptr<gfx::vertex_array_t> alloc_vertex_layout(gfx::api& api, bool ski
     vao->add(vertex_attribute::from_member(&Vertex::normal).at(2));
     vao->add(vertex_attribute::from_member(&Vertex::lightmap).at(3));
     vao->add(vertex_attribute::from_member(&Vertex::light, gfx::vertex_float_type).at(4));
-    if(!skinned)
-    {
-        vao->set_attribute_names({
-            {"position", 0},
-            {"texcoord", 1},
-            {"normal", 2},
-            {"lightmap", 3},
-            {"vertex_light", 4},
-        });
-        return vao;
-    }
-    /* packed: bone indices are a float input, never an integer attribute */
-    vao->add(vertex_attribute::from_member(&Vertex::nodes)
-                 .with_flags(vertex_attribute::attribute_flags::packed)
-                 .at(5));
-    vao->add(vertex_attribute::from_member(&Vertex::weights, gfx::vertex_float_type).at(6));
+    /* Both layouts name the bone inputs: a program drawn with both would
+     * otherwise be relinked at every switch where attributes are bound by name */
     vao->set_attribute_names({
         {"position", 0},
         {"texcoord", 1},
@@ -42,6 +28,13 @@ std::shared_ptr<gfx::vertex_array_t> alloc_vertex_layout(gfx::api& api, bool ski
         {"bone_nodes", 5},
         {"bone_weights", 6},
     });
+    if(!skinned)
+        return vao;
+    /* packed: bone indices are a float input, never an integer attribute */
+    vao->add(vertex_attribute::from_member(&Vertex::nodes)
+                 .with_flags(vertex_attribute::attribute_flags::packed)
+                 .at(5));
+    vao->add(vertex_attribute::from_member(&Vertex::weights, gfx::vertex_float_type).at(6));
     return vao;
 }
 

@@ -1,3 +1,4 @@
+#include "../render/caster_grid.h"
 #include "../render/ssao.h"
 #include "../render/ssr.h"
 #include "h2_scene.h"
@@ -63,6 +64,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         auto const& scene = p.template subsystem<H2Scene>();
         auto const& vis   = p.template subsystem<H2Visibility>();
         auto const& debug = p.template subsystem<RenderingParameters>();
+        m_particles.sim.density = std::clamp(debug.particle_density, .1f, 1.f);
         if(!scene.loaded)
             return;
         ensure_gpu();
@@ -127,7 +129,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         /* The water fan goes around the camera at sea level: the section's
          * planar fog plane when it lies flat, lifted a little so sand at the
          * waterline sinks under it and fades in */
-        Vecf2 const water_eye{camera->camera.position};
+        Vecf2 const water_eye{camera->view_eye()};
         f32 const   sea_level = vis.planar_fog.plane.z > .9f && vis.planar_fog.plane.w > -1e8f
                                     ? vis.planar_fog.plane.w / vis.planar_fog.plane.z + .05f
                                     : 0.f;
@@ -161,8 +163,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         {
             if(pass == 2)
             {
-                m_ssao.draw(*m_api, resources, m_vao, debug, {.camera = camera->matrix, .eye = camera->camera.position});
-                m_ssr.capture(*m_api, resources, debug.ssr, camera->matrix);
+                m_ssao.draw(*m_api, resources, m_vao, debug, {.camera = camera->matrix, .eye = camera->view_eye()});
+                m_ssr.capture(*m_api, resources, debug.ssr && all_game_samplers(*m_api), camera->matrix);
             }
             /* Opaque depth done: what the sea measures its depth against */
             if(pass == 2)
@@ -173,7 +175,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                     gfx::render_targets::attachment::depth,
                     gfx::render_targets::attachment::depth);
             if(pass == 1 && debug.render_fog)
-                draw_background_fog(vis, camera->camera.position, inverse_camera, resources);
+                draw_background_fog(vis, camera->view_eye(), inverse_camera, resources);
             for(auto const& [mi, mat] : stl_types::enumerate(scene.materials))
             {
                 /* Sky, opaque, the sea, then everything blended over it */
@@ -215,8 +217,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 i32   skinned   = 0;
                 i32 const billboard = mat.billboard ? 1 : 0;
                 Vecf2 const water_fan{mat.water_fan ? 1.f : 0.f, sea_level};
-                Vecf3 offset = mat.sky ? camera->camera.position : Vecf3{};
-                Vecf3 const& eye = camera->camera.position;
+                Vecf3 const eye    = camera->view_eye();
+                Vecf3       offset = mat.sky ? eye : Vecf3{};
                 f32   scale  = mat.sky ? scene.sky_scale : 1.f;
                 auto  vert_u = gfx::make_uniform_list(
                     typing::graphics::ShaderStage::Vertex,
@@ -322,11 +324,11 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 auto samplers = gfx::make_sampler_list(
                     gfx::sampler_definition_t{
                         typing::graphics::ShaderStage::Fragment,
-                        {"ssr_color", 9},
+                        {"ssr_color", 12},
                         m_ssr.color_sampler ? m_ssr.color_sampler : m_fallback.white_sampler},
                     gfx::sampler_definition_t{
                         typing::graphics::ShaderStage::Fragment,
-                        {"ssr_depth", 10},
+                        {"ssr_depth", 13},
                         m_ssr.depth_sampler ? m_ssr.depth_sampler : m_fallback.white_sampler},
                     gfx::sampler_definition_t{
                         typing::graphics::ShaderStage::Fragment,
@@ -479,6 +481,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                         m_single.back().instances.offset = slot;
                     }
                     m_bones = posed(scene, j);
+                    world::bone_rows(Span<Matf4 const>(m_bones.data(), m_bones.size()), Span<Vecf4>(m_bone_rows.data(), m_bone_rows.size()));
                     submit(m_single, m_instance_list);
                     near = false;
                 }
@@ -715,7 +718,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         m_shadows.tune(params.shadow_distance, params.shadow_split);
         m_shadows.update_view(
             0,
-            Shadows::frustum_from(glm::inverse(camera.matrix), camera.camera.position),
+            Shadows::frustum_from(glm::inverse(camera.matrix), camera.view_eye()),
             to_light);
 
         /* The active section's static draws, world space */
@@ -790,17 +793,6 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 m_draws_scratch.push_back(d.cmd);
             depth(m_shadows.occluder_target(), m_shadows.occluder_viewport(), m_draws_scratch);
         }
-        for(u32 c = 0; c < m_shadows.config().view_cascades; c++)
-        {
-            u32 const tile = m_shadows.view_tile(0, c);
-            light          = m_shadows.light_matrix(tile);
-            m_draws_scratch.clear();
-            for(auto const& d : m_static)
-                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w))
-                    m_draws_scratch.push_back(d.cmd);
-            depth(m_shadows.occluder_tiles_target(), m_shadows.viewport(tile), m_draws_scratch);
-        }
-
         /* Casters, each where it stands */
         if(!params.render_scenery)
             return;
@@ -842,6 +834,30 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         });
         m_skinned_from = std::partition_point(
             m_casters.begin(), m_casters.end(), [](auto const& c) { return c.animated < 0; });
+        /* The BSP into the tiles around the camera, only near what casts there:
+         * receivers read it only inside a caster's shadow */
+        skinned = 0;
+        for(u32 c = 0; c < m_shadows.config().view_cascades; c++)
+        {
+            u32 const tile = m_shadows.view_tile(0, c);
+            m_footprints.clear();
+            bool everywhere = false;
+            for(auto const& caster : m_casters)
+                if(caster.bounds.w < 0.f)
+                    everywhere = true;
+                else if(m_shadows.covers(tile, Vecf3(caster.bounds), caster.bounds.w))
+                    m_footprints.push_back(m_shadows.footprint(tile, Vecf3(caster.bounds), caster.bounds.w));
+            if(!everywhere && m_footprints.empty())
+                continue;
+            blam_render::caster_grid_t const grid(m_footprints);
+            light = m_shadows.light_matrix(tile);
+            m_draws_scratch.clear();
+            for(auto const& d : m_static)
+                if(m_shadows.covers(tile, Vecf3(d.bounds), d.bounds.w) &&
+                   (everywhere || grid.touches(m_shadows.footprint(tile, Vecf3(d.bounds), d.bounds.w))))
+                    m_draws_scratch.push_back(d.cmd);
+            depth(m_shadows.occluder_tiles_target(), m_shadows.viewport(tile), m_draws_scratch);
+        }
         for(u32 tile = 0; tile < m_shadows.tiles(); tile++)
         {
             light = m_shadows.light_matrix(tile);
@@ -864,6 +880,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 if(m_single.empty())
                     continue;
                 m_bones = posed(scene, static_cast<size_t>(animated));
+                world::bone_rows(Span<Matf4 const>(m_bones.data(), m_bones.size()), Span<Vecf4>(m_bone_rows.data(), m_bone_rows.size()));
                 depth(m_shadows.target(), m_shadows.viewport(tile), m_single);
             }
         }
@@ -930,7 +947,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         for(auto const& flare : scene.sky_flares)
         {
             Vecf4 const clip = camera.matrix *
-                               Vecf4(camera.camera.position + flare.direction * 50.f, 1.f);
+                               Vecf4(camera.view_eye() + flare.direction * 50.f, 1.f);
             if(clip.w <= 0.f)
                 continue;
             Vecf2 const ndc = Vecf2(clip) / clip.w;
@@ -1149,6 +1166,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         Vecf4                     bounds;
     };
     std::vector<static_draw_t>             m_static;
+    std::vector<Vecf3>                     m_footprints; /*!< Casters in one shadow tile, as footprint() */
     static constexpr double first_person_depth = world::first_person_depth;
     bool                 m_first_person{false};
     Matf4                m_view_transform{1.f}; /*!< The view models', this frame */
@@ -1170,13 +1188,14 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     static constexpr size_t                instance_block = 64; /*!< H2Instances::data */
     gfx::buffer_list                       m_instance_list;
     gfx::buffer_list                       m_static_list;
+    std::array<Vecf4, 64 * 3> m_bone_rows{}; /*!< m_bones as h2.vert takes them */
     decltype(gfx::make_uniform_list(
         typing::graphics::ShaderStage::Vertex,
-        gfx::uniform_pair<Matf4 const>{{"bones"}, semantic::Span<const Matf4>()})) m_bones_list =
+        gfx::uniform_pair<Vecf4 const>{{"bones"}, semantic::Span<const Vecf4>()})) m_bones_list =
         gfx::make_uniform_list(
             typing::graphics::ShaderStage::Vertex,
-            gfx::uniform_pair<Matf4 const>{
-                {"bones"}, semantic::Span<const Matf4>(m_bones.data(), m_bones.size())});
+            gfx::uniform_pair<Vecf4 const>{
+                {"bones", 96}, semantic::Span<const Vecf4>(m_bone_rows.data(), m_bone_rows.size())});
     std::vector<gfx::draw_command::data_t> m_draws_scratch;
     f32                                    m_seconds{0.f};
     world::view_actions_t                  m_actions;

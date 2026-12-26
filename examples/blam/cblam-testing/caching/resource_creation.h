@@ -91,6 +91,14 @@ inline bool screen_samplers(gfx::api& api)
     return units > 20 || (decodes_bc(api) && units >= 16);
 }
 
+/* Halo 2/3's every sampler fits (up to binding 22); where not, their
+ * shaders drop the extras by spec constant 5 */
+inline bool all_game_samplers(gfx::api& api)
+{
+    auto const& tex = api.limits().textures;
+    return (tex.fragment_units ? tex.fragment_units : tex.texture_units) >= 24;
+}
+
 void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_worker);
 void create_shaders(compo::EntityContainer& e);
 void set_resource_labels(compo::EntityContainer& e);

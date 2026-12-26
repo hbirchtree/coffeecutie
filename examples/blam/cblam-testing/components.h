@@ -1548,6 +1548,12 @@ struct PlayerCamera
     /*! Where the eye is drawn this frame, between ticks if it moves on them */
     Vecf3 drawn_eye{};
 
+    /*! Where `matrix` looks from: what pairs with it in shading */
+    Vecf3 view_eye() const
+    {
+        return drawn_eye + view_offset;
+    }
+
     /*! A cutscene's camera, drawn instead while set */
     struct cinematic_t
     {

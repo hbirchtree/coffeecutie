@@ -15,6 +15,7 @@
 #include "h2_shell_load.h"
 #include "h2_sound.h"
 #include "audio/sound_cache.h"
+#include "animation/animation.h"
 
 #include "components.h"
 #include "data.h"
@@ -126,7 +127,8 @@ struct WaterSection
 
 /* A placed unit's body, hurt and killed like Halo 1's; its look stays posed */
 static const auto unit_recipe = compo::EntityRecipe{
-    .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>(), compo::type_hash_v<BipedStatus>()},
+    .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>(), compo::type_hash_v<BipedStatus>(),
+                   compo::type_hash_v<AnimationPlayback>()},
     .tags       = ObjectGC,
 };
 
@@ -142,6 +144,17 @@ static const auto moving_recipe = compo::EntityRecipe{
         {
             compo::type_hash_v<Model>(),
             compo::type_hash_v<ObjectPhysics>(),
+        },
+    .tags = ObjectGC,
+};
+
+/* An animated device: still, its collision following its loop */
+static const auto device_recipe = compo::EntityRecipe{
+    .components =
+        {
+            compo::type_hash_v<Model>(),
+            compo::type_hash_v<ObjectPhysics>(),
+            compo::type_hash_v<AnimationPlayback>(),
         },
     .tags = ObjectGC,
 };
@@ -261,11 +274,8 @@ struct H2MapLoader : compo::SubsystemBase
         {
             if(held.animated >= m_scene.animated_objects.size())
                 continue;
-            auto const& look    = m_scene.animated_objects[held.animated];
-            auto const* physics = m_container.get<ObjectPhysics>(held.unit);
-            bool const  walking = look.move >= 0 && physics && glm::length(physics->walking) > .1f;
-            auto const& clip    = m_scene.animations[walking ? static_cast<size_t>(look.move) : look.animation];
-            held.hand           = world::pose_node(clip, seconds, true, held.node) * held.rest;
+            auto const& clip = playing(held.animated);
+            held.hand        = world::pose_node(clip, seconds, true, held.node) * held.rest;
         }
         auto& items = m_container.subsystem_cast<world::GameItems>();
         std::erase_if(m_held_weapons, [&](held_t const& held) {
@@ -324,9 +334,33 @@ struct H2MapLoader : compo::SubsystemBase
         });
     }
 
+    /* An animated object's loop as it is drawn: a unit walking walks */
+    H2Scene::animation_t const& playing(u32 animated) const
+    {
+        auto const& look    = m_scene.animated_objects[animated];
+        auto const* physics = look.entity ? m_container.get<ObjectPhysics>(look.entity) : nullptr;
+        bool const  walking = look.move >= 0 && physics && glm::length(physics->walking) > .1f;
+        return m_scene.animations[walking ? static_cast<size_t>(look.move) : look.animation];
+    }
+
+    /* Devices' and units' collision takes the pose they are drawn in */
+    void pose_bodies(time_point const& now)
+    {
+        f32 const seconds = world::pose_seconds(now);
+        for(auto const& body : m_posed_bodies)
+            if(auto* anim = m_container.get<AnimationPlayback>(body.entity);
+               anim && body.animated < m_scene.animated_objects.size())
+            {
+                auto const& clip = playing(body.animated);
+                anim->pose.resize(clip.nodes);
+                world::pose_clip(clip, seconds, true, Span<Matf4>(anim->pose.data(), anim->pose.size()));
+            }
+    }
+
     void start_frame(ContainerProxy&, time_point const& now) override
     {
         carry_weapons(now);
+        pose_bodies(now);
         spawn_drops();
         if(!m_templates.empty() || !m_brain.members.empty())
         {
@@ -653,6 +687,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_particle_looks.clear();
         m_container.subsystem_cast<world::GameItems>().items.clear();
         m_scene.moving_objects.clear();
+        m_posed_bodies.clear();
         m_scene.spawned_lights.clear();
         m_scene.animations.clear();
         m_scene.animated_objects.clear();
@@ -2373,6 +2408,80 @@ struct H2MapLoader : compo::SubsystemBase
         return triangles;
     }
 
+    /* A unit's body from its collision model: a hull per node, posed by its
+     * loop, its head where the coll node says so */
+    template<typename V>
+    std::optional<ObjectPhysics> unit_body(
+        dim::map_container<V> const& map, dim::tag_reference<> const& object, std::unordered_map<u32, i16> const* permutations)
+    {
+        auto const  view = dim::object_view::of(map, object);
+        auto const& coll = view.collision_model;
+        if(!coll || !view.render_model)
+            return std::nullopt;
+        auto hulls = std::make_shared<CollisionGeometry>();
+        append_hulls(map, *coll, Matf4(1.f), dim::rest_frames(map, *view.render_model), permutations, *hulls);
+        auto const nodes = map.span(coll->nodes);
+        for(auto& hull : hulls->nodes)
+        {
+            hull.bone = hull.node;
+            hull.head = hull.node >= 0 && static_cast<size_t>(hull.node) < nodes.size() &&
+                        map.string(nodes[static_cast<size_t>(hull.node)].name) == "head";
+        }
+        if(hulls->nodes.empty())
+            return std::nullopt;
+        return ObjectPhysics{.collision = std::move(hulls), .mass = 100.f, .upright = true};
+    }
+
+    /* An animated device's collision for a body of its own: each coll node
+     * in the bind pose, posed as the render model is */
+    template<typename V>
+    std::shared_ptr<CollisionGeometry> animated_collision(
+        dim::map_container<V> const&        map,
+        dim::tag_reference<> const&         object,
+        std::unordered_map<u32, i16> const* permutations)
+    {
+        auto const  view = dim::object_view::of(map, object);
+        auto const& coll = view.collision_model;
+        if(!coll || !view.render_model)
+            return nullptr;
+        auto const node_world = dim::rest_frames(map, *view.render_model);
+        auto       regions    = coll->regions.data(map.magic());
+        if(regions.has_error())
+            return nullptr;
+        auto out = std::make_shared<CollisionGeometry>();
+        for(auto const& region : regions.value())
+        {
+            auto const* perm = dim::picked_permutation(map, region, permutations);
+            if(!perm)
+                continue;
+            auto bsps = perm->bsps.data(map.magic());
+            if(bsps.has_error())
+                continue;
+            for(auto const& ref : bsps.value())
+            {
+                i16 const node = ref.node.value();
+                if(node < 0 || static_cast<size_t>(node) >= node_world.size())
+                    continue;
+                CollisionMesh mesh;
+                append_collision(ref.bsp, map.magic(), node_world[node], mesh);
+                CollisionGeometry::node_t hull;
+                hull.points = mesh.vertices;
+                hull.bone   = node;
+                hull.node   = node;
+                for(i32 i : mesh.indices)
+                    hull.concave.push_back(mesh.vertices[static_cast<size_t>(i)]);
+                out->triangles.insert(out->triangles.end(), hull.concave.begin(), hull.concave.end());
+                out->triangle_materials.resize(out->triangles.size() / 3, 0xFFFF);
+                /* A hull fills in what is hollow: blades keep their gaps */
+                if(world::hull_fits(hull.points, hull.concave))
+                    hull.concave.clear();
+                if(hull.points.size() >= 4)
+                    out->nodes.push_back(std::move(hull));
+            }
+        }
+        return out->nodes.empty() ? nullptr : out;
+    }
+
     /* A render model under `transform`: permutation 0 of every region at
      * its most detailed LOD. Rigid sections are stored in their node's
      * space; everything else is already in model space. */
@@ -3074,18 +3183,35 @@ struct H2MapLoader : compo::SubsystemBase
                 tag.object   = static_cast<i32>(m_scene.moving_objects.size());
                 tag.cluster  = -1;
                 tag.instance = -1;
-            } else if(object && collides)
+            }
+            /* Animated objects too keep their geometry in object space,
+             * skinned by their loop */
+            std::optional<u32> animation;
+            if(object && !physics && animates)
+                animation = object_animation(map, pool, *object, *mode_tag);
+            /* An animated device's collision moves with it, on a body of its own */
+            std::shared_ptr<CollisionGeometry> posed_collision;
+            if(animation && collides && std::abs(scale - 1.f) < 1e-3f &&
+               dim::object_view::of(map, *object).is_device())
+                posed_collision = animated_collision(map, *object, &permutations);
+            if(posed_collision)
+            {
+                auto  ref   = m_container.create_entity(device_recipe);
+                auto& model = ref.template get<Model>();
+                model.position = pos;
+                model.rotation = q;
+                model.update_matrix();
+                ref.template get<ObjectPhysics>() = ObjectPhysics{.collision = posed_collision, .animated = true};
+                ref.template get<AnimationPlayback>().posed_elsewhere = true;
+                m_posed_bodies.push_back({ref.id(), static_cast<u32>(m_scene.animated_objects.size())});
+                collision_objects++;
+            } else if(!physics && object && collides)
                 if(u32 n = append_object_collision(
                        map, *object, transform, bsp, &permutations))
                 {
                     collision_triangles += n;
                     collision_objects++;
                 }
-            /* Animated objects too keep their geometry in object space,
-             * skinned by their loop */
-            std::optional<u32> animation;
-            if(object && !physics && animates)
-                animation = object_animation(map, pool, *object, *mode_tag);
             if(animation)
             {
                 transform    = Matf4(1.f);
@@ -3126,7 +3252,11 @@ struct H2MapLoader : compo::SubsystemBase
                 model.position = pos;
                 model.rotation = q;
                 model.update_matrix();
-                ref.template get<ObjectPhysics>() = world::standing_body(scale);
+                auto body = animation && std::abs(scale - 1.f) < 1e-3f ? unit_body(map, *object, &permutations) : std::nullopt;
+                if(body)
+                    m_posed_bodies.push_back({ref.id(), static_cast<u32>(m_scene.animated_objects.size())});
+                ref.template get<ObjectPhysics>()                   = body ? std::move(*body) : world::standing_body(scale);
+                ref.template get<AnimationPlayback>().posed_elsewhere = true;
                 auto const view = dim::object_view::of(map, *object);
                 world::arm_unit(ref.template get<BipedStatus>(), view.object ? vitality(*view.object, map) : std::nullopt);
                 hit_body = ref.id();
@@ -3400,6 +3530,7 @@ struct H2MapLoader : compo::SubsystemBase
             }
         }
         cDebug("H2: {} squad weapons in hand", m_held_weapons.size());
+        cDebug("H2: {} devices' and units' collision follows their animation", m_posed_bodies.size());
         cDebug(
             "H2: {} of {} objects resolved to a cluster; {} contribute {} "
             "collision triangles; {} lit per vertex, {} from the lightmap "
@@ -4495,6 +4626,12 @@ struct H2MapLoader : compo::SubsystemBase
         Matf4 rest{1.f};   /*!< The hand marker's frame in the bind pose */
     };
     std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
+    struct posed_body_t
+    {
+        u64 entity{0};
+        u32 animated{0}; /*!< Into H2Scene::animated_objects */
+    };
+    std::vector<posed_body_t> m_posed_bodies; /*!< Devices and units whose collision follows their loop */
     world::squad_brain_t m_brain; /*!< The squads' actors */
     std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */
     bool                             m_allied{false}; /*!< This load's allegiances set */
