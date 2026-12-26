@@ -1355,9 +1355,10 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                 return u16(0);
             },
         };
-    /* Accepted as it came up highlighted, nothing has picked it yet */
-    data.on_function(func_t::mp_profile_set_for_game, [&setup, variant_list](UIFunctionCall const&) {
-        if(setup.variant >= variants::all.size() && !setup.custom)
+    /* Accepted as it came up highlighted, nothing has picked it yet; a
+     * server's rules from a past game are not a pick */
+    data.on_function(func_t::mp_profile_set_for_game, [&setup, &types, variant_list](UIFunctionCall const&) {
+        if(setup.variant >= variants::all.size() && (!setup.custom || *setup.custom >= types.saved.size()))
             variant_list.set(variant_list.get());
         return ui_result_t::ok;
     });
@@ -1389,8 +1390,9 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     });
     /* Rockets, Snipers and the like by their own name, not their type's */
     data.bind_index_text(input_t::mp_set_textbox_game_ruleset, [&setup, variant_list](i32) {
-        return setup.variant < variants::all.size() || setup.custom ? variant_list.text("", variant_list.get())
-                                                                    : std::u16string();
+        if(setup.custom)
+            return setup.custom_name;
+        return setup.variant < variants::all.size() ? variant_list.text("", variant_list.get()) : std::u16string();
     });
     data.bind_index(input_t::mp_set_textbox_teams_noteams, [&setup]() -> std::optional<i32> {
         return setup.game_type == t::ctf || setup.team_play.value_or(false) ? pregame_text::team_game

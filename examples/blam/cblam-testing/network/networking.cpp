@@ -227,13 +227,14 @@ static_assert(wire_layout_hash({
     sizeof(AuthChallenge),
     sizeof(PlayerWarp),
     sizeof(PlayerPlace),
+    sizeof(GameRulesSync),
     sizeof(GameEventWrapper<MapLoadByNameEvent>),
     sizeof(GameEventWrapper<ServerCameraControl>),
     sizeof(GameEventWrapper<LobbyDelayEvent>),
     sizeof(GameEventWrapper<ServerJoinInfo>),
     sizeof(GameEventWrapper<ServerStateUpdate>),
     sizeof(GameEventWrapper<ServerPlayerStateUpdate>),
-}) == 1262683709u, "a network message changed size: bump protocol_version");
+}) == 3774879087u, "a network message changed size: bump protocol_version");
 
 
 /* How long a connection may take to answer the challenge */
@@ -3659,7 +3660,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
      * peer */
     void send_game_state(Proxy& p)
     {
-        auto const&   game = p.subsystem<GameState>();
+        auto const&   game  = p.subsystem<GameState>();
+        auto const&   setup = p.subsystem<GameSetup>();
+        GameRulesSync rules_head{};
+        std::string   rules = setup.custom ? encode_rules(setup, rules_head) : std::string();
         GameStateSync state{
             .kind       = static_cast<libc_types::u8>(game.kind),
             .phase      = static_cast<libc_types::u8>(game.phase),
@@ -3681,7 +3685,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             .capture_blocked = game.capture_blocked,
             .no_tracker      = game.no_tracker,
             .unseen          = static_cast<libc_types::u8>(game.unseen),
-            .variant         = p.subsystem<GameSetup>().variant,
+            .variant         = setup.variant,
+            .custom          = static_cast<u16>(!rules.empty()),
         };
         std::vector<NavPointSync> navs;
         for(auto const& nav : game.nav_points)
@@ -3715,13 +3720,23 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         for(auto& [connection, connection_state] : m_connections)
             if(connection_state.verified)
                 (connection_state.objects_synced ? current : fresh).insert(connection);
-        bool const changed = state != m_sent_game || scores != m_sent_scores || navs != m_sent_navs;
+        bool const rules_changed = rules != m_sent_rules || rules_head != m_sent_rules_head;
+        bool const changed = state != m_sent_game || scores != m_sent_scores || navs != m_sent_navs || rules_changed;
+        m_sent_rules       = rules;
+        m_sent_rules_head  = rules_head;
         m_sent_game        = state;
         m_sent_scores      = scores;
         m_sent_navs        = navs;
-        auto send = [&](std::set<HSteamNetConnection> const& to) {
+        auto send = [&](std::set<HSteamNetConnection> const& to, bool with_rules) {
             if(to.empty())
                 return;
+            if(with_rules && !rules.empty())
+                send_all<GameRulesSync>(
+                    MessageBase{MessageBase::GameRulesSync},
+                    gsl::span<GameRulesSync>(&rules_head, 1),
+                    k_nSteamNetworkingSend_Reliable,
+                    to,
+                    gsl::span<const char>(rules.data(), rules.size()));
             send_all(Message<GameStateSync>(GameStateSync(state)), k_nSteamNetworkingSend_Reliable, to);
             if(!scores.empty())
                 send_all<GameScoreSync>(
@@ -3736,9 +3751,80 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                     k_nSteamNetworkingSend_Reliable,
                     to);
         };
-        send(fresh);
+        send(fresh, true);
         if(changed)
-            send(current);
+            send(current, rules_changed);
+    }
+
+    /* A custom game type's rules as GameRulesSync's trailing text; empty
+     * when too long to send */
+    static std::string encode_rules(GameSetup const& setup, GameRulesSync& head)
+    {
+        std::string out;
+        auto const  field = [&out](std::string_view text) {
+            out.append(text);
+            out.push_back('\0');
+        };
+        auto const weapons = std::min<size_t>(setup.start_weapons.size(), max_rule_weapons);
+        auto const options = std::min<size_t>(setup.variant_options.size(), max_rule_options);
+        head = {
+            .game_type      = static_cast<libc_types::u8>(setup.game_type),
+            .team_play      = static_cast<libc_types::u8>(setup.team_play ? 1 + *setup.team_play : 0),
+            .start_weapons  = static_cast<libc_types::u8>(weapons),
+            .options        = static_cast<libc_types::u8>(options),
+            .start_grenades = setup.start_grenades,
+        };
+        field(utf8::utf16to8(setup.custom_name).substr(0, max_rule_field));
+        field(setup.weapon_set);
+        for(size_t i = 0; i < weapons; ++i)
+            field(setup.start_weapons[i]);
+        for(size_t i = 0; i < options; ++i)
+        {
+            field(setup.variant_options[i].first);
+            field(setup.variant_options[i].second);
+        }
+        if(out.size() < GameRulesSync::max_trailing_length)
+            return out;
+        cWarning("Game rules too long to send: {} bytes", out.size());
+        return {};
+    }
+
+    /* The server's custom game type, as a client plays it; nothing of it
+     * unless all of it is sound */
+    static bool receive_rules(GameSetup& setup, GameRulesSync const& head, std::string_view text)
+    {
+        if(head.start_weapons > max_rule_weapons || head.options > max_rule_options || text.empty() ||
+           text.back() != '\0' || head.team_play > 2)
+            return false;
+        auto const type = magic_enum::enum_cast<GameSetup::game_type_t>(head.game_type);
+        if(!type)
+            return false;
+        std::vector<std::string_view> fields;
+        for(size_t at = 0; at < text.size();)
+        {
+            auto const end = text.find('\0', at);
+            fields.push_back(text.substr(at, end - at));
+            at = end + 1;
+        }
+        if(fields.size() != 2u + head.start_weapons + 2u * head.options)
+            return false;
+        /* Past the name, tag names and option text: printable ASCII */
+        for(size_t i = 0; i < fields.size(); ++i)
+            if(fields[i].size() > max_rule_field ||
+               (i > 0 && !std::ranges::all_of(fields[i], [](char c) { return c >= 0x20 && c < 0x7F; })))
+                return false;
+        setup.variant     = 0xFFFF;
+        setup.custom      = 0xFFFF; /* Not one of our saved ones */
+        setup.custom_name = utf8::utf8to16(utf8::replace_invalid(std::string(fields[0])));
+        setup.game_type   = *type;
+        setup.team_play   = head.team_play == 0 ? std::nullopt : std::optional<bool>(head.team_play == 2);
+        setup.weapon_set  = std::string(fields[1]);
+        setup.start_weapons.assign(fields.begin() + 2, fields.begin() + 2 + head.start_weapons);
+        setup.start_grenades = std::clamp<i16>(head.start_grenades, -1, max_rule_grenades);
+        setup.variant_options.clear();
+        for(size_t i = 2u + head.start_weapons; i + 1 < fields.size(); i += 2)
+            setup.variant_options.emplace_back(fields[i], fields[i + 1]);
+        return true;
     }
 
     /* A fresh peer hears of every unit already hurt or dead */
@@ -5225,6 +5311,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             VALIDATE(AuthChallenge, AuthChallenge)
             VALIDATE(PlayerWarp, PlayerWarp)
             VALIDATE(PlayerPlace, PlayerPlace)
+            VALIDATE(GameRulesSync, GameRulesSync)
         case MessageBase::GameEvent:
             return validate_game_event(payload, packet_length);
         default:
@@ -5993,13 +6080,16 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             game.no_tracker      = sync.no_tracker != 0;
             game.unseen          = static_cast<GameState::unseen_t>(std::min<libc_types::u8>(sync.unseen, 2));
             /* A client spawns its own players: with the server's variant's loadout */
-            if(auto& setup = p.subsystem<GameSetup>(); setup.variant != sync.variant)
+            if(auto& setup = p.subsystem<GameSetup>(); setup.variant != sync.variant || (setup.custom && !sync.custom))
             {
                 if(sync.variant < variants::all.size())
                     variants::apply(setup, sync.variant);
                 else
                 {
                     setup.variant = sync.variant;
+                    setup.custom.reset();
+                    setup.team_play.reset();
+                    setup.variant_options.clear();
                     setup.start_weapons.clear();
                     setup.start_grenades = -1;
                     setup.weapon_set.clear();
@@ -6007,6 +6097,21 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             }
             if(sync.nav_points == 0)
                 game.nav_points.clear();
+            break;
+        }
+        case MessageBase::GameRulesSync: {
+            auto [head, text] = payload.value_with_trailing<GameRulesSync>();
+            auto& setup       = p.subsystem<GameSetup>();
+            if(receive_rules(setup, head, std::string_view(text.data(), text.size())))
+                cDebug(
+                    "Game type {} from the server: {} options, team play {}, start weapons {}, grenades {}",
+                    utf8::utf16to8(setup.custom_name),
+                    setup.variant_options.size(),
+                    variants::team_play(setup),
+                    setup.start_weapons.size(),
+                    setup.start_grenades);
+            else
+                cDebug("Dropped game rules from {}", remote_name());
             break;
         }
         case MessageBase::PlayerWarp: {
@@ -6734,6 +6839,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     /* Weapons sent per player index, and those peers reported */
     std::map<u32, EquipmentSync>             m_sent_equipment;
     GameStateSync                            m_sent_game{};
+    GameRulesSync                            m_sent_rules_head{};
+    std::string                              m_sent_rules;
     std::vector<GameScoreSync>               m_sent_scores;
     std::vector<NavPointSync>                m_sent_navs;
     std::map<u64, DeviceSync>                m_sent_devices;
@@ -6744,6 +6851,11 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     std::vector<ChatSayEvent>                               m_says;
     std::map<HSteamNetConnection, std::vector<std::chrono::steady_clock::time_point>> m_chat_times;
     static constexpr size_t max_chat_bytes = 200;
+    /* What a GameRulesSync may hold */
+    static constexpr size_t max_rule_weapons  = 4;
+    static constexpr size_t max_rule_options  = 32;
+    static constexpr size_t max_rule_field    = 96;
+    static constexpr i16    max_rule_grenades = 8;
     static constexpr size_t chat_burst     = 5; /*!< lines a client may send within chat_window */
     static constexpr auto   chat_window    = std::chrono::seconds(5);
     std::map<u32, EquipmentSync>             m_last_reports; /*!< Each client player's, on the server */

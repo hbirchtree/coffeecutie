@@ -179,6 +179,7 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     };
     setup.variant   = 0xFFFF;
     setup.custom    = index;
+    setup.custom_name = def.name;
     setup.game_type = def.type;
     setup.variant_options.clear();
     setup.start_weapons.clear();

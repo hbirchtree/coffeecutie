@@ -53,7 +53,7 @@ constexpr u32 message_auth_challenge = 44;
 constexpr u32 message_game_event     = 5;
 constexpr u32 event_map_load_by_name = 1;
 /* network_events.h's protocol_version */
-constexpr u32 protocol_version = 1;
+constexpr u32 protocol_version = 2;
 
 struct session_t
 {
