@@ -61,6 +61,7 @@ coffee_application(
         game/film.cpp
         game/forge_controller.cpp
         game/game_mode.cpp
+        game/game_types.cpp
         game/multiplayer_controller.cpp
         game/object_respawn.cpp
         game/save_state.cpp
