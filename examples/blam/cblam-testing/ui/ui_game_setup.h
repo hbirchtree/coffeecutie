@@ -45,6 +45,9 @@ struct GameSetup : compo::SubsystemBase
     /*! The built-in variant chosen (variants::all), and the globals it sets */
     libc_types::u16                                  variant{0xFFFF};
     std::vector<std::pair<std::string, std::string>> variant_options;
+    /*! The saved game type chosen instead (GameTypes::saved), and its team play */
+    std::optional<libc_types::u16> custom;
+    std::optional<bool>            team_play;
     /*! What players start with in multiplayer, by tag name; none for the map's own */
     std::vector<std::string> start_weapons;
     libc_types::i16          start_grenades{-1}; /*!< Of each kind; below 0 for the map's */

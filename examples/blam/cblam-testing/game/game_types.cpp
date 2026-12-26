@@ -4,6 +4,7 @@
 
 #include <coffee/core/CDebug>
 #include <coffee/core/files/cfiles.h>
+#include <fmt/format.h>
 #include <magic_enum/magic_enum.hpp>
 #include <nlohmann/json.hpp>
 #include <utf8cpp/utf8.h>
@@ -167,6 +168,101 @@ game_type from_variant(u16 index, std::u16string name)
     if(v.key.starts_with("team_"))
         set(def.type == game_type_t::koth ? "koth_team_play_spinner" : "team_play_spinner", yes);
     return def;
+}
+
+void apply(GameSetup& setup, game_type const& def, u16 index)
+{
+    auto const v      = [&def](std::string_view spinner) { return def.value(spinner); };
+    auto const pick   = [](std::span<int const> choices, u16 at) { return choices[std::min<size_t>(at, choices.size() - 1)]; };
+    auto const option = [&setup](std::string_view name, auto value) {
+        setup.variant_options.emplace_back(std::string(name), fmt::format("{}", value));
+    };
+    setup.variant   = 0xFFFF;
+    setup.custom    = index;
+    setup.game_type = def.type;
+    setup.variant_options.clear();
+    setup.start_weapons.clear();
+    setup.start_grenades = -1;
+    setup.weapon_set.clear();
+    auto const score = score_of(def.type);
+    option("score_limit", pick(score.choices, v(score.spinner)) * score.scale);
+    setup.team_play = v("team_play_spinner") == yes;
+    switch(def.type)
+    {
+    case game_type_t::ctf: {
+        setup.team_play.reset();
+        auto const minutes = pick(flag_minutes, v("single_flag_spinner"));
+        if(v("assault_spinner") == yes || minutes > 0)
+            option("single_flag", "true");
+        if(minutes > 0)
+            option("single_flag_time", minutes * 60);
+        option("flag_at_home", v("flag_at_home_spinner") == yes);
+        option("flag_must_reset", v("flag_must_reset_spinner") == yes);
+        break;
+    }
+    case game_type_t::koth:
+        setup.team_play = v("koth_team_play_spinner") == yes;
+        if(v("koth_moving_hill_spinner") == yes)
+            option("moving_hill", "true");
+        break;
+    case game_type_t::oddball:
+        option("ball_type", v("ball_type_spinner"));
+        break;
+    case game_type_t::race:
+        if(v("race_type_spinner") == 2)
+            option("rally", 1);
+        break;
+    default:
+        break;
+    }
+    if(auto const n = pick(lives, v("number_of_lives_spinner")); n > 0)
+        option("lives", n);
+    if(auto const percent = pick(health_percent, v("maximum_health_spinner")); percent != 100)
+        option("health", percent / 100.f);
+    /* INSTANT keeps the rules' own short delay */
+    if(auto const delay = pick(seconds, v("respawn_time_spinner")); delay > 0)
+        option("respawn_delay", delay);
+    if(v("invisible_players_spinner") == yes)
+        option("unseen", 1);
+    if(v("indicator_options_players_on_radar_spinner") == no)
+        option("no_tracker", 1);
+    if(v("item_options_vehicle_set_spinner") == 4)
+        option("scorpions", 1);
+    setup.weapon_set = std::string(weapon_sets[std::min<size_t>(v("item_options_weapon_set_spinner"), weapon_sets.size() - 1)]);
+    if(v("item_options_starting_equipment_spinner") == 1)
+    {
+        setup.start_weapons  = {std::string(variants::pistol), std::string(variants::rifle)};
+        setup.start_grenades = 2;
+    }
+}
+
+std::vector<std::string_view> not_played(game_type const& def)
+{
+    std::vector<std::string_view> out;
+    for(auto const& spinner : spinners)
+        if((!spinner.type || spinner.type == def.type) && def.value(spinner.name) != spinner.fallback)
+            if(!spinner.played)
+                out.push_back(spinner.name);
+    /* Some choices of played ones */
+    if(def.type == game_type_t::race && def.value("race_type_spinner") == 1)
+        out.push_back("race_type_spinner");
+    if(auto const vehicles = def.value("item_options_vehicle_set_spinner"); vehicles != 0 && vehicles != 4)
+        out.push_back("item_options_vehicle_set_spinner");
+    if(auto const set = def.value("item_options_weapon_set_spinner"); set > 0 && set < weapon_sets.size() && weapon_sets[set].empty())
+        out.push_back("item_options_weapon_set_spinner");
+    return out;
+}
+
+std::u16string description(game_type const& def)
+{
+    constexpr std::array<std::string_view, 5> types{"CAPTURE THE FLAG", "KING OF THE HILL", "SLAYER", "ODDBALL", "RACE"};
+    constexpr std::array<std::string_view, 5> units{"CAPTURES", "MINUTES", "KILLS", "MINUTES", "LAPS"};
+    auto const type  = std::min<size_t>(static_cast<size_t>(def.type), types.size() - 1);
+    auto const score = score_of(def.type);
+    auto const limit = score.choices[std::min<size_t>(def.value(score.spinner), score.choices.size() - 1)];
+    auto const team  = def.type == game_type_t::koth ? def.value("koth_team_play_spinner") : def.value("team_play_spinner");
+    auto text = fmt::format("{}\n{} {} TO WIN{}", types[type], limit, units[type], def.type != game_type_t::ctf && team == yes ? "\nTEAM PLAY" : "");
+    return utf8::utf8to16(text);
 }
 
 } // namespace gametypes

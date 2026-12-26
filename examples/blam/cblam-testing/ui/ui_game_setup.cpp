@@ -11,6 +11,7 @@
 #include "ui/ui_profile.h"
 #include "game/film.h"
 #include "game/game_mode.h"
+#include "game/game_types.h"
 #include "game/save_state.h"
 #include "game/variants.h"
 #include "audio/sounds.h"
@@ -386,6 +387,10 @@ void GameSetup::start_frame(ContainerProxy&, time_point const&)
         if(!name)
             return;
         Coffee::Logging::cDebug("UI: starting {}", map);
+        if(auto const& types = m_container.subsystem_cast<GameTypes>(); custom && *custom < types.saved.size() && !coop && map != "ui")
+            if(auto const unplayed = gametypes::not_played(types.saved[*custom]); !unplayed.empty())
+                Coffee::Logging::cDebug(
+                    "Game type {}: not played yet: {}", utf8::utf16to8(types.saved[*custom].name), fmt::join(unplayed, ", "));
         /* The profile playing remembers where it got to */
         if(auto at = std::find(campaign_maps.begin(), campaign_maps.end(), map); at != campaign_maps.end())
         {
@@ -1305,20 +1310,32 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         };
     data.bind_list(input_t::mp_level_select_update, list_t(mp_map_list));
     data.bind_list(input_t::mp_map_list_update, column_of(mp_map_list));
-    /* The built-in variants; saved ones would go first */
-    auto const variant_list = list_t{
-            .count = [] { return static_cast<u16>(variants::all.size()); },
-            .get   = [&setup] {
+    /* The saved game types, then the built-in variants */
+    auto const& types        = e.subsystem_cast<GameTypes>();
+    auto const  variant_list = list_t{
+            .count = [&types] { return static_cast<u16>(types.saved.size() + variants::all.size()); },
+            .get   = [&setup, &types] {
+                auto const saved = static_cast<u16>(types.saved.size());
+                if(setup.custom && *setup.custom < saved)
+                    return *setup.custom;
                 if(setup.variant < variants::all.size())
-                    return setup.variant;
+                    return static_cast<u16>(saved + setup.variant);
                 for(u16 i = 0; i < variants::all.size(); ++i)
                     if(variants::all[i].type == setup.game_type)
-                        return i;
-                return u16(0);
+                        return static_cast<u16>(saved + i);
+                return saved;
             },
-            .set  = [&setup](u16 value) { variants::apply(setup, value); },
-            .text = [game_names](std::string_view widget, u16 item) {
+            .set  = [&setup, &types](u16 value) {
+                if(value < types.saved.size())
+                    gametypes::apply(setup, types.saved[value], value);
+                else
+                    variants::apply(setup, static_cast<u16>(value - types.saved.size()));
+            },
+            .text = [game_names, &types](std::string_view widget, u16 item) {
                 bool const data = widget.ends_with("_data");
+                if(item < types.saved.size())
+                    return data ? gametypes::description(types.saved[item]) : types.saved[item].name;
+                item -= static_cast<u16>(types.saved.size());
                 if(item < variants::all.size() && !variants::all[item].name.empty())
                     return std::u16string(data ? variants::all[item].description : variants::all[item].name);
                 auto const& from = data ? game_names->descriptions : game_names->names;
@@ -1326,9 +1343,12 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                 return at < from.size() ? from[at] : std::u16string{};
             },
             /* game_type_grafix by the variant's type */
-            .image = [](u16 item) {
+            .image = [&types](u16 item) {
                 using t         = GameSetup::game_type_t;
-                auto const type = item < variants::all.size() ? variants::all[item].type : t::slayer;
+                auto const saved = types.saved.size();
+                auto const type  = item < saved                         ? types.saved[item].type
+                                   : item - saved < variants::all.size() ? variants::all[item - saved].type
+                                                                         : t::slayer;
                 for(u16 i = 0; i < game_types.size(); ++i)
                     if(game_types[i].type == (type == t::infection ? t::slayer : type))
                         return i;
@@ -1337,7 +1357,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         };
     /* Accepted as it came up highlighted, nothing has picked it yet */
     data.on_function(func_t::mp_profile_set_for_game, [&setup, variant_list](UIFunctionCall const&) {
-        if(setup.variant >= variants::all.size())
+        if(setup.variant >= variants::all.size() && !setup.custom)
             variant_list.set(variant_list.get());
         return ui_result_t::ok;
     });
@@ -1369,10 +1389,12 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     });
     /* Rockets, Snipers and the like by their own name, not their type's */
     data.bind_index_text(input_t::mp_set_textbox_game_ruleset, [&setup, variant_list](i32) {
-        return setup.variant < variants::all.size() ? variant_list.text("", setup.variant) : std::u16string();
+        return setup.variant < variants::all.size() || setup.custom ? variant_list.text("", variant_list.get())
+                                                                    : std::u16string();
     });
     data.bind_index(input_t::mp_set_textbox_teams_noteams, [&setup]() -> std::optional<i32> {
-        return setup.game_type == t::ctf ? pregame_text::team_game : pregame_text::free_for_all;
+        return setup.game_type == t::ctf || setup.team_play.value_or(false) ? pregame_text::team_game
+                                                                            : pregame_text::free_for_all;
     });
     data.bind_index(input_t::mp_set_textbox_score_limit_type, [&setup]() -> std::optional<i32> {
         auto const goal = score_goal(setup);

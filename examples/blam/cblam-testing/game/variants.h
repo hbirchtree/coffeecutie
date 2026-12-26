@@ -78,12 +78,14 @@ constexpr std::array<variant_t, 27> all = {{
      u"One player starts\ninfected. The humans\nmust survive till\ntime runs out.\nDon't die!"},
 }};
 
-/* Played in two teams: capture the flag, Infection (humans and infected)
- * and the team_ variants */
+/* Played in two teams: capture the flag, Infection (humans and infected),
+ * the team_ variants and custom ones that say so */
 inline bool team_play(GameSetup const& setup)
 {
     if(setup.game_type == game_type_t::ctf || setup.game_type == game_type_t::infection)
         return true;
+    if(setup.team_play)
+        return *setup.team_play;
     return setup.variant < all.size() && all[setup.variant].key.starts_with("team_") &&
            all[setup.variant].type == setup.game_type;
 }
@@ -96,6 +98,8 @@ inline void apply(GameSetup& setup, libc_types::u16 index)
     auto const& v = all[index];
     setup.variant   = index;
     setup.game_type = v.type;
+    setup.custom.reset();
+    setup.team_play.reset();
     setup.variant_options.clear();
     for(auto const& option : v.options)
         if(!option.name.empty())

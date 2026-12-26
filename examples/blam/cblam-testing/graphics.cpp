@@ -30,6 +30,7 @@
 #include "game/save_state.h"
 #include "game/random.h"
 #include <nlohmann/json.hpp>
+#include <utf8cpp/utf8.h>
 #include <fstream>
 #include <filesystem>
 #include "game/game_mode.h"
@@ -849,8 +850,12 @@ i32 blam_main()
             if(arguments.count("game-variant") && !arguments.count("server"))
             {
                 auto const name = arguments["game-variant"].as<std::string>();
+                auto const& saved = e.subsystem_cast<GameTypes>().saved;
+                auto const  custom = std::ranges::find(saved, utf8::utf8to16(name), &gametypes::game_type::name);
                 if(auto index = variants::find(name))
                     variants::apply(e.subsystem_cast<GameSetup>(), *index);
+                else if(custom != saved.end())
+                    gametypes::apply(e.subsystem_cast<GameSetup>(), *custom, static_cast<libc_types::u16>(custom - saved.begin()));
                 else
                     cWarning("Unknown game variant {}", name);
             }

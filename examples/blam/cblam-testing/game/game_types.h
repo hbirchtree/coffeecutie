@@ -37,6 +37,15 @@ struct game_type
 /* Seeded from a built-in variant's type and limits */
 game_type from_variant(libc_types::u16 index, std::u16string name);
 
+/* Sets the game up as a saved one, `index` into GameTypes::saved */
+void apply(GameSetup& setup, game_type const& def, libc_types::u16 index);
+
+/* Spinners off their default that its games don't play yet */
+std::vector<std::string_view> not_played(game_type const& def);
+
+/* Its base type and limit, for the game type list */
+std::u16string description(game_type const& def);
+
 } // namespace gametypes
 
 struct GameTypes : compo::SubsystemBase
