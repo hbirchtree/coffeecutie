@@ -34,6 +34,9 @@ struct game_type
     libc_types::u16 value(std::string_view spinner) const;
 };
 
+/* Seeded from a built-in variant's type and limits */
+game_type from_variant(libc_types::u16 index, std::u16string name);
+
 } // namespace gametypes
 
 struct GameTypes : compo::SubsystemBase
@@ -61,3 +64,6 @@ struct GameTypes : compo::SubsystemBase
 
 /* Registers GameTypes and loads the saved ones */
 void alloc_game_types(compo::EntityContainer& e);
+
+/* The Xbox game type editor's hooks, in ui/ui_game_types.cpp; after alloc_game_setup_provider */
+void alloc_game_types_provider(compo::EntityContainer& e);

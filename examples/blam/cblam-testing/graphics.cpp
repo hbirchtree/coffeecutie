@@ -817,6 +817,7 @@ i32 blam_main()
             alloc_profile_provider(e);
             alloc_game_types(e);
             alloc_game_setup_provider(e);
+            alloc_game_types_provider(e);
 #if defined(FEATURE_ENABLE_Net)
             alloc_server_browser(e, e.subsystem_cast<NetworkConfig>().gateway_url, background_worker);
 #endif
