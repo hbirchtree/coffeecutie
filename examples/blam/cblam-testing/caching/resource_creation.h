@@ -81,6 +81,13 @@ inline bool decodes_bc(gfx::api& api)
 #endif
 }
 
+/* Without hardware BCn the uber shader's BC1 and BC3 units carry ETC2 */
+inline bool etc2_on_bc_units(gfx::api& api)
+{
+    auto const& tex = api.feature_info().texture.tex;
+    return tex.gl.etc2 && !tex.ext.s3tc && !tex.angle.s3tc;
+}
+
 /* The mirror and SSR samplers (bindings 18-20) fit beside the uber shader's
  * own (16 with BC, 12 without); the fragment limit, not the combined one, is
  * what a link checks */

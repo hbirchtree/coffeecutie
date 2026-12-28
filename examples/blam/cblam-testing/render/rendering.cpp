@@ -2716,6 +2716,7 @@ struct MeshRenderer
     void setup_textures(std::vector<gfx::sampler_definition_t>& samplers)
     {
         samplers.clear();
+        bool const etc2 = etc2_on_bc_units(*m_api);
 
         samplers.push_back(
             gleam::sampler_definition_t{
@@ -2731,7 +2732,8 @@ struct MeshRenderer
                 {"source_bc1"sv, 0},
                 bitm_cache
                     .template get_bucket<gfx::compat::texture_2da_t>(
-                        CompFmt(pix_fmt::BCn, comp_flags::BC1))
+                        etc2 ? CompFmt(pix_fmt::ETC2, typing::pixels::pix_flags::RGB)
+                             : CompFmt(pix_fmt::BCn, comp_flags::BC1))
                     .sampler});
         samplers.push_back(
             gleam::sampler_definition_t{
@@ -2747,7 +2749,8 @@ struct MeshRenderer
                 {"source_bc3"sv, 2},
                 bitm_cache
                     .template get_bucket<gfx::compat::texture_2da_t>(
-                        CompFmt(pix_fmt::BCn, comp_flags::BC3))
+                        etc2 ? CompFmt(pix_fmt::ETC2, typing::pixels::pix_flags::RGBA)
+                             : CompFmt(pix_fmt::BCn, comp_flags::BC3))
                     .sampler});
         samplers.push_back(
             gleam::sampler_definition_t{
@@ -2806,28 +2809,6 @@ struct MeshRenderer
                             PixDesc(pix_fmt::RG8), blam::bitm::type_t::tex_3d)
                         .sampler});
 #endif
-        if(m_api->feature_info().texture.tex.gl.etc2 &&
-           m_api->limits().textures.texture_units > 15)
-        {
-            samplers.push_back(
-                gleam::sampler_definition_t{
-                    typing::graphics::ShaderStage::Fragment,
-                    {"source_etc2_rgb"sv, 14},
-                    bitm_cache
-                        .template get_bucket<gfx::compat::texture_2da_t>(
-                            CompFmt(
-                                pix_fmt::ETC2, typing::pixels::pix_flags::RGB))
-                        .sampler});
-            samplers.push_back(
-                gleam::sampler_definition_t{
-                    typing::graphics::ShaderStage::Fragment,
-                    {"source_etc2_rgba"sv, 15},
-                    bitm_cache
-                        .template get_bucket<gfx::compat::texture_2da_t>(
-                            CompFmt(
-                                pix_fmt::ETC2, typing::pixels::pix_flags::RGBA))
-                        .sampler});
-        }
 #if GLEAM_MAX_VERSION >= 0x400 || GLEAM_MAX_VERSION_ES >= 0x320
         if(std::get<0>(m_api->api_version()) == 2)
             return;

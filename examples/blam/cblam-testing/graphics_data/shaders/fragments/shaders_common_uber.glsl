@@ -29,10 +29,6 @@ layout(location = 18, binding = 8) uniform sampler2DArray source_rgba8;
 #if USE_TEXTURE_3D == 1
 layout(location = 34, binding = 13) uniform sampler3D source_rg8_3d;
 #endif
-#if SUPPORT_ETC2 == 1
-layout(location = 32, binding = 13) uniform sampler2DArray source_etc2_rgb;
-layout(location = 33, binding = 14) uniform sampler2DArray source_etc2_rgba;
-#endif
 
 #if USE_REFLECTIONS == 1 && USE_ARRAY_CUBEMAP == 1
 layout(location = 19, binding = 9) uniform samplerCubeArray source_cube_bc1;
@@ -57,6 +53,8 @@ layout(constant_id = 3) const bool BC_SAMPLERS = true;
 /* Off where any discard turns off early Z for the whole draw (Adreno 3xx);
  * mirrors are not drawn there */
 layout(constant_id = 4) const bool MIRROR_CLIP = true;
+/* On where there is no hardware BCn: ETC2 is bound in BC1's and BC3's place */
+layout(constant_id = 5) const bool ETC2_SAMPLERS = false;
 layout(location = 35, binding = 18) uniform sampler2D mirror_map;
 /* Screen-space reflections from the last frame's opaque world: its colour,
  * depth and view-projection; x of ssr_params turns them on, y is 1 for
@@ -453,12 +451,10 @@ vec4 get_color_explicit_with_offset(in uint map_id, in int tex_id, in vec2 offse
         return fetch_map(source_rgba4, c).bgra;
     else if(source == TEX_RGBA8)
         return fetch_map(source_rgba8, c).bgra;
-#if SUPPORT_ETC2 == 1
-    else if(source == TEX_ETC2_RGB)
-        return fetch_map(source_etc2_rgb, c);
-    else if(source == TEX_ETC2_RGBA)
-        return fetch_map(source_etc2_rgba, c);
-#endif
+    else if(ETC2_SAMPLERS && source == TEX_ETC2_RGB)
+        return fetch_map(source_bc1, c);
+    else if(ETC2_SAMPLERS && source == TEX_ETC2_RGBA)
+        return fetch_map(source_bc3, c);
     return vec4(vec3(1), 1);
 }
 
