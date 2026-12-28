@@ -316,6 +316,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     /* The provider row being drawn in place of the widgets' own text */
     UIDataSource::extra_row_t const* m_row_override{nullptr};
     UIScreen::frame_t const*         m_drawn_frame{nullptr}; /*!< Top of the screen being drawn */
+    UIScreen const*                  m_drawn_screen{nullptr};
 
     /* hudg's button icons, drawn for "%a-button" style tokens in text */
     struct button_icon_t
@@ -482,7 +483,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     .origin = layout.origin,
                     .frame  = layout.origin,
                     .index  = focused.value_or(0),
-                    .told   = describes_focus(el) ? focused : std::nullopt,
+                    .told   = describes_focus(el) ? focused
+                              : focused             ? spinner_choice(el, *focused)
+                                                    : std::nullopt,
                     .list   = described,
                     .item   = described ? std::optional<u16>(described->get()) : std::nullopt,
                     .row    = described != nullptr,
@@ -617,6 +620,36 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                           input.function == input_t::multiplayer_type_menu_update_desc ||
                           input.function == input_t::difficulty_menu_update_desc;
                });
+    }
+
+    /* A spinner menu's description has a string to each choice, row after row */
+    std::optional<u16> spinner_choice(UIElementItem const& menu, u16 focused)
+    {
+        u16 at = 0;
+        for(auto const& [i, row] : stl_types::const_enumerate(menu.children))
+        {
+            auto const* item = find_item(row);
+            if(!item)
+                continue;
+            UIElementItem const* spinner = nullptr;
+            for(auto child : item->children)
+                if(auto const* inner = find_item(child);
+                   inner && inner->ui_element->widget_type == blam::ui_element::widget_type_t::spinner_list)
+                    spinner = inner;
+            if(!spinner)
+                continue;
+            /* One string to a value in the map's own list, one to a generated list */
+            auto const choices = std::max<size_t>(spinner->text_strings.size(), 1);
+            if(i != focused)
+            {
+                at += static_cast<u16>(choices);
+                continue;
+            }
+            u16 const value = spinner->text_strings.empty() ? 0 : spinner_get(m_drawn_screen, *spinner);
+            /* Choices added past the map's own have no description */
+            return value < choices ? static_cast<u16>(at + value) : std::numeric_limits<u16>::max();
+        }
+        return std::nullopt;
     }
 
     static bool has_flag(UIElementItem const& el, blam::ui_element::flags_t f)
@@ -2654,6 +2687,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         std::set<UIElementItem const*> hidden; /* A page's list's own rows */
         UIScreen::frame_t const* top = screen && !screen->stack.empty() ? &screen->stack.back() : nullptr;
         m_drawn_frame                = top;
+        m_drawn_screen               = screen;
         std::vector<f32> tops; /* Every widget's top, for what lies below a list */
         auto visit = [&](UIElementItem& el,
                 Vecf2                min,
