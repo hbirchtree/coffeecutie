@@ -1676,9 +1676,18 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     {
         if(dt <= 0.f)
             return;
+        auto const& game       = p.template subsystem<GameState>();
+        bool const  no_shields = game.kind == GameState::kind_t::multiplayer && !game.shields;
         for(auto unit : p.template select<BipedStatus>())
         {
             auto& status = unit.template get<BipedStatus>();
+            /* A game type without shields: players have none */
+            if(no_shields && status.max_shield != 0.f && p.template get<PlayerInfo>(unit.id()))
+            {
+                status.max_shield = 0.f;
+                status.shield     = 0.f;
+                tell(p, unit.id(), status);
+            }
             status.recent_shield = std::max(status.recent_shield - dt / recent_fade, 0.f);
             status.recent_body   = std::max(status.recent_body - dt * recent_body_fade, 0.f);
             status.felled        = std::max(status.felled - dt, 0.f);
