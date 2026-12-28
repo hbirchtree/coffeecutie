@@ -1239,12 +1239,14 @@ struct ResourceLoader
         i16 const  section =
             p.template subsystem<BSPCache<Ver>>().active_section;
 
-        /* A variant's extra Scorpions: the allowed tank placement nearest
-         * each team's flag base */
-        std::set<u32> extra_tanks;
+        /* A Scorpion set: the allowed tank placement nearest each team's flag base */
+        [[maybe_unused]] auto const&   setup    = p.template subsystem<GameSetup>();
+        [[maybe_unused]] auto const    vehicles = vehicle_set(setup);
+        [[maybe_unused]] std::set<u32> tanks;
         if constexpr(std::is_same_v<T, blam::scn::vehicle_spawn>)
-            if(multiplayer && scorpions_wanted(p.template subsystem<GameSetup>()))
-                extra_tanks = tanks_by_base(files, palette, instances, p.template subsystem<GameSetup>().game_type);
+            if(multiplayer && vehicles == scorpion_set)
+                tanks = tanks_by_base(files, palette, instances, setup.game_type);
+        [[maybe_unused]] u32 vehicles_placed = 0;
         for(u32 i = 0; i < instances.size(); ++i)
         {
             auto const net_id = SpawnObjectEvent::scenario_net_id(group_id, i);
@@ -1263,12 +1265,17 @@ struct ResourceLoader
                 continue;
             /* A multiplayer map's vehicles are each in some game types' sets */
             if constexpr(std::is_same_v<T, blam::scn::vehicle_spawn>)
-                if(multiplayer &&
-                   !spawn_points::vehicle_in(instance.spawn_flags, p.template subsystem<GameSetup>().game_type) &&
-                   !extra_tanks.contains(i))
+            {
+                if(multiplayer && !in_vehicle_set(vehicles, instance.spawn_flags, setup.game_type, (*entry)[0], magic) &&
+                   !tanks.contains(i))
                     continue;
+                vehicles_placed++;
+            }
             raise_spawn((*entry)[0], instance.pos, net_id);
         }
+        if constexpr(std::is_same_v<T, blam::scn::vehicle_spawn>)
+            if(multiplayer && vehicles)
+                cDebug("Vehicle set {}: {} of {} vehicles placed", *vehicles, vehicles_placed, instances.size());
     }
 
     void raise_spawn(
@@ -2708,12 +2715,43 @@ struct ResourceLoader
         return out;
     }
 
-    /* A variant asking for the map's Scorpions on top of its vehicle set */
-    static bool scorpions_wanted(GameSetup const& setup)
+    /* The game type's vehicle set spinner: ALL, NONE, WARTHOG, GHOST,
+     * SCORPION; none for the type's default set */
+    static constexpr int scorpion_set = 4;
+    static std::optional<int> vehicle_set(GameSetup const& setup)
     {
-        return std::any_of(setup.variant_options.begin(), setup.variant_options.end(), [](auto const& option) {
-            return option.first == "scorpions" && option.second != "0";
-        });
+        std::optional<int> out;
+        for(auto const* from : {&setup.variant_options, &setup.options})
+            for(auto const& [key, value] : *from)
+                if(key == "vehicle_set")
+                    out = std::atoi(value.c_str());
+        return out;
+    }
+
+    /* Scorpions come by tanks_by_base; the rest by their vehicle type, as
+     * protected maps keep no names */
+    bool in_vehicle_set(
+        std::optional<int>                                 set,
+        blam::scn::vehicle_spawn::multiplayer_spawn_flags_t flags,
+        GameSetup::game_type_t                             type,
+        blam::tagref_t const&                              ref,
+        blam::map_ptr const&                               magic)
+    {
+        if(!set)
+            return spawn_points::vehicle_in(flags, type);
+        if(!spawn_points::vehicle_allowed(flags, type))
+            return false;
+        switch(*set)
+        {
+        case 0:
+            return true;
+        case 2:
+            return vehicle_type(ref, magic) == VehicleDrive::human_jeep;
+        case 3:
+            return vehicle_type(ref, magic) == VehicleDrive::alien_scout;
+        default:
+            return false;
+        }
     }
 
     /* Of the tank placements the game type allows, the nearest to each
@@ -2726,7 +2764,8 @@ struct ResourceLoader
         std::vector<u32> tanks;
         for(u32 i = 0; i < instances.size(); ++i)
             if(auto const* entry = instances[i].ref.resolve(palette);
-               entry && spawn_points::vehicle_allowed(instances[i].spawn_flags, type) && is_tank((*entry)[0], magic))
+               entry && spawn_points::vehicle_allowed(instances[i].spawn_flags, type) &&
+               vehicle_type((*entry)[0], magic) == VehicleDrive::human_tank)
                 tanks.push_back(i);
         std::vector<Vecf3> bases;
         if(auto const* scenario = files.container.scenario().value_or(nullptr))
@@ -2748,15 +2787,15 @@ struct ResourceLoader
         return out;
     }
 
-    /* A tank by its vehicle type, as protected maps keep no names */
-    bool is_tank(blam::tagref_t const& ref, blam::map_ptr const& magic)
+    std::optional<VehicleDrive::type_t> vehicle_type(blam::tagref_t const& ref, blam::map_ptr const& magic)
     {
         auto tag = index.find(ref.tag_id);
         if(!ref.valid() || tag == index.end())
-            return false;
+            return std::nullopt;
         auto vehicle = (*tag).template data<blam::scn::vehicle>(magic);
-        return vehicle.has_value() &&
-               static_cast<VehicleDrive::type_t>(vehicle.value()[0].vehicle_type) == VehicleDrive::human_tank;
+        if(!vehicle.has_value())
+            return std::nullopt;
+        return static_cast<VehicleDrive::type_t>(vehicle.value()[0].vehicle_type);
     }
 
     /*! A vehi tag's speeds and turning, from Halo's 30 Hz ticks */

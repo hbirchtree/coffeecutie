@@ -150,8 +150,7 @@ struct MultiplayerController
         m_last_spot.clear();
         m_deaths.clear();
         /* Lives and respawn growth are the engine's, by the variant's word */
-        auto const option = [&setup](std::string_view name) {
-            f32 out = 0.f;
+        auto const option = [&setup](std::string_view name, f32 out = 0.f) {
             for(auto const* from : {&setup.variant_options, &setup.options})
                 for(auto const& [key, value] : *from)
                     if(key == name)
@@ -163,6 +162,12 @@ struct MultiplayerController
         state.player_health = option("health") > 0.f ? option("health") : 1.f;
         m_rally             = option("rally") != 0.f;
         state.unseen     = static_cast<GameState::unseen_t>(std::clamp(static_cast<i32>(option("unseen")), 0, 2));
+        state.shields    = option("shields", 1.f) != 0.f;
+        m_suicide_penalty = option("suicide_penalty", penalty_delay);
+        m_growth          = option("respawn_growth");
+        m_odd_man_out     = option("odd_man_out") != 0.f;
+        m_extra.clear();
+        m_odd_man.reset();
         m_vm.reset();
         m_local_vm.reset();
         m_seen.clear();
@@ -635,10 +640,27 @@ struct MultiplayerController
         bool const suicide = kill.killer == kill.player;
         bool const betrayal = !suicide && state.teams && killer && victim && killer->team >= 0 &&
                               killer->team == victim->team;
+        /* Respawn growth: each death adds to the wait, each kill takes off */
+        if(m_growth > 0.f)
+        {
+            m_extra[kill.player] += m_growth;
+            if(killer && !suicide && !betrayal)
+                m_extra[kill.killer] = std::max(m_extra[kill.killer] - m_growth, 0.f);
+        }
+        f32 const penalty = suicide ? m_suicide_penalty : betrayal ? penalty_delay : 0.f;
         if(m_lives <= 0 || deaths < m_lives)
-            m_waiting[kill.unit] = m_respawn_delay + (suicide || betrayal ? penalty_delay : 0.f);
-        else
+        {
+            m_waiting[kill.unit] = m_respawn_delay + m_extra[kill.player] + penalty;
+            cDebug("Player {} respawns in {} s (growth {} s, penalty {} s)",
+                   kill.player, m_waiting[kill.unit], m_extra[kill.player], penalty);
+        } else
             last_standing(state);
+        /* Odd man out: the last to die waits on someone else dying */
+        if(m_odd_man_out && m_odd_man != kill.player)
+        {
+            m_odd_man = kill.player;
+            cDebug("Player {} is the odd man out", kill.player);
+        }
         if(m_game)
         {
             GameEvent     ev{.type = GameEvent::KillFeed};
@@ -706,8 +728,9 @@ struct MultiplayerController
                 it = m_waiting.erase(it);
                 continue;
             }
-            auto const spot = (it->second -= dt) > 0.f ? spawn_points::spot_t{}
-                                                       : spot_for(p, state, files, *info);
+            bool const odd  = m_odd_man == info->player_idx && state.players.size() > 1;
+            auto const spot = (it->second -= dt) > 0.f || odd ? spawn_points::spot_t{}
+                                                              : spot_for(p, state, files, *info);
             if(!spot)
             {
                 ++it;
@@ -840,7 +863,7 @@ struct MultiplayerController
     }
 
     static constexpr f32 default_delay = 3.f;  /* s, until the rules say */
-    static constexpr f32 penalty_delay = 2.f;  /* s more after a suicide or betrayal */
+    static constexpr f32 penalty_delay = 2.f;  /* s more after a betrayal, or a suicide by default */
     static constexpr f32 kill_memory   = 30.f; /* s of kill times kept for kills_within */
 
     struct seen_t
@@ -887,6 +910,11 @@ struct MultiplayerController
     std::vector<Vecf3>         m_claimed;   /*!< Start points given out this frame */
     std::map<u32, i32>         m_deaths;    /*!< Each player's deaths this game */
     i32                        m_lives{0};  /*!< Each player's; 0 for no limit */
+    f32                        m_suicide_penalty{penalty_delay};
+    f32                        m_growth{0.f}; /*!< s added per death, taken off per kill */
+    std::map<u32, f32>         m_extra;       /*!< Each player's growth so far */
+    bool                       m_odd_man_out{false};
+    std::optional<u32>         m_odd_man;
 };
 
 /* A line for one seat comes from its column when the screen is split in

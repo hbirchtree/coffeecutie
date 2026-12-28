@@ -132,12 +132,12 @@ std::vector<spinner_t> const spinners = {
     {"laps_to_win_spinner", 1, true, game_type_t::race}, /* 3 */
     {"number_of_lives_spinner", 0, true},
     {"maximum_health_spinner", 1, true}, /* 100% */
-    {"shields_spinner", 0, false},
+    {"shields_spinner", 0, true},
     {"respawn_time_spinner", 0, true},
-    {"respawn_time_growth_spinner", 0, false},
-    {"odd_man_out_spinner", 1, false},
+    {"respawn_time_growth_spinner", 0, true},
+    {"odd_man_out_spinner", 1, true},
     {"invisible_players_spinner", 1, true},
-    {"suicide_penalty_spinner", 0, false},
+    {"suicide_penalty_spinner", 0, true},
     {"item_options_infinite_grenades_spinner", 1, false},
     {"item_options_vehicle_set_spinner", 0, true},
     {"item_options_weapon_set_spinner", 0, true},
@@ -232,12 +232,18 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
         option("health", percent / 100.f);
     auto const delay = pick(seconds, v("respawn_time_spinner"));
     option("respawn_delay", delay > 0 ? delay : instant_respawn);
+    option("respawn_growth", pick(seconds, v("respawn_time_growth_spinner")));
+    option("suicide_penalty", pick(seconds, v("suicide_penalty_spinner")));
+    if(v("odd_man_out_spinner") == yes)
+        option("odd_man_out", 1);
+    if(v("shields_spinner") == no)
+        option("shields", 0);
     if(v("invisible_players_spinner") == yes)
         option("unseen", 1);
     if(v("indicator_options_players_on_radar_spinner") == no)
         option("no_tracker", 1);
-    if(v("item_options_vehicle_set_spinner") == 4)
-        option("scorpions", 1);
+    /* ALL, NONE, WARTHOG, GHOST, SCORPION */
+    option("vehicle_set", std::min<u16>(v("item_options_vehicle_set_spinner"), 4));
     setup.weapon_set = std::string(weapon_sets[std::min<size_t>(v("item_options_weapon_set_spinner"), weapon_sets.size() - 1)]);
     /* Generic: pistol and assault rifle, or the weapon set's with a pistol */
     if(v("item_options_starting_equipment_spinner") == 1)
@@ -263,8 +269,6 @@ std::vector<std::string_view> not_played(game_type const& def)
         std::erase(out, "trait_with_ball_spinner");
     if(def.type == game_type_t::race && def.value("race_type_spinner") == 1)
         out.push_back("race_type_spinner");
-    if(auto const vehicles = def.value("item_options_vehicle_set_spinner"); vehicles != 0 && vehicles != 4)
-        out.push_back("item_options_vehicle_set_spinner");
     if(auto const set = def.value("item_options_weapon_set_spinner"); set > 0 && set < weapon_sets.size() && weapon_sets[set].empty())
         out.push_back("item_options_weapon_set_spinner");
     return out;
