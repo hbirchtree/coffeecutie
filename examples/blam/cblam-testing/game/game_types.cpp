@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <filesystem>
 #include <span>
 
@@ -61,13 +60,47 @@ score_t score_of(game_type_t type)
     }
 }
 
-u16 nearest(std::span<int const> choices, int value)
+/* The columns of variants::all's rows */
+std::span<std::string_view const> rule_spinners(game_type_t type)
 {
-    u16 best = 0;
-    for(u16 i = 0; i < choices.size(); ++i)
-        if(std::abs(choices[i] - value) < std::abs(choices[best] - value))
-            best = i;
-    return best;
+    static constexpr std::array<std::string_view, 5> slayer{
+        "death_bonus_spinner", "kill_in_order_spinner", "kill_penalty_spinner", "kills_to_win_spinner", "team_play_spinner"};
+    static constexpr std::array<std::string_view, 8> oddball{
+        "trait_with_ball_spinner", "trait_without_ball_spinner", "speed_with_ball_spinner", "ball_type_spinner",
+        "random_start_spinner", "ball_spawn_count_spinner", "score_to_win_spinner", "team_play_spinner"};
+    static constexpr std::array<std::string_view, 5> ctf{
+        "assault_spinner", "single_flag_spinner", "flag_must_reset_spinner", "flag_at_home_spinner", "captures_to_win_spinner"};
+    static constexpr std::array<std::string_view, 3> koth{
+        "koth_moving_hill_spinner", "koth_score_to_win_spinner", "koth_team_play_spinner"};
+    static constexpr std::array<std::string_view, 4> race{
+        "team_scoring_spinner", "race_type_spinner", "laps_to_win_spinner", "team_play_spinner"};
+    switch(type)
+    {
+    case game_type_t::oddball:
+        return oddball;
+    case game_type_t::ctf:
+        return ctf;
+    case game_type_t::koth:
+        return koth;
+    case game_type_t::race:
+        return race;
+    default:
+        return slayer;
+    }
+}
+constexpr std::array<std::string_view, 15> common_spinners{
+    "number_of_lives_spinner", "maximum_health_spinner", "shields_spinner", "respawn_time_spinner",
+    "respawn_time_growth_spinner", "odd_man_out_spinner", "invisible_players_spinner", "suicide_penalty_spinner",
+    "item_options_infinite_grenades_spinner", "item_options_vehicle_set_spinner", "item_options_weapon_set_spinner",
+    "item_options_starting_equipment_spinner", "indicator_options_radar display_spinner",
+    "indicator_options_players_on_radar_spinner", "indicator_options_friends_on_screen_spinner"};
+
+/* INSTANT: no wait past the death camera's, s */
+constexpr int instant_respawn = 3;
+
+bool juggernaut(game_type const& def)
+{
+    return def.type == game_type_t::oddball && def.value("ball_type_spinner") == 2;
 }
 
 } // namespace
@@ -125,48 +158,15 @@ u16 game_type::value(std::string_view spinner) const
 game_type from_variant(u16 index, std::u16string name)
 {
     game_type def{.name = std::move(name)};
-    if(index >= variants::all.size())
+    if(index >= variants::all.size() || variants::all[index].type == game_type_t::infection)
         return def;
     auto const& v = variants::all[index];
-    def.type      = v.type == game_type_t::infection ? game_type_t::slayer : v.type;
-    auto set      = [&def](std::string_view spinner, u16 choice) { def.values[std::string(spinner)] = choice; };
-    for(auto const& [key, text] : v.options)
-    {
-        auto const number = text == "true" ? 1.f : std::strtof(std::string(text).c_str(), nullptr);
-        auto const n      = static_cast<int>(number);
-        if(key == "score_limit")
-        {
-            auto const score = score_of(def.type);
-            set(score.spinner, nearest(score.choices, (n + score.scale / 2) / score.scale));
-        } else if(key == "lives")
-            set("number_of_lives_spinner", nearest(lives, n));
-        else if(key == "unseen" && n == 1)
-            set("invisible_players_spinner", yes);
-        else if(key == "no_tracker" && n != 0)
-            set("indicator_options_players_on_radar_spinner", no);
-        else if(key == "health")
-            set("maximum_health_spinner", nearest(health_percent, static_cast<int>(number * 100.f)));
-        else if(key == "rally" && n != 0)
-            set("race_type_spinner", 2);
-        else if(key == "ball_type")
-            set("ball_type_spinner", static_cast<u16>(std::clamp(n, 0, 2)));
-        else if(key == "moving_hill" && n != 0)
-            set("koth_moving_hill_spinner", yes);
-        else if(key == "single_flag" && n != 0)
-            set("assault_spinner", yes);
-        else if(key == "flag_at_home" && n != 0)
-            set("flag_at_home_spinner", yes);
-        else if(key == "respawn_delay")
-            set("respawn_time_spinner", nearest(seconds, n));
-        else if(key == "scorpions" && n != 0)
-            set("item_options_vehicle_set_spinner", 4);
-    }
-    if(auto at = std::ranges::find(weapon_sets, v.weapon_set); !v.weapon_set.empty() && at != weapon_sets.end())
-        set("item_options_weapon_set_spinner", static_cast<u16>(at - weapon_sets.begin()));
-    if(v.weapons[0] == variants::pistol && v.weapons[1] == variants::rifle && v.grenades == 2)
-        set("item_options_starting_equipment_spinner", 1);
-    if(v.key.starts_with("team_"))
-        set(def.type == game_type_t::koth ? "koth_team_play_spinner" : "team_play_spinner", yes);
+    def.type      = v.type;
+    auto const rules = rule_spinners(def.type);
+    for(size_t i = 0; i < rules.size(); ++i)
+        def.values[std::string(rules[i])] = v.rules[i];
+    for(size_t i = 0; i < common_spinners.size(); ++i)
+        def.values[std::string(common_spinners[i])] = v.common[i];
     return def;
 }
 
@@ -186,7 +186,11 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     setup.start_grenades = -1;
     setup.weapon_set.clear();
     auto const score = score_of(def.type);
-    option("score_limit", pick(score.choices, v(score.spinner)) * score.scale);
+    /* Juggernaut plays to kills */
+    if(juggernaut(def))
+        option("kill_limit", pick(score.choices, v(score.spinner)));
+    else
+        option("score_limit", pick(score.choices, v(score.spinner)) * score.scale);
     setup.team_play = v("team_play_spinner") == yes;
     switch(def.type)
     {
@@ -197,8 +201,11 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
             option("single_flag", "true");
         if(minutes > 0)
             option("single_flag_time", minutes * 60);
-        option("flag_at_home", v("flag_at_home_spinner") == yes);
-        option("flag_must_reset", v("flag_must_reset_spinner") == yes);
+        /* NO leaves --ctf-flag-* their say */
+        if(v("flag_at_home_spinner") == yes)
+            option("flag_at_home", "true");
+        if(v("flag_must_reset_spinner") == yes)
+            option("flag_must_reset", "true");
         break;
     }
     case game_type_t::koth:
@@ -208,6 +215,9 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
         break;
     case game_type_t::oddball:
         option("ball_type", v("ball_type_spinner"));
+        /* An invisible juggernaut is Stalker's unseen "it" */
+        if(juggernaut(def) && v("trait_with_ball_spinner") == 1)
+            option("unseen", 2);
         break;
     case game_type_t::race:
         if(v("race_type_spinner") == 2)
@@ -220,9 +230,8 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
         option("lives", n);
     if(auto const percent = pick(health_percent, v("maximum_health_spinner")); percent != 100)
         option("health", percent / 100.f);
-    /* INSTANT keeps the rules' own short delay */
-    if(auto const delay = pick(seconds, v("respawn_time_spinner")); delay > 0)
-        option("respawn_delay", delay);
+    auto const delay = pick(seconds, v("respawn_time_spinner"));
+    option("respawn_delay", delay > 0 ? delay : instant_respawn);
     if(v("invisible_players_spinner") == yes)
         option("unseen", 1);
     if(v("indicator_options_players_on_radar_spinner") == no)
@@ -230,9 +239,14 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     if(v("item_options_vehicle_set_spinner") == 4)
         option("scorpions", 1);
     setup.weapon_set = std::string(weapon_sets[std::min<size_t>(v("item_options_weapon_set_spinner"), weapon_sets.size() - 1)]);
+    /* Generic: pistol and assault rifle, or the weapon set's with a pistol */
     if(v("item_options_starting_equipment_spinner") == 1)
     {
-        setup.start_weapons  = {std::string(variants::pistol), std::string(variants::rifle)};
+        setup.start_weapons = {std::string(variants::pistol), std::string(variants::rifle)};
+        if(!setup.weapon_set.empty())
+            setup.start_weapons = {setup.weapon_set, std::string(variants::pistol)};
+        if(setup.weapon_set == variants::pistol)
+            setup.start_weapons.pop_back();
         setup.start_grenades = 2;
     }
 }
@@ -244,7 +258,9 @@ std::vector<std::string_view> not_played(game_type const& def)
         if((!spinner.type || spinner.type == def.type) && def.value(spinner.name) != spinner.fallback)
             if(!spinner.played)
                 out.push_back(spinner.name);
-    /* Some choices of played ones */
+    /* Some choices of played ones, and Stalker's invisible juggernaut */
+    if(juggernaut(def) && def.value("trait_with_ball_spinner") == 1)
+        std::erase(out, "trait_with_ball_spinner");
     if(def.type == game_type_t::race && def.value("race_type_spinner") == 1)
         out.push_back("race_type_spinner");
     if(auto const vehicles = def.value("item_options_vehicle_set_spinner"); vehicles != 0 && vehicles != 4)
@@ -260,9 +276,10 @@ std::u16string description(game_type const& def)
     constexpr std::array<std::string_view, 5> units{"CAPTURES", "MINUTES", "KILLS", "MINUTES", "LAPS"};
     auto const type  = std::min<size_t>(static_cast<size_t>(def.type), types.size() - 1);
     auto const score = score_of(def.type);
+    auto const unit  = juggernaut(def) ? std::string_view("KILLS") : units[type];
     auto const limit = score.choices[std::min<size_t>(def.value(score.spinner), score.choices.size() - 1)];
     auto const team  = def.type == game_type_t::koth ? def.value("koth_team_play_spinner") : def.value("team_play_spinner");
-    auto text = fmt::format("{}\n{} {} TO WIN{}", types[type], limit, units[type], def.type != game_type_t::ctf && team == yes ? "\nTEAM PLAY" : "");
+    auto text = fmt::format("{}\n{} {} TO WIN{}", types[type], limit, unit, def.type != game_type_t::ctf && team == yes ? "\nTEAM PLAY" : "");
     return utf8::utf8to16(text);
 }
 
