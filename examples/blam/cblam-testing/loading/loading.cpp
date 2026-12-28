@@ -3796,7 +3796,7 @@ struct ResourceLoader
                 continue;
             u16 const most = static_cast<u16>(std::max<i16>(grenades.value()[i].maximum_count, 0));
             u16 const left = !multiplayer               ? counts[i]
-                             : setup.start_grenades >= 0 ? static_cast<u16>(setup.start_grenades)
+                             : setup.start_grenades >= 0 ? (i == 0 ? static_cast<u16>(setup.start_grenades) : u16(0))
                                                          : static_cast<u16>(std::max<i16>(
                                                                grenades.value()[i].multiplayer_spawn_default, 0));
             equip.equipment.push_back({

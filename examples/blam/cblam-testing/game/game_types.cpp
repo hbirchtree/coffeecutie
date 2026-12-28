@@ -245,7 +245,7 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     /* ALL, NONE, WARTHOG, GHOST, SCORPION */
     option("vehicle_set", std::min<u16>(v("item_options_vehicle_set_spinner"), 4));
     setup.weapon_set = std::string(weapon_sets[std::min<size_t>(v("item_options_weapon_set_spinner"), weapon_sets.size() - 1)]);
-    /* Generic: pistol and assault rifle, or the weapon set's with a pistol */
+    /* Generic: pistol and assault rifle, or the weapon set's with a pistol; 4 frags */
     if(v("item_options_starting_equipment_spinner") == 1)
     {
         setup.start_weapons = {std::string(variants::pistol), std::string(variants::rifle)};
@@ -253,7 +253,7 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
             setup.start_weapons = {setup.weapon_set, std::string(variants::pistol)};
         if(setup.weapon_set == variants::pistol)
             setup.start_weapons.pop_back();
-        setup.start_grenades = 2;
+        setup.start_grenades = 4;
     }
 }
 
