@@ -387,10 +387,15 @@ void GameSetup::start_frame(ContainerProxy&, time_point const&)
         if(!name)
             return;
         Coffee::Logging::cDebug("UI: starting {}", map);
-        if(auto const& types = m_container.subsystem_cast<GameTypes>(); custom && *custom < types.saved.size() && !coop && map != "ui")
-            if(auto const unplayed = gametypes::not_played(types.saved[*custom]); !unplayed.empty())
-                Coffee::Logging::cDebug(
-                    "Game type {}: not played yet: {}", utf8::utf16to8(types.saved[*custom].name), fmt::join(unplayed, ", "));
+        auto const& types = m_container.subsystem_cast<GameTypes>();
+        auto const  def   = custom && *custom < types.saved.size() ? std::optional(types.saved[*custom])
+                            : variant < variants::all.size()       ? std::optional(gametypes::from_variant(variant, {}))
+                                                                   : std::nullopt;
+        if(def && !coop && map != "ui")
+            if(auto const unplayed = gametypes::not_played(*def); !unplayed.empty())
+                Coffee::Logging::cDebug("Game type {}: not played yet: {}",
+                                        custom ? utf8::utf16to8(def->name) : std::string(variants::all[variant].key),
+                                        fmt::join(unplayed, ", "));
         /* The profile playing remembers where it got to */
         if(auto at = std::find(campaign_maps.begin(), campaign_maps.end(), map); at != campaign_maps.end())
         {

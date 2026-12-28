@@ -34,7 +34,7 @@ struct game_type
     libc_types::u16 value(std::string_view spinner) const;
 };
 
-/* Seeded from a built-in variant's type and limits */
+/* A built-in variant's spinners, as variants::all has them */
 game_type from_variant(libc_types::u16 index, std::u16string name);
 
 /* Sets the game up as a saved one, `index` into GameTypes::saved */
