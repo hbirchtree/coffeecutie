@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <unordered_map>
 
 #include "rhi_debug.h"
@@ -98,7 +99,7 @@ struct shader_t
     std::vector<std::string_view> glsl_sources(std::string& defines) const
     {
         std::string_view source(m_data.data(), m_data.size());
-        if(m_constants.empty())
+        if(m_constants.empty() && m_unused_samplers.empty())
             return {source};
         for(auto const& [name, value] : m_constants)
             defines += "#define " + name + " " + value + "\n";
@@ -108,11 +109,67 @@ struct shader_t
             cut = source.find('\n');
             cut = cut == std::string_view::npos ? source.size() : cut + 1;
         }
-        return {source.substr(0, cut), defines, source.substr(cut)};
+        std::vector<std::string_view> out{source.substr(0, cut), {}};
+        auto dropped = unused_declarations(source, defines);
+        std::sort(dropped.begin(), dropped.end());
+        for(auto const& [begin, end] : dropped)
+        {
+            out.push_back(source.substr(cut, begin - cut));
+            cut = end;
+        }
+        out.push_back(source.substr(cut));
+        out[1] = defines;
+        return out;
+    }
+
+    /* Where m_unused_samplers are declared. Their dead code is pointed at
+     * another sampler of the type; without one the declaration stays */
+    std::vector<std::pair<size_t, size_t>> unused_declarations(
+        std::string_view source, std::string& defines) const
+    {
+        struct declaration_t
+        {
+            std::string_view type, name;
+            size_t           begin, end;
+        };
+        std::vector<declaration_t> samplers;
+        for(size_t begin = 0; !m_unused_samplers.empty() && begin < source.size();)
+        {
+            size_t const end  = std::min(source.find('\n', begin), source.size() - 1) + 1;
+            auto const   line = source.substr(begin, end - begin);
+            size_t const type = line.find("sampler"), stop = line.find(';');
+            if(line.starts_with("layout(") && line.find(" uniform ") < type && type < stop &&
+               stop != std::string_view::npos)
+            {
+                size_t const name = line.find(' ', type) + 1;
+                samplers.push_back({line.substr(type, name - 1 - type), line.substr(name, stop - name), begin, end});
+            }
+            begin = end;
+        }
+        auto const unused = [this](declaration_t const& s) {
+            return std::find(m_unused_samplers.begin(), m_unused_samplers.end(), s.name) != m_unused_samplers.end();
+        };
+        std::vector<std::pair<size_t, size_t>> out;
+        for(auto const& sampler : samplers)
+        {
+            if(!unused(sampler))
+                continue;
+            auto const other = std::find_if(samplers.begin(), samplers.end(), [&](declaration_t const& s) {
+                return s.type == sampler.type && !unused(s);
+            });
+            if(other == samplers.end())
+                continue;
+            defines += fmt::format("#define {} {}\n", sampler.name, other->name);
+            out.emplace_back(sampler.begin, sampler.end);
+        }
+        return out;
     }
 
     semantic::Span<const char> m_data;
     constants_t                m_constants;
+    /* GLSL samplers the constants leave without a use: Adreno 540 gives them
+     * slots all the same, and slots past 15 wrap onto others' filtering */
+    std::vector<std::string_view> m_unused_samplers;
     std::string_view           m_entrypoint;
     hnd                        m_handle;
     shader_format_t            m_format{shader_format_t::source};
@@ -441,9 +498,12 @@ struct program_t
         auto             sources = stage_info.glsl_sources(defines);
         std::string      highp_body;
         constexpr std::string_view mediump = "precision mediump float;";
-        if(auto& body = sources.back();
-           m_highp_floats && body.find(mediump) != std::string_view::npos)
+        if(auto it = std::find_if(sources.begin(), sources.end(), [&](auto const& s) {
+               return s.find(mediump) != std::string_view::npos;
+           });
+           m_highp_floats && it != sources.end())
         {
+            auto& body = *it;
             highp_body = std::string(body);
             highp_body.replace(
                 highp_body.find(mediump), mediump.size(), "precision highp float;");
