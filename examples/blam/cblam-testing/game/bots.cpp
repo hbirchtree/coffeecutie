@@ -94,14 +94,26 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         f32                  swap_wait{0.f};   /*!< s before it swaps again */
         f32                  search_in{0.f};   /*!< s to the next look for a gun */
         std::optional<Vecf3> pickup;           /*!< A gun on the ground, while both of its own are dry */
-        bool                 use_held{false};
-        std::mt19937         rng;
+        struct errand_t
+        {
+            u64   item{0};
+            Vecf3 at{};
+            bool  take{false}; /*!< A gun taken by holding use, not walked over */
+            f32   there{0.f};  /*!< s it has stood at it */
+        };
+        std::optional<errand_t> errand;          /*!< Something worth fetching */
+        f32                     errand_in{0.f};  /*!< s to the next look for one */
+        f32                     errand_left{0.f}; /*!< s before it is given up */
+        std::map<u64, f32>      given_up;        /*!< Items not to try again, by the clock */
+        std::map<u32, f32>      visited;         /*!< When it was last at each of m_spots */
+        std::mt19937            rng;
     };
 
     void start_restricted(Proxy& p, time_point const& t)
     {
         f32 const dt = m_last ? std::clamp(std::chrono::duration<f32>(t - *m_last).count(), 0.f, .1f) : 0.f;
         m_last       = t;
+        m_clock += dt;
         if(p.template subsystem<NetworkState>().replica)
             return;
         bool any = false;
@@ -152,6 +164,9 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         Vecf3 const eye     = cam.camera.position;
         Vecf3 const forward = cam.camera_.cached.forward;
         auto        uniform = [&brain](f32 lo, f32 hi) { return std::uniform_real_distribution<f32>(lo, hi)(brain.rng); };
+        for(u32 i = 0; i < m_spots.size(); i++)
+            if(glm::distance(m_spots[i], model.position) < spot_size)
+                brain.visited[i] = m_clock;
 
         /* Who it can see, now and then: the nearest enemy in view */
         if((brain.look_again -= dt) <= 0.f)
@@ -202,6 +217,10 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                                                              p.template subsystem<BlamFiles<halo_version>>().container));
         if(unarmed && brain.pickup)
             engaged = false;
+        if(unarmed || carries || brawler)
+            brain.errand.reset();
+        else
+            run_errand(p, id, info, model, equip, intent, brain, engaged || brain.target, dt);
 
         /* Where it heads: after the last sighting, else somewhere on the map */
         Vecf3 goal = brain.goal;
@@ -209,6 +228,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             goal = *brain.pickup;
         else if(unarmed && brain.target)
             goal = aim_at;
+        else if(brain.errand)
+            goal = brain.errand->at;
         else if(brain.last_seen && brain.memory > 0.f && !engaged)
             goal = *brain.last_seen;
         else if(!brain.has_goal || glm::distance(Vecf2(model.position), Vecf2(brain.goal)) < arrive)
@@ -251,7 +272,9 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             }
             f32 const range = glm::distance(eye, aim_at);
             f32 const close = brawler || range > keep_far ? 1.f : range < keep_near || too_close ? -.6f : 0.f;
-            move            = Vecf2{close, brawler ? brain.strafe * .25f : brain.strafe};
+            Vecf2 const dodge{close, brawler ? brain.strafe * .25f : brain.strafe};
+            /* At a good range it fights on the move, toward where it was going */
+            move = brawler || close != 0.f ? dodge : dodge * .6f + move;
             /* A blow at arm's length; a gunner only now and then, shooting
              * between, or scrums never break up */
             brain.melee_in -= dt;
@@ -340,22 +363,176 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         return std::sqrt(dyaw * dyaw + dpitch * dpitch);
     }
 
-    /* Somewhere on the map's floors, not too near */
+    /* A place it can walk to and has not been to lately */
     void pick_roam(brain_t& brain, Vecf3 const& from)
     {
         brain.has_goal = true;
+        brain.goal     = from;
         brain.path.clear();
-        if(m_nav.nodes.empty())
+        if(m_spots.empty())
+            return;
+        std::uniform_int_distribution<u32>    pick(0, static_cast<u32>(m_spots.size()) - 1);
+        std::uniform_real_distribution<f32>   luck(0.f, 20.f);
+        std::array<std::pair<f32, u32>, 12>   drawn{};
+        for(auto& [score, spot] : drawn)
         {
-            brain.goal = from;
+            spot            = pick(brain.rng);
+            auto const seen = brain.visited.find(spot);
+            f32 const  away = glm::distance(m_spots[spot], from);
+            score = luck(brain.rng) + (seen == brain.visited.end() ? stale_time : std::min(m_clock - seen->second, stale_time)) -
+                    std::max(away - roam_reach, 0.f) - (away < roam_near ? stale_time : 0.f);
+        }
+        std::sort(drawn.begin(), drawn.end(), std::greater{});
+        for(size_t i = 0; i < route_tries; i++)
+            if(auto path = m_nav.route(from, m_spots[drawn[i].second]); !path.empty())
+            {
+                brain.goal = m_spots[drawn[i].second];
+                brain.path = std::move(path);
+                return;
+            }
+        /* Off the mesh: head somewhere, to get back on it */
+        brain.goal = m_spots[drawn[0].second];
+    }
+
+    /* How much it would like what lies there, 0 for not at all */
+    f32 worth(
+        Proxy&                         p,
+        u64                            id,
+        PlayerInfo const&              info,
+        BipedEquipment const&          equip,
+        blam::tag_t const&             tag,
+        BlamFiles<halo_version> const& files,
+        bool&                          take)
+    {
+        using powerup_t = blam::scn::equipment::powerup_type_t;
+        auto const* status = p.template get<BipedStatus>(id);
+        take               = false;
+        if(tag.matches(blam::tag_class_t::eqip))
+        {
+            for(auto const& kind : equip.equipment)
+                if(kind.tag == &tag)
+                    return kind.left < kind.most ? 1.f : 0.f;
+            auto eqip = tag.template data<blam::scn::equipment>(files.container.magic);
+            if(!eqip.has_value())
+                return 0.f;
+            switch(eqip.value()[0].powerup_type)
+            {
+            case powerup_t::health:
+                return status && status->body < 1.f ? 1.f + 4.f * (1.f - status->body) : 0.f;
+            case powerup_t::over_shield:
+                return status && status->shield <= 1.f ? 4.f : 0.f;
+            case powerup_t::active_camouflage:
+                return info.powerups.camouflage <= 0.f ? 3.f : 0.f;
+            default:
+                return 0.f;
+            }
+        }
+        if(!tag.matches(blam::tag_class_t::weap))
+            return 0.f;
+        auto weapon = tag.template data<blam::scn::weapon>(files.container.magic);
+        if(!weapon.has_value())
+            return 0.f;
+        BipedEquipment::weapon_t const lying{.weapon = &weapon.value()[0], .tag = &tag};
+        if(melee_only(lying, files.container))
+            return 0.f;
+        for(auto const& w : equip.weapons)
+            if(w.tag == &tag)
+                /* Its rounds, when it runs low */
+                return w.weapon && w.rounds_total <= w.rounds_loaded ? 2.f : 0.f;
+        if(!equip.weapons[1].weapon)
+            return 2.5f;
+        /* Both hands full: only an explosive is worth giving a gun up for */
+        take = true;
+        return shot_from(*lying.weapon, files).blast > 0.f && shot_from(*equip.weapons[0].weapon, files).blast <= 0.f &&
+                       shot_from(*equip.weapons[1].weapon, files).blast <= 0.f
+                   ? 3.f
+                   : 0.f;
+    }
+
+    /* Looks for something worth fetching and sees it through, or gives it up */
+    void run_errand(
+        Proxy&                p,
+        u64                   id,
+        PlayerInfo const&     info,
+        Model const&          model,
+        BipedEquipment const* equip,
+        intent_t&             intent,
+        brain_t&              brain,
+        bool                  fighting,
+        f32                   dt)
+    {
+        auto const& files = p.template subsystem<BlamFiles<halo_version>>();
+        if(!equip || equip->load_generation != files.load_generation)
+        {
+            brain.errand.reset();
             return;
         }
-        std::uniform_int_distribution<size_t> pick(0, m_nav.nodes.size() - 1);
-        for(int tries = 0; tries < 8; tries++)
+        if(brain.errand && (brain.errand_left -= dt) <= 0.f)
         {
-            brain.goal = m_nav.nodes[pick(brain.rng)].center;
-            if(glm::distance(brain.goal, from) > 8.f)
-                break;
+            brain.given_up[brain.errand->item] = m_clock + sulk_time;
+            brain.errand.reset();
+        }
+        if((brain.errand_in -= dt) <= 0.f)
+        {
+            brain.errand_in = search_pause;
+            bool take       = false;
+            /* Gone, or no longer wanted */
+            if(brain.errand)
+            {
+                auto const* item = p.template get<Model>(brain.errand->item);
+                if(!item || !item->origin_object || worth(p, id, info, *equip, *item->origin_object, files, take) <= 0.f)
+                    brain.errand.reset();
+                else
+                    brain.errand->at = item->position;
+            }
+            if(!brain.errand && !fighting)
+                find_errand(p, id, info, model, *equip, files, brain);
+        }
+        if(!brain.errand || glm::distance(Vecf2(model.position), Vecf2(brain.errand->at)) > arrive)
+            return;
+        intent.use = brain.errand->take;
+        /* Out of reach after all: on a ledge, or under one */
+        if((brain.errand->there += dt) > there_time)
+            brain.errand_left = 0.f;
+    }
+
+    void find_errand(
+        Proxy&                         p,
+        u64                            id,
+        PlayerInfo const&              info,
+        Model const&                   model,
+        BipedEquipment const&          equip,
+        BlamFiles<halo_version> const& files,
+        brain_t&                       brain)
+    {
+        std::erase_if(brain.given_up, [this](auto const& g) { return g.second < m_clock; });
+        std::vector<std::pair<f32, typename brain_t::errand_t>> found;
+        for(auto item : p.template select<Model, NetworkInfo>())
+        {
+            auto [thing, net] = item.components();
+            if(!thing.origin_object || net.instance_id == 0 || SpawnObjectEvent::is_impostor(net.instance_id) ||
+               brain.given_up.contains(item.id()) || p.template get<PlayerInfo>(item.id()))
+                continue;
+            f32 const away = glm::distance(thing.position, model.position);
+            if(away > errand_reach)
+                continue;
+            bool      take  = false;
+            f32 const value = worth(p, id, info, equip, *thing.origin_object, files, take);
+            if(value > 0.f)
+                found.push_back({value / (away + 6.f), {.item = item.id(), .at = thing.position, .take = take}});
+        }
+        std::sort(found.begin(), found.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
+        for(size_t i = 0; i < std::min(found.size(), route_tries); i++)
+        {
+            auto const& thing = found[i].second;
+            if(auto path = m_nav.route(model.position, thing.at); !path.empty())
+            {
+                brain.errand      = thing;
+                brain.errand_left = errand_time;
+                brain.path        = std::move(path);
+                return;
+            }
+            brain.given_up[thing.item] = m_clock + sulk_time;
         }
     }
 
@@ -374,6 +551,9 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             if(glm::distance(Vecf2(at), Vecf2(brain.stuck_at)) < stuck_distance)
             {
                 /* Somewhere else, then */
+                if(brain.errand)
+                    brain.given_up[brain.errand->item] = m_clock + sulk_time;
+                brain.errand.reset();
                 pick_roam(brain, at);
                 brain.path = m_nav.route(at, brain.goal);
                 if(brain.path.empty())
@@ -398,12 +578,19 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             return;
         m_nav_item = item;
         m_nav.clear();
+        m_spots.clear();
         if(item)
             m_nav.build(*item);
+        /* One place to go per stretch of floor, however finely it is cut */
+        for(auto const& node : m_nav.nodes)
+            if(std::ranges::none_of(m_spots, [&](Vecf3 const& s) { return glm::distance(s, node.center) < spot_size; }))
+                m_spots.push_back(node.center);
         for(auto& [_, brain] : m_brains)
         {
             brain.path.clear();
             brain.has_goal = false;
+            brain.errand.reset();
+            brain.visited.clear();
         }
     }
 
@@ -482,10 +669,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 }
             }
         }
-        /* At it, a tap of use takes it; walking over its kind takes rounds */
-        intent.use     = brain.pickup && glm::distance(Vecf2(model.position), Vecf2(*brain.pickup)) < arrive &&
-                     !brain.use_held;
-        brain.use_held = intent.use;
+        /* At it, use held takes it; walking over its kind takes rounds */
+        intent.use = brain.pickup && glm::distance(Vecf2(model.position), Vecf2(*brain.pickup)) < arrive;
         return true;
     }
 
@@ -500,7 +685,13 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         auto        weapon = gun->tag->template data<blam::scn::weapon>(magic);
         if(!weapon.has_value())
             return {};
-        auto triggers = weapon.value()[0].triggers.data(magic);
+        return shot_from(weapon.value()[0], files);
+    }
+
+    static shot_t shot_from(blam::scn::weapon const& weapon, BlamFiles<halo_version> const& files)
+    {
+        auto const& magic    = files.container.magic;
+        auto        triggers = weapon.triggers.data(magic);
         if(!triggers.has_value() || triggers.value().empty() || !triggers.value()[0].projectile.valid())
             return {};
         blam::tag_index_view<halo_version> index(files.container);
@@ -544,6 +735,15 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr f32   search_pause    = .5f;  /* s between looks for a gun lying about */
     static constexpr f32   search_reach    = 60.f; /* wu it goes for one */
     static constexpr f32   arrive          = 1.f;
+    static constexpr f32   spot_size       = 4.f;  /* wu between the places it roams to */
+    static constexpr f32   stale_time      = 90.f; /* s before a place is as good as new */
+    static constexpr f32   roam_near       = 8.f;  /* wu too close to bother */
+    static constexpr f32   roam_reach      = 40.f; /* wu it roams in one go, or longer grudgingly */
+    static constexpr size_t route_tries    = 4;    /* routes looked for before settling */
+    static constexpr f32   errand_reach    = 35.f; /* wu it goes for an item */
+    static constexpr f32   errand_time     = 25.f; /* s before it gives one up */
+    static constexpr f32   there_time      = 2.f;  /* s at one that does not come */
+    static constexpr f32   sulk_time       = 30.f; /* s it leaves one alone after */
     static constexpr f32   replan_distance = 2.f;
     static constexpr f32   stuck_distance  = .5f;
     static constexpr f32   stuck_time      = 2.f;
@@ -557,6 +757,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
 
     std::map<u64, brain_t>   m_brains;
     NavMesh                  m_nav;
+    std::vector<Vecf3>       m_spots; /*!< Places to roam to, spread over the floors */
+    f32                      m_clock{0.f};
     BSPItem const*           m_nav_item{nullptr};
     std::optional<time_point> m_last;
 };
