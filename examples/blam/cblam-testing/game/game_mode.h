@@ -175,6 +175,9 @@ struct GameState : compo::SubsystemBase
     } ball_speed{ball_speed_t::normal};
     bool assault{false};     /*!< Capture the flag: the flags stand in each other's bases */
     bool infinite_grenades{false};
+    bool odd_man_out{false}; /*!< The last to die waits on someone else dying */
+    bool rally{false};       /*!< Race: flags count, not laps */
+    i16  laps{3};            /*!< Race: to win */
     bool random_ball{false}; /*!< The ball starts at any of its spawns, not the first */
 
     /*! Carries the ball, or is it */

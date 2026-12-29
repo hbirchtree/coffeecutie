@@ -510,7 +510,6 @@ hsc_builder::program_t<BC> koth()
                     {b.call(op<BC>(mode_op::leader_score), type_t::short_, {}), b.global("score_limit", type_t::short_)}),
                 b.call(op<BC>(mode_op::game_over), type_t::void_, {})),
         }));
-    auto const index = [&b] { return b.call(op<BC>(mode_op::hill_index), type_t::short_, {}); };
     auto const count = [&b] { return b.call(op<BC>(mode_op::hill_count), type_t::short_, {}); };
     b.script(
         "move",
