@@ -136,7 +136,7 @@ std::vector<spinner_t> const spinners = {
     {"odd_man_out_spinner", 1, true},
     {"invisible_players_spinner", 1, true},
     {"suicide_penalty_spinner", 0, true},
-    {"item_options_infinite_grenades_spinner", 1, false},
+    {"item_options_infinite_grenades_spinner", 1, true},
     {"item_options_vehicle_set_spinner", 0, true},
     {"item_options_weapon_set_spinner", 0, true},
     {"item_options_starting_equipment_spinner", 0, true},
@@ -195,10 +195,13 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     case game_type_t::ctf: {
         setup.team_play.reset();
         auto const minutes = pick(flag_minutes, v("single_flag_spinner"));
-        if(v("assault_spinner") == yes || minutes > 0)
-            option("single_flag", "true");
+        if(v("assault_spinner") == yes)
+            option("assault", 1);
         if(minutes > 0)
+        {
+            option("single_flag", "true");
             option("single_flag_time", minutes * 60);
+        }
         /* NO leaves --ctf-flag-* their say */
         if(v("flag_at_home_spinner") == yes)
             option("flag_at_home", "true");
@@ -250,6 +253,8 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     option("respawn_delay", delay > 0 ? delay : instant_respawn);
     option("respawn_growth", pick(seconds, v("respawn_time_growth_spinner")));
     option("suicide_penalty", pick(seconds, v("suicide_penalty_spinner")));
+    if(v("item_options_infinite_grenades_spinner") == yes)
+        option("infinite_grenades", 1);
     if(v("odd_man_out_spinner") == yes)
         option("odd_man_out", 1);
     if(v("shields_spinner") == no)
