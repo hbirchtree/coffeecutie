@@ -86,6 +86,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         Vecf3                goal{};
         bool                 has_goal{false};
         std::vector<Vecf3>   path;
+        Vecf3                was_at{};       /*!< Last tick, to tell a teleporter's hop */
+        f32                  aloft{0.f};     /*!< s off the floors: on a ladder, falling */
         f32                  replan_in{0.f};
         Vecf3                stalled_at{};
         f32                  stalled_in{0.f};
@@ -359,6 +361,30 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         }
         if(unarmed && brain.target && !brain.pickup && glm::distance(eye, aim_at) < melee_range)
             intent.melee = true;
+        /* Not over a drop: along its way instead, or no further */
+        auto const drops = [&](f32 reach) {
+            Vecf3 const step = flat_fwd * move.x + flat_right * move.y;
+            return glm::length(step) > .05f && !m_nav.over_floor(model.position + glm::normalize(step) * reach);
+        };
+        f32 const  rise   = way.z - model.position.z;
+        bool const climbs = !engaged && rise > NavMesh::jump_height; /* no floor inside a ladder's wall */
+        bool const footed = !climbs && m_nav.locate(model.position).has_value();
+        /* The way goes on over a gap, and not much lower: a running jump */
+        bool const gap = !engaged && glm::length(to_way) < NavMesh::max_gap + 2.f * reached && rise > -NavMesh::jump_height &&
+                         !m_nav.over_floor(model.position + along * ledge_reach, NavMesh::jump_height);
+        if(footed && gap && glm::length(to_way) > reached)
+            intent.jump = !m_nav.over_floor(model.position + along * leap_ahead, NavMesh::jump_height);
+        else if(footed && drops(engaged ? ledge_reach : std::min(ledge_reach, glm::length(to_way))))
+        {
+            brain.strafe = -brain.strafe;
+            move         = {glm::dot(along, flat_fwd), glm::dot(along, flat_right)};
+            /* Else back onto the floor it is on, to come round the corner */
+            if(drops(std::min(ledge_reach, glm::length(to_way))))
+            {
+                Vecf3 const in = m_nav.nodes[*m_nav.locate(model.position)].center - model.position;
+                move += Vecf2{glm::dot(in, flat_fwd), glm::dot(in, flat_right)};
+            }
+        }
         if(f32 len = glm::length(move); len > 1.f)
             move /= len;
         intent.move = move;
@@ -366,7 +392,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         /* Wanting to go but getting nowhere: over whatever is at its feet */
         if((brain.stalled_in -= dt) <= 0.f)
         {
-            if(glm::length(move) > .5f && glm::distance(Vecf2(model.position), Vecf2(brain.stalled_at)) < stall_distance)
+            if(glm::length(move) > .5f && glm::distance(model.position, brain.stalled_at) < stall_distance)
             {
                 intent.jump   = true;
                 brain.careful = careful_time;
@@ -812,7 +838,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         }
         std::sort(drawn.begin(), drawn.end(), std::greater{});
         for(size_t i = 0; i < route_tries; i++)
-            if(auto path = m_nav.route(from, m_spots[drawn[i].second], false); !path.empty())
+            if(auto path = way_to(from, m_spots[drawn[i].second]); !path.empty())
             {
                 brain.goal = m_spots[drawn[i].second];
                 brain.path = std::move(path);
@@ -953,7 +979,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         for(size_t i = 0; i < std::min(found.size(), route_tries); i++)
         {
             auto const& thing = found[i].second;
-            if(auto path = m_nav.route(model.position, thing.at, false); !path.empty())
+            if(auto path = way_to(model.position, thing.at); !path.empty())
             {
                 brain.errand      = thing;
                 brain.errand_left = errand_time;
@@ -964,20 +990,46 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         }
     }
 
+    /* A route on foot, ladders, ledges and teleporters included, also from
+     * and to just off the floors; empty for none */
+    std::vector<Vecf3> way_to(Vecf3 const& from, Vecf3 const& to) const
+    {
+        if(auto path = m_nav.route(from, to, false, true); !path.empty())
+            return path;
+        auto const start = m_nav.footing(from), end = m_nav.footing(to);
+        if(!start || !end)
+            return {};
+        auto path = m_nav.route(*start, *end, false, true);
+        if(!path.empty() && !m_nav.locate(from))
+            path.insert(path.begin(), *start);
+        return path;
+    }
+
     /* The next point on the route to the goal, planned again when stuck */
     Vecf3 waypoint(Proxy& p, u64 id, brain_t& brain, Vecf3 const& at, Vecf3 const& goal, f32 dt)
     {
+        if(glm::distance(at, std::exchange(brain.was_at, at)) > replan_distance)
+            brain.path.clear();
+        brain.aloft = m_nav.locate(at) ? 0.f : brain.aloft + dt;
         bool const new_goal = brain.path.empty() || glm::distance(brain.path.back(), goal) > replan_distance;
-        if(new_goal || (brain.replan_in -= dt) <= 0.f)
+        brain.replan_in -= dt;
+        /* On a ladder or in the air it goes on as it was */
+        if(brain.path.empty() || ((new_goal || brain.replan_in <= 0.f) && (brain.aloft <= 0.f || brain.aloft > aloft_time)))
         {
             brain.replan_in = replan_time;
-            brain.path = m_nav.route(at, goal, false);
+            brain.path      = way_to(at, goal);
+            /* No way there: straight across open floor, else somewhere it can go */
+            if(brain.path.empty() && !m_nav.floored(at, goal))
+            {
+                pick_roam(brain, at);
+                brain.detour = detour_time;
+            }
             if(brain.path.empty())
-                brain.path.push_back(goal);
+                brain.path.push_back(brain.detour > 0.f ? brain.goal : goal);
         }
         if((brain.stuck_in -= dt) <= 0.f)
         {
-            if(glm::distance(Vecf2(at), Vecf2(brain.stuck_at)) < stuck_distance)
+            if(glm::distance(at, brain.stuck_at) < stuck_distance)
             {
                 /* Somewhere else, then */
                 if(brain.errand)
@@ -985,7 +1037,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 brain.errand.reset();
                 pick_roam(brain, at);
                 brain.detour = detour_time;
-                brain.path   = m_nav.route(at, brain.goal, false);
+                brain.path   = way_to(at, brain.goal);
                 if(brain.path.empty())
                     brain.path.push_back(brain.goal);
             }
@@ -996,7 +1048,10 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         /* Points reached are dropped, and those it can walk straight past */
         for(int cuts = 0; cuts < max_cuts && brain.path.size() > 1; cuts++)
         {
-            if(glm::distance(Vecf2(at), Vecf2(brain.path.front())) >= reached &&
+            f32 const up = brain.path.front().z - at.z;
+            /* A ladder is climbed from straight before it */
+            bool const climbs = brain.path[1].z - brain.path.front().z > NavMesh::jump_height;
+            if((glm::distance(Vecf2(at), Vecf2(brain.path.front())) >= (climbs ? reached * .4f : reached) || up > reached_under || up < -reached_over) &&
                !(brain.careful <= 0.f && m_nav.floored(at, brain.path[1]) && walkable(p, id, at, brain.path[1])))
                 break;
             brain.path.erase(brain.path.begin());
@@ -1026,17 +1081,37 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         for(auto const& [_, candidate] : cache.m_cache)
             if(candidate.valid() && candidate.section_idx == cache.active_section && !candidate.coll_surfaces.empty())
                 item = &candidate;
-        if(item == m_nav_item)
+        auto const& files = p.template subsystem<BlamFiles<halo_version>>();
+        if(item == m_nav_item && files.flags_revision == m_flags_revision)
+            return;
+        m_flags_revision = files.flags_revision;
+        std::vector<NavMesh::hop_t> hops;
+        for(auto const& from : files.netgame_flags)
+            for(auto const& to : files.netgame_flags)
+                if(from.type == blam::scn::multiplayer_flag::teleport_from &&
+                   to.type == blam::scn::multiplayer_flag::teleport_to && from.team_index == to.team_index)
+                    hops.push_back({from.pos, to.pos});
+        if(item == m_nav_item && hops == m_hops)
             return;
         m_nav_item = item;
-        m_hills    = hills::of(p.template subsystem<BlamFiles<halo_version>>());
+        m_hops     = hops;
+        m_hills    = hills::of(files);
         m_nav.clear();
         m_spots.clear();
         if(item)
+        {
             m_nav.build(*item);
+            m_nav.add_leaps(*item, hops);
+        }
+        std::vector<Vecf3> starts;
+        if(auto const* scenario = files.container.scenario().value_or(nullptr))
+            if(auto spots = scenario->player_start.locations.data(files.container.magic); spots.has_value())
+                for(auto const& spot : spots.value())
+                    starts.push_back(spot.pos);
+        auto const joined = m_nav.joined(starts);
         /* One place to go per stretch of floor, however finely it is cut */
-        for(auto const& node : m_nav.nodes)
-            if(std::ranges::none_of(m_spots, [&](Vecf3 const& s) { return glm::distance(s, node.center) < spot_size; }))
+        for(size_t i = 0; auto const& node : m_nav.nodes)
+            if(joined[i++] && std::ranges::none_of(m_spots, [&](Vecf3 const& s) { return glm::distance(s, node.center) < spot_size; }))
                 m_spots.push_back(node.center);
         for(auto& [_, brain] : m_brains)
         {
@@ -1223,6 +1298,11 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr f32   careful_time    = 3.f;
     static constexpr f32   replan_time     = 3.f;  /* s before the route is looked up again */
     static constexpr f32   reached         = .5f;  /* wu a point on the way counts as passed */
+    static constexpr f32   reached_under   = .31f; /* wu it may still be over the feet */
+    static constexpr f32   reached_over    = .6f;
+    static constexpr f32   aloft_time      = 4.f;  /* s on a ladder before the way is looked up again */
+    static constexpr f32   leap_ahead      = .25f; /* wu short of an edge it jumps at */
+    static constexpr f32   ledge_reach     = .8f;  /* wu a dodge looks ahead for floor */
     static constexpr int   max_cuts        = 4;    /* points passed or cut a tick */
     static constexpr f32   stuck_distance  = .5f;
     static constexpr f32   stuck_time      = 2.f;
@@ -1240,6 +1320,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     std::vector<hills::hill_t> m_hills;
     f32                      m_clock{0.f};
     BSPItem const*           m_nav_item{nullptr};
+    std::vector<NavMesh::hop_t> m_hops; /*!< The teleporters in m_nav */
+    u32                      m_flags_revision{0};
     std::optional<time_point> m_last;
 };
 
