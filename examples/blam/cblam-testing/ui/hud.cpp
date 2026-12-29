@@ -1597,6 +1597,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         text_losing        = 136,
         text_tied          = 137,
         text_standing_time = 155,
+        text_new_target    = 180,
     };
 
     std::u16string game_text(game_text_t index, std::string_view fallback) const
@@ -1687,6 +1688,14 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                 continue;
             }
             auto const& kill      = entry.kill;
+            if(entry.target_of >= 0)
+            {
+                if(entry.target_of == static_cast<i32>(viewer.player_idx))
+                    lines.push_back(
+                        {{utf8::utf16to8(fill(game_text(text_new_target, "New Target %s"), {name_of(kill.victim)})),
+                          kill_color}});
+                continue;
+            }
             bool const  by_player = kill.killer != ObjectHitEvent::no_player;
             std::u16string line;
             if(by_player && kill.killer == kill.victim)
@@ -1741,6 +1750,31 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         };
     }
 
+    /* Kill in order: a line as a player here is given someone else to kill,
+     * told by their marker */
+    void new_targets(Proxy& p)
+    {
+        auto const& game = p.template subsystem<GameState>();
+        if(game.nav_points.empty() || game.game_type != GameSetup::game_type_t::slayer)
+            return;
+        for(auto ent : p.template select<PlayerInfo>())
+        {
+            auto const& info = ent.template get<PlayerInfo>();
+            if(!info.is_local_seat())
+                continue;
+            for(auto const& nav : game.nav_points)
+            {
+                if(nav.unit < 0 || nav.player != static_cast<i32>(info.player_idx))
+                    continue;
+                /* The first goes unsaid, as on the Xbox */
+                auto const [last, first] = m_targets.try_emplace(info.player_idx, nav.unit);
+                if(!first && last->second != nav.unit)
+                    m_feed.push_back({.kill = {.victim = static_cast<u32>(nav.unit)}, .target_of = nav.player});
+                last->second = nav.unit;
+            }
+        }
+    }
+
     /* Timed games: where this player (or team) stands, and its time so far */
     void standing(Proxy& p, PlayerInfo const& viewer)
     {
@@ -1784,6 +1818,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         KillFeedEvent                kill;
         std::optional<ChatLineEvent> chat;
         f32                          age{0.f};
+        i32                          target_of{-1}; /*!< For this player only: kill.victim is their new target */
     };
     static constexpr f32    feed_seconds = 6.f;   /* a message stays, my pick */
     static constexpr f32    chat_seconds = 12.f;  /* a chat line, longer, my pick */
@@ -2114,6 +2149,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             m_feed_queue->poll();
         if(m_chat_queue)
             m_chat_queue->poll();
+        new_targets(p);
         for(auto& line : m_feed)
             line.age += dt;
         std::erase_if(m_feed, [](feed_t const& line) {
@@ -2331,6 +2367,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         if(auto report = m_index.tag_of("ui\\shell\\bitmaps\\postgame_carnage_report"); report.has_value())
             m_report = (*report)->as_ref();
         m_feed.clear();
+        m_targets.clear();
         m_sensor_top.clear();
         m_game_text.clear();
         if(auto text = m_index.tag_of("ui\\multiplayer_game_text"); text.has_value())
@@ -2448,6 +2485,7 @@ if(auto bitmaps = g.interface.data(*m_magic); bitmaps.has_value() && !bitmaps.va
     std::shared_ptr<GameEventBus::queue_type<ChatLineEvent>> m_chat_queue;
     std::shared_ptr<GameEventBus::queue_type<WorldRestoreEvent>> m_restore_queue;
     std::vector<feed_t>                                      m_feed;
+    std::map<u32, i32>                                       m_targets; /*!< By player here: who they were last told to kill */
     std::vector<std::u16string>                              m_game_text;
     blam::tagref_t                                           m_report{}; /*!< The carnage report's page */
     static constexpr f32 low_ammo_fraction = .25f;
