@@ -436,27 +436,142 @@ struct character_t
 static_assert(offsetof(character_t, unit) == 0x14);
 static_assert(offsetof(character_t, weapons) == 0x174);
 
+enum class projectile_flags_t : u32
+{
+    none                                = 0x0,
+    oriented_along_velocity             = 0x1,
+    ai_must_use_ballistic_aiming        = 0x2,
+    detonation_maximum_time_if_attached = 0x4,
+    has_super_combining_explosion       = 0x8,
+    damage_scales_based_on_distance     = 0x10,
+    travels_instantaneously             = 0x20,
+    steering_adjusts_orientation        = 0x40,
+    dont_noise_up_steering              = 0x80,
+    can_track_behind_itself             = 0x100,
+    robotron_steering                   = 0x200,
+    affected_by_phantom_volumes         = 0x400,
+    expensive_chubby_test               = 0x800,
+    notifies_target_units               = 0x1000,
+    use_ground_detonation_when_attached = 0x2000,
+    ai_minor_tracking_threat            = 0x4000,
+    dangerous_when_inactive             = 0x8000,
+    ai_stimulus_when_attached           = 0x10000,
+    overpenetration_detonation          = 0x20000,
+    no_impact_effects_on_bounce         = 0x40000,
+    rc1_overpenetration_fixes           = 0x80000,
+};
+C_FLAGS(projectile_flags_t, u32);
+
+/*! What starts a projectile's timer, as Halo 2's */
+enum class detonation_timer_t : u16
+{
+    immediately,
+    after_first_bounce_off_floor,
+    when_at_rest,
+    after_first_bounce_off_any_surface,
+};
+
+/*! What a projectile does where it lands */
+enum class projectile_response_t : u16
+{
+    impact_detonate,
+    fizzle,
+    overpenetrate,
+    attach,
+    bounce,
+    bounce_dud,
+    fizzle_ricochet,
+    turn_physical,
+};
+
+enum class response_flags_t : u16
+{
+    none                       = 0x0,
+    only_against_units         = 0x1,
+    never_against_units        = 0x2,
+    never_against_wuss_players = 0x4,
+};
+C_FLAGS(response_flags_t, u16);
+
+/*! How a projectile answers landing on one global material */
+struct projectile_material_t
+{
+    be<u16>                   flags; /*!< 0x1: cannot be overpenetrated */
+    be<projectile_response_t> default_response;
+    string_id                 material;
+    be<i16>                   material_index;
+    be<i16>                   unknown_0;
+    be<projectile_response_t> potential_response;
+    be<response_flags_t>      response_flags;
+    be<f32>                   chance_fraction;
+    be<Vecf2>                 between_angle; /*!< Radians */
+    be<Vecf2>                 and_velocity;  /*!< World units per second */
+    be<u16>                   scale_effects_by;
+    be<i16>                   unknown_1;
+    be<f32>                   angular_noise;
+    be<f32>                   velocity_noise;
+    be<f32>                   initial_friction;
+    be<f32>                   maximum_distance;
+    be<f32>                   parallel_friction;
+    be<f32>                   perpendicular_friction;
+};
+
+static_assert(offsetof(projectile_material_t, potential_response) == 0xC);
+static_assert(offsetof(projectile_material_t, parallel_friction) == 0x38);
+static_assert(sizeof(projectile_material_t) == 0x40);
+
 /*! projectile ("proj"), as far as flying goes */
 struct projectile_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::proj;
 
     object_t               object;
-    std::array<u8, 0x60>   unknown_0;
-    tag_reference<>        detonation_damage; /*!< jpt!, around where it goes off */
-    std::array<u8, 0x88>   unknown_2;
+    be<projectile_flags_t> projectile_flags;
+    be<detonation_timer_t> detonation_timer_starts;
+    be<u16>                impact_noise;
+    be<f32>                collision_radius;
+    be<f32>                arming_time;
+    be<f32>                danger_radius;
+    be<Vecf2>              timer; /*!< Seconds */
+    be<f32>                minimum_velocity;
+    be<f32>                maximum_range;
+    be<f32>                bounce_maximum_range;
+    be<u16>                detonation_noise;
+    be<i16>                super_detonation_projectile_count;
+    be<f32>                super_detonation_time;
+    tag_reference<>        detonation_started;         /*!< effe */
+    tag_reference<>        airborne_detonation_effect; /*!< effe */
+    tag_reference<>        ground_detonation_effect;   /*!< effe */
+    tag_reference<>        detonation_damage;          /*!< jpt!, around where it goes off */
+    tag_reference<>        attached_detonation_damage; /*!< jpt! */
+    tag_reference<>        super_detonation;           /*!< effe */
+    tag_reference<>        super_detonation_damage;    /*!< jpt! */
+    tag_reference<>        detonation_sound;
+    std::array<u8, 0x48>   unknown_0;
     tag_reference<>        impact_damage; /*!< jpt! */
-    std::array<u8, 0x24>   unknown_3;
+    std::array<u8, 0x24>   unknown_1;
     be<f32>                air_gravity_scale;
-    std::array<u8, 0x14>  unknown_1;
+    be<Vecf2>              air_damage_range;
+    be<f32>                water_gravity_scale;
+    be<Vecf2>              water_damage_range;
     be<f32>                initial_velocity; /*!< World units per second */
     be<f32>                final_velocity;
+    std::array<u8, 0x8>    unknown_2;
+    be<Vecf2>              guided_angular_velocity; /*!< Radians per second */
+    std::array<u8, 0x1C>   unknown_3;
+    tag_block<projectile_material_t> material_responses;
 };
 
+static_assert(offsetof(projectile_t, projectile_flags) == 0xF8);
+static_assert(offsetof(projectile_t, timer) == 0x10C);
+static_assert(offsetof(projectile_t, airborne_detonation_effect) == 0x138);
 static_assert(offsetof(projectile_t, detonation_damage) == 0x158);
+static_assert(offsetof(projectile_t, detonation_sound) == 0x198);
 static_assert(offsetof(projectile_t, impact_damage) == 0x1F0);
 static_assert(offsetof(projectile_t, air_gravity_scale) == 0x224);
 static_assert(offsetof(projectile_t, initial_velocity) == 0x23C);
+static_assert(offsetof(projectile_t, guided_angular_velocity) == 0x24C);
+static_assert(offsetof(projectile_t, material_responses) == 0x270);
 static_assert(offsetof(object_t, multiplayer) == 0xEC);
 
 /*! A weapon's first-person model and animations, per player representation */
@@ -476,7 +591,9 @@ struct biped_t
     object_t              object;
     std::array<u8, 4>     unit_0; /*!< unit_t, mostly not decoded */
     be<i16>               default_team; /*!< As a squad's team; 0: none */
-    std::array<u8, 0x21A> unit_1;
+    std::array<u8, 0x182> unit_1;
+    be<f32>               grenade_velocity; /*!< World units per second */
+    std::array<u8, 0x94>  unit_2;
     be<f32>               jump_velocity; /*!< World units per second */
     std::array<u8, 0x1C>  unknown_0;
     be<f32>               standing_camera_height;
@@ -494,6 +611,7 @@ struct biped_t
 };
 
 static_assert(offsetof(biped_t, default_team) == 0xFC);
+static_assert(offsetof(biped_t, grenade_velocity) == 0x280);
 static_assert(offsetof(biped_t, jump_velocity) == 0x318);
 static_assert(offsetof(biped_t, standing_camera_height) == 0x338);
 static_assert(offsetof(biped_t, height_standing) == 0x390);

@@ -418,13 +418,28 @@ struct damage_table_t
     tag_block<damage_group_t> damage_groups;
 };
 
+/*! A kind of grenade: frag, plasma, spike, firebomb */
+struct grenade_t
+{
+    be<i16>              maximum_count;
+    be<i16>              unknown_0;
+    tag_reference<>      throwing_effect; /*!< effe */
+    std::array<u8, 0x10> unknown_1;
+    tag_reference<>      equipment;
+    tag_reference<>      projectile;
+};
+
+static_assert(sizeof(grenade_t) == 0x44);
+
 struct globals_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::matg;
 
     std::array<u8, 0xD4>                       unknown_0;
     tag_block<damage_table_t>                  damage_table;
-    std::array<u8, 0x78>                       unknown_2;
+    std::array<u8, 0x3C>                       unknown_2;
+    tag_block<grenade_t>                       grenades;
+    std::array<u8, 0x30>                       unknown_3;
     tag_block<player_information_t>            player_information;
     tag_block<player_representation_t>         player_representations;
     std::array<u8, 0xC>                        unknown_1;
@@ -441,6 +456,7 @@ struct globals_t
 };
 
 static_assert(offsetof(globals_t, damage_table) == 0xD4);
+static_assert(offsetof(globals_t, grenades) == 0x11C);
 static_assert(offsetof(globals_t, player_information) == 0x158);
 static_assert(offsetof(globals_t, player_representations) == 0x164);
 static_assert(offsetof(globals_t, materials) == 0x17C);
