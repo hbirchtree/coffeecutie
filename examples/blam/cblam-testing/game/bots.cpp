@@ -748,6 +748,12 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 return duty_t{.at = *spot, .pressing = true};
             return std::nullopt;
         }
+        /* Kill in order: their marked target */
+        if(state.game_type == game_type_t::slayer)
+            for(auto const& mark : state.nav_points)
+                if(mark.player == self && mark.unit >= 0)
+                    if(auto const spot = body_of(p, mark.unit))
+                        return duty_t{.at = *spot, .pressing = true};
         if(state.game_type == game_type_t::race)
             for(auto const& mark : state.nav_points)
                 if(mark.player == self && mark.unit < 0 && !mark.object)
