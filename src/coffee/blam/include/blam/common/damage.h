@@ -100,10 +100,19 @@ struct unit_armor_t
         damage_section_flags_t flags{damage_section_flags_t::none};
     };
 
+    /*! How a shield or body comes back once unhurt for a while */
+    struct recharge_t
+    {
+        f32 stun{0.f}; /*!< s unhurt before it starts */
+        f32 time{0.f}; /*!< s from nothing to full, 0 when it never does */
+    };
+
     std::shared_ptr<damage_table_t const> table;
     armor_t                               shield;
     armor_t                               body;  /*!< Where no part is struck, as by a blast */
     std::vector<part_t>                   parts; /*!< By the coll tag's materials */
+    recharge_t                            shield_recharge;
+    recharge_t                            body_recharge;
 
     /*! Its shield is a part of its own (a jackal's gate), not over its body */
     bool shield_apart() const
@@ -150,6 +159,8 @@ inline unit_armor_t unit_armor_of(
     {
         out.shield = worn(infos[0].shield_material_name.value());
         out.body   = worn(infos[0].indirect_material_name.value());
+        out.shield_recharge = {infos[0].shield_stun_time, infos[0].shield_recharge_time};
+        out.body_recharge   = {infos[0].stun_time, infos[0].recharge_time};
     }
     for(u32 name : coll_names)
     {

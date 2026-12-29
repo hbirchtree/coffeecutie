@@ -691,10 +691,17 @@ struct model_damage_info_t
     be<i16>              indirect_damage_section;
     std::array<u8, 0x1E> unknown_0;
     be<f32>              maximum_vitality;
-    std::array<u8, 0x50> unknown_1;
+    be<f32>              minimum_stun_damage;
+    be<f32>              stun_time;     /*!< s unhurt before it comes back */
+    be<f32>              recharge_time; /*!< s from nothing to full */
+    be<f32>              recharge_fraction;
+    std::array<u8, 0x40> unknown_1;
     be<f32>              maximum_shield_vitality;
     string_id            shield_material_name;
-    std::array<u8, 0x40> unknown_2;
+    be<f32>              shield_minimum_stun_damage;
+    be<f32>              shield_stun_time;
+    be<f32>              shield_recharge_time;
+    std::array<u8, 0x34> unknown_2;
     tag_block<model_damage_section_t> damage_sections;
     std::array<u8, 0x30> unknown_3;
 };

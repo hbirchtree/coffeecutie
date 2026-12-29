@@ -646,7 +646,10 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             status.shield > 0.f && max_shield > 0.f && shield_mult > 0.f;
         if(amount <= 0.f)
             return;
-        status.stunned = status.coll && status.coll->stun_time > 0.f ? status.coll->stun_time : default_stun;
+        auto const recharge = status.shield_recharge();
+        status.stunned      = recharge && recharge->stun > 0.f ? recharge->stun : default_stun;
+        if(status.armor)
+            status.body_stunned = status.armor->body_recharge.stun;
         if(shielded && (flags & flag_t::skips_shields) == flag_t::none)
         {
             status.recent_shield = 1.f;
@@ -1680,7 +1683,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         if(vitality.destroyed)
             burst(p, vitality.unit);
         if(vitality.shield < 1.f)
-            status->stunned = status->coll ? status->coll->stun_time : default_stun;
+            status->stunned = status->shield_recharge() ? status->shield_recharge()->stun : default_stun;
+        if(vitality.body < 1.f && status->armor)
+            status->body_stunned = status->armor->body_recharge.stun;
         if(auto const* info = p.template get<PlayerInfo>(vitality.unit);
            info && !info->is_remote() && vitality.respawn_at)
         {
@@ -1817,15 +1822,23 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             status.stun = status.stun_time > 0.f ? status.stun * std::exp(-dt / status.stun_time) : 0.f;
             if(status.stun < .01f)
                 status.stun = 0.f;
-            if(status.dead || !status.coll || status.maximum_shield() <= 0.f ||
-               status.shield >= 1.f)
+            /* Halo 2 and 3's bodies heal too */
+            if(status.armor && status.armor->body_recharge.time > 0.f && !status.dead && status.body < 1.f &&
+               (status.body_stunned -= dt) <= 0.f)
+            {
+                status.body = std::min(status.body + dt / status.armor->body_recharge.time, 1.f);
+                if(status.body >= 1.f)
+                    tell(p, unit.id(), status);
+            }
+            auto const recharge = status.shield_recharge();
+            /* Without a time of its own, Halo 1's takes the default; the others' never comes back */
+            if(status.dead || !recharge || status.maximum_shield() <= 0.f || status.shield >= 1.f ||
+               (!status.coll && recharge->time <= 0.f))
                 continue;
             status.stunned -= dt;
             if(status.stunned > 0.f)
                 continue;
-            f32 const full = status.coll->recharge_time > 0.f
-                                 ? status.coll->recharge_time
-                                 : default_recharge;
+            f32 const full = recharge->time > 0.f ? recharge->time : default_recharge;
             bool const was_down = status.shield <= 0.f;
             status.shield       = std::min(status.shield + dt / full, 1.f);
             if(was_down && status.shield > 0.f)

@@ -1837,10 +1837,17 @@ struct alignas(4) model_damage_info_t
     i16                  indirect_damage_section;
     std::array<u8, 0x1E> unknown_0;
     f32                  maximum_vitality;
-    std::array<u8, 0x60> unknown_1;
+    f32                  minimum_stun_damage;
+    f32                  stun_time;     /*!< s unhurt before it comes back */
+    f32                  recharge_time; /*!< s from nothing to full */
+    f32                  recharge_fraction;
+    std::array<u8, 0x50> unknown_1;
     f32                  maximum_shield_vitality;
     string_id            shield_material_name;
-    std::array<u8, 0x28> unknown_2;
+    f32                  shield_minimum_stun_damage;
+    f32                  shield_stun_time;
+    f32                  shield_recharge_time;
+    std::array<u8, 0x1C> unknown_2;
     tag_block<model_damage_section_t> damage_sections;
     std::array<u8, 0x34> unknown_3;
 };
