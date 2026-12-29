@@ -247,6 +247,9 @@ struct H2MapLoader : compo::SubsystemBase
         for(auto e : m_container.select<PlayerInfo, BipedStatus>())
         {
             auto& status = e.get<BipedStatus>();
+            /* Another's body is this game's unit too */
+            if(auto& info = e.get<PlayerInfo>(); info.is_remote() && m_player_unit && status.max_body < 0.f)
+                info.biped = *m_player_unit;
             if(status.max_body < 0.f && !status.coll)
                 world::arm_unit(status, m_player_vitality, m_player_armor);
         }
@@ -400,6 +403,7 @@ struct H2MapLoader : compo::SubsystemBase
      * shell's fonts; loaded on the main queue once all are in */
     void fetch_map(MapLoadEvent const& load)
     {
+        m_map_name = load.file->path().fileBasename().removeExt().internUrl;
         using comp_app::FileMapper;
         auto& mapper = m_container.subsystem_cast<comp_app::FileMapper>();
         /* H2_SIDE_PREAD=1 reads them by range on desktop too */
@@ -1015,7 +1019,21 @@ struct H2MapLoader : compo::SubsystemBase
         if(auto window = m_container.service<comp_app::WindowInfo>())
             window->setName(fmt::format("Blam! : {}", map.name()));
         m_scene.loaded = true;
-        world::announce_world_ready(m_container, MapGameEvent::halo2);
+        WorldReadyEvent ready{
+            .game        = MapGameEvent::halo2,
+            .map_name    = m_map_name,
+            .fingerprint = world::fingerprint_of(
+                MapGameEvent::halo2, map, [](dim::tag_t const& tag) {
+                    return std::pair{std::bit_cast<u32>(tag.tag_class), tag.tag_id.value()};
+                }),
+        };
+        if(auto const* scenario = scnr_tag->template data<dim::scn::scenario_t>(map.magic()))
+            for(auto const& start : map.span(scenario->player_starting_locations))
+                ready.starts.push_back({
+                    .position = {from_le(start.position[0]), from_le(start.position[1]), from_le(start.position[2])},
+                    .yaw      = glm::radians(from_le(start.facing_degrees)),
+                });
+        world::announce_world_ready(m_container, std::move(ready));
 
         /* mainmenu.map brings the shell with it */
         std::vector<ShellFontFile> fonts;
@@ -4676,6 +4694,7 @@ struct H2MapLoader : compo::SubsystemBase
     std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */
     bool                             m_allied{false}; /*!< This load's allegiances set */
     time_point           m_last_think{};
+    std::string          m_map_name;        /*!< The map's file, as peers are told of it */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */

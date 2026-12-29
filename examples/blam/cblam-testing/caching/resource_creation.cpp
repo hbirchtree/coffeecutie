@@ -1505,6 +1505,8 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                          MapLoadByNameEvent load{
                              .origin   = MapLoadEvent::Local,
                              .map_name = *blam::bl_string::from(name),
+                             .game     = static_cast<MapGameEvent::game_t>(
+                                 std::clamp(ev.data.value("game", 1), 1, 3) - 1),
                          };
                          gbus.process(event, &load);
                          return;

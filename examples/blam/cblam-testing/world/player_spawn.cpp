@@ -1,22 +1,35 @@
 #include "player_spawn.h"
 
 #include "loading/blam_files.h"
+#include "network/networking.h"
 #include "selected_version.h"
 
 void update_camera_aspect(compo::EntityContainer& e);
 
 namespace world {
 
+u32 seat_player_idx(compo::EntityContainer& container, u32 seat)
+{
+    auto const& net = container.subsystem_cast<NetworkState>();
+    if(!net.remote_player_idx)
+        return seat;
+    auto const joined = net.remote_seats.find(seat);
+    return joined != net.remote_seats.end() ? joined->second : PlayerInfo::local_only_idx_base + seat;
+}
+
 PlayerInfo* ensure_local_player(compo::EntityContainer& container)
 {
-    for([[maybe_unused]] auto const& p : container.select<PlayerInfo>())
-        return nullptr;
+    for(auto const& p : container.select<PlayerInfo>())
+        if(auto const* info = container.get<PlayerInfo>(p.id()); info && !info->is_remote())
+            return nullptr;
     auto ref = container.create_entity(shared_recipes::player_recipe);
     for(size_t frame = 0; frame < Visibility::type::frame_count_v; frame++)
         container.get_at<Visibility>(ref.id(), frame)->skip_render_for = 0;
     auto& info      = ref.get<PlayerInfo>();
-    info.player_idx = 0;
+    info.player_idx = seat_player_idx(container, 0);
     info.seat_idx   = 0;
+    if(auto const& name = container.subsystem_cast<NetworkState>().local_player_name)
+        info.name = *name;
     auto& camera    = ref.get<PlayerCamera>();
     camera.keyboard.enabled = true;
     camera.controller.index = 0;

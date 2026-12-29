@@ -369,7 +369,19 @@ struct H3MapLoader : compo::SubsystemBase
         if(auto window = m_container.service<comp_app::WindowInfo>())
             window->setName(fmt::format("Blam! : {}", m_map->name()));
         m_scene.loaded = true;
-        world::announce_world_ready(m_container, MapGameEvent::halo3);
+        WorldReadyEvent ready{
+            .game        = MapGameEvent::halo3,
+            .map_name    = load.file->path().fileBasename().removeExt().internUrl,
+            .fingerprint = world::fingerprint_of(
+                MapGameEvent::halo3, *m_map, [this](el::tag_t const& tag) {
+                    auto const* group = m_map->group_of(tag);
+                    return std::pair{group ? std::bit_cast<u32>(group->group) : 0u, m_map->id_of(tag).value()};
+                }),
+        };
+        if(auto const scnr = m_map->find<el::scenario_t>())
+            for(auto const& start : m_map->span(scnr->starting_locations))
+                ready.starts.push_back({.position = start.position, .yaw = start.facing.value().x});
+        world::announce_world_ready(m_container, std::move(ready));
         /* The Halo 1 systems key off LoadingStatus; only the app state says
          * "loaded" (which is what the dummy plug waits for) */
         if(auto* app_info = m_container.service<comp_app::AppInfo>())
@@ -2666,6 +2678,9 @@ struct H3MapLoader : compo::SubsystemBase
         for(auto e : m_container.select<PlayerInfo, BipedStatus>())
         {
             auto& status = e.get<BipedStatus>();
+            /* Another's body is this game's unit too */
+            if(auto& info = e.get<PlayerInfo>(); info.is_remote() && m_player_unit && status.max_body < 0.f)
+                info.biped = *m_player_unit;
             if(status.max_body < 0.f && !status.coll)
                 world::arm_unit(status, m_player_vitality, m_player_armor);
         }

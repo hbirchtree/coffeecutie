@@ -5,6 +5,7 @@
 #include "components.h"
 #include "data.h"
 #include "network/networking.h"
+#include "world/player_spawn.h"
 #include "loading/offline_maps.h"
 #include "physics.h"
 #include "caching/resource_creation.h"
@@ -325,17 +326,8 @@ static void load_resources(
             for(auto frame : range<size_t>(Visibility::type::frame_count_v))
                 e.get_at<Visibility>(ref.id(), frame)->skip_render_for = i;
             auto& info      = ref.get<PlayerInfo>();
-            info.player_idx = i;
+            info.player_idx = world::seat_player_idx(e, i);
             info.seat_idx   = i;
-            /* On a client, seats not yet joined stay out of the server's
-             * index space */
-            if(auto const& net = e.subsystem_cast<NetworkState>(); net.remote_player_idx)
-            {
-                auto const joined = net.remote_seats.find(i);
-                info.player_idx   = joined != net.remote_seats.end()
-                                        ? joined->second
-                                        : PlayerInfo::local_only_idx_base + i;
-            }
             auto& camera    = ref.get<PlayerCamera>();
             if(i == 0)
             {
@@ -868,7 +860,7 @@ void setup_load_eventhandlers(compo::EntityContainer& e)
             GameEvent    event{GameEvent::MapLoadStart};
             MapLoadEvent map_load = {
                 .origin = load->origin,
-                .file   = files.map_directory /
+                .file   = files.directory_of(load->game) /
                         Path(load->map_name).addExtension("map"),
             };
             gbus.inject(event, &map_load);

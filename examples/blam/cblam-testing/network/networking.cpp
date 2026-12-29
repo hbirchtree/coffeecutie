@@ -234,7 +234,7 @@ static_assert(wire_layout_hash({
     sizeof(GameEventWrapper<ServerJoinInfo>),
     sizeof(GameEventWrapper<ServerStateUpdate>),
     sizeof(GameEventWrapper<ServerPlayerStateUpdate>),
-}) == 3774879087u, "a network message changed size: bump protocol_version");
+}) == 550574355u, "a network message changed size: bump protocol_version");
 
 
 /* How long a connection may take to answer the challenge */
@@ -325,33 +325,24 @@ void* function_to_void(void (*func)(PtrType*))
 
 MapFingerprint fingerprint_of(blam::map_container<halo_version> const& map)
 {
-    u64  hash   = 0xcbf29ce484222325;
-    auto update = [&hash](void const* data, size_t size) {
-        auto const* bytes = static_cast<u8 const*>(data);
-        for(size_t i = 0; i < size; ++i)
-            hash = (hash ^ bytes[i]) * 0x100000001b3;
-    };
-
+    tag_hasher_t                       hasher;
     blam::tag_index_view<halo_version> index(map);
-    MapFingerprint                     out;
     for(blam::tag_t const& tag : index)
     {
         auto name = index.name_of(tag);
-        update(tag.tagclass_e.data(), sizeof(tag.tagclass_e));
-        update(&tag.tag_id, sizeof(tag.tag_id));
-        update(name.data(), name.size());
-        ++out.tag_count;
+        hasher.update(tag.tagclass_e.data(), sizeof(tag.tagclass_e));
+        hasher.update(&tag.tag_id, sizeof(tag.tag_id));
+        hasher.update(name.data(), name.size());
+        hasher.count++;
     }
-    out.tag_hash[0] = static_cast<u32>(hash);
-    out.tag_hash[1] = static_cast<u32>(hash >> 32);
-    out.base_tag = map.tags->base_tag;
-    return out;
+    return hasher.finish(MapGameEvent::halo1, map.tags->base_tag);
 }
 
 std::string to_string(MapFingerprint const& fp)
 {
     return fmt::format(
-        "{:08x}{:08x}/{}/{:08x}",
+        "halo{}:{:08x}{:08x}/{}/{:08x}",
+        fp.game + 1,
         fp.tag_hash[1],
         fp.tag_hash[0],
         fp.tag_count,
@@ -453,10 +444,16 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         }
     }
 
+    /* Any game's map is loaded and can be played on */
+    bool has_world() const
+    {
+        return m_map || m_world;
+    }
+
     /* The game invite, once there is a map to invite to */
     void invite(HSteamNetConnection connection)
     {
-        if(!m_map)
+        if(!has_world())
             return;
         auto& state = m_connections[connection];
         send_single(connection, generate_game_join());
@@ -575,11 +572,80 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 server_close_peer_connection(connection, close_password_required, false, "password required");
     }
 
+    /* A map was read: its peers are told to load it, and to prove they have */
+    void share_world()
+    {
+#if defined(USE_WEBRTC_TRANSPORT)
+        publish_server_metadata();
+#endif
+        if(!is_server())
+            return;
+        m_dynamic_spawns.clear();
+        m_held_players.clear();
+        m_release_at.reset();
+        m_latest_cameras.clear();
+        for(auto& [_, state] : m_connections)
+        {
+            state.verified   = false;
+            state.census_due = {};
+            state.cameras_sent.clear();
+            state.objects_sent.clear();
+        }
+        for(auto& [connection, state] : m_connections)
+        {
+            if(!state.authorized)
+                continue;
+            if(state.invited)
+            {
+                send_single(
+                    connection,
+                    Message<MapVerify>({
+                        .fingerprint = m_fingerprint,
+                    }));
+                continue;
+            }
+            send_single(connection, generate_game_join());
+            state.invited          = true;
+            state.loading_progress = 0;
+            state.last_seen        = std::nullopt;
+        }
+    }
+
+    /* It can be played on */
+    void world_loaded()
+    {
+        if(is_server())
+            m_needs_local_init = true;
+        if(!is_server())
+        {
+            send_single(
+                m_connection,
+                Message<GameLoadState>({
+                    .progress = 100,
+                }));
+            send_single(
+                m_connection,
+                Message<MapVerify>({
+                    .fingerprint = m_fingerprint,
+                }));
+            if(m_expected_fingerprint &&
+               *m_expected_fingerprint != m_fingerprint)
+                cWarning(
+                    "Loaded map differs from the server's: {} != {}",
+                    to_string(m_fingerprint),
+                    to_string(*m_expected_fingerprint));
+        }
+    }
+
+    std::string world_name() const
+    {
+        return m_map ? std::string(m_map->internal_name()) : m_world ? m_world->map_name : std::string();
+    }
+
     Message<GameJoin> generate_game_join()
     {
         return Message<GameJoin>({
-            .map_name = m_map ? *blam::bl_string::from(m_map->internal_name())
-                              : blam::bl_string{},
+            .map_name = *blam::bl_string::from(world_name()),
             .seed        = m_seed,
             .fingerprint = m_fingerprint,
         });
@@ -609,7 +675,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     std::string build_server_metadata()
     {
         nlohmann::json meta = nlohmann::json::object();
-        meta["map"]         = m_map ? std::string(m_map->internal_name()) : "";
+        meta["map"]         = world_name();
 
         std::string map_type = "unknown";
         if(m_map)
@@ -1276,10 +1342,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
     bool players_ready() const
     {
-        if(is_server() && !m_map)
+        if(is_server() && !has_world())
             return false;
         if(m_connections.empty())
-            return is_server() && m_map;
+            return is_server() && has_world();
         for(auto const& [_, state] : m_connections)
         {
             if(state.loading_progress < 100 || !state.verified)
@@ -1305,6 +1371,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
     gsl::span<const blam::scn::player_starting_location> player_spawn_locs()
     {
+        if(m_world)
+            return m_world_starts;
         if(!m_map)
             return {};
         auto scenario = m_map->tags->scenario(m_map->map, m_map->magic);
@@ -1390,7 +1458,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             if(basis)
                 cam.camera_opts.world_basis = *basis;
             /* Maps without a view of their own are seen from the spawn */
-            if(auto const view = birds_eye_for_map(m_map->internal_name()))
+            if(auto const view = m_map ? birds_eye_for_map(m_map->internal_name()) : std::nullopt)
                 std::tie(cam.camera.position, cam.camera.rotation) = *view;
             else if(spawn_loc)
                 std::tie(cam.camera.position, cam.camera.rotation) = spawn_view(*spawn_loc, info);
@@ -2033,70 +2101,65 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             0,
             [this](GameEvent&, MapLoadFinishedEvent<halo_version>* finished) {
                 m_map         = finished->container;
+                m_world.reset();
                 m_combat.set_map(m_map);
                 m_impact_shaders.clear();
                 m_fingerprint = fingerprint_of(*m_map);
-#if defined(USE_WEBRTC_TRANSPORT)
-                publish_server_metadata();
-#endif
-                if(!is_server())
-                    return;
-                m_dynamic_spawns.clear();
-                m_held_players.clear();
-                m_release_at.reset();
-                m_latest_cameras.clear();
-                for(auto& [_, state] : m_connections)
-                {
-                    state.verified   = false;
-                    state.census_due = {};
-                    state.cameras_sent.clear();
-                    state.objects_sent.clear();
-                }
+                share_world();
+            });
+        /* Halo 2 and 3's maps are ready to play at once */
+        m_game_bus.addEventFunction<MapGameEvent>(0, [this](GameEvent&, MapGameEvent* game) {
+            if(game->game == MapGameEvent::halo1)
+                return;
+            m_map = nullptr;
+            m_world.reset();
+            m_to_menu = false;
+            m_combat.set_map(nullptr);
+            m_impact_shaders.clear();
+        });
+        m_game_bus.addEventFunction<WorldReadyEvent>(0, [this](GameEvent&, WorldReadyEvent* ready) {
+            if(ready->game == MapGameEvent::halo1)
+                return;
+            m_world       = *ready;
+            m_fingerprint = ready->fingerprint;
+            m_world_starts.clear();
+            for(auto const& start : ready->starts)
+            {
+                auto& spot      = m_world_starts.emplace_back();
+                spot.pos        = start.position;
+                spot.rot        = start.yaw;
+                spot.team_index = start.team;
+            }
+            /* Halo 1's peers heard of a switch as it began */
+            if(is_server())
+            {
                 for(auto& [connection, state] : m_connections)
                 {
-                    if(!state.authorized)
+                    /* The rest are about to get their invite */
+                    if(!state.authorized || !state.invited)
                         continue;
-                    if(state.invited)
-                    {
-                        send_single(
-                            connection,
-                            Message<MapVerify>({
-                                .fingerprint = m_fingerprint,
-                            }));
-                        continue;
-                    }
-                    send_single(connection, generate_game_join());
-                    state.invited          = true;
+                    send_single(
+                        connection,
+                        Message<GameEventWrapper<MapLoadByNameEvent>>({
+                            .event = {GameEvent::MapLoadByName},
+                            .data =
+                                MapLoadByNameEvent{
+                                    .origin   = MapLoadEvent::Remote,
+                                    .map_name = *blam::bl_string::from(ready->map_name),
+                                    .game     = ready->game,
+                                },
+                        }));
                     state.loading_progress = 0;
-                    state.last_seen        = std::nullopt;
                 }
-            });
+            }
+            share_world();
+            world_loaded();
+        });
         m_game_bus.addEventData({
             0,
             [this](GameEvent& ev, const void*) {
-                if(ev.type != GameEvent::MapAllLoaded)
-                    return;
-                if(is_server())
-                    m_needs_local_init = true;
-                if(!is_server())
-                {
-                    send_single(
-                        m_connection,
-                        Message<GameLoadState>({
-                            .progress = 100,
-                        }));
-                    send_single(
-                        m_connection,
-                        Message<MapVerify>({
-                            .fingerprint = m_fingerprint,
-                        }));
-                    if(m_expected_fingerprint &&
-                       *m_expected_fingerprint != m_fingerprint)
-                        cWarning(
-                            "Loaded map differs from the server's: {} != {}",
-                            to_string(m_fingerprint),
-                            to_string(*m_expected_fingerprint));
-                }
+                if(ev.type == GameEvent::MapAllLoaded)
+                    world_loaded();
             },
         });
 
@@ -2694,7 +2757,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 "net_peer_connected",
                 {{"peer", client_name(info->m_hConn)},
                  {"player_idx", m_connections[info->m_hConn].idx},
-                 {"map_ready", m_map != nullptr}});
+                 {"map_ready", has_world()}});
 #if defined(USE_WEBRTC_TRANSPORT)
             if(m_webrtcServer)
                 m_webrtcServer->NotifyGNSConnected(info->m_hConn);
@@ -6302,6 +6365,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             MapLoadByNameEvent data{
                 .origin   = MapLoadEvent::Remote,
                 .map_name = join.map_name,
+                .game     = static_cast<MapGameEvent::game_t>(join.fingerprint.game),
             };
             cDebug(
                 "Loading map {} as requested by server({})",
@@ -7007,6 +7071,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     std::map<u64, blam::scn::player_starting_location> m_restored_spots; /*!< By unit, while players are held */
     std::optional<time_point>  m_release_at{};
     blam::map_container<halo_version>* m_map{nullptr};
+    std::optional<WorldReadyEvent>                  m_world; /*!< A Halo 2 or 3 map's, in place of m_map */
+    std::vector<blam::scn::player_starting_location> m_world_starts;
     MapFingerprint                     m_fingerprint{};
     std::optional<MapFingerprint>      m_expected_fingerprint{};
     stl_types::math::rng               m_local_random{};
