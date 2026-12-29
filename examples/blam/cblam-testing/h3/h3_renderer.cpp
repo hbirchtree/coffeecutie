@@ -553,9 +553,11 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
     static Model const* shown(Proxy& p, H3Scene const& scene, u64 entity)
     {
         auto const* status = p.template get<BipedStatus>(entity);
-        if(status && status->dead)
-            if(auto it = scene.units.find(entity); it == scene.units.end() || it->second.death < 0)
-                return nullptr;
+        auto const  unit   = scene.units.find(entity);
+        if(unit != scene.units.end() && unit->second.hidden)
+            return nullptr;
+        if(status && status->dead && (unit == scene.units.end() || unit->second.death < 0))
+            return nullptr;
         return p.template get<Model>(entity);
     }
 
@@ -583,7 +585,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
                 auto const* physics = p.template get<ObjectPhysics>(entity);
                 bool const  walking = unit.move >= 0 && physics && glm::length(physics->walking) > .1f;
                 world::pose_clip(
-                    scene.animations[walking ? static_cast<size_t>(unit.move) : unit.idle], seconds + phase, true, Span<Matf4>(bones.data(), bones.size()));
+                    scene.animations[unit.seated >= 0 ? static_cast<size_t>(unit.seated) : walking ? static_cast<size_t>(unit.move) : unit.idle], seconds + phase, true, Span<Matf4>(bones.data(), bones.size()));
                 continue;
             }
             f32 const since = seconds - m_died.try_emplace(entity, seconds).first->second;

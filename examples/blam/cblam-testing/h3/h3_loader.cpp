@@ -1,5 +1,6 @@
 #include "h3_scene.h"
 #include "h3_map.h"
+#include "../world/player_bodies.h"
 #include "../world/column_grid.h"
 #include "../world/game_hud.h"
 #include "../world/game_items.h"
@@ -1606,7 +1607,10 @@ struct H3MapLoader : compo::SubsystemBase
             spawn_launches();
         }
         if(m_scene.loaded)
+        {
             arm_players();
+            show_players();
+        }
         if(m_scene.loaded && !std::exchange(m_allied, true))
             world::ally_teams(m_container.subsystem_cast<AllegianceState>(), m_allegiances);
         if(m_scene.loaded)
@@ -1772,6 +1776,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scenario   = &scnr;
         m_sound_bsps = bsps;
         load_first_person(scnr, eye);
+        load_player_body();
         load_spawn_templates(scnr);
         load_sky(scnr, bsps);
         for(i16 b = 0; b < 32; b++)
@@ -2641,7 +2646,12 @@ struct H3MapLoader : compo::SubsystemBase
      * death, baked to skinning matrices per frame; shared by units of the same
      * graph and model. None without a graph that has one, or with more nodes
      * than a skinned draw takes */
-    std::optional<u32> unit_clip(el::object_view const& view, el::render_model_t const& model, unit_clip_t kind, std::string_view weapon_class = {})
+    std::optional<u32> unit_clip(
+        el::object_view const&       view,
+        el::render_model_t const&    model,
+        unit_clip_t                  kind,
+        std::string_view             weapon_class = {},
+        world::vehicle_seat_t const* seat         = nullptr)
     {
         auto const& map   = *m_map;
         auto const  graph = view.model ? map.get<el::animation_graph_t>(view.model->animation) : el::tagged<el::animation_graph_t>{};
@@ -2649,13 +2659,23 @@ struct H3MapLoader : compo::SubsystemBase
         if(!graph || nodes.empty() || nodes.size() > world::max_skin_nodes)
             return std::nullopt;
         u64 const key = (static_cast<u64>(map.id_of(*graph.tag).raw) << 32 | map.id_of(*view.render_model.tag).raw) ^
-                        (static_cast<u64>(kind) << 61) ^ std::hash<std::string_view>{}(weapon_class);
+                        (static_cast<u64>(kind) << 61) ^
+                        std::hash<std::string>{}(seat ? seat->label + ':' + std::string(weapon_class) : std::string(weapon_class));
         if(auto it = m_unit_clips.find(key); it != m_unit_clips.end())
             return it->second;
         m_unit_clips.emplace(key, std::nullopt);
         el::animation_t const* chosen = nullptr;
         std::string             stance;
-        if(kind != unit_clip_t::death && !weapon_class.empty())
+        if(seat)
+        {
+            for(auto const& name : world::seat_idles(*seat, weapon_class))
+                for(auto const& a : map.span(graph->animations))
+                    if(!chosen && map.string(a.name) == name)
+                        chosen = &a;
+            if(!chosen)
+                return std::nullopt;
+        }
+        if(!chosen && kind != unit_clip_t::death && !weapon_class.empty())
             for(auto const& a : map.span(graph->animations))
                 if(map.string(a.name) == fmt::format("combat:{}:idle", weapon_class))
                 {
@@ -3045,6 +3065,60 @@ struct H3MapLoader : compo::SubsystemBase
         }
         /* A respawn starts with the loadout again */
         world::arm_local_players(m_container, loadout());
+    }
+
+    /* The player's unit as others see it, and as it sits in each seat */
+    void load_player_body()
+    {
+        m_player_look = {};
+        m_seat_clips.clear();
+        auto const* player = player_representation();
+        auto const  view   = player ? el::object_view::of(*m_map, player->third_person_unit) : el::object_view{};
+        auto const  model  = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+        if(!model)
+            return;
+        auto const held   = m_view_weapons.empty() ? el::tagged<el::weapon_t>{} : m_map->get<el::weapon_t>(el::datum_index::of(m_view_weapons[0]));
+        auto const stance = held ? m_map->string(held->weapon_class) : std::string_view{};
+        auto const idle   = unit_clip(view, *model, unit_clip_t::idle, stance);
+        if(!idle || append_model(model, Matf4(1.f), nullptr, player_body_entity, Quatf(1.f, 0.f, 0.f, 0.f), {}, true) == 0)
+            return;
+        m_player_look = H3Scene::unit_t{
+            .idle  = *idle,
+            .death = static_cast<i32>(unit_clip(view, *model, unit_clip_t::death).value_or(~0u)),
+            .move  = static_cast<i32>(unit_clip(view, *model, unit_clip_t::move, stance).value_or(~0u)),
+        };
+        world::each_seat(m_container, [&](world::vehicle_seat_t const& seat) {
+            if(auto const clip = unit_clip(view, *model, unit_clip_t::idle, stance, &seat))
+                m_seat_clips[seat.label] = *clip;
+        });
+        cDebug("H3: player body {} sits in {} kinds of seat", m_map->name_of(player->third_person_unit), m_seat_clips.size());
+    }
+
+    /* Players' bodies follow them: on foot, seated or not to be seen */
+    void show_players()
+    {
+        if(!m_player_look)
+            return;
+        for(auto e : m_container.select<PlayerInfo, Model>())
+        {
+            auto const& info  = e.get<PlayerInfo>();
+            bool const  shown = world::shows_body(info);
+            auto        unit  = m_scene.units.find(e.id());
+            if(unit == m_scene.units.end())
+            {
+                if(!shown)
+                    continue;
+                unit = m_scene.units.emplace(e.id(), *m_player_look).first;
+                clone_draws(player_body_entity, e.id(), e.get<Model>().position);
+                if(auto const own = m_scene.change_colors.find(first_person_entity); own != m_scene.change_colors.end())
+                    m_scene.change_colors[e.id()] = auto(own->second);
+            }
+            unit->second.hidden = !shown;
+            unit->second.seated = world::seated_clip(m_container, info, m_seat_clips);
+            if(shown)
+                if(auto const light = m_scene.light_below(e.get<Model>().position))
+                    m_scene.spawned_lights[e.id()] = h3::packed(*light);
+        }
     }
 
     /* A squad's team, else its unit's own */
@@ -4824,6 +4898,8 @@ struct H3MapLoader : compo::SubsystemBase
         std::optional<ObjectPhysics> physics;
     };
     std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon or projectile tag to its template */
+    std::optional<H3Scene::unit_t>            m_player_look; /*!< A player's body, on foot */
+    world::seat_clips_t                       m_seat_clips;
     std::vector<u64>                          m_flown;     /*!< Thrown grenades with draws of their own */
     struct held_t
     {

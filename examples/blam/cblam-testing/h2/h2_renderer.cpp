@@ -105,7 +105,9 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         m_walking.assign(scene.animated_objects.size(), false);
         m_died.resize(scene.animated_objects.size(), -1.f);
         for(size_t j = 0; j < scene.animated_objects.size(); j++)
-            if(auto const id = scene.animated_objects[j].entity)
+            if(scene.animated_objects[j].hidden)
+                m_gone[j] = true;
+            else if(auto const id = scene.animated_objects[j].entity)
             {
                 m_gone[j]         = !p.template get<Model>(id);
                 auto const* body  = p.template get<ObjectPhysics>(id);
@@ -526,10 +528,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             auto const* model = p.template get<Model>(id);
             m_moving_valid[i] = model != nullptr;
             m_instances.push_back(model ? model->transform : Matf4(1.f));
-            /* A spawned object's light rides in the bottom row, which h2.vert clears */
-            if(auto light = scene.spawned_lights.find(id); light != scene.spawned_lights.end())
-                for(int c = 0; c < 3; c++)
-                    m_instances.back()[c][3] = std::max(light->second[c], 1e-3f);
+            light_instance(scene, id);
         }
         /* A unit's look goes where its body walks and turns */
         for(auto const& object : scene.animated_objects)
@@ -542,6 +541,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
             }
             f32 const scale = glm::length(Vecf3(object.transform[0])) / std::max(body->scale, 1e-3f);
             m_instances.push_back(body->transform * glm::scale(Matf4(1.f), Vecf3(scale)));
+            light_instance(scene, object.entity);
         }
         place_first_person(scene, camera);
         /* A bound range never shorter than the block (WebGL insists) */
@@ -565,6 +565,14 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         });
         m_posed.assign(scene.animated_objects.size(), 0);
         m_poses.resize(scene.animated_objects.size());
+    }
+
+    /* A spawned object's light rides in the bottom row, which h2.vert clears */
+    void light_instance(H2Scene const& scene, u64 id)
+    {
+        if(auto light = scene.spawned_lights.find(id); light != scene.spawned_lights.end())
+            for(int c = 0; c < 3; c++)
+                m_instances.back()[c][3] = std::max(light->second[c], 1e-3f);
     }
 
     std::optional<u32> moving_slot(i32 object) const
@@ -671,6 +679,8 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
                 pose(scene.animations[static_cast<size_t>(played)], m_seconds - m_action_start, false);
             else if(object.death >= 0 && j < m_died.size() && m_died[j] >= 0.f)
                 pose(scene.animations[static_cast<size_t>(object.death)], m_seconds - m_died[j], false);
+            else if(object.seated >= 0)
+                pose(scene.animations[static_cast<size_t>(object.seated)], m_seconds);
             else if(object.move >= 0 && j < m_walking.size() && m_walking[j])
                 pose(scene.animations[static_cast<size_t>(object.move)], m_seconds);
             else

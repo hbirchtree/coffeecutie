@@ -352,6 +352,8 @@ struct H2Scene : compo::SubsystemBase
         u64   entity{0}; /*!< A unit's: once it is gone, so is this */
         i32   death{-1}; /*!< A unit's fall once dead, into animations */
         i32   move{-1};  /*!< A unit's walk forward, into animations */
+        i32   seated{-1};    /*!< A rider's clip in its seat, into animations */
+        bool  hidden{false}; /*!< A player's body that nobody is to see */
     };
     std::vector<animation_t> animations;
     std::vector<animated_t>  animated_objects;
