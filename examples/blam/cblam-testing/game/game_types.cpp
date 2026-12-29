@@ -1,3 +1,4 @@
+#include "game/weapon_sets.h"
 #include "game/game_types.h"
 
 #include "game/variants.h"
@@ -30,9 +31,6 @@ constexpr std::array<int, 6> flag_minutes{0, 1, 2, 3, 5, 10};
 constexpr std::array<int, 4> lives{0, 1, 3, 5};
 constexpr std::array<int, 6> health_percent{50, 100, 150, 200, 300, 400};
 constexpr std::array<int, 4> seconds{0, 5, 10, 15};
-constexpr std::string_view    shotgun = "weapons\\shotgun\\shotgun";
-constexpr std::array<std::string_view, 10> weapon_sets{
-    "", variants::pistol, variants::rifle, "", variants::sniper, "", variants::rockets, shotgun, "", ""};
 constexpr u16 yes = 0;
 constexpr u16 no  = 1;
 
@@ -244,16 +242,12 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
         option("no_tracker", 1);
     /* ALL, NONE, WARTHOG, GHOST, SCORPION */
     option("vehicle_set", std::min<u16>(v("item_options_vehicle_set_spinner"), 4));
-    setup.weapon_set = std::string(weapon_sets[std::min<size_t>(v("item_options_weapon_set_spinner"), weapon_sets.size() - 1)]);
-    /* Generic: pistol and assault rifle, or the weapon set's alone; 4 frags */
+    auto const& set  = weapon_sets::all[std::min<size_t>(v("item_options_weapon_set_spinner"), weapon_sets::all.size() - 1)];
+    setup.weapon_set = std::string(set.key);
+    /* Generic: pistol and assault rifle, as far as the weapon set has them; 4 frags */
     if(v("item_options_starting_equipment_spinner") == 1)
     {
-        setup.start_weapons = {std::string(variants::pistol), std::string(variants::rifle)};
-        if(!setup.weapon_set.empty())
-            setup.start_weapons = {setup.weapon_set};
-        /* Snipers have a pistol for up close */
-        if(setup.weapon_set == variants::sniper)
-            setup.start_weapons.emplace_back(variants::pistol);
+        setup.start_weapons  = weapon_sets::loadout(set, {weapon_sets::pistol, weapon_sets::rifle});
         setup.start_grenades = 4;
     }
 }
@@ -270,8 +264,6 @@ std::vector<std::string_view> not_played(game_type const& def)
         std::erase(out, "trait_with_ball_spinner");
     if(def.type == game_type_t::race && def.value("race_type_spinner") == 1)
         out.push_back("race_type_spinner");
-    if(auto const set = def.value("item_options_weapon_set_spinner"); set > 0 && set < weapon_sets.size() && weapon_sets[set].empty())
-        out.push_back("item_options_weapon_set_spinner");
     return out;
 }
 

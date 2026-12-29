@@ -23,6 +23,7 @@
 #include "combat/weapons.h"
 #include "player/spawn_points.h"
 #include "game/game_mode.h"
+#include "game/weapon_sets.h"
 #include "ui/ui_game_setup.h"
 #include <algorithm>
 #include <map>
@@ -1708,7 +1709,6 @@ struct ResourceLoader
         using gm         = blam::scn::gamemode_t;
         auto const& setup = p.template subsystem<GameSetup>();
         auto const mode   = spawn_points::game_mode_of(setup.game_type);
-        blam::tagref_t const* set_weapon = weapon_set_ref(setup, equipment.value(), magic);
         for(u32 e = 0; e < equipment.value().size(); ++e)
         {
             auto const& entry = equipment.value()[e];
@@ -1735,30 +1735,35 @@ struct ResourceLoader
             auto const* item = &items->second[k].item;
             if(item->tag_class != blam::tag_class_t::weap && item->tag_class != blam::tag_class_t::eqip)
                 continue;
-            /* A weapon set puts its weapon wherever a weapon was placed */
-            if(set_weapon && item->tag_class == blam::tag_class_t::weap)
-                item = set_weapon;
+            item = in_weapon_set(setup, e, *item, equipment.value(), magic);
             raise_spawn(*item, entry.pos, SpawnObjectEvent::scenario_net_id(ScenarioGroup::NetgameEquipment, e, k));
         }
     }
 
-    /* The weapon set's weapon, by a reference the map's items already hold;
-     * none without a set, or with one the map doesn't place */
+    /* The item, or for a weapon the game type's set lacks, one of the set's
+     * in its place: by a reference the map's items already hold, the same one
+     * for a placement every time */
     template<typename Entries, typename Magic>
-    blam::tagref_t const* weapon_set_ref(GameSetup const& setup, Entries const& equipment, Magic const& magic)
+    blam::tagref_t const* in_weapon_set(
+        GameSetup const& setup, u32 entry_idx, blam::tagref_t const& item, Entries const& equipment, Magic const& magic)
     {
-        if(setup.weapon_set.empty())
-            return nullptr;
-        auto set = index.tag_of(setup.weapon_set);
-        if(!set.has_value())
-            return nullptr;
-        for(auto const& entry : equipment)
-            if(auto items = netgame_items(entry, magic))
-                for(auto const& perm : items->second)
-                    if(auto found = perm.item.valid() ? index.find(perm.item) : index.end();
-                       found != index.end() && &(*found) == *set)
-                        return &perm.item;
-        return nullptr;
+        auto const& set  = weapon_sets::of(setup.weapon_set);
+        auto const  name = [&](blam::tagref_t const& ref) -> std::string {
+            auto found = ref.valid() ? index.find(ref) : index.end();
+            return found != index.end() ? std::string((*found).to_name().to_string(magic)) : std::string{};
+        };
+        if(item.tag_class != blam::tag_class_t::weap || set.size() == 0 || set.holds(name(item)))
+            return &item;
+        for(size_t i = 0; i < set.size(); i++)
+        {
+            auto const want = set.weapons[(entry_idx + i) % set.size()];
+            for(auto const& entry : equipment)
+                if(auto items = netgame_items(entry, magic))
+                    for(auto const& perm : items->second)
+                        if(perm.item.tag_class == blam::tag_class_t::weap && name(perm.item) == want)
+                            return &perm.item;
+        }
+        return &item;
     }
 
     void build_netgame_item(Proxy& p, u32 entry_idx, u32 perm_idx, u32 net_id)
@@ -1787,11 +1792,8 @@ struct ResourceLoader
         if(item_perm.item.tag_class != blam::tag_class_t::weap &&
            item_perm.item.tag_class != blam::tag_class_t::eqip)
             return;
-        /* A weapon set's weapon wherever a weapon was placed */
-        blam::tagref_t const* item_ref = &item_perm.item;
-        if(item_ref->tag_class == blam::tag_class_t::weap)
-            if(auto const* set = weapon_set_ref(p.template subsystem<GameSetup>(), equipment.value(), magic))
-                item_ref = set;
+        blam::tagref_t const* item_ref =
+            in_weapon_set(p.template subsystem<GameSetup>(), entry_idx, item_perm.item, equipment.value(), magic);
 
         auto item_data    = index.template data<blam::scn::item>(*item_ref);
         auto item_tag_opt = index.tag_of(*item_ref);
@@ -3743,9 +3745,17 @@ struct ResourceLoader
             equip.weapons[1] = slot(
                 profile->secondary_weapon, profile->rounds2_loaded, profile->rounds2_total);
         }
+        /* Whoever chose them, nothing the game type's weapon set lacks */
+        auto const& set = weapon_sets::of(multiplayer ? setup.weapon_set : std::string{});
+        for(auto& weapon : equip.weapons)
+            if(weapon.tag && !set.holds(weapon.tag->to_name().to_string(magic)))
+                weapon = {};
         if(!equip.weapons[0].weapon)
             std::swap(equip.weapons[0], equip.weapons[1]);
-        if(!equip.weapons[0].weapon)
+        for(size_t i = 0; i < set.size() && !equip.weapons[0].weapon; i++)
+            if(auto tag = index.tag_of(set.weapons[i]); tag.has_value())
+                equip.weapons[0] = armed(*tag, files);
+        if(!equip.weapons[0].weapon && set.size() == 0)
             equip.weapons[0] = armed(biped_model.weapon, files);
 
         /* Grenades by the globals' types, as many as the profile or a
