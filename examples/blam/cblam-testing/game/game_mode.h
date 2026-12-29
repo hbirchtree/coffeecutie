@@ -139,6 +139,22 @@ struct GameState : compo::SubsystemBase
         it,
     } unseen{unseen_t::nobody};
 
+    bool                  death_bonus{false};  /*!< Slayer: each death makes one run faster */
+    bool                  kill_penalty{false}; /*!< Slayer: each kill makes one run slower */
+
+    /*! Of a run, by deaths and kills so far. Measured on the Xbox up to three
+     *  of either, but one kill, which is a guess; no change past that */
+    f32 slayer_pace(u32 player_idx) const
+    {
+        constexpr std::array<f32, 4> by_deaths{1.f, 1.102f, 1.188f, 1.292f};
+        constexpr std::array<f32, 4> by_kills{1.f, .99f, .968f, .933f};
+        auto const* p = player(player_idx);
+        if(!p)
+            return 1.f;
+        auto const at = [](i16 n) { return static_cast<size_t>(n < 0 ? 0 : n > 3 ? 3 : n); };
+        return (death_bonus ? by_deaths[at(p->deaths)] : 1.f) * (kill_penalty ? by_kills[at(p->kills)] : 1.f);
+    }
+
     bool unseen_by_game(u32 player_idx) const
     {
         return unseen == unseen_t::everyone ||

@@ -115,6 +115,10 @@ struct MultiplayerController
         state.over_for = state.phase == GameState::phase_t::over ? state.over_for + dt : 0.f;
         announcer(p, state, dt, steps);
         team_colors(p, state);
+        /* Every frame: a client may hear the game type after its map */
+        auto const& setup  = p.template subsystem<GameSetup>();
+        state.death_bonus  = option_of(setup, "death_bonus") != 0.f;
+        state.kill_penalty = option_of(setup, "kill_penalty") != 0.f;
         if(replica)
             return;
         for(auto const& kill : kills)
@@ -143,6 +147,15 @@ struct MultiplayerController
         place(p, state, files);
     }
 
+    static f32 option_of(GameSetup const& setup, std::string_view name, f32 out = 0.f)
+    {
+        for(auto const* from : {&setup.variant_options, &setup.options})
+            for(auto const& [key, value] : *from)
+                if(key == name)
+                    out = std::strtof(value.c_str(), nullptr);
+        return out;
+    }
+
     void begin(GameState& state, BlamFiles<halo_version> const& files, GameSetup const& setup, bool replica)
     {
         m_load_generation = files.load_generation;
@@ -152,13 +165,7 @@ struct MultiplayerController
         m_last_spot.clear();
         m_deaths.clear();
         /* Lives and respawn growth are the engine's, by the variant's word */
-        auto const option = [&setup](std::string_view name, f32 out = 0.f) {
-            for(auto const* from : {&setup.variant_options, &setup.options})
-                for(auto const& [key, value] : *from)
-                    if(key == name)
-                        out = std::strtof(value.c_str(), nullptr);
-            return out;
-        };
+        auto const option = [&setup](std::string_view name, f32 out = 0.f) { return option_of(setup, name, out); };
         m_lives          = static_cast<i32>(option("lives"));
         state.no_tracker = option("no_tracker") != 0.f;
         state.player_health = option("health") > 0.f ? option("health") : 1.f;
