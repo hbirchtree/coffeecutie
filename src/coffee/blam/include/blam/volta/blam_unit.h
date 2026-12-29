@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../common/powerup.h"
 #include "../common/tag_class.h"
 #include "blam_base_types.h"
 #include "blam_bsp_structures.h"
@@ -1276,16 +1277,7 @@ struct equipment : item
 {
     static constexpr tag_class_t tag_class = tag_class_t::eqip;
 
-    enum class powerup_type_t : u16
-    {
-        none,
-        double_speed,
-        over_shield,
-        active_camouflage,
-        full_spectrum_vision,
-        health,
-        grenade,
-    };
+    using powerup_type_t = blam::powerup_type_t;
 
     powerup_type_t                   powerup_type;
     grenade_type_t                   grenade_type;

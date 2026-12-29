@@ -559,10 +559,54 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         return out;
     }
 
-    /* Walking over it: a grenade of a kind carried, or the rounds of a weapon
-     * carried, while there is room. True once nothing of it is left */
-    bool walk_over(Proxy& p, world::GameItems::item_t& item, BipedEquipment& equip)
+    /* What another game's equipment is, besides a grenade */
+    blam::powerup_t powerup_in(Proxy& p, world::GameItems::id_t const& id)
     {
+        blam::powerup_t out;
+        world::with_map(p, id.game, [&](auto const& map) {
+            using game = world::game_of<std::decay_t<decltype(map)>>;
+            if constexpr(game::game != MapGameEvent::halo1)
+                if(auto const equipment = world::lookup<typename game::equipment>(map, id))
+                    out = powerup_of(*equipment, map);
+        });
+        return out;
+    }
+
+    /* The rounds an ammo pack adds to a weapon carried, up to its reserve */
+    u16 pack_rounds(Proxy& p, BipedEquipment::weapon_t const& carried, world::GameItems::id_t const& pack)
+    {
+        i32 out = 0;
+        world::with_map(p, carried.id.game, [&](auto const& map) {
+            using game = world::game_of<std::decay_t<decltype(map)>>;
+            if constexpr(game::game != MapGameEvent::halo1)
+                if(auto const weapon = world::lookup<typename game::weapon>(map, carried.id); weapon && game::game == pack.game)
+                {
+                    auto const modes = firing_modes(*weapon, map);
+                    if(auto const* magazine = modes.empty() ? nullptr : magazine_of(*weapon, modes[0], map))
+                        out = std::min<i32>(
+                            rounds_of_pack(*magazine, map, pack.tag), rounds_reserved_maximum(*magazine) - carried.rounds_total);
+                }
+        });
+        return static_cast<u16>(std::max(out, 0));
+    }
+
+    /* Walking over it: a grenade of a kind carried, a powerup, or rounds for a
+     * weapon carried, while there is use for it. True once nothing of it is left */
+    bool walk_over(Proxy& p, u64 player, PlayerInfo const& info, world::GameItems::item_t& item, BipedEquipment& equip)
+    {
+        if(auto const powerup = powerup_in(p, item.id); wanted_powerup(p, player, info, powerup.type))
+        {
+            GameEvent    ev{.type = GameEvent::PowerUp};
+            PowerUpEvent taken{.unit = player, .powerup = powerup};
+            p.template subsystem<GameEventBus>().inject(ev, &taken);
+            return true;
+        }
+        for(auto& weapon : equip.weapons)
+            if(u16 const rounds = weapon.id.valid() ? pack_rounds(p, weapon, item.id) : 0; rounds > 0)
+            {
+                weapon.rounds_total = static_cast<u16>(weapon.rounds_total + rounds);
+                return true;
+            }
         for(auto& kind : equip.equipment)
             if(kind.id.key() == item.id.key() && kind.left < kind.most)
             {
@@ -615,7 +659,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 if(!model || glm::distance(model->position, body) >= item_reach)
                     continue;
                 auto const before = it->rounds;
-                bool const gone   = walk_over(p, *it, equip);
+                bool const gone   = walk_over(p, ent.id(), info, *it, equip);
                 if(!gone && it->rounds == before)
                     continue;
                 cDebug("Player {} walks over {:#x}, {}", info.player_idx, it->id.tag, gone ? "all of it" : "some left");
@@ -805,14 +849,17 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         blam::tag_t const&             tag,
         BlamFiles<halo_version> const& files)
     {
-        using powerup_t = blam::scn::equipment::powerup_type_t;
         if(!tag.matches(blam::tag_class_t::eqip))
             return false;
         auto eqip = tag.template data<blam::scn::equipment>(files.container.magic);
-        if(!eqip.has_value())
-            return false;
+        return eqip.has_value() && wanted_powerup(p, player, info, eqip.value()[0].powerup_type);
+    }
+
+    static bool wanted_powerup(Proxy& p, u64 player, PlayerInfo const& info, blam::powerup_type_t type)
+    {
+        using powerup_t    = blam::powerup_type_t;
         auto const* status = p.template get<BipedStatus>(player);
-        switch(eqip.value()[0].powerup_type)
+        switch(type)
         {
         case powerup_t::health:
             return status && status->body < 1.f;

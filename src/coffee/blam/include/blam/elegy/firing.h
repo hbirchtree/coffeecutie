@@ -319,6 +319,32 @@ inline i16 rounds_reserved_maximum(magazine_t const& magazine)
     return magazine.rounds_inventory_maximum.value();
 }
 
+/*! Rounds an ammo pack gives a weapon with this magazine, 0 if it is not for it */
+inline i16 rounds_of_pack(magazine_t const& magazine, map_container const& map, u32 pack)
+{
+    for(auto const& entry : map.span(magazine.equipment))
+        if(entry.equipment.tag_id.value() == pack)
+            return entry.rounds.value() > 0 ? entry.rounds.value() : magazine.rounds_inventory_maximum.value();
+    return 0;
+}
+
+/*! The tags give no times, the game types do: this is a guess at theirs */
+inline powerup_t powerup_of(equipment_t const& equipment, map_container const& map)
+{
+    constexpr f32 time = 30.f;
+    for(auto const& flavor : map.span(equipment.multiplayer_powerup))
+        switch(flavor.value())
+        {
+        case powerup_flavor_t::red:
+            return {powerup_type_t::over_shield, time};
+        case powerup_flavor_t::blue:
+            return {powerup_type_t::active_camouflage, time};
+        default:
+            break;
+        }
+    return {};
+}
+
 inline tag_reference<> const& pickup_sound(weapon_t const& weapon)
 {
     return weapon.pickup_sound;

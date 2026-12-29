@@ -348,6 +348,22 @@ inline i16 rounds_reserved_maximum(magazine_t const& magazine)
     return magazine.rounds_inventory_maximum();
 }
 
+/*! Rounds an ammo pack gives a weapon with this magazine, 0 if it is not for it */
+template<typename V>
+inline i16 rounds_of_pack(magazine_t const& magazine, map_container<V> const& map, u32 pack)
+{
+    for(auto const& entry : map.span(magazine.equipment))
+        if(entry.equipment.tag_id.value() == pack)
+            return from_le(entry.rounds_raw);
+    return 0;
+}
+
+template<typename V>
+inline powerup_t powerup_of(equipment_t const& equipment, map_container<V> const&)
+{
+    return {equipment.powerup_type(), from_le(equipment.powerup_time)};
+}
+
 inline tag_reference<> const& pickup_sound(weapon_t const& weapon)
 {
     return weapon.pickup_sound.untyped();

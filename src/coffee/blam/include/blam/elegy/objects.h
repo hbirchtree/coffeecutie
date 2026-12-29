@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../common/damage.h"
+#include "../common/powerup.h"
 #include "structures.h"
 
 namespace blam::elegy {
@@ -652,6 +653,16 @@ static_assert(offsetof(biped_t, maximum_slope_angle) == 0x3D0);
 static_assert(offsetof(biped_t, cosine_maximum_slope_angle) == 0x3EC);
 static_assert(sizeof(biped_t) == 0x4E0);
 
+/*! An ammo pack for a magazine */
+struct magazine_equipment_t
+{
+    be<i16>         rounds; /*!< 0 = all it can hold */
+    be<i16>         unknown_0;
+    tag_reference<> equipment;
+};
+
+static_assert(sizeof(magazine_equipment_t) == 0x14);
+
 /*! A weapon's magazine, as far as loading and reloading go */
 struct magazine_t
 {
@@ -666,7 +677,8 @@ struct magazine_t
     be<i16>                rounds_reloaded;
     be<i16>                unknown_1;
     be<f32>                chamber_time;
-    std::array<u8, 0x64>   unknown_2; /*!< Effects, ammo pack equipment */
+    std::array<u8, 0x58>   unknown_2; /*!< Effects */
+    tag_block<magazine_equipment_t> equipment;
 };
 
 static_assert(sizeof(magazine_t) == 0x80);
@@ -792,17 +804,28 @@ static_assert(offsetof(barrel_t, firing_effects) == 0x128);
 static_assert(offsetof(barrel_t, illumination_recovery_time) == 0xE0);
 static_assert(sizeof(barrel_t) == 0x134);
 
+/*! Multiplayer's powerups, by colour */
+enum class powerup_flavor_t : u32
+{
+    red = 0,
+    blue,
+    yellow, /*!< Its traits are the game type's */
+};
+
 /*! equipment ("eqip"): grenades to pick up, and what can be deployed */
 struct equipment_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::eqip;
 
     object_t                          object;
-    std::array<u8, 0x240 - sizeof(object_t)> unknown_0;
+    std::array<u8, 0x1D0 - sizeof(object_t)> unknown_0;
+    tag_block<be<powerup_flavor_t>>   multiplayer_powerup;
+    std::array<u8, 0x64>              unknown_2;
     tag_reference<>                   pickup_sound;
     std::array<u8, 0x30>              unknown_1; /*!< Activation effects */
 };
 
+static_assert(offsetof(equipment_t, multiplayer_powerup) == 0x1D0);
 static_assert(offsetof(equipment_t, pickup_sound) == 0x240);
 static_assert(sizeof(equipment_t) == 0x280);
 

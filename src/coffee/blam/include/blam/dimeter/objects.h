@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../common/damage.h"
+#include "../common/powerup.h"
 #include "../common/tag_class.h"
 #include "collision.h"
 #include "structures.h"
@@ -1575,17 +1576,6 @@ static_assert(offsetof(weapon_t, melee_damage) == 0x1BC);
 static_assert(offsetof(weapon_t, handle_node) == 0x284);
 static_assert(offsetof(weapon_t, magazines) == 0x2C0);
 static_assert(sizeof(weapon_t) == 0x31C);
-
-enum class powerup_type_t : u16
-{
-    none = 0,
-    double_speed,
-    over_shield,
-    active_camouflage,
-    full_spectrum_vision,
-    health,
-    grenade,
-};
 
 /*! eqip */
 struct alignas(4) equipment_t : item_t
