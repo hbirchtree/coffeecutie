@@ -82,6 +82,7 @@ void dispatch_map_loads(compo::EntityContainer& container)
                             GameEvent              list_ev{GameEvent::MapRequestListing};
                             MapRequestListingEvent request{
                                 .directory = load.file->path().dirname().url(load.file->flags),
+                                .game      = *load.game,
                             };
                             bus.process(list_ev, &request);
                         }

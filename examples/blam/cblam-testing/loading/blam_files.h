@@ -6,12 +6,32 @@
 #include <coffee/core/files/cfiles.h>
 #include <url/url.h>
 
+#include "game_events.h"
+
+#include <array>
+#include <optional>
+
 template<typename V>
 struct BlamFiles : compo::SubsystemBase
 {
     using type = BlamFiles;
 
     platform::url::Url map_directory;
+    /*! Halo 2 and 3's own, where one is known */
+    std::array<std::optional<platform::url::Url>, 2> other_directories{};
+
+    std::optional<platform::url::Url>& other_directory(MapGameEvent::game_t game)
+    {
+        return other_directories.at(static_cast<size_t>(game) - 1);
+    }
+
+    /*! Where a game's maps are looked for: beside Halo 1's without their own.
+     * The game can come from a peer, so it can be anything */
+    platform::url::Url const& directory_of(MapGameEvent::game_t game)
+    {
+        bool const other = game == MapGameEvent::halo2 || game == MapGameEvent::halo3;
+        return other && other_directory(game) ? *other_directory(game) : map_directory;
+    }
 
     std::shared_ptr<comp_app::FileMapper::Resource> map_file;
     std::shared_ptr<comp_app::FileMapper::Resource> bitmap_file;

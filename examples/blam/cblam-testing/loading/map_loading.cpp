@@ -522,7 +522,7 @@ static void load_resources(
 static MapListingEvent list_maps(
     compo::EntityContainer& e, MapLoadEvent const& load)
 {
-    MapListingEvent listing;
+    MapListingEvent listing{.game = load.game.value_or(MapGameEvent::halo1)};
     if(load.directory)
     {
         listing.directory = load.directory.value();
@@ -899,11 +899,13 @@ void setup_load_eventhandlers(compo::EntityContainer& e)
         0, [&e](GameEvent&, MapRequestListingEvent* request) {
             auto& files = e.subsystem_cast<BlamFiles<halo_version>>();
             if(request->directory)
-                files.map_directory = *request->directory;
+                (request->game == MapGameEvent::halo1 ? files.map_directory : files.other_directory(request->game).emplace()) =
+                    *request->directory;
             list_maps(
                 e,
                 MapLoadEvent{
-                    .directory = files.map_directory,
+                    .directory = files.directory_of(request->game),
+                    .game      = request->game,
                 });
         });
 }

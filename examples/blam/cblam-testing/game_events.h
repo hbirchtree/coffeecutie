@@ -208,8 +208,9 @@ struct MapRequestListingEvent
 {
     static constexpr auto event_type = GameEvent::MapRequestListing;
 
-    /* Switches the map directory before listing */
+    /* Switches the game's map directory before listing */
     std::optional<platform::url::Url> directory{};
+    MapGameEvent::game_t              game{MapGameEvent::halo1};
 };
 
 struct MapListingEvent
@@ -218,6 +219,7 @@ struct MapListingEvent
 
     platform::url::Url              directory;
     std::vector<platform::url::Url> maps;
+    MapGameEvent::game_t            game{MapGameEvent::halo1}; /*!< Whose directory it is */
     platform::url::Url              bitmap_file;
     platform::url::Url              sound_file;
     platform::url::Url              loc_file;

@@ -194,7 +194,10 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
     {
         std::optional<std::string> directory;
         std::optional<std::string> gateway;
+        MapGameEvent::game_t       game{MapGameEvent::halo1}; /*!< Whose directory */
     };
+    /* By game_t; without its own a game's maps are looked for beside Halo 1's */
+    static constexpr std::array directory_keys{"directory", "halo2Directory", "halo3Directory"};
     using nlohmann::json;
     auto get_config = [] {
         return "config.json"_config;
@@ -214,24 +217,25 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         auto const& render_params = e.subsystem_cast<RenderingParameters>();
 
         auto disk_config = read_config();
-        std::string previous_dir = ".";
+        std::array<std::string, 3> directories{"."};
         std::string previous_gw = e.subsystem_cast<NetworkConfig>().gateway_url;
         if(!disk_config.is_null())
         {
             if(disk_config.contains("userPreferences"))
             {
-                if(disk_config["userPreferences"].contains("directory"))
-                    previous_dir = disk_config["userPreferences"]["directory"];
+                for(size_t i = 0; i < directories.size(); i++)
+                    directories[i] = disk_config["userPreferences"].value(directory_keys[i], directories[i]);
             }
         }
-        auto current_dir = updates.directory.value_or(previous_dir);
+        if(updates.directory)
+            directories[updates.game] = *updates.directory;
         auto current_gateway = updates.gateway.value_or(previous_gw);
-        // TODO: Find a solution for stashing H2, H3 directories
         json prefs{
-            {"directory", current_dir},
             {"streamerMode", e.subsystem_cast<ChatState>().streamer_mode},
             {"streamerModeAuto", e.subsystem_cast<ChatState>().streamer_auto},
         };
+        for(size_t i = 0; i < directories.size(); i++)
+            prefs[directory_keys[i]] = directories[i];
         json config;
         config["userPreferences"] = prefs;
         config["graphics"] = {
@@ -353,6 +357,10 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
                 auto& chat         = e.subsystem_cast<ChatState>();
                 chat.streamer_mode = prefs.value("streamerMode", chat.streamer_mode);
                 chat.streamer_auto = prefs.value("streamerModeAuto", chat.streamer_auto);
+                auto& files        = e.subsystem_cast<BlamFiles<halo_version>>();
+                for(auto game : {MapGameEvent::halo2, MapGameEvent::halo3})
+                    if(auto const dir = prefs.value(directory_keys[game], std::string()); !dir.empty())
+                        files.other_directory(game) = offline_maps::map_url(dir);
             }
             while(prefs.contains("directory") && !map_selected)
             {
@@ -394,6 +402,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         /* The URL as given, not dereferenced: on web that is /assets/... */
         update_config({
             .directory = list->directory.internUrl,
+            .game      = list->game,
         });
     });
 }
