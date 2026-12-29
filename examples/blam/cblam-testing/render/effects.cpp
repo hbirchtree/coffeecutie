@@ -1283,10 +1283,14 @@ struct EffectSystem
         SoundEvent     ev{.type = SoundEvent::play_sound};
         PlaySoundEvent play{.sound = &sound, .position = at};
         auto const*    held = parent ? p.template get<Attachment>(parent) : nullptr;
-        auto const*    cam  = held ? p.template get<PlayerCamera>(held->parent) : nullptr;
-        if(auto const* info = !cam && shooter ? p.template get<PlayerInfo>(shooter) : nullptr;
-           info && !info->is_remote())
-            cam = p.template get<PlayerCamera>(shooter);
+        /* A bot or remote player has a camera too, but nobody listens at it */
+        auto const seat_camera = [&p](u64 unit) -> PlayerCamera const* {
+            auto const* info = unit ? p.template get<PlayerInfo>(unit) : nullptr;
+            return info && info->is_local_seat() ? p.template get<PlayerCamera>(unit) : nullptr;
+        };
+        auto const* cam = held ? seat_camera(held->parent) : nullptr;
+        if(!cam)
+            cam = seat_camera(shooter);
         if(cam)
         {
             /* Listener space: right, up, back */
