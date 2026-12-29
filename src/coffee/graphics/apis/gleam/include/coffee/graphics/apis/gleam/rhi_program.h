@@ -507,6 +507,8 @@ struct program_t
             for(auto const& source : stage_info->glsl_sources(defines))
                 mix(source);
         }
+        /* The highp rewrite happens at compile time, after this */
+        mix(m_highp_floats ? "highp" : "");
         m_cache_key = key;
         cmd::program_parameter(
             m_handle,
