@@ -219,16 +219,39 @@ struct WorldReadyEvent
     /*! Where a player may start: at its feet, facing `yaw` (radians) */
     struct start_t
     {
+        static constexpr libc_types::u16 any_team = 0xFFFF;
+
         Vecf3           position{};
         libc_types::f32 yaw{0.f};
-        libc_types::u16 team{0};
+        libc_types::u16 team{any_team};
+        /*! The game types it is for */
+        std::array<blam::scn::gamemode_t, 4> types{blam::scn::gamemode_t::all_games};
+    };
+
+    /*! An oriented box: from `position` along forward, left and up by `extents` */
+    struct volume_t
+    {
+        Vecf3 forward{1.f, 0.f, 0.f};
+        Vecf3 up{0.f, 0.f, 1.f};
+        Vecf3 position{};
+        Vecf3 extents{};
+
+        bool contains(Vecf3 const& point) const
+        {
+            Vecf3 const to = point - position;
+            Vecf3 const in(glm::dot(to, forward), glm::dot(to, glm::cross(up, forward)), glm::dot(to, up));
+            return glm::all(glm::greaterThanEqual(in, glm::min(extents, Vecf3(0.f)))) &&
+                   glm::all(glm::lessThanEqual(in, glm::max(extents, Vecf3(0.f))));
+        }
     };
 
     MapGameEvent::game_t game{MapGameEvent::halo1};
     /*! Halo 2 and 3's; Halo 1's peers go by MapLoadFinished */
     std::string          map_name{}; /*!< Its file's, without extension */
     MapFingerprint       fingerprint{};
+    blam::maptype_t      type{blam::maptype_t::ui};
     std::vector<start_t> starts{};
+    std::vector<volume_t> kills{}; /*!< Who enters one dies */
 };
 
 struct MapLoadEvent

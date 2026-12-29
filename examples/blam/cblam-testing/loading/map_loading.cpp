@@ -840,10 +840,15 @@ void setup_load_eventhandlers(compo::EntityContainer& e)
     auto&       gbus = e.subsystem_cast<GameEventBus>();
     /* Another game's map: the Halo 1 one is gone, and the systems that hold
      * state from it see the generation move and let it go */
+    gbus.addEventFunction<WorldReadyEvent>(0, [&e](GameEvent&, WorldReadyEvent* ready) {
+        if(ready->game != MapGameEvent::halo1)
+            e.subsystem_cast<BlamFiles<halo_version>>().other_world = *ready;
+    });
     gbus.addEventFunction<MapGameEvent>(0, [&e](GameEvent&, MapGameEvent* map) {
+        auto& files = e.subsystem_cast<BlamFiles<halo_version>>();
+        files.other_world.reset();
         if(map->game == MapGameEvent::halo1)
             return;
-        auto& files   = e.subsystem_cast<BlamFiles<halo_version>>();
         auto& loading = e.subsystem_cast<LoadingStatus>();
         if(files.fetch)
             files.fetch->cancel();

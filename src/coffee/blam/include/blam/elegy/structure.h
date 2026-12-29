@@ -646,6 +646,14 @@ struct trigger_volume_t
 
 static_assert(sizeof(trigger_volume_t) == 0x44);
 
+/*! A trigger volume that kills who enters it, or keeps them from dying outside */
+struct volume_reference_t
+{
+    be<i16> trigger_volume;
+};
+
+static_assert(sizeof(volume_reference_t) == 0x2);
+
 enum class zone_set_switch_flags_t : u16
 {
     none              = 0x0,
@@ -828,7 +836,9 @@ struct scenario_t
     data_reference                   script_strings;
     tag_block<std::array<u8, 0x34>>  scripts;
     tag_block<std::array<u8, 0x28>>  globals;
-    std::array<u8, 0x98>             unknown_12;
+    std::array<u8, 0x80>             unknown_12;
+    tag_block<volume_reference_t>    kill_triggers;
+    tag_block<volume_reference_t>    safe_zones;
     tag_block<script_expression_t>   script_expressions;
     std::array<u8, 0x54>             unknown_13;
     tag_block<camera_fx_palette_t>   camera_fx;
@@ -857,6 +867,7 @@ static_assert(offsetof(scenario_t, crates) == 0x5E8);
 static_assert(offsetof(scenario_t, squads) == 0x38C);
 static_assert(offsetof(scenario_t, character_palette) == 0x3B0);
 static_assert(offsetof(scenario_t, script_strings) == 0x3E0);
+static_assert(offsetof(scenario_t, kill_triggers) == 0x48C);
 static_assert(offsetof(scenario_t, script_expressions) == 0x4A4);
 static_assert(offsetof(scenario_t, camera_fx) == 0x504);
 static_assert(offsetof(scenario_t, camera_effects) == 0x6B0);

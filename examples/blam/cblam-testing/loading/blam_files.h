@@ -20,6 +20,9 @@ struct BlamFiles : compo::SubsystemBase
     /*! Halo 2 and 3's own, where one is known */
     std::array<std::optional<platform::url::Url>, 2> other_directories{};
 
+    /*! The Halo 2 or 3 map being played, while one is */
+    std::optional<WorldReadyEvent> other_world{};
+
     std::optional<platform::url::Url>& other_directory(MapGameEvent::game_t game)
     {
         return other_directories.at(static_cast<size_t>(game) - 1);

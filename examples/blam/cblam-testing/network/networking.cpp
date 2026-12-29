@@ -6,6 +6,7 @@
 #include "ui/ui_profile.h"
 #include "network/networking.h"
 #include "player/gameplay.h"
+#include "player/spawn_points.h"
 #include "game/random.h"
 #include "game/save_state.h"
 #include "network/relevance.h"
@@ -2123,14 +2124,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 return;
             m_world       = *ready;
             m_fingerprint = ready->fingerprint;
-            m_world_starts.clear();
-            for(auto const& start : ready->starts)
-            {
-                auto& spot      = m_world_starts.emplace_back();
-                spot.pos        = start.position;
-                spot.rot        = start.yaw;
-                spot.team_index = start.team;
-            }
+            m_world_starts = spawn_points::starts_of(*ready);
             /* Halo 1's peers heard of a switch as it began */
             if(is_server())
             {

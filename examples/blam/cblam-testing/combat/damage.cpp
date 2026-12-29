@@ -1233,6 +1233,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
      * brought back is left a moment to be moved to its spawn */
     void fallen_out(Proxy& p, f32 dt)
     {
+        auto const& world = p.template subsystem<BlamFiles<halo_version>>().other_world;
         for(auto ent : p.template select<BipedStatus, Model>())
         {
             auto [status, model] = ent.components();
@@ -1256,8 +1257,13 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             if(auto const* held = p.template get<ObjectPhysics>(ent.id()); held && held->scripted)
                 continue;
             Physics::Event      ev{Physics::Event::OutOfWorld};
-            Physics::OutOfWorld query{.position = model.position};
+            Physics::OutOfWorld query{.position = model.position, .below_statics = world.has_value()};
             p.template subsystem<PhysicsBus>().process(ev, &query);
+            /* TODO: the campaigns' scripts switch theirs on and off */
+            if(world && world->type == blam::maptype_t::multiplayer)
+                query.out = query.out || std::any_of(world->kills.begin(), world->kills.end(), [&model](auto const& volume) {
+                                return volume.contains(model.position);
+                            });
             if(!query.out)
                 continue;
             status.shield = status.body = 0.f;

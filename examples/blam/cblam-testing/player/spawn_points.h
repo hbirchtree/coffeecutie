@@ -153,22 +153,33 @@ inline bool seen(around_t const& around, Vecf3 const& at)
     });
 }
 
+/*! A Halo 2 or 3 map's start points */
+inline std::vector<blam::scn::player_starting_location> starts_of(WorldReadyEvent const& world)
+{
+    std::vector<blam::scn::player_starting_location> out;
+    for(auto const& start : world.starts)
+    {
+        auto& spot      = out.emplace_back();
+        spot.pos        = start.position;
+        spot.rot        = start.yaw;
+        spot.team_index = start.team;
+        std::copy(start.types.begin(), start.types.end(), std::begin(spot.types));
+    }
+    return out;
+}
+
 /* Of the start points for this game type and team that nobody stands on,
  * any safe one at random: no enemy near or looking at it, nobody just
  * killed close by, not where it last put this player. None safe: one of the
  * few out of sight and furthest from the enemy. None free: beside one */
 inline std::optional<std::pair<spot_t, size_t>> pick(
-    BlamFiles<halo_version> const& files,
-    std::mt19937&                  random,
-    around_t const&                around,
-    blam::scn::gamemode_t          mode = blam::scn::gamemode_t::none,
-    i16                            team = -1)
+    semantic::Span<blam::scn::player_starting_location const> spots,
+    std::mt19937&                                             random,
+    around_t const&                                           around,
+    blam::scn::gamemode_t                                     mode = blam::scn::gamemode_t::none,
+    i16                                                       team = -1)
 {
-    auto const* scenario = files.container.scenario().value_or(nullptr);
-    if(!scenario)
-        return std::nullopt;
-    auto spots = scenario->player_start.locations.data(files.container.magic);
-    if(!spots.has_value() || spots.value().empty())
+    if(spots.empty())
         return std::nullopt;
     using gm = blam::scn::gamemode_t;
     auto const within = [](std::vector<Vecf3> const& them, Vecf3 const& at, f32 reach) {
@@ -177,14 +188,15 @@ inline std::optional<std::pair<spot_t, size_t>> pick(
     std::vector<std::pair<f32, size_t>> ranked;
     std::vector<size_t>                 safe;
     std::vector<std::pair<Vecf3, f32>>  fitting;
-    for(size_t i = 0; i < spots.value().size(); i++)
+    for(size_t i = 0; i < spots.size(); i++)
     {
-        auto const& spot = spots.value()[i];
+        auto const& spot = spots[i];
         bool const  fits = mode == gm::none ||
                           std::any_of(std::begin(spot.types), std::end(spot.types), [mode](gm t) {
                               return spawn_points::fits(t, mode);
                           });
-        bool const ours  = team < 0 || spot.team_index == static_cast<u16>(team);
+        bool const ours  = team < 0 || spot.team_index == static_cast<u16>(team) ||
+                          spot.team_index == WorldReadyEvent::start_t::any_team;
         if(fits && ours)
             fitting.push_back({spot.pos, spot.rot});
         if(!fits || !ours || taken(around, spot.pos))
@@ -201,10 +213,10 @@ inline std::optional<std::pair<spot_t, size_t>> pick(
     if(ranked.empty() && !fitting.empty())
     {
         auto const spot = beside(random, around, std::move(fitting));
-        return spot ? std::optional{std::pair{spot, spots.value().size()}} : std::nullopt;
+        return spot ? std::optional{std::pair{spot, spots.size()}} : std::nullopt;
     }
     if(ranked.empty())
-        for(size_t i = 0; i < spots.value().size(); i++)
+        for(size_t i = 0; i < spots.size(); i++)
             ranked.push_back({0.f, i});
     if(safe.size() > 1 && around.last)
         std::erase(safe, *around.last);
@@ -217,7 +229,7 @@ inline std::optional<std::pair<spot_t, size_t>> pick(
         index = ranked[std::uniform_int_distribution<size_t>(0, std::min<size_t>(ranked.size(), choices) - 1)(random)]
                     .second;
     }
-    auto const& spot = spots.value()[index];
+    auto const& spot = spots[index];
     return std::pair{spot_t{std::pair{spot.pos, spot.rot}}, index};
 }
 

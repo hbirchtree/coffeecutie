@@ -87,7 +87,9 @@ void arm_local_players(
     {
         if(entity.get<PlayerInfo>().is_remote())
             continue;
-        auto& equip           = entity.get<BipedEquipment>();
+        auto& equip = entity.get<BipedEquipment>();
+        if(equip.load_generation == generation)
+            continue;
         equip                 = {};
         equip.weapons         = loadout;
         equip.load_generation = generation;
