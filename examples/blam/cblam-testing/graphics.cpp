@@ -25,6 +25,9 @@
 #include "world/map_lifecycle.h"
 #include "world/player_spawn.h"
 #endif
+#if defined(COFFEE_ANDROID)
+#include <coffee/android/android_main.h>
+#endif
 #include "audio/impact_sounds.h"
 #include "game/checkpoint.h"
 #include "game/film.h"
@@ -797,7 +800,13 @@ i32 blam_main()
             e.subsystem_cast<gfx::system>().set_program_cache(
                 *platform::url::constructors::MkUrl("programs", RSCA::CachedFile));
             alloc_loading_screen(e);
-            create_shaders(e);
+            {
+#if defined(COFFEE_ANDROID)
+                /* One shader can take longer than Android waits for an answer */
+                android::input_hold hold;
+#endif
+                create_shaders(e);
+            }
             set_resource_labels(e);
             alloc_renderer(e);
 #ifndef DISABLE_GAMEPLAY_RENDERERS

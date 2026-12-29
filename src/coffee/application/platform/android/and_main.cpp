@@ -352,6 +352,18 @@ std::optional<jnipp::wrapping::jobject> app_info::input_service()
     return get_service("input", "android.hardware.input.InputManager");
 }
 
+static constexpr auto no_input_flags = AWINDOW_FLAG_NOT_FOCUSABLE | AWINDOW_FLAG_NOT_TOUCHABLE;
+
+input_hold::input_hold()
+{
+    ANativeActivity_setWindowFlags(app_info().activity(), no_input_flags, 0);
+}
+
+input_hold::~input_hold()
+{
+    ANativeActivity_setWindowFlags(app_info().activity(), 0, no_input_flags);
+}
+
 ANativeActivity* app_info::activity() const
 {
     return coffee_app->activity;
