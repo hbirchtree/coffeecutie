@@ -60,6 +60,7 @@
 #include "render/occluder.h"
 #include "render/rendering.h"
 #include "caching/resource_creation.h"
+#include "scripting/level_scripts.h"
 #include "scripting/script_component.h"
 #include "selected_version.h"
 #include "audio/sounds.h"
@@ -476,6 +477,7 @@ i32 blam_main()
             alloc_hud(e);
             alloc_chat_input(e);
             alloc_scripting(e);
+            alloc_level_scripts(e);
             alloc_actors(e);
             alloc_bots(e);
             alloc_takeover(e);

@@ -87,6 +87,7 @@ coffee_application(
         render/occluder.cpp
         render/performance.cpp
         render/rendering.cpp
+        scripting/level_scripts.cpp
         scripting/script_component.cpp
         ticks.cpp
         ui/hud.cpp

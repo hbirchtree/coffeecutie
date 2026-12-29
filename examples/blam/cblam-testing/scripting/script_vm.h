@@ -106,6 +106,8 @@ struct vm
         u16 until{blam::hsc::terminator};
         u16 every{1};
         i64 timeout{-1};
+
+        bool ended{false}; /*!< Has run to its end, once at least */
     };
 
     /* Everything but the language itself */
@@ -311,6 +313,7 @@ struct vm
             if(thread.stack.empty())
             {
                 /* The script ran to its end */
+                thread.ended = true;
                 switch(thread.script->schedule)
                 {
                 case script_type_t::continuous:
