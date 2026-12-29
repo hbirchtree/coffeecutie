@@ -153,7 +153,7 @@ struct Teleporters : compo::RestrictedSubsystem<Teleporters, TeleporterManifest>
                 };
                 p.template subsystem<GameEventBus>().inject(ev, &move);
                 /* Heard and seen by whoever went through */
-                if(!info.is_remote())
+                if(info.is_local_seat())
                 {
                     GameEvent     say_ev{.type = GameEvent::Announce};
                     AnnounceEvent say{.sound = teleporter_sound};
