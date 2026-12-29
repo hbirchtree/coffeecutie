@@ -89,13 +89,13 @@ inline bool etc2_on_bc_units(gfx::api& api)
 }
 
 /* The mirror and SSR samplers (bindings 18-20) fit beside the uber shader's
- * own (16 with BC, 12 without); the fragment limit, not the combined one, is
- * what a link checks */
+ * own (16 with BC, 12 without, 14 with ETC2 in BC's place); the fragment
+ * limit, not the combined one, is what a link checks */
 inline bool screen_samplers(gfx::api& api)
 {
     auto const& tex   = api.limits().textures;
     auto const  units = tex.fragment_units ? tex.fragment_units : tex.texture_units;
-    return units > 20 || (decodes_bc(api) && units >= 16);
+    return units > 20 || (decodes_bc(api) && units >= (etc2_on_bc_units(api) ? 17 : 16));
 }
 
 void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_worker);
