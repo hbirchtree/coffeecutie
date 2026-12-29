@@ -420,7 +420,7 @@ struct H2MapLoader : compo::SubsystemBase
         pose_bodies(now);
         spawn_drops();
         spawn_launches();
-        if(!m_templates.empty() || !m_brain.members.empty())
+        if(m_scene.loaded && (!m_templates.empty() || !m_brain.members.empty()))
         {
             arm_players();
             if(!std::exchange(m_allied, true))

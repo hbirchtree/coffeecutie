@@ -308,6 +308,20 @@ struct ResourceLoader
         rearm_npcs(p, files);
         reconcile_first_person(p, files);
 
+        /* Another game's world: what was queued for this one's is moot */
+        if(files.other_world)
+        {
+            pending_cluster_change.reset();
+            pending_bsps.clear();
+            pending_models.clear();
+            pending_mounts.clear();
+            pending_objects.clear();
+            pending_despawns.clear();
+            pending_shields.clear();
+            pending_permutations.clear();
+            return;
+        }
+
         now = t;
         if(!expiring.empty())
             expire_objects(p);
