@@ -87,7 +87,7 @@ struct api
             std::ref(*m_debug),
             m_workarounds.bugs.adreno,
             m_program_cache.get(),
-            m_workarounds.bugs.nvidia_es_mediump);
+            m_workarounds.bugs.es_mediump_default);
     }
 
     /* Links the program for vao's attribute names now, not at its first draw */
