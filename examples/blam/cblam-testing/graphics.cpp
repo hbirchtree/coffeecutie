@@ -21,6 +21,7 @@
 #include "h3/h3_sound.h"
 #endif
 #if defined(BLAM_DIMETER) || defined(BLAM_ELEGY)
+#include "world/game_hud.h"
 #include "world/game_items.h"
 #include "world/map_lifecycle.h"
 #include "world/player_spawn.h"
@@ -480,6 +481,7 @@ i32 blam_main()
             alloc_takeover(e);
 #if defined(BLAM_DIMETER) || defined(BLAM_ELEGY)
             e.register_subsystem_inplace<world::GameItems>();
+            e.register_subsystem_inplace<world::GameHud>();
             world::dispatch_map_loads(e);
             world::reset_players_between_games(e);
 #endif

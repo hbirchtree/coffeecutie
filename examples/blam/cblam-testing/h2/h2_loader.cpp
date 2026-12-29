@@ -5,6 +5,7 @@
 #include "../world/texels.h"
 #include "../world/map_lifecycle.h"
 #include "../world/player_spawn.h"
+#include "../world/game_hud.h"
 #include "../world/game_items.h"
 #include "../world/squad_brain.h"
 #include "../world/units.h"
@@ -29,6 +30,7 @@
 #include <blam/dimeter/firing.h>
 #include <blam/dimeter/fog.h>
 #include <blam/dimeter/geometry.h>
+#include <blam/dimeter/hud.h>
 #include <blam/dimeter/lightmap.h>
 #include <blam/dimeter/vista.h>
 #include <blam/dimeter/map.h>
@@ -504,8 +506,7 @@ struct H2MapLoader : compo::SubsystemBase
         return true;
     }
 
-    /* The map and the side caches next to it, then for mainmenu.map the
-     * shell's fonts; loaded on the main queue once all are in */
+    /* The map and the side caches next to it, then the fonts it needs; loaded on the main queue once all are in */
     void fetch_map(MapLoadEvent const& load)
     {
         m_map_name = load.file->path().fileBasename().removeExt().internUrl;
@@ -539,16 +540,14 @@ struct H2MapLoader : compo::SubsystemBase
                                             : mapped_source(set.resource(s + 1));
                 m_font_table.clear();
                 m_font_files.clear();
-                if(is_mainmenu(bytes))
-                    fetch_fonts(load, std::move(file));
-                else
-                    finish_fetch(load, std::move(file));
+                fetch_fonts(load, std::move(file), is_mainmenu(bytes));
             });
         m_container.subsystem_cast<LoadingStatus>().begin(m_fetch);
     }
 
-    /* font_table.txt, then the fonts it names */
-    void fetch_fonts(MapLoadEvent const& load, std::shared_ptr<comp_app::FileMapper::Resource> file)
+    /* font_table.txt, then the fonts it names: all for the shell, else the
+     * HUD's */
+    void fetch_fonts(MapLoadEvent const& load, std::shared_ptr<comp_app::FileMapper::Resource> file, bool shell)
     {
         using comp_app::FileMapper;
         auto& mapper = m_container.subsystem_cast<comp_app::FileMapper>();
@@ -556,10 +555,13 @@ struct H2MapLoader : compo::SubsystemBase
         m_fetch      = mapper.fetch_set(
             {{.url = font_url(load, "font_table.txt"), .optional = true}},
             main,
-            [this, load, file, main, &mapper](FileMapper::FetchSet& set, size_t) {
+            [this, load, file, main, shell, &mapper](FileMapper::FetchSet& set, size_t) {
                 if(auto table = set.resource(0))
                     m_font_table = font_table_of(static_cast<BytesConst>(*table));
-                auto names = font_names();
+                auto       names = font_names();
+                auto const slot  = static_cast<size_t>(hud_font);
+                if(!shell && slot < m_font_table.size())
+                    names = {m_font_table[slot]};
                 if(names.empty())
                 {
                     finish_fetch(load, file);
@@ -792,6 +794,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_scene.particles.clear();
         m_particle_looks.clear();
         m_container.subsystem_cast<world::GameItems>().items.clear();
+        m_container.subsystem_cast<world::GameHud>().clear();
         m_counters.clear();
         m_scene.moving_objects.clear();
         m_posed_bodies.clear();
@@ -1052,6 +1055,7 @@ struct H2MapLoader : compo::SubsystemBase
             load_objects(map, pool, *scenario);
             load_first_person(map, pool, *scenario);
             load_weapon_sounds(map, pool);
+            load_hud(map, pool);
             load_switches(map, *scenario);
             if(auto locs = scenario->player_starting_locations.data(map.magic());
                !locs.has_error() && !locs.value().empty())
@@ -1170,8 +1174,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_shell = {};
         m_bank  = {};
         if(from_le(static_cast<i32>(map.header->map_type)) ==
-               static_cast<i32>(dim::cache_type_t::mainmenu) ||
-           !m_font_files.empty())
+               static_cast<i32>(dim::cache_type_t::mainmenu))
             load_shell(*m_api, map, pool, m_font_table, fonts, m_shell, m_bank);
         m_shell.generation = m_scene.generation;
         m_bank.generation  = m_scene.generation;
@@ -2083,6 +2086,113 @@ struct H2MapLoader : compo::SubsystemBase
         return out;
     }
 
+    /* What a HUD sprite's sequence shows, read into `images` */
+    template<typename V>
+    static std::optional<blam::hud::image_t> hud_image(
+        dim::map_container<V> const&      map,
+        dim::raw_pool const&              pool,
+        world::HudImages&                 images,
+        dim::tag_reference<> const&       ref,
+        i32                               sequence)
+    {
+        auto const* tag    = map.tag_at(ref.tag_id);
+        auto const  bitmap = map.template get<dim::bitm::header_t>(ref);
+        if(!tag || !bitmap)
+            return std::nullopt;
+        auto const sequences = map.span(bitmap->sequences);
+        /* Without sequences it is the image itself */
+        i32   at = sequence;
+        Vecf4 rect{0.f, 0.f, 1.f, 1.f};
+        if(sequence >= 0 && static_cast<size_t>(sequence) < sequences.size())
+        {
+            auto const& from = sequences[static_cast<size_t>(sequence)];
+            at               = from_le(from.first_bitmap);
+            if(auto const sprites = map.span(from.sprites); !sprites.empty())
+            {
+                auto const& sprite = sprites[0];
+                at                 = from_le(sprite.bitmap_index);
+                rect = Vecf4(from_le(sprite.left), from_le(sprite.top), from_le(sprite.right), from_le(sprite.bottom));
+            }
+        }
+        auto const* image = at >= 0 ? dim::image_of(map, *tag, static_cast<size_t>(at)) : nullptr;
+        if(!image)
+            return std::nullopt;
+        u32 const width = static_cast<u32>(from_le(image->width)), height = static_cast<u32>(from_le(image->height));
+        return images.add(ref.tag_id.value(), static_cast<u32>(at), width, height, rect, [&] {
+            using blam::bitm::format_t;
+            std::shared_ptr<world::HudImages::image_t const> out;
+            auto read = read_bitmap(map, pool, *tag, static_cast<size_t>(at), false);
+            if(!read)
+                return out;
+            if(read->expanded || read->format == format_t::ARGB8 || read->format == format_t::XRGB8)
+                out = world::HudImages::of_texels(read->levels[0].pixels, width, height);
+            else if(is_compressed(read->format) && width % 4 == 0 && height % 4 == 0)
+                out = world::HudImages::of_blocks(read->format, std::move(read->levels[0].pixels), width, height);
+            return out;
+        });
+    }
+
+    /* The digits of the font HUD numbers are in, null without its file */
+    std::shared_ptr<blam::hud::digits_t const> hud_digits(world::HudImages& images) const
+    {
+        namespace fonts = blam::dimeter::font;
+        auto const slot = static_cast<size_t>(hud_font);
+        auto const file = std::ranges::find(
+            m_font_files, slot < m_font_table.size() ? m_font_table[slot] : std::string{}, &font_file_t::first);
+        if(file == m_font_files.end())
+            return nullptr;
+        auto const bytes = static_cast<BytesConst>(*file->second);
+        auto const font  = fonts::font_t::from_bytes(Span<const u8>(bytes.data, bytes.size));
+        if(!font)
+            return nullptr;
+        return images.add_digits(static_cast<f32>(font->line_height()), [&](char c) {
+            std::optional<world::HudImages::glyph_t> out;
+            fonts::image_t                           image;
+            auto const* glyph = font->glyph(static_cast<char32_t>(c));
+            if(glyph && font->decode(*glyph, image))
+                out = {
+                    .width   = image.width,
+                    .height  = image.height,
+                    .advance = static_cast<f32>(from_le(glyph->advance)),
+                    .bearing = Vecf2(from_le(glyph->origin_x), font->ascent() - from_le(glyph->origin_y)),
+                    .rgba    = std::move(image.rgba),
+                };
+            return out;
+        });
+    }
+
+    /* The player unit's HUD and that of each weapon that can be held */
+    template<typename V>
+    void load_hud(dim::map_container<V> const& map, dim::raw_pool const& pool)
+    {
+        auto&            hud = m_container.subsystem_cast<world::GameHud>();
+        world::HudImages images;
+        auto const       image_of = [&](dim::tag_reference<> const& bitmap, i32 sequence) {
+            return hud_image(map, pool, images, bitmap, sequence);
+        };
+        hud.clear();
+        auto const digits = hud_digits(images);
+        if(auto const unit = map.template get<dim::obj::biped_t>(m_player_unit_tag))
+            if(auto const interfaces = map.span(unit->new_hud_interfaces); !interfaces.empty())
+                if(auto const definition = map.template get<dim::hud::definition_t>(interfaces[0].tag))
+                    hud.unit = hud_layout_of(*definition, map, digits, image_of);
+        for(u32 const tag : holdable_weapons(map))
+        {
+            auto const weapon     = map.template get<dim::obj::weapon_t>(dim::datum_index::of(tag));
+            auto const definition = map.template get<dim::hud::definition_t>(weapon->new_hud_interface);
+            if(!definition)
+                continue;
+            auto const  modes    = firing_modes(*weapon, map);
+            auto const* magazine = modes.empty() ? nullptr : modes[0].barrel->magazine.resolve(map.span(weapon->magazines));
+            hud.weapons[tag] = {
+                .layout      = hud_layout_of(*definition, map, digits, image_of),
+                .loaded_most = static_cast<u16>(magazine ? std::max<i16>(magazine->rounds_loaded_maximum(), 0) : 0),
+            };
+        }
+        cDebug("H2: HUD: {} unit widgets, {} weapons, {} images", hud.unit.widgets.size(), hud.weapons.size(), images.images.size());
+        world::publish_hud(m_container, std::move(images));
+    }
+
     /* The globals' player representation (hands, body) and the starting
      * weapon's view model, idling */
     template<typename V>
@@ -2216,7 +2326,8 @@ struct H2MapLoader : compo::SubsystemBase
         }
         if(unit)
         {
-            m_player_unit = player_unit(map, *globals, *unit);
+            m_player_unit     = player_unit(map, *globals, *unit);
+            m_player_unit_tag = rep->third_person_unit.tag_id;
             cDebug(
                 "H2: player unit {}: radius {} height {} eye {} (crouched {}), run {}/{}/{}, jump {}",
                 map.name_of(*map.tag_at(rep->third_person_unit.tag_id)),
@@ -4813,6 +4924,7 @@ struct H2MapLoader : compo::SubsystemBase
     gfx::system*            m_api{nullptr};
     std::optional<MapLoadEvent> m_source;
     std::optional<PlayerInfo::biped_shape_t> m_player_unit; /* None: the player flies */
+    dim::datum_index                             m_player_unit_tag{};
     world::loadout_t  m_loadout;     /* In hand, slung */
     std::shared_ptr<comp_app::FileMapper::FetchSet> m_fetch; /* The files on their way in */
     bool                        m_scripted_shown{false};
@@ -4820,6 +4932,7 @@ struct H2MapLoader : compo::SubsystemBase
     std::vector<size_t>      m_counters; /* Materials that count rounds */
     using font_file_t = std::pair<std::string, std::shared_ptr<comp_app::FileMapper::Resource>>;
     std::vector<font_file_t> m_font_files;
+    static constexpr auto    hud_font = dim::ui::font_t::full_screen_hud_message;
 
     std::vector<Vertex>              m_vertices;
     std::vector<u16>                 m_indices;

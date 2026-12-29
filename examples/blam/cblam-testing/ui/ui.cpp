@@ -196,6 +196,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                               * color's alpha how much it covers */
         darken = 0x10, /* the texel's brightness is how dark what is behind turns */
         clear_of = 0x40, /* the color where the texel is dark: a tint inside a mask */
+        layered = 0x100, /* the texel's channels weigh y, z and w, colours as RGBA8, added to
+                          * the color; with meter, blue is the ramp */
         glow = 0x80, /* solid, its alpha scaled by the vertices' second texture coordinate */
         plasma = 0x20, /* Xbox: noise veins over the texel; y the noise's layer, z/w its atlas rect as halves,
                         * bits 16+ of x the time */
@@ -2424,15 +2426,20 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 }
                 auto& inst    = data.instance_data.back();
                 inst.color    = sprite.color;
-                inst.extra[0] = premultiplied;
-                if(sprite.fill >= 0.f)
-                {
+                inst.extra[0] = sprite.layers ? layered : premultiplied;
+                auto const packed = [](Vecf4 const& c) {
                     auto const channel = [](f32 v) {
                         return static_cast<u32>(std::clamp(v, 0.f, 1.f) * 255.f + .5f);
                     };
+                    return channel(c.r) | channel(c.g) << 8 | channel(c.b) << 16 | channel(c.a) << 24;
+                };
+                if(sprite.layers)
+                    for(size_t c = 0; c < sprite.layers->size(); c++)
+                        inst.extra[1 + c] = packed((*sprite.layers)[c]);
+                if(sprite.fill >= 0.f)
+                {
                     inst.extra[0] |= meter;
-                    inst.extra[1] = channel(sprite.empty.r) | channel(sprite.empty.g) << 8 |
-                                    channel(sprite.empty.b) << 16 | channel(sprite.empty.a) << 24;
+                    inst.extra[1] = packed(sprite.empty);
                     inst.extra[2] = std::bit_cast<u32>(sprite.fill);
                 }
             }

@@ -87,7 +87,25 @@ struct BitmapCache
             bitm_magic             = map.magic;
             bitm_magic.virtual_base = 0;
         }
+        m_adopted.clear();
         evict_all();
+    }
+
+    /*! Takes another game's images in place of a map's, and names them */
+    std::vector<blam::tagref_t> adopt(std::vector<std::shared_ptr<TexturePack::atlas_image_t const>> images)
+    {
+        index     = decltype(index){};
+        magic     = blam::map_ptr{};
+        m_adopted = std::move(images);
+        evict_all();
+        begin_map();
+        std::vector<blam::tagref_t> out(m_adopted.size());
+        for(size_t i = 0; i < out.size(); i++)
+        {
+            out[i].tag_class = blam::basic_tag_class<std::endian::little>::of(blam::tag_class_t::bitm);
+            out[i].tag_id    = blam::tag_index<>{adopted_tag + static_cast<u32>(i)};
+        }
+        return out;
     }
 
     /*! Should not be called if we're parsing Xbox maps! */
@@ -129,6 +147,9 @@ struct BitmapCache
     std::map<bitm_format_hash, storage_reservation_t>   m_reservations;
     std::map<std::tuple<blam::tag_index<>, i16>, census_entry_t> m_census;
     slot_map_t                                          m_slots;
+
+    static constexpr u32 adopted_tag = 0xAD000000;
+    std::vector<std::shared_ptr<TexturePack::atlas_image_t const>> m_adopted; /*!< By tag past `adopted_tag` */
 
     u32  max_mipmap{3};
     bool supports_tex3d{true};
@@ -599,15 +620,13 @@ struct BitmapCache
     template<typename BucketType>
     void commit_bitmap(BitmapItem& img)
     {
-        auto _ = allocator->debug().scope(img.tag->to_name().to_string(magic));
+        auto _ = allocator->debug().scope(img.tag ? img.tag->to_name().to_string(magic) : "adopted");
 
         auto& bucket =
             get_bucket<BucketType>(img.image.fmt, img.image.mip->type);
         /* A volume sizes itself as it uploads */
         if(img.image.mip->type != blam::bitm::type_t::tex_3d)
             ensure_layers<BucketType>(bucket, img.image.layer + 1);
-
-        C_UNUSED(auto name) = img.tag->to_name().to_string(magic);
 
         auto bmagic = img.image.mip->shared() ? bitm_magic : magic.ptr_only();
 

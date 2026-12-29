@@ -10,7 +10,7 @@ struct Instance
     vec4 color;
     vec4 tex_scale_offset;
     uvec4 texture_source; // x = the value
-    uvec4 extra; // x = flags; meters: y = empty color (RGBA8), z = fill
+    uvec4 extra; // x = flags; meters: y = empty color (RGBA8), z = fill; layered: yzw = colors
 };
 
 /* Lowered at load where uniform blocks are small (materials::ui_instances) */
@@ -58,6 +58,7 @@ const uint DARKEN    = 16u;
 const uint PLASMA    = 32u;
 const uint CLEAR_OF  = 64u;
 const uint GLOW      = 128u;
+const uint LAYERED   = 256u;
 
 vec4 unpack_rgba8(uint v)
 {
@@ -168,6 +169,22 @@ void main()
         out_color = (extra.x & GLOW) != 0u ? vec4(color.rgb, 1.0) * (color.a * frag.tex_coord.y) : color;
     else if(source == TEX_FONT)
         out_color = background_color;
+    /* Halo 2 and 3: alpha is coverage, the colour channels weights, or a
+     * meter's ramp in blue */
+    else if((extra.x & LAYERED) != 0u)
+    {
+        vec4 tint = color;
+        if((extra.x & METER) != 0u)
+        {
+            if(background_color.b > uintBitsToFloat(extra.z) + 0.002 || uintBitsToFloat(extra.z) <= 0.0)
+                tint = unpack_rgba8(extra.y) * vec4(1.0, 1.0, 1.0, color.a);
+        } else
+            tint.rgb += unpack_rgba8(extra.y).rgb * background_color.r +
+                        unpack_rgba8(extra.z).rgb * background_color.g +
+                        unpack_rgba8(extra.w).rgb * background_color.b;
+        float cover = min(tint.a * background_color.a, 1.0);
+        out_color = vec4(min(tint.rgb, vec3(1.0)) * cover, cover);
+    }
     /* Lit where the texel's alpha ramp is under the fill: a bar empties
      * from its high end, the icon's side; the shape is in its color
      * channels */

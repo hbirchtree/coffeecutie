@@ -1,6 +1,7 @@
 #include "h3_scene.h"
 #include "h3_map.h"
 #include "../world/column_grid.h"
+#include "../world/game_hud.h"
 #include "../world/game_items.h"
 #include "../world/squad_brain.h"
 #include "../world/units.h"
@@ -24,6 +25,7 @@
 #include <blam/elegy/bitmap.h>
 #include <blam/elegy/decorator.h>
 #include <blam/elegy/firing.h>
+#include <blam/elegy/hud.h>
 #include <blam/elegy/physics.h>
 #include <blam/elegy/shader.h>
 #include <blam/elegy/sound.h>
@@ -222,6 +224,7 @@ struct H3MapLoader : compo::SubsystemBase
                 m_fetch->cancel();
             m_fetch.reset();
             m_sides.reset();
+            m_fonts.reset();
             unload();
             return false;
         }
@@ -292,6 +295,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_particle_looks.clear();
         m_particle_models.clear();
         m_container.subsystem_cast<world::GameItems>().items.clear();
+        m_container.subsystem_cast<world::GameHud>().clear();
         m_indices.clear();
         m_material_index.clear();
         m_textures.clear();
@@ -367,6 +371,8 @@ struct H3MapLoader : compo::SubsystemBase
             load_world_sounds();
         if(ok)
             load_weapon_sounds();
+        if(ok)
+            load_hud();
         m_loader->trim();
         if(!ok)
         {
@@ -522,6 +528,159 @@ struct H3MapLoader : compo::SubsystemBase
         for(auto const& entry : m_map->span(scnr.weapon_palette))
             out.push_back(&entry.object);
         return out;
+    }
+
+    /* A bitmap's image as the HUD draws it, null for a format it has not */
+    std::shared_ptr<world::HudImages::image_t const> read_hud_image(el::bitmap_t const& bitmap, size_t index)
+    {
+        using blam::bitm::format_t;
+        auto const& map         = *m_map;
+        auto const& image       = map.span(bitmap.images)[index];
+        auto const  hardware    = map.span(bitmap.hardware_textures);
+        auto const  interleaved = map.span(bitmap.interleaved_textures);
+        bool const  in_pair     = index >= hardware.size() && image.interleaved_interop >= 0 &&
+                             static_cast<size_t>(image.interleaved_interop) < interleaved.size();
+        if((!in_pair && index >= hardware.size()) || image.type.value() != el::bitmap_type_t::texture_2d)
+            return nullptr;
+        auto const view = m_loader->load(
+            in_pair ? interleaved[static_cast<size_t>(image.interleaved_interop)].resource : hardware[index].resource);
+        if(!view.has_value())
+            return nullptr;
+        auto const      format = image.format.value();
+        u32 const       width = static_cast<u32>(image.width.value()), height = static_cast<u32>(image.height.value());
+        std::vector<u8> pixels;
+        if(in_pair ? !el::linearize(
+                         el::top_level_interleaved(view.value(), image), format, width, height, image.xbox_flags, pixels)
+                   : !el::linearize_level(view.value(), image, 0, pixels))
+            return nullptr;
+        auto h1 = h1_format(format);
+        if(format == el::bitmap_format_t::dxn_mono_alpha)
+        {
+            std::vector<u8> texels;
+            el::decode_dxn(pixels, width, height, texels);
+            pixels = std::move(texels);
+            h1     = format_t::A8Y8;
+        }
+        if(!h1)
+            return nullptr;
+        if(*h1 == format_t::BC1 || *h1 == format_t::BC2 || *h1 == format_t::BC3)
+            return world::HudImages::of_blocks(*h1, std::move(pixels), width, height);
+        world::fix_channels(*h1, pixels);
+        if(auto const swizzle = world::channel_swizzle(*h1))
+            pixels = world::expand_rgba8(*h1, *swizzle, pixels, width, height);
+        return world::HudImages::of_texels(pixels, width, height);
+    }
+
+    /* What a HUD sprite's sequence shows, read into `images` */
+    std::optional<blam::hud::image_t> hud_image(world::HudImages& images, el::tag_reference<> const& ref, i32 sequence)
+    {
+        auto const& map    = *m_map;
+        auto const  bitmap = map.get<el::bitmap_t>(ref);
+        if(!bitmap)
+            return std::nullopt;
+        /* Without sequences it is the image itself */
+        i32   at = sequence;
+        Vecf4 rect{0.f, 0.f, 1.f, 1.f};
+        if(auto const* from = el::at(map.span(bitmap->sequences), sequence))
+        {
+            at = from->first_bitmap.value();
+            if(auto const sprites = map.span(from->sprites); !sprites.empty())
+            {
+                auto const& sprite = sprites[0];
+                at                 = sprite.bitmap.value();
+                rect = Vecf4(sprite.left.value(), sprite.top.value(), sprite.right.value(), sprite.bottom.value());
+            }
+        }
+        auto const* image = el::at(map.span(bitmap->images), at);
+        if(!image)
+            return std::nullopt;
+        return images.add(
+            ref.tag_id.value(),
+            static_cast<u32>(at),
+            static_cast<u32>(image->width.value()),
+            static_cast<u32>(image->height.value()),
+            rect,
+            [&] { return read_hud_image(*bitmap, static_cast<size_t>(at)); });
+    }
+
+    /* A font's digits for the HUD, null without the package */
+    std::shared_ptr<blam::hud::digits_t const> hud_digits(world::HudImages& images, el::font::slot_t slot) const
+    {
+        using blam::from_le; /* Unlike the maps */
+        auto const bytes   = m_fonts ? static_cast<BytesConst>(*m_fonts) : BytesConst{};
+        auto const package = el::font::package_t::from_bytes(Span<const u8>(bytes.data, bytes.size));
+        auto const font    = package ? package->font_of(slot) : std::nullopt;
+        auto const metrics = font ? package->metrics(*font) : std::nullopt;
+        if(!metrics)
+            return nullptr;
+        i32 const ascent = from_le(metrics->ascending_height);
+        i32 const height = ascent + from_le(metrics->descending_height) + from_le(metrics->leading);
+        return images.add_digits(static_cast<f32>(height), [&](char c) {
+            std::optional<world::HudImages::glyph_t> out;
+            auto const glyph = package->glyph(*font, static_cast<char16_t>(c));
+            if(!glyph)
+                return out;
+            auto const& [shape, coded] = *glyph;
+            u32 const width = from_le(shape.width), rows = from_le(shape.height);
+            if(auto pixels = blam::decode_glyph(coded, width, rows))
+                out = {
+                    .width   = width,
+                    .height  = rows,
+                    .advance = static_cast<f32>(from_le(shape.advance)),
+                    .bearing = Vecf2(from_le(shape.origin_x), ascent - from_le(shape.origin_y)),
+                    .rgba    = std::move(*pixels),
+                };
+            return out;
+        });
+    }
+
+    /* The player unit's HUD and that of each weapon that can be held, in the
+     * default character's colours */
+    void load_hud()
+    {
+        auto const& map = *m_map;
+        auto&       hud = m_container.subsystem_cast<world::GameHud>();
+        hud.clear();
+        auto const scnr    = map.find<el::scenario_t>();
+        auto const globals = map.find<el::hud::globals_t>();
+        auto const skins   = globals ? map.span(globals->skins) : Span<el::hud::skin_t const>{};
+        if(!scnr || skins.empty())
+            return;
+        world::HudImages images;
+        auto const       image_of = [&](el::tag_reference<> const& bitmap, i32 sequence) {
+            return hud_image(images, bitmap, sequence);
+        };
+        std::map<el::font::slot_t, std::shared_ptr<blam::hud::digits_t const>> fonts;
+        auto const digits_of = [&](el::font::slot_t slot) {
+            auto [it, fresh] = fonts.try_emplace(slot);
+            if(fresh)
+                it->second = hud_digits(images, slot);
+            return it->second;
+        };
+        if(auto const* player = player_representation())
+            if(auto const unit = map.get<el::biped_t>(player->third_person_unit))
+                if(auto const interfaces = map.span(unit->hud_interfaces); !interfaces.empty())
+                    if(auto const definition = map.get<el::hud::definition_t>(interfaces[0]))
+                        hud.unit = hud_layout_of(*definition, map, skins[0], image_of, digits_of);
+        for(auto const* ref : holdable_weapons(*scnr))
+        {
+            auto const weapon = map.get<el::weapon_t>(*ref);
+            if(!weapon || hud.weapons.contains(ref->tag_id.value()))
+                continue;
+            auto const definition = map.get<el::hud::definition_t>(weapon->hud_interface);
+            if(!definition)
+                continue;
+            auto const  modes = firing_modes(*weapon, map);
+            auto const* magazine =
+                modes.empty() ? nullptr : el::at(map.span(weapon->magazines), modes[0].barrel->magazine.value());
+            hud.weapons[ref->tag_id.value()] = {
+                .layout      = hud_layout_of(*definition, map, skins[0], image_of, digits_of),
+                .loaded_most =
+                    static_cast<u16>(magazine ? std::max<i16>(magazine->rounds_loaded_maximum.value(), 0) : 0),
+            };
+        }
+        cDebug("H3: HUD: {} unit widgets, {} weapons, {} images", hud.unit.widgets.size(), hud.weapons.size(), images.images.size());
+        world::publish_hud(m_container, std::move(images));
     }
 
     /* What those weapons play as they fire and land, decoded while the
@@ -1274,12 +1433,6 @@ struct H3MapLoader : compo::SubsystemBase
     {
         using comp_app::FileMapper;
         auto caches = m_loader->external_caches();
-        if(caches.empty())
-        {
-            m_fetch.reset();
-            finish_load(load);
-            return;
-        }
         /* H3_SIDE_PREAD=1 reads them by range on desktop too */
         auto const mode = world::side_pread("H3_SIDE_PREAD") ? FileMapper::fetch_mode::ranged
                                                               : FileMapper::fetch_mode::memory;
@@ -1290,6 +1443,7 @@ struct H3MapLoader : compo::SubsystemBase
             names.emplace_back(cache.file_name());
             entries.push_back({.url = world::sibling_url(load, names.back()), .mode = mode, .optional = true});
         }
+        entries.push_back({.url = world::sibling_url(load, "fonts/font_package.bin"), .optional = true});
         auto& mapper = m_container.subsystem_cast<comp_app::FileMapper>();
         m_fetch      = mapper.fetch_set(
             std::move(entries),
@@ -1297,7 +1451,9 @@ struct H3MapLoader : compo::SubsystemBase
             [this, load, names](FileMapper::FetchSet& set, size_t i) {
                 if(!m_loader)
                     return;
-                if(set.entry(i).mode == FileMapper::fetch_mode::ranged)
+                if(i == names.size())
+                    m_fonts = set.resource(i);
+                else if(set.entry(i).mode == FileMapper::fetch_mode::ranged)
                     attach_ranged(names[i], set.ranged(i));
                 else
                     attach_mapped(names[i], set.resource(i));
@@ -1510,6 +1666,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_particle_looks.clear();
         m_particle_models.clear();
         m_container.subsystem_cast<world::GameItems>().items.clear();
+        m_container.subsystem_cast<world::GameHud>().clear();
         m_indices.clear();
         build_zone(*scnr, m_zone_masks[static_cast<size_t>(zone_set)], eye);
         m_loader->trim();
@@ -2046,6 +2203,17 @@ struct H3MapLoader : compo::SubsystemBase
             m_scene.lights.size());
     }
 
+    /* The first with hands is the Chief, in campaign and multiplayer */
+    el::phys::player_representation_t const* player_representation() const
+    {
+        auto const globals = m_map->find<el::phys::globals_t>();
+        if(globals)
+            for(auto const& representation : m_map->span(globals->player_representations))
+                if(m_map->get<el::render_model_t>(representation.first_person_hands))
+                    return &representation;
+        return nullptr;
+    }
+
     /* How the player's unit moves: the third-person biped's capsule, camera,
      * jump and slope, the globals' ground speeds */
     std::optional<PlayerInfo::biped_shape_t> player_unit() const
@@ -2054,14 +2222,7 @@ struct H3MapLoader : compo::SubsystemBase
         auto const  globals = map.find<el::phys::globals_t>();
         if(!globals)
             return std::nullopt;
-        /* The first with hands is the Chief, as first person picks it */
-        el::phys::player_representation_t const* player = nullptr;
-        for(auto const& representation : map.span(globals->player_representations))
-            if(map.get<el::render_model_t>(representation.first_person_hands))
-            {
-                player = &representation;
-                break;
-            }
+        auto const* player = player_representation();
         auto const biped = player ? map.get<el::biped_t>(player->third_person_unit) : el::tagged<el::biped_t>{};
         if(!biped)
             return std::nullopt;
@@ -2115,17 +2276,7 @@ struct H3MapLoader : compo::SubsystemBase
         auto const& map = *m_map;
         auto&       fp  = m_first_person;
         fp              = {};
-        auto const globals = map.find<el::phys::globals_t>();
-        if(!globals)
-            return;
-        /* The first with hands is the Chief, in campaign and multiplayer */
-        el::phys::player_representation_t const* player = nullptr;
-        for(auto const& representation : map.span(globals->player_representations))
-            if(map.get<el::render_model_t>(representation.first_person_hands))
-            {
-                player = &representation;
-                break;
-            }
+        auto const* player = player_representation();
         if(!player)
             return;
         if(auto const unit = map.get<el::object_t>(player->third_person_unit))
@@ -4417,6 +4568,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::shared_ptr<comp_app::FileMapper::Resource>              m_file;
     std::shared_ptr<comp_app::FileMapper::FetchSet>              m_fetch; /*!< The files on their way in */
     std::shared_ptr<comp_app::FileMapper::FetchSet>              m_sides; /*!< The side caches in use */
+    std::shared_ptr<comp_app::FileMapper::Resource>              m_fonts; /*!< The font package */
     std::optional<PlayerInfo::biped_shape_t>                     m_player_unit; /*!< None: the player flies */
     std::vector<std::shared_ptr<comp_app::FileMapper::Resource>> m_side_files;
     std::vector<std::unique_ptr<el::map_container>>              m_side_maps;

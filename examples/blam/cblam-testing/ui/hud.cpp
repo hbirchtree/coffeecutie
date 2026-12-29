@@ -8,10 +8,12 @@
 #include "scripting/cinematic.h"
 #include "components.h"
 #include "world/devices.h"
+#include "world/game_hud.h"
 #include "selected_version.h"
 #include "ui/ui.h"
 #include "ui/ui_caching_item.h"
 #include "ui/ui_data.h"
+#include "ui/widget_hud.h"
 #include "combat/weapons.h"
 #include "network/networking.h"
 
@@ -52,6 +54,7 @@ using HudManifest = compo::SubsystemManifest<
         const GameState,
         ChatState,
         const BlamFiles<halo_version>,
+        const world::GameHud,
         const LoadingStatus,
         const NetworkState>,
     type_list_t<comp_app::GraphicsFramebuffer, comp_app::EventBus<SoundEvent>>>;
@@ -2333,7 +2336,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         return seats <= 1 ? screen : seats == 2 ? Vecf2(screen.x, screen.y / 2) : screen / 2.f;
     }
 
-    /* Without a Halo 1 map (Halo 2 and 3 play): no HUD, only what colours each view */
+    /* Without a Halo 1 map: what colours each view, and Halo 2 or 3's HUD */
     void bare_views(Proxy& p, HudScene& scene)
     {
         auto* fb = p.template service<comp_app::GraphicsFramebuffer>();
@@ -2345,7 +2348,15 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         for(auto const& [seat, id] : seats)
         {
             HudScene::view_t out{.seat = seat, .width = HudScene::height * view.x / std::max(view.y, 1.f)};
-            screen_effects(out, p.template get<PlayerInfo>(id), p.template get<PlayerCamera>(id));
+            auto const* info   = p.template get<PlayerInfo>(id);
+            auto const* cam    = p.template get<PlayerCamera>(id);
+            auto const* net    = p.template get<NetworkInfo>(id);
+            auto const* equip  = p.template get<BipedEquipment>(id);
+            auto const* status = p.template get<BipedStatus>(id);
+            screen_effects(out, info, cam);
+            if(info && cam && net && equip && status && !status->dead && !cam->cinematic && info->mode.physics &&
+               biped_shown(*info, *cam, *net) && p.template subsystem<CinematicState>().show_hud)
+                widget_hud::draw(out, *equip, *status, p.template subsystem<world::GameHud>(), m_blink_time);
             scene.views.push_back(std::move(out));
         }
     }
@@ -2413,7 +2424,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         {
             if(m_magic)
                 unload();
-            if(!files.container.map)
+            if(files.other_world || !files.container.map)
                 bare_views(p, scene);
             return;
         }

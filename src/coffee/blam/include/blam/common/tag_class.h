@@ -104,6 +104,9 @@ enum class tag_class_t : libc_types::u32
     mode    = tag_fourcc("mode"), /* Model */
     mply    = tag_fourcc("mply"), /* Multiplayer scenario */
     mulg    = tag_fourcc("mulg"),
+    chad    = tag_fourcc("chad"), /* Halo 3 HUD animation */
+    chdt    = tag_fourcc("chdt"), /* Halo 3 HUD definition */
+    chgd    = tag_fourcc("chgd"), /* Halo 3 HUD globals */
     nhdt    = tag_fourcc("nhdt"),
     obje    = tag_fourcc("obje"), /* Object */
     part    = tag_fourcc("part"), /* Particle */
