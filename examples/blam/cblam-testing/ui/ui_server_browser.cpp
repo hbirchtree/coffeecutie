@@ -2,6 +2,7 @@
 #include "data.h"
 
 #include "game_events.h"
+#include "loading/map_names.h"
 #include "network/network_events.h"
 #include "selected_version.h"
 #include "ui/ui_data.h"
@@ -202,7 +203,7 @@ struct ServerBrowser : compo::SubsystemBase
         if(widget == "var_map")
         {
             auto const at = multiplayer_map_index(server.map);
-            return at ? string_at(map_names, *at) : to_u16(server.map.empty() ? " " : server.map);
+            return at ? string_at(map_names, *at) : to_u16(server.map.empty() ? " " : map_ref_t::parse(server.map).title());
         }
         if(server.game_type.empty())
             return u" ";
@@ -422,7 +423,7 @@ void alloc_server_browser(compo::EntityContainer& e, std::string gateway, rq::ru
                     return (server.incompatible() ? u"(other version) " : u"") +
                            to_u16(server.name.empty() ? server.id : server.name);
                 if(widget == "server_item_map")
-                    return to_u16(server.map);
+                    return to_u16(map_ref_t::parse(server.map).title());
                 if(widget == "server_item_type")
                     return browser.short_type(server.game_type);
                 if(widget == "server_item_players")

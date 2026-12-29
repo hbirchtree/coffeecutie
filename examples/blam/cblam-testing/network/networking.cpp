@@ -1,6 +1,7 @@
 #include "game/game_mode.h"
 #include "game/teleporters.h"
 #include "game/variants.h"
+#include "loading/map_names.h"
 #include "world/devices.h"
 #include "ui/ui_profile.h"
 #include "network/networking.h"
@@ -675,7 +676,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
     std::string build_server_metadata()
     {
         nlohmann::json meta = nlohmann::json::object();
-        meta["map"]         = world_name();
+        meta["map"]         = map_ref_t{m_world ? m_world->game : MapGameEvent::halo1, world_name()}.key();
 
         std::string map_type = "unknown";
         if(m_map)

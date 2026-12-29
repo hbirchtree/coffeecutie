@@ -6,7 +6,9 @@
 #include <coffee/comp_app/file_mapper.h>
 
 #include <memory>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace world {
 
@@ -69,6 +71,10 @@ MapFingerprint fingerprint_of(MapGameEvent::game_t game, Map const& map, Identif
 /*! The game a map's header (its first 0x3000 bytes) says it is from;
  * anything not Halo 2 or 3 is left to the Halo 1 loader */
 MapGameEvent::game_t detect_game(semantic::BytesConst const& head);
+
+/*! The multiplayer maps in a Halo 2 or 3 map directory, by file name without
+ * extension; none where the game has no directory of its own */
+std::vector<std::string> multiplayer_maps_of(compo::EntityContainer& container, MapGameEvent::game_t game);
 
 /*! Reads the header of every map load and sends it again tagged with its
  * game, before any loader sees it; registered ahead of the loaders */
