@@ -185,7 +185,9 @@ static std::optional<rgtc_t> rgtc_format(el::bitmap_format_t format)
                    zero = swizzle_t::zero;
     switch(format)
     {
+    /* The plain one shapes sprites by its value, too */
     case dxt5a:
+        return rgtc_t{bc4, {r, r, r, r}};
     case dxt5a_mono:
         return rgtc_t{bc4, {r, r, r, one}};
     case dxt5a_alpha:
@@ -4619,13 +4621,14 @@ struct H3MapLoader : compo::SubsystemBase
         auto        h1     = h1_format(format);
         auto        rgtc   = rgtc_format(format);
         bool const  ctx1   = format == el::bitmap_format_t::ctx1;
-        /* DXT3A decodes to one 8-bit channel, which goes up as Y8 or A8 */
+        /* DXT3A decodes to one 8-bit channel, which goes up as AY8, Y8 or A8 */
         bool const dxt3a = format == el::bitmap_format_t::dxt3a ||
                            format == el::bitmap_format_t::dxt3a_mono ||
                            format == el::bitmap_format_t::dxt3a_alpha;
         if(dxt3a)
-            h1 = format == el::bitmap_format_t::dxt3a_alpha ? blam::bitm::format_t::A8
-                                                             : blam::bitm::format_t::Y8;
+            h1 = format == el::bitmap_format_t::dxt3a_alpha  ? blam::bitm::format_t::A8
+                 : format == el::bitmap_format_t::dxt3a_mono ? blam::bitm::format_t::Y8
+                                                             : blam::bitm::format_t::AY8;
         if(image.type.value() != el::bitmap_type_t::texture_2d || (!h1 && !rgtc && !ctx1))
         {
             cDebug(
