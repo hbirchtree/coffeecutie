@@ -126,7 +126,7 @@ std::vector<spinner_t> const spinners = {
     {"ball_spawn_count_spinner", 0, false, game_type_t::oddball},
     {"score_to_win_spinner", 1, true, game_type_t::oddball}, /* 2 minutes */
     {"race_type_spinner", 0, true, game_type_t::race},
-    {"team_scoring_spinner", 0, false, game_type_t::race},
+    {"team_scoring_spinner", 0, true, game_type_t::race},
     {"laps_to_win_spinner", 1, true, game_type_t::race}, /* 3 */
     {"number_of_lives_spinner", 0, true},
     {"maximum_health_spinner", 1, true}, /* 100% */
@@ -220,6 +220,10 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     case game_type_t::race:
         if(v("race_type_spinner") == 2)
             option("rally", 1);
+        else if(v("race_type_spinner") == 1)
+            option("any_order", 1);
+        /* MINIMUM, MAXIMUM, SUM */
+        option("team_scoring", v("team_scoring_spinner"));
         break;
     case game_type_t::slayer:
         if(v("kill_in_order_spinner") == yes)
@@ -273,8 +277,6 @@ std::vector<std::string_view> not_played(game_type const& def)
     /* Some choices of played ones, and Stalker's invisible juggernaut */
     if(juggernaut(def) && def.value("trait_with_ball_spinner") == 1)
         std::erase(out, "trait_with_ball_spinner");
-    if(def.type == game_type_t::race && def.value("race_type_spinner") == 1)
-        out.push_back("race_type_spinner");
     return out;
 }
 

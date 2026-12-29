@@ -551,8 +551,9 @@ hsc_builder::program_t<BC> koth()
 
 /* Race: the track is the race_track flags in order. Reaching the one a
  * player goes for moves them on; past the last they have run a lap and
- * score. First to the laps wins. A rally sends them to the flag points at
- * random, each one reached scoring */
+ * score, in any order if the variant says so. First to the laps wins. A
+ * rally sends everyone to one flag point after another at random, scoring
+ * for whoever reaches it first */
 template<typename BC>
 hsc_builder::program_t<BC> race()
 {
