@@ -288,8 +288,8 @@ struct MotionInterpolator
             }
             if(cam.cinematic)
                 continue;
-            cam.drawn_eye    = cam.camera.position;
-            if(cam.tick_eye && ticked_eye(p, info) &&
+            cam.drawn_eye    = cam.seen_from();
+            if(!cam.spectating && cam.tick_eye && ticked_eye(p, info) &&
                glm::distance(*cam.tick_eye, cam.camera.position) <= max_tick_move)
                 cam.drawn_eye = glm::mix(*cam.tick_eye, cam.camera.position, alpha);
             /* The view as the models hang: a rider's seat moved the eye after

@@ -1530,6 +1530,14 @@ struct PlayerCamera
     /*! Where the view is drawn from, off the eye: the dead look at their
      *  body from behind it */
     Vecf3 view_offset{};
+    /*! Where the dead fly about to watch, their body left where it lies */
+    std::optional<Vecf3> spectating{};
+
+    /*! The eye, wherever it has gone without the body */
+    Vecf3 seen_from() const
+    {
+        return spectating.value_or(camera.position);
+    }
 
     /*! A shot's kick and shake, and the first-person model's sway; off the
      *  look, so aim is untouched */

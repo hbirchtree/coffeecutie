@@ -460,7 +460,7 @@ struct drawer_t
 
         auto const& basis = camera.camera_.cached;
         Vecf3 const right = basis.right, up = basis.up;
-        Vecf3 const eye   = camera.camera.position;
+        Vecf3 const eye   = camera.seen_from();
         i32         first = 0, billboard = 0, palettized = 0, multiply = 0;
         f32         distortion = 0.f;
         Vecf2 const screen{static_cast<f32>(out.size.x), static_cast<f32>(out.size.y)};

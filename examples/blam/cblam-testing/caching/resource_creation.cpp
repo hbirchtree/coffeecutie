@@ -925,6 +925,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                              {"physics", info.mode.physics},
                              {"crouched", info.crouched},
                              {"position", vec(cam.camera.position)},
+                             {"spectating", cam.spectating ? vec(*cam.spectating) : nlohmann::json{}},
                              {"rotation",
                               {cam.camera.rotation.w,
                                cam.camera.rotation.x,

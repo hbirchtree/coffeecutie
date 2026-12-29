@@ -43,6 +43,7 @@ struct PlayerController
     static constexpr f32 death_pull_time = 1.5f; /* s */
     static constexpr f32 death_rise      = .5f;
     static constexpr f32 death_wall_gap  = .2f;  /* wu */
+    static constexpr f32 spectate_after  = 1.f;  /* s dead before the body may be left */
     /* Re-arms a jump the ground probe never saw leave the ground */
     static constexpr duration jump_cooldown   = 300ms;
     static constexpr i16      trigger_pressed = 8192;
@@ -184,6 +185,7 @@ struct PlayerController
                           Model>())
         {
             auto [cam, input, info, net, model] = player.components();
+            bool const flies = !info.mode.physics || cam.spectating;
             if(info.permissions.camera)
             {
                 sample(
@@ -199,10 +201,10 @@ struct PlayerController
                     look_past_tick(p, player.id(), input, cam, *controllers, recording);
                 /* Freecam's step is for one reference frame: as many as time
                  * has passed, or by the tick, drawn on past the last one */
-                if(!by_tick && !info.mode.physics)
+                if(!by_tick && flies)
                     input.movement *= std::chrono::duration<f32>(dt).count() /
                                       std::chrono::duration<f32>(freecam_reference).count();
-                else if(!info.mode.physics)
+                else if(flies)
                 {
                     Vecf3 const past = input.movement * freecam_steps_per_tick *
                                        p.template subsystem<TickClock>().alpha();
@@ -261,6 +263,8 @@ struct PlayerController
                 if(auto const* status = p.template get<BipedStatus>(player.id());
                    ((status && status->dead) || over) && info.mode.physics)
                 {
+                    if(!over && info.is_local_seat())
+                        spectate(p, player.id(), input, cam);
                     input.movement = {};
                     input.intent   = {};
                 }
@@ -288,7 +292,11 @@ struct PlayerController
             bool const  dead   = status && status->dead && info.mode.physics && !info.is_remote();
             cam.view_offset    = dead ? death_view(p, player.id(), cam, dt) : Vecf3{};
             if(!dead)
+            {
                 m_dead_for.erase(player.id());
+                cam.spectating.reset();
+            } else if(cam.spectating)
+                cam.view_offset = {};
             /* A remote player's crouch comes with its camera */
             if(!info.is_remote())
                 ease_crouch(cam, info, info.crouched && seat_of(info) == seat_t::body, dt);
@@ -776,7 +784,11 @@ struct PlayerController
             route_body(p, id, input, cam, info, net, physics, !in_menu, t);
             break;
         case seat_t::freecam:
-            if(!info.permissions.spectator || !orbit(p, input, cam, net, !in_menu))
+            if(auto const around = info.permissions.spectator ? orbit(p, id, input, cam, !in_menu) : std::nullopt)
+            {
+                cam.camera.position   = *around;
+                net.changes.transform = net.changes.viewport = true;
+            } else
                 route_freecam(input, cam, info, net, !in_menu);
             /* The zoom button has nothing to zoom here: it holds the world still */
             if(!in_menu && input.zoom)
@@ -892,13 +904,18 @@ struct PlayerController
     }
 
     /* A spectator's camera around a player: swap goes on to the next one,
-     * moving lets go. False when it follows nobody */
-    bool orbit(Proxy& p, PlayerInput const& input, PlayerCamera& cam, NetworkInfo& net, bool playing)
+     * moving lets go. Nothing when it follows nobody */
+    std::optional<Vecf3> orbit(Proxy& p, u64 self, PlayerInput const& input, PlayerCamera& cam, bool playing)
     {
         std::map<i32, u64> players;
         for(auto ent : p.template select<PlayerInfo, PlayerCamera>())
-            if(auto const& info = ent.template get<PlayerInfo>(); info.is_remote() && info.spawned)
+        {
+            auto [info, theirs] = ent.components();
+            auto const* status  = p.template get<BipedStatus>(ent.id());
+            if(ent.id() != self && info.spawned && !info.permissions.spectator && !seat_unused(info, theirs) &&
+               !(status && status->dead))
                 players[static_cast<i32>(info.player_idx)] = ent.id();
+        }
         if(playing && input.swap && !players.empty())
         {
             auto const next = players.upper_bound(cam.watched);
@@ -906,19 +923,64 @@ struct PlayerController
         } else if((playing && input.movement != Vecf3{}) || !players.contains(cam.watched))
             cam.watched = -1;
         if(cam.watched < 0)
-            return false;
+            return std::nullopt;
 
         u64 const   watched = players[cam.watched];
         Vecf3 const eye     = p.template get<PlayerCamera>(watched)->drawn_eye;
-        build_camera_matrix(cam, cam.camera.position); /* for the look as it turned */
+        build_camera_matrix(cam, cam.seen_from()); /* for the look as it turned */
         Vecf3 const back = glm::transpose(Matf3(cam.rotation)) * Vecf3{0.f, 0.f, 1.f};
         Physics::Event   ev{Physics::Event::Raycast};
         Physics::Raycast ray{.from = eye, .to = eye + back * orbit_distance, .ignore = watched};
         p.template subsystem<PhysicsBus>().process(ev, &ray);
         f32 const reach     = ray.hit ? std::max(orbit_distance * ray.fraction - death_wall_gap, 0.f) : orbit_distance;
-        cam.camera.position = eye + back * reach;
-        net.changes.transform = net.changes.viewport = true;
-        return true;
+        return eye + back * reach;
+    }
+
+    /* The dead may leave their body to watch: flying, stopped by the level
+     * alone, or around a player. Only the view goes, so nothing is touched */
+    void spectate(Proxy& p, u64 id, PlayerInput const& input, PlayerCamera& cam)
+    {
+        bool const playing = input.input_mode == PlayerInput::input_mode_t::game;
+        if(!cam.spectating)
+        {
+            auto const since = m_dead_for.find(id);
+            if(!playing || !input.jump || cam.cinematic || since == m_dead_for.end() || since->second < spectate_after ||
+               p.template subsystem<GameState>().kind != GameState::kind_t::multiplayer)
+                return;
+            cam.spectating = cam.view_eye();
+            cam.watched    = -1;
+            return;
+        }
+        if(auto const around = orbit(p, id, input, cam, playing))
+        {
+            cam.spectating = *around;
+            return;
+        }
+        auto moved     = cam.camera;
+        moved.position = *cam.spectating;
+        if(playing)
+            cam.camera_.move(moved, input.movement.x, input.movement.y, input.movement.z, input.accel);
+        /* Along what it runs into, a few times over for corners */
+        Vecf3 step = moved.position - *cam.spectating;
+        for(int slides = 0; slides < 3 && glm::length(step) > 1e-4f; slides++)
+        {
+            Vecf3 const      dir = glm::normalize(step);
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{
+                .from = *cam.spectating, .to = *cam.spectating + step + dir * death_wall_gap, .structure_only = true};
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            if(!ray.hit)
+            {
+                *cam.spectating += step;
+                break;
+            }
+            f32 const into = std::abs(glm::dot(dir, ray.normal));
+            f32 const gone = std::clamp(
+                glm::distance(ray.from, ray.point) - death_wall_gap / std::max(into, .1f), 0.f, glm::length(step));
+            *cam.spectating += dir * gone;
+            step = dir * (glm::length(step) - gone);
+            step -= ray.normal * glm::dot(step, ray.normal);
+        }
     }
 
     /* Flying the camera itself */
@@ -1181,7 +1243,7 @@ struct PlayerController
         }
         if(cam.cinematic)
             return;
-        build_camera_matrix(cam, cam.camera.position + cam.view_offset);
+        build_camera_matrix(cam, cam.seen_from() + cam.view_offset);
     }
 
     /* Behind and above the body along where the player looks, short of any
