@@ -400,11 +400,31 @@ struct player_information_t
 
 static_assert(sizeof(player_information_t) == 0xC0);
 
+/*! How much more or less one kind of armor takes of a damage */
+struct armor_modifier_t
+{
+    string_id name;
+    be<f32>   damage_multiplier;
+};
+
+struct damage_group_t
+{
+    string_id                   name; /*!< A jpt!'s general or specific damage */
+    tag_block<armor_modifier_t> armor_modifiers;
+};
+
+struct damage_table_t
+{
+    tag_block<damage_group_t> damage_groups;
+};
+
 struct globals_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::matg;
 
-    std::array<u8, 0x158>                      unknown_0;
+    std::array<u8, 0xD4>                       unknown_0;
+    tag_block<damage_table_t>                  damage_table;
+    std::array<u8, 0x78>                       unknown_2;
     tag_block<player_information_t>            player_information;
     tag_block<player_representation_t>         player_representations;
     std::array<u8, 0xC>                        unknown_1;
@@ -420,6 +440,7 @@ struct globals_t
     }
 };
 
+static_assert(offsetof(globals_t, damage_table) == 0xD4);
 static_assert(offsetof(globals_t, player_information) == 0x158);
 static_assert(offsetof(globals_t, player_representations) == 0x164);
 static_assert(offsetof(globals_t, materials) == 0x17C);

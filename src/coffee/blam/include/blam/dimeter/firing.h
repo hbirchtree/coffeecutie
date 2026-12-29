@@ -223,11 +223,11 @@ inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map
     return out;
 }
 
-/*! What a shot does to what it hits: its damage range, and whether it can headshot */
+/*! What a shot does to what it hits: how much, its range, and of what kind */
 struct shot_damage_t
 {
-    Vecf2 damage{0.f};
-    bool  headshots{false};
+    Vecf2         damage{0.f};
+    damage_kind_t kind;
 };
 
 template<typename V>
@@ -237,7 +237,35 @@ inline shot_damage_t shot_damage(firing_t const& f, map_container<V> const& map)
     auto const jpt = projectile ? map.template get<damage_effect_t>(projectile->impact_damage.tag_id) : decltype(map.template get<damage_effect_t>(datum_index{})){};
     if(!jpt)
         return {};
-    return {jpt->damage_upper_bound, stl_types::any_flag_of(jpt->damage_flags, damage_flags_t::can_cause_headshots)};
+    return {jpt->damage_upper_bound, damage_kind_of(*jpt.data)};
+}
+
+/*! What a model wears against `table`, as its collision materials say */
+template<typename V>
+inline std::shared_ptr<unit_armor_t const> unit_armor(
+    object_t const& object, map_container<V> const& map, std::shared_ptr<damage_table_t const> const& table)
+{
+    auto const  model       = map.template get<hlmt_t>(object.model.tag_id);
+    auto const* globals_tag = map.globals();
+    auto const* globals     = globals_tag ? globals_tag->template data<matg::globals_t>(map.magic()) : nullptr;
+    if(!model || !globals)
+        return nullptr;
+    std::vector<u32> names;
+    if(auto const coll = map.template get<coll::model_t>(model->collision_model.tag_id))
+        for(auto const& material : map.span(coll->materials))
+            names.push_back(material.name.value());
+    auto out   = std::make_shared<unit_armor_t>(unit_armor_of(map, *globals, *model.data, names));
+    out->table = table;
+    return out;
+}
+
+/*! The map's damage table */
+template<typename V>
+inline std::shared_ptr<damage_table_t const> damage_table(map_container<V> const& map)
+{
+    auto const* tag     = map.globals();
+    auto const* globals = tag ? tag->template data<matg::globals_t>(map.magic()) : nullptr;
+    return globals ? damage_table_of(map, *globals) : nullptr;
 }
 
 /*! What a projectile's detonation does around where it lands */
@@ -246,6 +274,7 @@ struct detonation_t
     Vecf2 radius{0.f}; /*!< Full damage within x, none past y */
     Vecf2 damage{0.f}; /*!< At the core, its range */
     f32   push{0.f};   /*!< Speed it throws things at */
+    damage_kind_t kind;
 };
 
 /*! The barrel's projectile's detonation damage, none when it only hurts what it strikes */
@@ -256,7 +285,7 @@ inline std::optional<detonation_t> detonation(firing_t const& f, map_container<V
     auto const jpt = projectile ? map.template get<damage_effect_t>(projectile->detonation_damage.tag_id) : decltype(map.template get<damage_effect_t>(datum_index{})){};
     if(!jpt || jpt->radius.y <= 0.f)
         return std::nullopt;
-    return detonation_t{jpt->radius, jpt->damage_upper_bound, jpt->instantaneous_acceleration};
+    return detonation_t{jpt->radius, jpt->damage_upper_bound, jpt->instantaneous_acceleration, damage_kind_of(*jpt.data)};
 }
 
 /*! How much a model takes: body and shield vitality, none when it says nothing */

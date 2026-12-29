@@ -1536,6 +1536,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 .amount   = glm::mix(blast->damage.x, blast->damage.y, roll),
                 .radius   = blast->radius,
                 .push     = blast->push,
+                .kind     = blast->kind,
             };
             GameEvent area_ev{.type = GameEvent::AreaDamage};
             p.template subsystem<GameEventBus>().inject(area_ev, &area);
@@ -1574,7 +1575,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         f32 const      roll   = static_cast<f32>(std::minstd_rand(shot.seed ^ static_cast<u32>(ray.entity_id))() % 1024) / 1023.f;
         ObjectHitEvent hit{
             .amount         = glm::mix(damage.damage.x, damage.damage.y, roll),
-            .headshots      = damage.headshots,
+            .kind           = damage.kind,
             .target         = ray.entity_id,
             .shooter        = shot.shooter,
             .target_player  = target ? target->player_idx : ObjectHitEvent::no_player,

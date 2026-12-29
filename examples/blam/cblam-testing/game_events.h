@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <blam/common/damage.h>
 #include <blam/volta/blam_antr.h>
 #include <blam/volta/blam_mod2.h>
 #include <blam/volta/blam_stl.h>
@@ -624,7 +625,7 @@ struct ObjectHitEvent
 {
     /*! Another game's shot: its damage, -1 for Halo 1's (which goes by `damage`) */
     libc_types::f32 amount{-1.f};
-    bool            headshots{false}; /*!< Another game's: its damage can headshot */
+    blam::damage_kind_t kind{};   /*!< Another game's: what it deals */
     static constexpr auto event_type = GameEvent::ObjectHit;
     static constexpr libc_types::u32 no_player = 0xFFFFFFFF;
 
@@ -658,6 +659,7 @@ struct AreaDamageEvent
     libc_types::f32 amount{-1.f};
     Vecf2           radius{0.f}; /*!< Another game's: full damage within x, none past y */
     libc_types::f32 push{0.f};   /*!< Another game's: speed it throws things at */
+    blam::damage_kind_t kind{};  /*!< Another game's: what it deals */
 };
 
 /*! A unit's body and shield as the authority has them, fractions of its coll

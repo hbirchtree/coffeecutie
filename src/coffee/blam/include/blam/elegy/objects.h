@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../common/damage.h"
 #include "structures.h"
 
 namespace blam::elegy {
@@ -332,16 +333,20 @@ struct damage_effect_t
 
     be<Vecf2>            radius; /*!< Full damage within x, none past y */
     std::array<u8, 0xC>  unknown_0;
-    be<damage_flags_t>   flags;
+    be<damage_flags_t>   damage_flags;
     std::array<u8, 4>    unknown_1;
     be<f32>              damage_lower_bound;
     be<Vecf2>            damage_upper_bound;
     std::array<u8, 0x18> unknown_2;
     be<f32>              instantaneous_acceleration;
+    std::array<u8, 0xC>  unknown_3;
+    string_id            general_damage;
+    string_id            specific_damage;
 };
 
 static_assert(offsetof(damage_effect_t, damage_lower_bound) == 0x1C);
 static_assert(offsetof(damage_effect_t, instantaneous_acceleration) == 0x40);
+static_assert(offsetof(damage_effect_t, general_damage) == 0x50);
 
 enum class character_weapons_flags_t : u32
 {
@@ -669,17 +674,50 @@ static_assert(offsetof(light_t, gel) == 0x60);
 static_assert(offsetof(light_t, lens_flare) == 0x84);
 
 /*! A model's damage info, as far as how much it takes */
+struct model_damage_section_t
+{
+    string_id                  name;
+    be<damage_section_flags_t> flags;
+    be<f32>                    vitality_percentage;
+    std::array<u8, 0x38>       unknown_0; /*!< Responses, resurrection */
+};
+
+static_assert(sizeof(model_damage_section_t) == 0x44);
+
 struct model_damage_info_t
 {
-    std::array<u8, 0x28> unknown_0;
+    be<u32>              flags; /* TODO: not decoded */
+    string_id            indirect_material_name;
+    be<i16>              indirect_damage_section;
+    std::array<u8, 0x1E> unknown_0;
     be<f32>              maximum_vitality;
     std::array<u8, 0x50> unknown_1;
     be<f32>              maximum_shield_vitality;
-    std::array<u8, 0x80> unknown_2;
+    string_id            shield_material_name;
+    std::array<u8, 0x40> unknown_2;
+    tag_block<model_damage_section_t> damage_sections;
+    std::array<u8, 0x30> unknown_3;
 };
+
+static_assert(offsetof(model_damage_info_t, damage_sections) == 0xC4);
 
 static_assert(offsetof(model_damage_info_t, maximum_shield_vitality) == 0x7C);
 static_assert(sizeof(model_damage_info_t) == 0x100);
+
+/*! What a collision material of the model counts as */
+struct model_material_t
+{
+    string_id name;
+    be<i16>   unknown_0;
+    be<i16>   damage_section;
+    be<i16>   collision_global_material;
+    be<i16>   damage_global_material;
+    string_id global_material_name;
+    be<i16>   global_material;
+    be<i16>   unknown_1;
+};
+
+static_assert(sizeof(model_material_t) == 0x14);
 
 /*! model ("hlmt"): the render model and its LOD, and how much it takes */
 struct model_t
@@ -692,7 +730,8 @@ struct model_t
     tag_reference<>        physics_model;
     std::array<u8, 0x14> unknown_0;
     tag_reference<>        lod_render_model;
-    std::array<u8, 0x24>   unknown_1;
+    std::array<u8, 0x18>   unknown_1;
+    tag_block<model_material_t>    materials;
     tag_block<model_damage_info_t> damage_info;
 };
 
