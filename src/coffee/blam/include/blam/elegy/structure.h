@@ -793,6 +793,79 @@ struct script_expression_t
 
 static_assert(sizeof(script_expression_t) == 0x18);
 
+enum class script_type_t : u16
+{
+    startup,
+    dormant,
+    continuous,
+    static_,
+    command_script,
+    stub,
+};
+
+struct script_parameter_t
+{
+    std::array<char, 0x20>  name;
+    be<script_value_type_t> type;
+    u16                     unknown_0;
+};
+
+static_assert(sizeof(script_parameter_t) == 0x24);
+
+struct script_t
+{
+    std::array<char, 0x20>        name;
+    be<script_type_t>             type;
+    be<script_value_type_t>       return_type;
+    be<u32>                       root; /*!< Datum of its expression */
+    tag_block<script_parameter_t> parameters;
+};
+
+static_assert(sizeof(script_t) == 0x34);
+
+struct script_global_t
+{
+    std::array<char, 0x20>  name;
+    be<script_value_type_t> type;
+    u16                     unknown_0;
+    be<u32>                 initializer; /*!< Datum of its expression */
+};
+
+static_assert(sizeof(script_global_t) == 0x28);
+
+/*! A named spot the scripts refer to */
+struct cutscene_flag_t
+{
+    u32       unknown_0;
+    string_id name;
+    be<Vecf3> position;
+    be<Vecf2> facing; /*!< Yaw, pitch; radians */
+};
+
+static_assert(sizeof(cutscene_flag_t) == 0x1C);
+
+struct squad_group_t
+{
+    std::array<char, 0x20> name;
+    be<i16>                parent; /*!< Another group, < 0 = none */
+    i16                    unknown_0;
+    be<i16>                initial_objective;
+    i16                    unknown_1;
+};
+
+static_assert(sizeof(squad_group_t) == 0x28);
+
+/*! What squads are after, in tasks they are handed out to */
+struct ai_objective_t
+{
+    string_id                       name;
+    be<i16>                         zone;
+    be<i16>                         first_task;
+    tag_block<std::array<u8, 0xCC>> tasks;
+};
+
+static_assert(sizeof(ai_objective_t) == 0x14);
+
 struct scenario_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::scnr;
@@ -828,15 +901,18 @@ struct scenario_t
     tag_block<trigger_volume_t>      trigger_volumes;
     std::array<u8, 0xC>              unknown_8;
     tag_block<zone_set_switch_trigger_t> zone_set_switch_triggers;
-    std::array<u8, 0x108>            unknown_3;
+    std::array<u8, 0xFC>             unknown_3;
+    tag_block<squad_group_t>         squad_groups;
     tag_block<squad_t>               squads;
     std::array<u8, 0x18>             unknown_10;
     tag_block<tag_reference<>>       character_palette; /*!< char */
     std::array<u8, 0x24>             unknown_11;
     data_reference                   script_strings;
-    tag_block<std::array<u8, 0x34>>  scripts;
-    tag_block<std::array<u8, 0x28>>  globals;
-    std::array<u8, 0x80>             unknown_12;
+    tag_block<script_t>              scripts;
+    tag_block<script_global_t>       globals;
+    std::array<u8, 0x24>             unknown_12;
+    tag_block<cutscene_flag_t>       cutscene_flags;
+    std::array<u8, 0x50>             unknown_14;
     tag_block<volume_reference_t>    kill_triggers;
     tag_block<volume_reference_t>    safe_zones;
     tag_block<script_expression_t>   script_expressions;
@@ -847,6 +923,8 @@ struct scenario_t
     tag_block<palette_entry_t>       crate_palette;
     std::array<u8, 0xB0>             unknown_7;
     tag_reference<>                    camera_effects; /*!< cfxs where no cluster names one */
+    std::array<u8, 0x5C>             unknown_15;
+    tag_block<ai_objective_t>        ai_objectives;
 };
 
 static_assert(offsetof(scenario_t, bsps) == 0x14);
@@ -864,12 +942,16 @@ static_assert(offsetof(scenario_t, starting_locations) == 0x254);
 static_assert(offsetof(scenario_t, trigger_volumes) == 0x260);
 static_assert(offsetof(scenario_t, zone_set_switch_triggers) == 0x278);
 static_assert(offsetof(scenario_t, crates) == 0x5E8);
+static_assert(offsetof(scenario_t, squad_groups) == 0x380);
 static_assert(offsetof(scenario_t, squads) == 0x38C);
+static_assert(offsetof(scenario_t, scripts) == 0x3F4);
+static_assert(offsetof(scenario_t, cutscene_flags) == 0x430);
 static_assert(offsetof(scenario_t, character_palette) == 0x3B0);
 static_assert(offsetof(scenario_t, script_strings) == 0x3E0);
 static_assert(offsetof(scenario_t, kill_triggers) == 0x48C);
 static_assert(offsetof(scenario_t, script_expressions) == 0x4A4);
 static_assert(offsetof(scenario_t, camera_fx) == 0x504);
 static_assert(offsetof(scenario_t, camera_effects) == 0x6B0);
+static_assert(offsetof(scenario_t, ai_objectives) == 0x71C);
 
 } // namespace blam::elegy
