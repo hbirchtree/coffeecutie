@@ -718,7 +718,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                     std::abs(dir.y) > 1e-6f ? half.y / std::abs(dir.y) : 1e9f);
                 spot = middle + dir * t;
                 if((arrow->flags & flags_t::dont_rotate_when_pointing_offscreen) == flags_t::none)
-                    turn = std::atan2(dir.x, -dir.y);
+                    turn = std::atan2(-dir.x, dir.y); /* the art points down */
             }
             auto        sprite = frame->sprite;
             Vecf4 const color  = color_of(arrow->color);
