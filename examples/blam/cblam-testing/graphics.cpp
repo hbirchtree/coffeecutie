@@ -468,7 +468,6 @@ i32 blam_main()
             alloc_checkpoints(e);
             alloc_devices(e);
             alloc_effects(e);
-            e.register_subsystem_inplace<world::GameItems>();
             alloc_weapons(e);
             alloc_hud(e);
             alloc_chat_input(e);
@@ -477,6 +476,7 @@ i32 blam_main()
             alloc_bots(e);
             alloc_takeover(e);
 #if defined(BLAM_DIMETER) || defined(BLAM_ELEGY)
+            e.register_subsystem_inplace<world::GameItems>();
             world::dispatch_map_loads(e);
             world::reset_players_between_games(e);
 #endif
