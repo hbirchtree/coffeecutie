@@ -35,6 +35,7 @@ struct wasp_t
     static constexpr f32 stands    = .3f;   /* wu a player may shift and still be standing */
     static constexpr f32 outrun    = 3.f;   /* wu from where it found them that shakes it off */
     static constexpr f32 swat_reach = .8f;  /* wu */
+    static constexpr f32 ear       = .03f;  /* wu from the middle of the head */
 
     bool visible() const
     {
@@ -72,18 +73,30 @@ struct wasp_t
         case circling: {
             if(m_age > interest)
                 return leave();
-            /* At one ear for a while, then past the face to the other */
+            /* Off, then right into an ear, then round the face or the neck to
+             * the other side */
             if((m_turn -= dt) <= 0.f)
             {
-                m_side = -m_side;
-                m_turn = std::uniform_real_distribution<f32>(1.5f, 4.f)(m_random);
+                m_close = !m_close;
+                if(!m_close)
+                {
+                    m_side = -m_side;
+                    m_past = std::uniform_real_distribution<f32>(0.f, 1.f)(m_random) < .6f ? .3f : -.2f;
+                }
+                m_turn = m_close ? std::uniform_real_distribution<f32>(.8f, 2.5f)(m_random)
+                                 : std::uniform_real_distribution<f32>(.4f, 1.f)(m_random);
             }
             f32 const   t = m_age;
             Vecf3 const target =
-                eye + right * (m_side * (.2f + .06f * std::sin(t * 5.3f))) +
-                ahead * (.22f + .1f * std::sin(t * 3.1f)) + up * (.03f + .07f * std::sin(t * 7.7f) + .02f * std::sin(t * 23.f));
+                m_close ? eye + right * (m_side * (ear + .035f + .02f * std::sin(t * 5.3f))) + ahead * (.03f * std::sin(t * 8.9f)) +
+                              up * (.03f * std::sin(t * 7.7f) + .01f * std::sin(t * 23.f))
+                        : eye + right * (m_side * (.3f + .08f * std::sin(t * 5.3f))) + ahead * m_past +
+                              up * (.05f + .08f * std::sin(t * 7.7f));
             Vecf3 const before = at;
-            at += (target - at) * std::min(dt * 5.f, 1.f);
+            at += (target - at) * std::min(dt * 9.f, 1.f);
+            /* Never through the head */
+            if(Vecf3 const off = at - eye; glm::length(off) < ear + .02f)
+                at = eye + (glm::length(off) > 1e-4f ? glm::normalize(off) : ahead) * (ear + .02f);
             if(dt > 0.f)
                 velocity = (at - before) / dt;
             roll = std::sin(t * 9.f) * .35f;
@@ -108,7 +121,7 @@ struct wasp_t
     /* A melee by the player it circles, aimed `forward` */
     bool swat(Vecf3 const& eye, Vecf3 const& forward)
     {
-        if(phase != circling || glm::distance(eye, at) > swat_reach || glm::dot(at - eye, forward) < 0.f)
+        if(phase != circling || glm::distance(eye, at) > swat_reach || glm::dot(at - eye, forward) < -.1f)
             return false;
         go(swatted);
         velocity = forward * 1.5f + Vecf3{0.f, 0.f, .8f};
@@ -159,22 +172,48 @@ struct wasp_t
         return out;
     }
 
-    static constexpr u32 buzz_rate = 22050;
+    /* Its wings strain as it speeds up, and it drops as it goes past */
+    f32 pitch(Vecf3 const& eye) const
+    {
+        constexpr f32 sound_speed = 110.f; /* wu/s */
+        Vecf3 const   off         = at - eye;
+        f32 const     receding    = glm::dot(velocity, off) / std::max(glm::length(off), 1e-3f);
+        return (1.f + std::min(glm::length(velocity) * .06f, .3f)) / (1.f + std::clamp(receding * 2.f / sound_speed, -.2f, .2f));
+    }
 
-    /* One second that loops: every part of it a whole number of hertz */
+    static constexpr u32 buzz_rate = 44100;
+
+    /* One second that loops: every part of it a whole number of hertz. Rich up
+     * to 13 kHz, as the ear places sounds by what is over 4 */
     static std::vector<i16> buzz()
     {
-        std::vector<i16> out(buzz_rate);
+        constexpr u32                   beat = 190, harmonics = 70, steps = 4096;
+        std::minstd_rand                random{190};
+        std::uniform_real_distribution<f32> any{-1.f, 1.f};
+        std::vector<f32>                stroke(steps); /* one beat of the wings */
+        for(u32 harmonic = 1; harmonic <= harmonics; harmonic++)
+        {
+            f32 const h = static_cast<f32>(harmonic), size = std::pow(h, -.75f), phase = any(random) * .9f;
+            for(u32 i = 0; i < steps; i++)
+                stroke[i] += size * std::sin(static_cast<f32>(i) / steps * glm::two_pi<f32>() * h + phase);
+        }
+        std::vector<f32> wave(buzz_rate);
+        f32              peak = 0.f, hiss = 0.f;
         for(u32 i = 0; i < buzz_rate; i++)
         {
-            f32 const t     = static_cast<f32>(i) / buzz_rate * glm::two_pi<f32>();
-            f32       value = 0.f;
-            for(u32 harmonic = 1; harmonic <= 14; harmonic++)
-                value += std::sin(t * 190.f * static_cast<f32>(harmonic) + .6f * std::sin(t * 11.f)) /
-                         std::pow(static_cast<f32>(harmonic), .8f);
+            f32 const t       = static_cast<f32>(i) / buzz_rate * glm::two_pi<f32>();
+            f32 const at_beat = t * static_cast<f32>(beat) + 1.1f * std::sin(t * 7.f) + .5f * std::sin(t * 19.f);
+            f32 const turns   = at_beat / glm::two_pi<f32>();
             f32 const flutter = .8f + .12f * std::sin(t * 17.f) + .08f * std::sin(t * 5.f);
-            out[i]            = static_cast<i16>(std::clamp(value * flutter * .22f, -1.f, 1.f) * 32000.f);
+            /* The air off the wings, twice a beat */
+            f32 const white = any(random), air = white - hiss;
+            hiss    = white;
+            wave[i] = flutter * (stroke[static_cast<u32>((turns - std::floor(turns)) * steps) % steps] +
+                                 .5f * air * std::pow(std::sin(at_beat), 4.f));
+            peak    = std::max(peak, std::abs(wave[i]));
         }
+        std::vector<i16> out(buzz_rate);
+        std::ranges::transform(wave, out.begin(), [peak](f32 value) { return static_cast<i16>(value / peak * 32000.f); });
         return out;
     }
 
@@ -194,5 +233,7 @@ struct wasp_t
     f32              m_rest{0.f};
     f32              m_turn{0.f};
     f32              m_side{1.f};
+    f32              m_past{.3f};    /*!< wu ahead it passes the head at, behind if negative */
+    bool             m_close{false}; /*!< At the ear, else further out */
     std::minstd_rand m_random{486};
 };

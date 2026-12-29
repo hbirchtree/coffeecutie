@@ -243,11 +243,13 @@ struct EasterEggs
     void bother(Proxy& p, f32 dt, std::vector<WeaponFireEvent> const& shots)
     {
         bool const paused = p.template subsystem<TickClock>().paused();
+        Vecf3      eye{};
         for(auto player : p.template select<PlayerCamera, PlayerInfo, PlayerInput>())
         {
             auto [cam, info, input] = player.components();
             if(info.seat_idx != 0 || info.is_remote() || paused || m_map == "ui")
                 continue;
+            eye = cam.camera.position;
             auto const& view = cam.camera_.cached;
             for(auto const& shot : shots)
                 if(shot.melee && shot.shooter == player.id() && m_wasp.swat(cam.camera.position, view.forward))
@@ -258,7 +260,7 @@ struct EasterEggs
             if(was == wasp_t::away && m_wasp.visible())
                 cDebug("Easter eggs: a wasp comes by");
         }
-        buzz(m_wasp.buzzes() && !paused);
+        buzz(m_wasp.buzzes() && !paused, eye);
     }
 
     void start_restricted(Proxy& p, time_point const& t)
@@ -323,8 +325,8 @@ struct EasterEggs
     }
 #endif
 
-    /* Follows the wasp while `on`: lower as it nears, as a passing one is */
-    void buzz([[maybe_unused]] bool on)
+    /* Follows the wasp while `on`, many times louder right by the ear */
+    void buzz([[maybe_unused]] bool on, [[maybe_unused]] Vecf3 const& eye)
     {
 #if defined(FEATURE_ENABLE_OAF)
         if(!on || !m_audio)
@@ -345,13 +347,12 @@ struct EasterEggs
         if(fresh)
         {
             m_buzz_source = m_audio->alloc_source();
-            m_buzz_source->set_property<oaf::source_property::reference_distance>(.2f);
-            m_buzz_source->set_property<oaf::source_property::gain>(.35f);
+            m_buzz_source->set_property<oaf::source_property::reference_distance>(.06f);
+            m_buzz_source->set_property<oaf::source_property::gain>(.7f);
             m_buzz_source->set_property<oaf::source_property::looping>(true);
         }
         m_buzz_source->set_property<oaf::source_property::position>(m_wasp.at);
-        m_buzz_source->set_property<oaf::source_property::pitch>(
-            1.f + std::min(glm::length(m_wasp.velocity) * .12f, .35f));
+        m_buzz_source->set_property<oaf::source_property::pitch>(m_wasp.pitch(eye));
         if(fresh)
             m_buzz_source->queue(*m_buzz);
 #endif
