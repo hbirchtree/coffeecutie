@@ -1925,10 +1925,11 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             play(e, **tag);
     }
 
+    /* The pause menus are silent */
     void play(Proxy& e, blam::tag_t const& sound)
     {
         auto* bus = e.service<comp_app::EventBus<SoundEvent>>();
-        if(!bus)
+        if(!bus || !ui_cache.main_menu)
             return;
         SoundEvent     ev{.type = SoundEvent::play_sound};
         PlaySoundEvent play{.sound_tag = &sound, .relative = true};
