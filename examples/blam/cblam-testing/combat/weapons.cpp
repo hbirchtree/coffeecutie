@@ -1275,7 +1275,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     static bool at_ear(Proxy& p, u64 unit)
     {
         auto const* info = p.template get<PlayerInfo>(unit);
-        return info && !info->is_remote();
+        return info && info->is_local_seat();
     }
 
     void zoom_sounds(Proxy& p, BlamFiles<halo_version> const& files)
