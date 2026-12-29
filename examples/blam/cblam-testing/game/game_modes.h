@@ -54,6 +54,8 @@ enum class mode_op : libc_types::u16
     /* King of the hill; the announcer has the last two too */
     hill_count,  /*!< (hill_count): the map's hills */
     hill_set,    /*!< (hill_set <short>): the hill in play */
+    hill_score,  /*!< (hill_score): a point to everyone in it; with teams, to a team alone in it */
+    hill_next,   /*!< (hill_next): on to any other hill, at random */
     hill_holder, /*!< (hill_holder): a player holding it alone (or their team), -1 nobody, -2 contested */
     hill_index,  /*!< (hill_index): the hill in play, -1 for none */
 
@@ -470,16 +472,15 @@ hsc_builder::program_t<BC> oddball()
     return std::move(b).build();
 }
 
-/* King of the hill: whoever holds the hill alone, or whose team alone is
- * in it, scores a point a second there. With a moving hill it goes on to
- * the next every so often (60 s, my pick). First to the limit wins */
+/* King of the hill: everyone in the hill scores a point a second, rivals
+ * at once too, as on the Xbox; a team only while alone in it. With a moving hill it goes on to
+ * another at random every 60 s, as on the Xbox. First to the limit wins */
 template<typename BC>
 hsc_builder::program_t<BC> koth()
 {
     using hsc_builder::script_type_t;
     using hsc_builder::type_t;
     hsc_builder::builder<BC> b;
-    auto const holder = [&b] { return b.call(op<BC>(mode_op::hill_holder), type_t::short_, {}); };
 
     b.declare_global("score_limit", type_t::short_, b.short_(120)); /* seconds held */
     b.declare_global("moving_hill", type_t::bool_, b.boolean(false));
@@ -501,18 +502,13 @@ hsc_builder::program_t<BC> koth()
         script_type_t::continuous,
         b.begin({
             b.call(BC::sleep, type_t::void_, {b.short_(30)}),
+            b.call(op<BC>(mode_op::hill_score), type_t::void_, {}),
             b.if_(
-                b.call(BC::gequals, type_t::bool_, {holder(), b.short_(0)}),
-                b.begin({
-                    b.call(op<BC>(mode_op::score_add), type_t::void_, {holder(), b.short_(1)}),
-                    b.if_(
-                        b.call(
-                            BC::gequals,
-                            type_t::bool_,
-                            {b.call(op<BC>(mode_op::leader_score), type_t::short_, {}),
-                             b.global("score_limit", type_t::short_)}),
-                        b.call(op<BC>(mode_op::game_over), type_t::void_, {})),
-                })),
+                b.call(
+                    BC::gequals,
+                    type_t::bool_,
+                    {b.call(op<BC>(mode_op::leader_score), type_t::short_, {}), b.global("score_limit", type_t::short_)}),
+                b.call(op<BC>(mode_op::game_over), type_t::void_, {})),
         }));
     auto const index = [&b] { return b.call(op<BC>(mode_op::hill_index), type_t::short_, {}); };
     auto const count = [&b] { return b.call(op<BC>(mode_op::hill_count), type_t::short_, {}); };
@@ -529,16 +525,7 @@ hsc_builder::program_t<BC> koth()
                     BC::sleep,
                     type_t::void_,
                     {b.call(BC::mul_, type_t::real_, {b.global("hill_move_time", type_t::real_), b.real(30.f)})}),
-                b.if_(
-                    b.call(
-                        BC::gequals,
-                        type_t::bool_,
-                        {b.call(BC::add_, type_t::short_, {index(), b.short_(1)}), count()}),
-                    b.call(op<BC>(mode_op::hill_set), type_t::void_, {b.short_(0)}),
-                    b.call(
-                        op<BC>(mode_op::hill_set),
-                        type_t::void_,
-                        {b.call(BC::add_, type_t::short_, {index(), b.short_(1)})})),
+                b.call(op<BC>(mode_op::hill_next), type_t::void_, {}),
             })));
     return std::move(b).build();
 }
