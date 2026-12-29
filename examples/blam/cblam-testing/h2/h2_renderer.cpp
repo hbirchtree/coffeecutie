@@ -632,10 +632,11 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
     {
         using kind_t = world::view_actions_t::kind_t;
         auto const& fp = view_of(scene);
-        auto const* clip = kind == kind_t::fire           ? &fp.fire
-                           : kind == kind_t::reload_full  ? &fp.reload_full
-                           : kind == kind_t::reload_empty ? &fp.reload_empty
-                                                          : nullptr;
+        auto const* clip = kind == kind_t::fire            ? &fp.fire
+                           : kind == kind_t::reload_full   ? &fp.reload_full
+                           : kind == kind_t::reload_empty  ? &fp.reload_empty
+                           : kind == kind_t::throw_grenade ? &fp.throw_grenade
+                                                           : nullptr;
         if(clip && (clip->hands >= 0 || clip->weapon >= 0))
         {
             m_action       = clip;

@@ -2,6 +2,10 @@
 
 #include "../components.h"
 
+#include <blam/common/projectile.h>
+
+#include <span>
+
 namespace world {
 
 /*! The Halo 1 loader creates the seats from the scenario; a Halo 2 or 3 map
@@ -31,9 +35,17 @@ void place_local_cameras(
     f32                               yaw,
     PlayerInfo::biped_shape_t const* unit = nullptr);
 
-/*! Hands the local players the loaded game's weapons, in hand then slung,
- * and nothing else */
-void arm_local_players(
-    compo::EntityContainer& container, std::array<BipedEquipment::weapon_t, 2> const& loadout);
+/*! What a player starts with: weapons in hand then slung, and grenades */
+struct loadout_t
+{
+    std::array<BipedEquipment::weapon_t, 2>  weapons;
+    std::vector<BipedEquipment::equipment_t> grenades;
+
+    /*! `kinds` of `game`, as many of each as `counts` */
+    void carry(MapGameEvent::game_t game, std::span<blam::grenade_kind_t const> kinds, std::span<u16 const> counts);
+};
+
+/*! Hands the local players the loadout, and nothing else */
+void arm_local_players(compo::EntityContainer& container, loadout_t const& loadout);
 
 } // namespace world

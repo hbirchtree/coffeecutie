@@ -6,6 +6,7 @@
 #include "game_events.h"
 #include "types.h"
 
+#include <blam/common/projectile.h>
 #include <blam/common/damage.h>
 #include <blam/volta/blam_antr.h>
 #include <blam/volta/blam_collision.h>
@@ -829,7 +830,9 @@ struct Projectile
     using value_type = Projectile;
     using type       = compo::alloc::VectorContainer<value_type>;
 
-    blam::scn::projectile const* tag{nullptr};
+    blam::scn::projectile const* tag{nullptr}; /* Halo 1's, null for another game's */
+    GameTag<blam::tag_class_t::proj>                  id{};
+    std::shared_ptr<blam::projectile_flight_t const> motion; /* how it flies, whichever game's */
     Vecf3                        velocity{}; /* wu/s */
     libc_types::f32              travelled{0.f};
     libc_types::f32              age{0.f};
@@ -1025,6 +1028,7 @@ struct PlayerInfo
         f32 back_speed{2.25f};
         f32 strafe_speed{2.25f};
         f32 jump_velocity{2.3f}; /*!< wu/s, from the biped tag */
+        f32 throw_speed{0.f};    /*!< A grenade's, wu/s, from the biped tag; 0 = the default */
         f32 crouch_eye_height{0.35f};
         f32 crouch_height{0.5f}; /*!< What it stands up to crouched */
         f32 crouch_time{0.2f};  /*!< Seconds to crouch or stand up */

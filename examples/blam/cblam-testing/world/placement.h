@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game_items.h"
 #include "../components.h"
 
 #include <algorithm>
@@ -40,21 +41,29 @@ struct view_actions_t
         fire,
         reload_full,
         reload_empty,
+        throw_grenade,
     };
 
     u16  shots{0};
     bool reloading{false};
     u16  reloads{0};
+    u32  grenades{0}; /*!< Left to throw */
 
     /*! The action begun since the last look, if any */
     kind_t observe(BipedEquipment const& equip)
     {
-        kind_t out = none;
-        if(equip.reloading && (!reloading || equip.reloads != reloads))
+        kind_t out  = none;
+        u32    left = 0;
+        for(auto const& kind : equip.equipment)
+            left += kind.left;
+        if(equip.throwing && left < grenades)
+            out = throw_grenade;
+        else if(equip.reloading && (!reloading || equip.reloads != reloads))
             out = equip.weapons[0].rounds_loaded == 0 ? reload_empty : reload_full;
         else if(equip.shots != shots)
             out = fire;
         shots     = equip.shots;
+        grenades  = left;
         reloading = equip.reloading;
         reloads   = equip.reloads;
         return out;
@@ -67,6 +76,22 @@ inline Vecf4 place_sphere(Matf4 const& transform, Vecf4 const& sphere)
     f32 const scale = std::max(
         {glm::length(Vecf3(transform[0])), glm::length(Vecf3(transform[1])), glm::length(Vecf3(transform[2]))});
     return Vecf4(Vecf3(transform * Vecf4(Vecf3(sphere), 1.f)), sphere.w * scale);
+}
+
+/*! A new entity's Model and Projectile, let fly */
+inline void launch(Model& model, Projectile& flight, GameItems::launch_t const& from)
+{
+    model.position      = from.at;
+    model.rotation      = Quatf(1.f, 0.f, 0.f, 0.f);
+    model.tick_position = from.at;
+    model.tick_rotation = model.rotation;
+    model.update_matrix();
+    flight.id       = from.projectile;
+    flight.owner    = from.shooter;
+    flight.shooter  = from.shooter;
+    flight.velocity = from.velocity;
+    flight.origin   = from.at;
+    flight.end      = from.at;
 }
 
 } // namespace world

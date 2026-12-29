@@ -368,7 +368,7 @@ struct H2Scene : compo::SubsystemBase
             i32 hands{-1};
             i32 weapon{-1};
         };
-        clip_t fire, reload_full, reload_empty;
+        clip_t fire, reload_full, reload_empty, throw_grenade;
     } first_person;
     /*! A view model per weapon that can be held, the starting one first; the
      * body is shared */
