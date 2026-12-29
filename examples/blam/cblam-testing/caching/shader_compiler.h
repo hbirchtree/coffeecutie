@@ -81,9 +81,11 @@ static void create_shaders(
         pipeline->add(
             gfx::program_t::stage_t::Vertex,
             api.alloc_shader(Resource(vertex_url).data(), constants));
-        pipeline->add(
-            gfx::program_t::stage_t::Fragment,
-            api.alloc_shader(Resource(fragment_url).data(), constants));
+        auto fragment = api.alloc_shader(Resource(fragment_url).data(), constants);
+        if(!screen_samplers(api))
+            fragment->m_unused_samplers = {
+                "mirror_map"sv, "ssr_color"sv, "ssr_depth"sv, "gel_map"sv, "parallax_maps"sv};
+        pipeline->add(gfx::program_t::stage_t::Fragment, fragment);
         if(auto res = pipeline->compile(); res.has_error())
         {
             auto [msg] = res.error();
