@@ -143,6 +143,17 @@ struct app_info
     std::vector<std::string> system_features() const;
 };
 
+/*! Keeps input from the window while the game thread cannot read it: Android
+ * offers to close an app that leaves an event unanswered for 5 seconds */
+struct input_hold
+{
+    input_hold();
+    ~input_hold();
+
+    input_hold(input_hold const&)            = delete;
+    input_hold& operator=(input_hold const&) = delete;
+};
+
 struct app_objects
 {
     static jnipp::wrapping::jobject display();
