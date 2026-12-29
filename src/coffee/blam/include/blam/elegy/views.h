@@ -98,6 +98,10 @@ std::vector<Matf4> skinning_matrices(
 std::optional<Matf4> marker_frame(
     map_container const& map, render_model_t const& model, string_id name, Span<Matf4 const> nodes);
 
+/*! The markers of a name, each its node and its frame in object space */
+std::vector<std::pair<i32, Matf4>> marker_frames(
+    map_container const& map, render_model_t const& model, basic_string_id<std::endian::big> name, Span<Matf4 const> nodes);
+
 /*!
  * \brief A function's steady value, for what holds still (a light's colour
  * and intensity): the middle of a scalar function's range, the first colour

@@ -5,6 +5,7 @@
 #include "../world/game_items.h"
 #include "../world/squad_brain.h"
 #include "../world/units.h"
+#include "../world/vehicles.h"
 #include "../world/placement.h"
 #include "../world/texels.h"
 #include "../world/map_lifecycle.h"
@@ -2203,7 +2204,11 @@ struct H3MapLoader : compo::SubsystemBase
                 physics->item     = item;
                 physics->sleeping = enum_helpers::feval(
                     object.placement_flags.value(), el::placement_flags_t::create_at_rest);
+                std::shared_ptr<world::vehicle_seats_t const> seats;
+                if(object_ref && object_ref->matches(blam::tag_class_t::vehi))
+                    seats = outfit_vehicle(*object_ref, *model, *physics);
                 u64 const id = place_moving(view, model, lit, position, q, scale, std::move(*physics), unit, object.variant);
+                m_container.get<Model>(id)->seats = seats;
                 if(object_ref && object_ref->matches(blam::tag_class_t::bloc))
                     m_container.get<Model>(id)->breakage = breakage_for(view, *object_ref);
                 if(item && object_ref)
@@ -2827,6 +2832,101 @@ struct H3MapLoader : compo::SubsystemBase
         if(fresh && view.object)
             it->second = breakage(*view.object.data, *m_map, m_damage_table, MapGameEvent::halo3);
         return it->second;
+    }
+
+    /* Each kind of vehicle has a block of its own. Those with gears have no
+     * speeds: the engine's in top gear, by what Halo 2's tags have of both */
+    VehicleDrive drive_of(el::vehicle_t const& tag) const
+    {
+        auto const&  map    = *m_map;
+        Vecf2 const  engine = world::engine_times(map, tag);
+        VehicleDrive out{.type = VehicleDrive::turret, .powerup = engine.x, .powerdown = engine.y};
+        auto const   geared = [&](auto const& kind) {
+            constexpr f32 speed_per_ratio = .82f;
+            f32           top = 0.f, back = 0.f;
+            for(auto const& gear : map.span(kind.gears))
+            {
+                top  = std::max(top, gear.ratio.value());
+                back = std::max(back, -gear.ratio.value());
+            }
+            f32 const engine_speed = kind.engine_maximum_angular_velocity * speed_per_ratio;
+            out.forward_speed      = engine_speed * top;
+            out.reverse_speed      = engine_speed * back;
+            out.acceleration       = 2.5f;
+            out.deceleration       = 9.9f;
+        };
+        auto const turns = [&](auto const& kind) {
+            out.max_turn  = world::vehicle_angle(kind.maximum_left_turn);
+            out.turn_rate = world::vehicle_angle(kind.turn_rate);
+        };
+        auto const speeds = [&](el::vehicle_speeds_t const& s) {
+            out.forward_speed      = s.maximum_forward_speed;
+            out.reverse_speed      = s.maximum_reverse_speed;
+            out.acceleration       = s.speed_acceleration;
+            out.deceleration       = s.speed_deceleration;
+            out.slide_speed        = std::max(s.maximum_left_slide.value(), s.maximum_right_slide.value());
+            out.slide_acceleration = s.slide_acceleration;
+        };
+        if(auto const tank = map.span(tag.tank); !tank.empty())
+        {
+            out.type = VehicleDrive::human_tank;
+            geared(tank[0]);
+            out.wheel_circumference = tank[0].wheel_circumference;
+        } else if(auto const jeep = map.span(tag.jeep); !jeep.empty())
+        {
+            out.type = VehicleDrive::human_jeep;
+            geared(jeep[0]);
+            turns(jeep[0]);
+            out.wheel_circumference = jeep[0].wheel_circumference;
+        } else if(auto const chopper = map.span(tag.chopper); !chopper.empty())
+        {
+            out.type = VehicleDrive::human_jeep;
+            geared(chopper[0]);
+            turns(chopper[0]);
+        } else if(auto const scout = map.span(tag.scout); !scout.empty())
+        {
+            out.type = VehicleDrive::alien_scout;
+            speeds(scout[0].speeds);
+        } else if(auto const fighter = map.span(tag.fighter); !fighter.empty())
+        {
+            out.type = VehicleDrive::alien_fighter;
+            speeds(fighter[0].speeds);
+            turns(fighter[0]);
+        } else if(auto const plane = map.span(tag.plane); !plane.empty())
+        {
+            out.type = VehicleDrive::human_plane;
+            speeds(plane[0].speeds);
+        } else if(auto const vtol = map.span(tag.vtol); !vtol.empty())
+        {
+            /* Flown like a banshee for now; its tag has lift and drag instead
+             * of speeds, so these are my pick */
+            out.type          = VehicleDrive::alien_fighter;
+            out.forward_speed = 8.f;
+            out.reverse_speed = 4.f;
+            out.acceleration  = 5.f;
+            out.deceleration  = 5.f;
+        }
+        return out;
+    }
+
+    /* Makes a vehicle's body one that is driven, and returns its seats */
+    std::shared_ptr<world::vehicle_seats_t const> outfit_vehicle(
+        el::tag_reference<> const& object, el::render_model_t const& model, ObjectPhysics& body) const
+    {
+        auto const tag = m_map->get<el::vehicle_t>(object);
+        if(!tag)
+            return nullptr;
+        auto const nodes   = el::node_matrices(*m_map, model, el::default_pose(*m_map, model));
+        auto const markers = [&](blam::basic_string_id<std::endian::big> name) {
+            std::vector<bound_marker_t> out;
+            for(auto const& [node, frame] : el::marker_frames(*m_map, model, name, nodes))
+                out.push_back({frame, node});
+            return out;
+        };
+        body.mass_points = world::mass_points(*m_map, *tag, body, markers);
+        body.drive       = drive_of(*tag);
+        world::clear_wheels(body);
+        return world::vehicle_seats<el::camera_track_t>(*m_map, *tag, markers);
     }
 
     std::shared_ptr<blam::unit_armor_t const> armor_of(el::object_view const& view)

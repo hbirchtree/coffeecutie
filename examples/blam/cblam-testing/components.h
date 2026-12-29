@@ -5,6 +5,7 @@
 #include "caching/caching.h"
 #include "game_events.h"
 #include "types.h"
+#include "world/seats.h"
 
 #include <blam/common/projectile.h>
 #include <blam/common/damage.h>
@@ -324,6 +325,8 @@ struct Model
     libc_types::f32 body{1.f};
     /*! Halo 2/3: how it breaks, null when it does not */
     std::shared_ptr<blam::breakage_t const> breakage;
+    /*! Halo 2/3: a vehicle's seats; Halo 1's are read from its tag */
+    std::shared_ptr<world::vehicle_seats_t const> seats;
 
     /*! Active camouflage: drawn as a refraction of what is behind it */
     bool camouflaged{false};

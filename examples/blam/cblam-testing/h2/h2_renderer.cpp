@@ -120,7 +120,7 @@ struct H2Renderer : compo::RestrictedSubsystem<H2Renderer, H2RendererManifest>
         if(!camera)
             return;
         /* View models only with a body: not flying (forge) or in a cutscene */
-        m_first_person = player->mode.physics && !camera->cinematic;
+        m_first_person = player->mode.physics && !player->riding.vehicle && !camera->cinematic;
 
         auto& resources = p.template subsystem<BlamResources>();
         ensure_depth_copy(resources);

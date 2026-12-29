@@ -9,6 +9,7 @@
 #include "../world/game_items.h"
 #include "../world/squad_brain.h"
 #include "../world/units.h"
+#include "../world/vehicles.h"
 #include "../world/static_collision.h"
 
 #include <fmt/ranges.h>
@@ -3428,6 +3429,59 @@ struct H2MapLoader : compo::SubsystemBase
         return it->second;
     }
 
+    /* A vehicle tag's speeds are per second */
+    template<typename V>
+    static VehicleDrive drive_of(dim::map_container<V> const& map, dim::obj::vehicle_t const& tag)
+    {
+        Vecf2 const engine = world::engine_times(map, tag);
+        return {
+            .type                = static_cast<VehicleDrive::type_t>(tag.vehicle_type()),
+            .forward_speed       = tag.maximum_forward_speed,
+            .reverse_speed       = tag.maximum_reverse_speed,
+            .acceleration        = tag.speed_acceleration,
+            .deceleration        = tag.speed_deceleration,
+            .max_turn            = world::vehicle_angle(tag.maximum_left_turn),
+            .turn_rate           = world::vehicle_angle(tag.turn_rate),
+            .wheel_circumference = tag.wheel_circumference,
+            .blur_speed          = tag.blur_speed,
+            .slide_speed         = std::max(tag.maximum_left_slide, tag.maximum_right_slide),
+            .slide_acceleration  = tag.slide_acceleration,
+            .powerup             = engine.x,
+            .powerdown           = engine.y,
+        };
+    }
+
+    /* Makes a vehicle's body one that is driven, and returns its seats */
+    template<typename V>
+    static std::shared_ptr<world::vehicle_seats_t const> outfit_vehicle(
+        dim::map_container<V> const& map, dim::tag_reference<> const& object, ObjectPhysics& body)
+    {
+        auto const view = dim::object_view::of(map, object);
+        auto const tag  = map.template get<dim::obj::vehicle_t>(object);
+        if(!tag || !view.render_model)
+            return nullptr;
+        auto const markers = [&](dim::string_id name) {
+            std::vector<bound_marker_t> out;
+            for(auto const& [node, frame] : dim::marker_rests(map, *view.render_model, name))
+                out.push_back({frame, node});
+            return out;
+        };
+        /* It balances where its heaviest body does */
+        if(view.physics_model)
+            if(auto const bodies = map.span(view.physics_model->rigid_bodies); !bodies.empty())
+            {
+                auto const& heaviest = *std::ranges::max_element(bodies, {}, [](auto const& b) { return b.mass; });
+                auto const  nodes    = dim::rest_frames(map, *view.render_model);
+                auto const  node     = static_cast<size_t>(heaviest.node.value());
+                Vecf4 const at(Vecf3(heaviest.center_of_mass), 1.f);
+                body.center_of_mass = Vecf3(node < nodes.size() ? nodes[node] * at : at);
+            }
+        body.mass_points = world::mass_points(map, *tag, body, markers);
+        body.drive       = drive_of(map, *tag);
+        world::clear_wheels(body);
+        return world::vehicle_seats<dim::obj::camera_track_t>(map, *tag, markers);
+    }
+
     /* Every placement block of the scenario, then the multiplayer item and
      * vehicle spawns */
     template<typename V>
@@ -3487,6 +3541,9 @@ struct H2MapLoader : compo::SubsystemBase
             bool const  unit       = object_tag && object_tag->matches(blam::tag_class_t::bipd);
             if(unit)
                 physics = std::nullopt;
+            std::shared_ptr<world::vehicle_seats_t const> seats;
+            if(physics && object_tag && object_tag->matches(blam::tag_class_t::vehi))
+                seats = outfit_vehicle(map, *object, *physics);
             /* A projectile's template: ProjectileSystem moves what it draws */
             if(spawn_template && !physics)
                 physics.emplace();
@@ -3605,6 +3662,7 @@ struct H2MapLoader : compo::SubsystemBase
                 model.rotation = q;
                 model.update_matrix();
                 ref.template get<ObjectPhysics>() = std::move(*physics);
+                model.seats                       = seats;
                 if(object_tag && object_tag->matches(blam::tag_class_t::bloc))
                     model.breakage = breakage_for(map, *object);
                 m_scene.moving_objects.push_back(ref.id());

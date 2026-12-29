@@ -78,7 +78,7 @@ struct H3Renderer : compo::RestrictedSubsystem<H3Renderer, H3RendererManifest>
             if(!world::is_local_seat(info))
                 continue;
             camera             = &cam;
-            first_person_shown = info.mode.physics;
+            first_person_shown = info.mode.physics && !info.riding.vehicle;
             first_person_camo  = info.camouflaged;
             break;
         }

@@ -2,6 +2,7 @@
 
 #include "../common/damage.h"
 #include "../common/powerup.h"
+#include "../common/vehicle.h"
 #include "structures.h"
 
 namespace blam::elegy {
@@ -652,6 +653,202 @@ static_assert(offsetof(biped_t, height_standing) == 0x390);
 static_assert(offsetof(biped_t, maximum_slope_angle) == 0x3D0);
 static_assert(offsetof(biped_t, cosine_maximum_slope_angle) == 0x3EC);
 static_assert(sizeof(biped_t) == 0x4E0);
+
+/*! trak: a chase camera's path */
+struct camera_track_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::trak;
+
+    be<u32>                                             flags; /* TODO: bits unknown */
+    tag_block<camera_control_point_t<std::endian::big>> control_points;
+};
+
+static_assert(sizeof(camera_track_t) == 0x10);
+
+struct powered_seat_t
+{
+    be<f32> driver_powerup_time;
+    be<f32> driver_powerdown_time;
+};
+
+/*! A place in a vehicle or turret */
+struct seat_t
+{
+    be<unit_seat_flags_t>      flags;
+    string_id                  seat_animation;
+    string_id                  seat_marker_name;
+    string_id                  entry_marker_name;
+    std::array<u8, 0x30>       unknown_0; /*!< Boarding, acceleration */
+    be<i16>                    ai_seat_type;
+    be<i16>                    boarding_seat;
+    std::array<u8, 0x28>       unknown_1; /*!< Turn rates */
+    string_id                  camera_marker_name;
+    string_id                  camera_submerged_marker_name;
+    be<f32>                    pitch_auto_level;
+    be<Vecf2>                  pitch_range;
+    tag_block<tag_reference<>> camera_tracks;
+    std::array<u8, 0x18>       unknown_2; /*!< Camera springs */
+    tag_block<tag_reference<>> hud_interfaces;
+    string_id                  enter_seat_string;
+    be<Vecf2>                  yaw_range;
+    tag_reference<>            built_in_gunner;
+    be<f32>                    entry_radius;
+    be<f32>                    entry_marker_cone_angle;
+    be<f32>                    entry_marker_facing_angle;
+    be<f32>                    maximum_relative_velocity;
+    string_id                  invisible_seat_region;
+    be<i32>                    invisible_seat_region_index;
+};
+
+static_assert(offsetof(seat_t, camera_marker_name) == 0x6C);
+static_assert(offsetof(seat_t, camera_tracks) == 0x80);
+static_assert(offsetof(seat_t, enter_seat_string) == 0xB0);
+static_assert(sizeof(seat_t) == 0xE4);
+
+/*! How a vehicle of each kind drives: a tag has the block of its own kind */
+struct human_tank_t
+{
+    std::array<u8, 0x2C>               unknown_0; /*!< Turning by differential */
+    be<f32>                            engine_moment;
+    be<f32>                            engine_maximum_angular_velocity;
+    tag_block<gear_t<std::endian::big>> gears;
+    tag_reference<>                    gear_shift_sound;
+    be<f32>                            wheel_circumference;
+    be<f32>                            gravity_adjust;
+};
+
+static_assert(sizeof(human_tank_t) == 0x58);
+
+struct human_jeep_t
+{
+    be<f32>                            overdampen_cusp_angle;
+    be<f32>                            overdampen_exponent;
+    be<f32>                            maximum_left_turn;
+    be<f32>                            maximum_right_turn;
+    be<f32>                            turn_rate;
+    be<f32>                            engine_moment;
+    be<f32>                            engine_maximum_angular_velocity;
+    tag_block<gear_t<std::endian::big>> gears;
+    tag_reference<>                    gear_shift_sound;
+    be<f32>                            wheel_circumference;
+    be<f32>                            gravity_adjust;
+};
+
+static_assert(sizeof(human_jeep_t) == 0x40);
+
+struct vehicle_speeds_t
+{
+    be<f32> maximum_forward_speed;
+    be<f32> maximum_reverse_speed;
+    be<f32> speed_acceleration;
+    be<f32> speed_deceleration;
+    be<f32> maximum_left_slide;
+    be<f32> maximum_right_slide;
+    be<f32> slide_acceleration;
+    be<f32> slide_deceleration;
+};
+
+struct human_plane_t
+{
+    vehicle_speeds_t     speeds;
+    std::array<u8, 0x2C> unknown_0; /*!< Rising, thrust, roll */
+};
+
+static_assert(sizeof(human_plane_t) == 0x4C);
+
+struct alien_scout_t
+{
+    be<f32>              overdampen_cusp_angle;
+    be<f32>              overdampen_exponent;
+    vehicle_speeds_t     speeds;
+    std::array<u8, 0x48> unknown_0; /*!< Engine functions */
+};
+
+static_assert(sizeof(alien_scout_t) == 0x70);
+
+struct alien_fighter_t
+{
+    be<f32>              overdampen_cusp_angle;
+    be<f32>              overdampen_exponent;
+    be<f32>              maximum_left_turn;
+    be<f32>              maximum_right_turn;
+    be<f32>              turn_rate;
+    vehicle_speeds_t     speeds;
+    std::array<u8, 0x30> unknown_0; /*!< Tricks, boosting */
+};
+
+static_assert(sizeof(alien_fighter_t) == 0x64);
+
+/*! Hornets and falcons */
+struct vtol_t
+{
+    be<f32>              maximum_left_turn;
+    be<f32>              maximum_right_turn;
+    be<f32>              turn_rate;
+    std::array<u8, 0x68> unknown_0; /*!< Lift, drag */
+};
+
+static_assert(sizeof(vtol_t) == 0x74);
+
+struct chopper_t
+{
+    be<f32>                            overdampen_cusp_angle;
+    be<f32>                            overdampen_exponent;
+    be<f32>                            maximum_left_turn;
+    be<f32>                            maximum_right_turn;
+    be<f32>                            turn_rate;
+    be<f32>                            engine_moment;
+    be<f32>                            engine_maximum_angular_velocity;
+    tag_block<gear_t<std::endian::big>> gears;
+    std::array<u8, 0x48>               unknown_0;
+};
+
+static_assert(sizeof(chopper_t) == 0x70);
+
+/*! vehicle ("vehi"), as far as riding and driving one goes */
+struct vehicle_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::vehi;
+
+    object_t                             object;
+    std::array<u8, 0x190>                unit_0;
+    tag_block<powered_seat_t>            powered_seats;
+    tag_block<tag_reference<>>           weapons;
+    tag_block<seat_t>                    seats;
+    std::array<u8, 0x64>                 unit_1;
+    tag_block<human_tank_t>              tank;
+    tag_block<human_jeep_t>              jeep;
+    tag_block<human_plane_t>             plane;
+    tag_block<alien_scout_t>             scout;
+    tag_block<alien_fighter_t>           fighter;
+    tag_block<u8>                        turret;
+    tag_block<u8>                        mantis;
+    tag_block<vtol_t>                    vtol;
+    tag_block<chopper_t>                 chopper;
+    tag_block<u8>                        guardian;
+    be<u32>                              physics_flags; /* TODO: bits unknown */
+    be<f32>                              ground_friction;
+    be<f32>                              ground_depth;
+    be<f32>                              ground_damp_factor;
+    be<f32>                              ground_moving_friction;
+    be<Vecf2>                            ground_maximum_slope;
+    be<f32>                              maximum_normal_force_contribution;
+    be<f32>                              anti_gravity_bank_lift;
+    be<f32>                              steering_bank_reaction_scale;
+    be<f32>                              gravity_scale;
+    be<f32>                              radius;
+    std::array<be<f32>, 3>               update_limits;
+    tag_block<anti_gravity_point_t<std::endian::big>> anti_gravity_points;
+    tag_block<friction_point_t<std::endian::big>>     friction_points;
+    tag_block<u8>                        phantom_shapes; /*!< elem 0x330 */
+};
+
+static_assert(offsetof(vehicle_t, powered_seats) == 0x288);
+static_assert(offsetof(vehicle_t, seats) == 0x2A0);
+static_assert(offsetof(vehicle_t, tank) == 0x310);
+static_assert(offsetof(vehicle_t, chopper) == 0x370);
+static_assert(offsetof(vehicle_t, ground_friction) == 0x38C);
+static_assert(offsetof(vehicle_t, anti_gravity_points) == 0x3C4);
 
 /*! An ammo pack for a magazine */
 struct magazine_equipment_t
