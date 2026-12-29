@@ -4,6 +4,7 @@
 #include "caching/caching.h"
 #include "components.h"
 #include "game/game_mode.h"
+#include "game/hills.h"
 #include "loading/blam_files.h"
 #include "network/networking.h"
 #include "physics.h"
@@ -82,6 +83,10 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         Vecf3                goal{};
         bool                 has_goal{false};
         std::vector<Vecf3>   path;
+        f32                  replan_in{0.f};
+        Vecf3                stalled_at{};
+        f32                  stalled_in{0.f};
+        f32                  careful{0.f};    /*!< s it keeps to the route, cutting nothing */
         Vecf3                stuck_at{};
         f32                  stuck_in{0.f};
         f32                  strafe{1.f};
@@ -105,6 +110,9 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         f32                     errand_in{0.f};  /*!< s to the next look for one */
         f32                     errand_left{0.f}; /*!< s before it is given up */
         std::map<u64, f32>      given_up;        /*!< Items not to try again, by the clock */
+        f32                     detour{0.f};     /*!< s it keeps to brain.goal, having been stuck */
+        Vecf3                   post{};          /*!< Where it stands guard, or in a hill */
+        f32                     post_in{0.f};    /*!< s to another spot there */
         std::map<u32, f32>      visited;         /*!< When it was last at each of m_spots */
         std::mt19937            rng;
     };
@@ -217,19 +225,32 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                                                              p.template subsystem<BlamFiles<halo_version>>().container));
         if(unarmed && brain.pickup)
             engaged = false;
-        if(unarmed || carries || brawler)
+        auto const duty = duty_of(p, info, model.position, brain, dt);
+        /* A flag in hand is run home, not fought over */
+        if(duty && duty->flee)
+        {
+            engaged      = false;
+            brain.target = 0;
+        }
+        if(unarmed || carries || brawler || (duty && duty->pressing))
             brain.errand.reset();
         else
             run_errand(p, id, info, model, equip, intent, brain, engaged || brain.target, dt);
 
         /* Where it heads: after the last sighting, else somewhere on the map */
         Vecf3 goal = brain.goal;
-        if(unarmed && brain.pickup)
+        if((brain.detour -= dt) > 0.f)
+            goal = brain.goal;
+        else if(duty && duty->pressing)
+            goal = duty->at;
+        else if(unarmed && brain.pickup)
             goal = *brain.pickup;
         else if(unarmed && brain.target)
             goal = aim_at;
         else if(brain.errand)
             goal = brain.errand->at;
+        else if(duty)
+            goal = duty->at;
         else if(brain.last_seen && brain.memory > 0.f && !engaged)
             goal = *brain.last_seen;
         else if(!brain.has_goal || glm::distance(Vecf2(model.position), Vecf2(brain.goal)) < arrive)
@@ -240,7 +261,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         if(brain.last_seen && brain.memory <= 0.f)
             brain.last_seen.reset();
 
-        Vecf3 const way = waypoint(brain, model.position, goal, dt);
+        Vecf3 const way = waypoint(p, id, brain, model.position, goal, dt);
 
         /* Where it looks: the target, with its aim error, else along the way */
         Vecf3 look_dir = way - eye;
@@ -274,7 +295,10 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             f32 const close = brawler || range > keep_far ? 1.f : range < keep_near || too_close ? -.6f : 0.f;
             Vecf2 const dodge{close, brawler ? brain.strafe * .25f : brain.strafe};
             /* At a good range it fights on the move, toward where it was going */
-            move = brawler || close != 0.f ? dodge : dodge * .6f + move;
+            if(duty && duty->pressing)
+                move += dodge * .35f;
+            else
+                move = brawler || close != 0.f ? dodge : dodge * .6f + move;
             /* A blow at arm's length; a gunner only now and then, shooting
              * between, or scrums never break up */
             brain.melee_in -= dt;
@@ -295,6 +319,18 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         if(f32 len = glm::length(move); len > 1.f)
             move /= len;
         intent.move = move;
+
+        /* Wanting to go but getting nowhere: over whatever is at its feet */
+        if((brain.stalled_in -= dt) <= 0.f)
+        {
+            if(glm::length(move) > .5f && glm::distance(Vecf2(model.position), Vecf2(brain.stalled_at)) < stall_distance)
+            {
+                intent.jump   = true;
+                brain.careful = careful_time;
+            }
+            brain.stalled_at = model.position;
+            brain.stalled_in = stall_time;
+        }
 
         /* The trigger in bursts, once the aim is close */
         if(engaged)
@@ -363,6 +399,116 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         return std::sqrt(dyaw * dyaw + dpitch * dpitch);
     }
 
+    /* What the game type asks of it now */
+    struct duty_t
+    {
+        Vecf3 at{};
+        bool  pressing{false}; /*!< Before items and chases */
+        bool  flee{false};     /*!< Without stopping to fight */
+    };
+
+    std::optional<duty_t> duty_of(Proxy& p, PlayerInfo const& info, Vecf3 const& at, brain_t& brain, f32 dt)
+    {
+        using game_type_t = GameSetup::game_type_t;
+        auto const& state = p.template subsystem<GameState>();
+        auto const* mine  = state.player(info.player_idx);
+        i32 const   self  = static_cast<i32>(info.player_idx);
+        brain.post_in -= dt;
+        auto const ally = [&](i32 idx) {
+            auto const* other = state.player(static_cast<u32>(idx));
+            return state.teams && mine && other && other->team == mine->team;
+        };
+        /* Where a flag or ball is: in someone's hands, lying about, or home */
+        auto const whereabouts = [&](GameState::flag_t const& flag) -> std::optional<Vecf3> {
+            if(flag.removed)
+                return std::nullopt;
+            if(flag.carrier >= 0)
+                return body_of(p, flag.carrier);
+            if(auto const* lying = flag.object ? p.template get<Model>(flag.object) : nullptr)
+                return lying->position;
+            return flag.placed ? std::optional(flag.base) : std::nullopt;
+        };
+
+        if(state.game_type == game_type_t::ctf && mine && mine->team >= 0 && mine->team < 2)
+        {
+            auto const& ours   = state.flags[mine->team];
+            auto const& theirs = state.flags[1 - mine->team];
+            if(theirs.carrier == self)
+                return duty_t{.at = ours.base, .pressing = true, .flee = true};
+            /* Ours is out: whoever has it, or where it was dropped */
+            if(ours.taken)
+                if(auto const spot = whereabouts(ours); spot && info.player_idx % 2 == 0)
+                    return duty_t{.at = *spot, .pressing = true};
+            if(info.player_idx / 2 % 3 == 0 && !ours.removed)
+                return duty_t{.at = guard(brain, ours.base, at)};
+            /* Theirs: to it, or beside the friend bringing it home */
+            if(auto const spot = whereabouts(theirs))
+                return duty_t{.at = *spot, .pressing = glm::distance(*spot, at) < rush_reach};
+            return std::nullopt;
+        }
+        if(state.game_type == game_type_t::koth && state.hill >= 0 && static_cast<size_t>(state.hill) < m_hills.size())
+        {
+            auto const& hill = m_hills[state.hill];
+            if(brain.post_in <= 0.f || glm::distance(Vecf2(brain.post), Vecf2(hill.centre)) > hill_reach)
+            {
+                /* Another spot in it, off the middle */
+                brain.post_in = 3.f;
+                brain.post    = hill.centre;
+                if(!hill.hull.empty())
+                {
+                    std::uniform_int_distribution<size_t> corner(0, hill.hull.size() - 1);
+                    std::uniform_real_distribution<f32>   part(.1f, .7f);
+                    brain.post = glm::mix(hill.centre, hill.hull[corner(brain.rng)], part(brain.rng));
+                }
+            }
+            return duty_t{.at = brain.post, .pressing = true};
+        }
+        if(state.game_type == game_type_t::oddball)
+        {
+            auto const& ball = state.flags[GameState::ball];
+            i32 const   it   = state.juggernaut >= 0 ? state.juggernaut : ball.carrier;
+            if(it == self)
+                return std::nullopt; /* keeps moving */
+            if(it >= 0)
+            {
+                auto const spot = body_of(p, it);
+                return spot ? std::optional(duty_t{.at = *spot, .pressing = !ally(it)}) : std::nullopt;
+            }
+            if(auto const spot = whereabouts(ball))
+                return duty_t{.at = *spot, .pressing = true};
+            return std::nullopt;
+        }
+        if(state.game_type == game_type_t::race)
+            for(auto const& mark : state.nav_points)
+                if(mark.player == self && mark.unit < 0 && !mark.object)
+                    return duty_t{.at = mark.position, .pressing = true};
+        return std::nullopt;
+    }
+
+    static std::optional<Vecf3> body_of(Proxy& p, i32 player_idx)
+    {
+        for(auto ent : p.template select<PlayerInfo, Model>())
+            if(static_cast<i32>(ent.template get<PlayerInfo>().player_idx) == player_idx)
+                return ent.template get<Model>().position;
+        return std::nullopt;
+    }
+
+    /* A spot near what it guards, another now and then */
+    Vecf3 guard(brain_t& brain, Vecf3 const& home, Vecf3 const& at)
+    {
+        if(brain.post_in > 0.f && glm::distance(brain.post, home) < guard_reach)
+            return brain.post;
+        brain.post_in = 8.f;
+        brain.post    = home;
+        std::vector<Vecf3> near;
+        for(auto const& spot : m_spots)
+            if(glm::distance(spot, home) < guard_reach && glm::distance(spot, at) > spot_size)
+                near.push_back(spot);
+        if(!near.empty())
+            brain.post = near[std::uniform_int_distribution<size_t>(0, near.size() - 1)(brain.rng)];
+        return brain.post;
+    }
+
     /* A place it can walk to and has not been to lately */
     void pick_roam(brain_t& brain, Vecf3 const& from)
     {
@@ -384,7 +530,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         }
         std::sort(drawn.begin(), drawn.end(), std::greater{});
         for(size_t i = 0; i < route_tries; i++)
-            if(auto path = m_nav.route(from, m_spots[drawn[i].second]); !path.empty())
+            if(auto path = m_nav.route(from, m_spots[drawn[i].second], false); !path.empty())
             {
                 brain.goal = m_spots[drawn[i].second];
                 brain.path = std::move(path);
@@ -525,7 +671,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         for(size_t i = 0; i < std::min(found.size(), route_tries); i++)
         {
             auto const& thing = found[i].second;
-            if(auto path = m_nav.route(model.position, thing.at); !path.empty())
+            if(auto path = m_nav.route(model.position, thing.at, false); !path.empty())
             {
                 brain.errand      = thing;
                 brain.errand_left = errand_time;
@@ -537,12 +683,13 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     }
 
     /* The next point on the route to the goal, planned again when stuck */
-    Vecf3 waypoint(brain_t& brain, Vecf3 const& at, Vecf3 const& goal, f32 dt)
+    Vecf3 waypoint(Proxy& p, u64 id, brain_t& brain, Vecf3 const& at, Vecf3 const& goal, f32 dt)
     {
         bool const new_goal = brain.path.empty() || glm::distance(brain.path.back(), goal) > replan_distance;
-        if(new_goal)
+        if(new_goal || (brain.replan_in -= dt) <= 0.f)
         {
-            brain.path = m_nav.route(at, goal);
+            brain.replan_in = replan_time;
+            brain.path = m_nav.route(at, goal, false);
             if(brain.path.empty())
                 brain.path.push_back(goal);
         }
@@ -555,16 +702,39 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                     brain.given_up[brain.errand->item] = m_clock + sulk_time;
                 brain.errand.reset();
                 pick_roam(brain, at);
-                brain.path = m_nav.route(at, brain.goal);
+                brain.detour = detour_time;
+                brain.path   = m_nav.route(at, brain.goal, false);
                 if(brain.path.empty())
                     brain.path.push_back(brain.goal);
             }
             brain.stuck_at = at;
             brain.stuck_in = stuck_time;
         }
-        while(brain.path.size() > 1 && glm::distance(Vecf2(at), Vecf2(brain.path.front())) < arrive)
+        brain.careful -= dt;
+        /* Points reached are dropped, and those it can walk straight past */
+        for(int cuts = 0; cuts < max_cuts && brain.path.size() > 1; cuts++)
+        {
+            if(glm::distance(Vecf2(at), Vecf2(brain.path.front())) >= reached &&
+               !(brain.careful <= 0.f && m_nav.floored(at, brain.path[1]) && walkable(p, id, at, brain.path[1])))
+                break;
             brain.path.erase(brain.path.begin());
+        }
         return brain.path.front();
+    }
+
+    /* Nothing of the world in the way at the knee or the waist */
+    static bool walkable(Proxy& p, u64 id, Vecf3 const& from, Vecf3 const& to)
+    {
+        for(f32 const height : {.2f, .45f})
+        {
+            Physics::Event   ev{Physics::Event::Raycast};
+            Physics::Raycast ray{
+                .from = from + Vecf3{0.f, 0.f, height}, .to = to + Vecf3{0.f, 0.f, height}, .ignore = id};
+            p.template subsystem<PhysicsBus>().process(ev, &ray);
+            if(ray.hit && !p.template get<PlayerInfo>(ray.entity_id))
+                return false;
+        }
+        return true;
     }
 
     void refresh_nav(Proxy& p)
@@ -577,6 +747,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         if(item == m_nav_item)
             return;
         m_nav_item = item;
+        m_hills    = hills::of(p.template subsystem<BlamFiles<halo_version>>());
         m_nav.clear();
         m_spots.clear();
         if(item)
@@ -742,9 +913,19 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr size_t route_tries    = 4;    /* routes looked for before settling */
     static constexpr f32   errand_reach    = 35.f; /* wu it goes for an item */
     static constexpr f32   errand_time     = 25.f; /* s before it gives one up */
+    static constexpr f32   guard_reach     = 12.f; /* wu a guard keeps to */
+    static constexpr f32   rush_reach      = 15.f; /* wu from a flag, nothing else matters */
+    static constexpr f32   hill_reach      = 8.f;  /* wu a spot is still in the same hill */
+    static constexpr f32   detour_time     = 3.f;  /* s it walks elsewhere after sticking */
     static constexpr f32   there_time      = 2.f;  /* s at one that does not come */
     static constexpr f32   sulk_time       = 30.f; /* s it leaves one alone after */
     static constexpr f32   replan_distance = 2.f;
+    static constexpr f32   stall_distance  = .3f;  /* wu in stall_time it calls getting nowhere */
+    static constexpr f32   stall_time      = .5f;
+    static constexpr f32   careful_time    = 3.f;
+    static constexpr f32   replan_time     = 3.f;  /* s before the route is looked up again */
+    static constexpr f32   reached         = .5f;  /* wu a point on the way counts as passed */
+    static constexpr int   max_cuts        = 4;    /* points passed or cut a tick */
     static constexpr f32   stuck_distance  = .5f;
     static constexpr f32   stuck_time      = 2.f;
     static constexpr f32   keep_near   = 4.f;  /* wu: backs off inside, closes in past keep_far */
@@ -758,6 +939,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     std::map<u64, brain_t>   m_brains;
     NavMesh                  m_nav;
     std::vector<Vecf3>       m_spots; /*!< Places to roam to, spread over the floors */
+    std::vector<hills::hill_t> m_hills;
     f32                      m_clock{0.f};
     BSPItem const*           m_nav_item{nullptr};
     std::optional<time_point> m_last;
