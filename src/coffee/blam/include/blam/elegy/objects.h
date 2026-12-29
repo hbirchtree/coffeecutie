@@ -164,10 +164,37 @@ using sound_scenery_placement_t = placement_t<0x70>;
 
 using biped_placement_t     = placement_t<0x74>;
 using vehicle_placement_t   = placement_t<0xA8>;
-using equipment_placement_t = placement_t<0x8C>;
-using weapon_placement_t    = placement_t<0xA8>;
 using machine_placement_t   = placement_t<0x70>;
 using crate_placement_t     = placement_t<0xB0>;
+
+/*! Its own fields start where others have their change colours */
+struct equipment_placement_t : placement_t<0x8C>
+{
+    /*! Seconds until multiplayer puts it back once taken, 0 = never */
+    inline i16 spawn_time() const
+    {
+        return static_cast<i16>(object.change_colors[2].value() >> 16);
+    }
+};
+
+static_assert(sizeof(equipment_placement_t) == 0x8C);
+
+struct weapon_placement_t
+{
+    object_placement_t   object;
+    std::array<u8, 0x14> unknown_0;
+    be<i16>              spawn_time_raw;
+    std::array<u8, 0x26> unknown_1;
+
+    /*! Seconds until multiplayer puts it back once taken, 0 = never */
+    inline i16 spawn_time() const
+    {
+        return spawn_time_raw.value();
+    }
+};
+
+static_assert(offsetof(weapon_placement_t, spawn_time_raw) == 0x80);
+static_assert(sizeof(weapon_placement_t) == 0xA8);
 
 struct starting_location_t
 {
@@ -239,9 +266,12 @@ struct multiplayer_object_t
     multiplayer_object_type_t      type;
     u8                             teleporter_passability;
     be<multiplayer_object_flags_t> flags;
-    std::array<u8, 0xBE>           unknown_0;
+    u16                            unknown_0;
+    be<i16>                        default_spawn_time; /*!< Seconds, where its placement has none */
+    std::array<u8, 0xBA>           unknown_1;
 };
 
+static_assert(offsetof(multiplayer_object_t, default_spawn_time) == 0x8);
 static_assert(sizeof(multiplayer_object_t) == 0xC4);
 
 /*! Something attached at a marker of an object's model: a light, an
@@ -762,6 +792,20 @@ static_assert(offsetof(barrel_t, firing_effects) == 0x128);
 static_assert(offsetof(barrel_t, illumination_recovery_time) == 0xE0);
 static_assert(sizeof(barrel_t) == 0x134);
 
+/*! equipment ("eqip"): grenades to pick up, and what can be deployed */
+struct equipment_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::eqip;
+
+    object_t                          object;
+    std::array<u8, 0x240 - sizeof(object_t)> unknown_0;
+    tag_reference<>                   pickup_sound;
+    std::array<u8, 0x30>              unknown_1; /*!< Activation effects */
+};
+
+static_assert(offsetof(equipment_t, pickup_sound) == 0x240);
+static_assert(sizeof(equipment_t) == 0x280);
+
 /*! weapon ("weap") */
 struct weapon_t
 {
@@ -776,7 +820,9 @@ struct weapon_t
     be<f32>                          heat_loss_per_second;
     be<f32>                          heat_illumination;
     be<f32>                          overheated_heat_loss_per_second;
-    std::array<u8, 0x1FC>            unknown_1;
+    std::array<u8, 0x1C0>            unknown_1;
+    tag_reference<>                  pickup_sound;
+    std::array<u8, 0x2C>             unknown_4;
     string_id                        weapon_class; /*!< Its holder's stance, e.g. rifle */
     string_id                        weapon_name;
     std::array<u8, 0x18>             unknown_3;
@@ -792,6 +838,7 @@ struct weapon_t
 
 static_assert(offsetof(weapon_t, heat_recovery_threshold) == 0x1E4);
 static_assert(offsetof(weapon_t, heat_loss_per_second) == 0x1F4);
+static_assert(offsetof(weapon_t, pickup_sound) == 0x3C0);
 static_assert(offsetof(weapon_t, weapon_class) == 0x3FC);
 static_assert(offsetof(weapon_t, first_person) == 0x41C);
 static_assert(offsetof(weapon_t, magazines) == 0x444);

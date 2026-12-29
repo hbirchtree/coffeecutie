@@ -346,8 +346,8 @@ struct H2MapLoader : compo::SubsystemBase
             {
                 if(unit)
                     items.drops.push_back({
-                        .weapon = GameTag<blam::tag_class_t::weap>{MapGameEvent::halo2, held.weapon},
-                        .at     = Vecf3(unit->transform * held.hand * Vecf4(0.f, 0.f, 0.f, 1.f)),
+                        .id = {MapGameEvent::halo2, held.weapon},
+                        .at = Vecf3(unit->transform * held.hand * Vecf4(0.f, 0.f, 0.f, 1.f)),
                     });
                 u64 const gone = held.entity;
                 m_container.remove_entity_if([gone](compo::Entity const& en) { return en.id == gone; });
@@ -406,15 +406,15 @@ struct H2MapLoader : compo::SubsystemBase
     {
         auto& items = m_container.subsystem_cast<world::GameItems>();
         std::erase_if(items.drops, [&](world::GameItems::drop_t const& drop) {
-            if(drop.weapon.game != MapGameEvent::halo2)
+            if(drop.id.game != MapGameEvent::halo2)
                 return false;
-            auto const it = m_templates.find(drop.weapon.tag);
+            auto const it = m_templates.find(drop.id.tag);
             if(it == m_templates.end())
                 return true;
             auto  ref      = m_container.create_entity(moving_recipe);
             auto& model    = ref.template get<Model>();
             model.position = drop.at;
-            model.rotation = Quatf(1.f, 0.f, 0.f, 0.f);
+            model.rotation = drop.rotation;
             model.update_matrix();
             auto physics = it->second.physics;
             physics.item = true;
@@ -424,8 +424,8 @@ struct H2MapLoader : compo::SubsystemBase
             clone_slot(it->second.slot, slot);
             if(auto const light = light_below(drop.at))
                 m_scene.spawned_lights[ref.id()] = *light;
-            items.items.push_back({.entity = ref.id(), .weapon = drop.weapon, .rounds = drop.rounds});
-            cDebug("H2: weapon {:#x} dropped at {}", drop.weapon.tag, drop.at);
+            items.lay(ref.id(), drop);
+            cDebug("H2: item {:#x} laid at {}", drop.id.tag, drop.at);
             return true;
         });
     }
@@ -793,7 +793,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_scene.materials.clear();
         m_scene.particles.clear();
         m_particle_looks.clear();
-        m_container.subsystem_cast<world::GameItems>().items.clear();
+        m_container.subsystem_cast<world::GameItems>().clear();
         m_container.subsystem_cast<world::GameHud>().clear();
         m_counters.clear();
         m_scene.moving_objects.clear();
@@ -2020,6 +2020,8 @@ struct H2MapLoader : compo::SubsystemBase
         };
         for(u32 const tag : holdable_weapons(map))
             if(auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(tag)))
+            {
+                count += load(pickup_sound(*weapon));
                 for(auto const& mode : firing_modes(*weapon, map))
                 {
                     for(auto const* sound : firing_sounds(mode, map))
@@ -2034,9 +2036,12 @@ struct H2MapLoader : compo::SubsystemBase
                     for(auto const* effect : projectile_effects(*proj, map))
                         load_effect_particles(map, pool, *effect);
                 }
+            }
         /* Grenades leaving the hand, landing and going off */
         for(auto const& grenade : grenades_of(map))
         {
+            if(auto const lying = map.template get<dim::obj::equipment_t>(grenade.equipment.tag_id))
+                count += load(pickup_sound(*lying));
             auto const proj = map.template get<dim::obj::projectile_t>(grenade.projectile.tag_id);
             if(!proj)
                 continue;
@@ -3445,12 +3450,13 @@ struct H2MapLoader : compo::SubsystemBase
              * BSP, or twice outright); copies seen together z-fight on
              * rounding, so only the first is kept */
             for(auto const& other : m_placed)
-                if(other.model == mode_tag &&
+                if(!spawn_template && other.model == mode_tag &&
                    (other.section < 0 || tag.section < 0 || other.section == tag.section) &&
                    glm::distance(other.position, pos) < .01f &&
                    std::abs(glm::dot(other.rotation, q)) > .9999f)
                     return false;
-            m_placed.push_back({mode_tag, pos, q, tag.section});
+            if(!spawn_template)
+                m_placed.push_back({mode_tag, pos, q, tag.section});
             std::unordered_map<u32, i16> permutations;
             std::optional<ObjectPhysics> physics;
             if(object)
@@ -3584,10 +3590,9 @@ struct H2MapLoader : compo::SubsystemBase
                 model.update_matrix();
                 ref.template get<ObjectPhysics>() = std::move(*physics);
                 m_scene.moving_objects.push_back(ref.id());
-                /* A weapon can be taken */
-                if(auto const* t = object ? map.tag_at(object->tag_id) : nullptr; t && t->matches(blam::tag_class_t::weap))
-                    m_container.subsystem_cast<world::GameItems>().items.push_back(
-                        {ref.id(), GameTag<blam::tag_class_t::weap>{MapGameEvent::halo2, object->tag_id.value()}});
+                if(object_tag && (object_tag->matches(blam::tag_class_t::weap) || object_tag->matches(blam::tag_class_t::eqip)))
+                    m_container.subsystem_cast<world::GameItems>().lay(
+                        ref.id(), {.id = {MapGameEvent::halo2, object->tag_id.value()}});
             }
             return placed;
         };
@@ -3668,6 +3673,8 @@ struct H2MapLoader : compo::SubsystemBase
             u32 placed = 0, skipped = 0;
             for(auto const& spawn : spawns.value())
             {
+                auto&        items = m_container.subsystem_cast<world::GameItems>().items;
+                size_t const lying = items.size();
                 auto const coll = map.template get<dim::scn::item_collection_t>(spawn.collection);
                 dim::tag_t const*         mode_tag = nullptr;
                 dim::tag_reference<> const* item     = nullptr;
@@ -3696,9 +3703,15 @@ struct H2MapLoader : compo::SubsystemBase
                     placed++;
                 else
                     skipped++;
+                /* Its own time, or else its collection's */
+                f32 const after = from_le(spawn.spawn_time) > 0         ? from_le(spawn.spawn_time)
+                                  : coll && coll->spawn_time() > 0 ? coll->spawn_time()
+                                                                   : world::GameItems::default_time;
+                if(auto const* model = items.size() > lying ? m_container.get<Model>(items.back().entity) : nullptr)
+                    items.back().spot = {.at = model->position, .rotation = model->rotation, .after = after};
             }
             cDebug("H2: netgame equipment: {} placed, {} skipped", placed, skipped);
-            cDebug("H2: {} weapons to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
+            cDebug("H2: {} items to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         }
         /* Every squad's actors standing at their starting locations: until the
          * scripts that place them run, the level's encounters are all there.
@@ -3770,7 +3783,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_flown.clear();
         std::vector<dim::tag_reference<> const*> droppable;
         for(auto const& grenade : grenades_of(map))
-            droppable.push_back(&grenade.projectile.untyped());
+            droppable.insert(droppable.end(), {&grenade.projectile.untyped(), &grenade.equipment.untyped()});
         for(auto const& entry : map.span(scnr.weapon_palette))
             droppable.push_back(&entry.tag.untyped());
         for(auto const& profile : map.span(scnr.player_starting_profiles))
@@ -3784,12 +3797,12 @@ struct H2MapLoader : compo::SubsystemBase
         for(auto const* ref : droppable)
         {
             auto const* tag = ref->valid() ? map.tag_at(ref->tag_id) : nullptr;
-            if(!tag || !(tag->matches(blam::tag_class_t::weap) || tag->matches(blam::tag_class_t::proj)) || m_templates.contains(ref->tag_id.value()))
+            if(!tag || !(tag->matches(blam::tag_class_t::weap) || tag->matches(blam::tag_class_t::proj) || tag->matches(blam::tag_class_t::eqip)) || m_templates.contains(ref->tag_id.value()))
                 continue;
             if(auto const* mode_tag = render_model_of(map, *ref))
                 place(mode_tag, ref, Vecf3(0.f), Vecf3(0.f), 1.f, -1, -1, 0, {}, false, false, true);
         }
-        cDebug("H2: {} weapons can be dropped", m_templates.size());
+        cDebug("H2: {} items can be dropped", m_templates.size());
         /* Squads' weapons in hand, drawn with their template's geometry */
         for(auto const& hold : holds)
         {

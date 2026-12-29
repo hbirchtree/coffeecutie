@@ -342,6 +342,22 @@ inline i16 rounds_total_initial(magazine_t const& magazine)
     return magazine.rounds_total_initial();
 }
 
+/*! Rounds that can be carried past the first magazine */
+inline i16 rounds_reserved_maximum(magazine_t const& magazine)
+{
+    return magazine.rounds_inventory_maximum();
+}
+
+inline tag_reference<> const& pickup_sound(weapon_t const& weapon)
+{
+    return weapon.pickup_sound.untyped();
+}
+
+inline tag_reference<> const& pickup_sound(equipment_t const& equipment)
+{
+    return equipment.pickup_sound.untyped();
+}
+
 inline f32 reload_time(magazine_t const& magazine)
 {
     return from_le(magazine.reload_time);

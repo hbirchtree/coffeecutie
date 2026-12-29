@@ -1164,6 +1164,11 @@ struct alignas(4) magazine_t
         return from_le(rounds_total_initial_raw);
     }
 
+    inline i16 rounds_inventory_maximum() const
+    {
+        return from_le(rounds_inventory_maximum_raw);
+    }
+
     inline i16 rounds_loaded_maximum() const
     {
         return from_le(rounds_loaded_maximum_raw);
