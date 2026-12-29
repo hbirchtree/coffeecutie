@@ -641,7 +641,7 @@ struct EffectSystem
         {
             auto [cam, info] = ent.components();
             if(!info.is_remote() && cam.is_active())
-                eye = cam.camera.position;
+                eye = cam.seen_from();
         }
         if(!eye)
             return;
@@ -2676,7 +2676,7 @@ struct EffectSystem
             if(info.is_remote() || info.seat_idx >= 4)
                 continue;
             viewers.push_back(
-                {info.seat_idx, cam.camera.position, cam.matrix, ent.id()});
+                {info.seat_idx, cam.seen_from(), cam.matrix, ent.id()});
         }
         if(viewers.empty())
             return;
@@ -3008,7 +3008,7 @@ struct EffectSystem
         {
             auto [cam, info] = ent.components();
             if(!info.is_remote() && info.seat_idx == 0)
-                eye = cam.camera.position;
+                eye = cam.seen_from();
         }
         auto const& cache = p.template subsystem<BSPCache<halo_version>>();
         BSPItem const* bsp = nullptr;

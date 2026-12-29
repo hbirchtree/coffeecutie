@@ -153,7 +153,7 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
                 continue;
             scripted = scripted || (info.seat_idx == 0 && cam.cinematic);
             cull_targets[std::make_pair(info.seat_idx, false)] = {
-                .pos        = cam.cinematic ? cam.drawn_eye : cam.camera.position,
+                .pos        = cam.cinematic ? cam.drawn_eye : cam.seen_from(),
                 .mvp        = cam.matrix,
                 .f          = Frustum::from_mvp(cam.matrix),
                 .proj_scale = glm::length(
