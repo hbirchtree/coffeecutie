@@ -5,10 +5,12 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace world {
 
@@ -56,6 +58,19 @@ inline void each_seat(Container& e, Visit&& visit)
             for(auto const& seat : *seats)
                 if(std::exchange(seen[seat.label], true) == false)
                     visit(seat);
+}
+
+/*! The guns on the vehicles there are, each once */
+template<typename Container>
+inline std::vector<libc_types::u32> mounted_guns(Container& e, MapGameEvent::game_t game)
+{
+    std::vector<libc_types::u32> out;
+    for(auto ent : e.template select<Model>())
+        if(auto const& seats = ent.template get<Model>().seats)
+            for(auto const& seat : *seats)
+                if(seat.gun.valid() && seat.gun.game == game && std::ranges::find(out, seat.gun.tag) == out.end())
+                    out.push_back(seat.gun.tag);
+    return out;
 }
 
 } // namespace world

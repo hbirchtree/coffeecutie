@@ -2023,7 +2023,9 @@ struct H2MapLoader : compo::SubsystemBase
             H2Sound decoded;
             return sound_blocks(map, pool, sound.tag_id, gestalt, decoded) && register_sound(m_container, decoded, key);
         };
-        for(u32 const tag : holdable_weapons(map))
+        auto weapons = holdable_weapons(map);
+        std::ranges::copy(world::mounted_guns(m_container, MapGameEvent::halo2), std::back_inserter(weapons));
+        for(u32 const tag : weapons)
             if(auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(tag)))
             {
                 count += load(pickup_sound(*weapon));
@@ -3556,6 +3558,12 @@ struct H2MapLoader : compo::SubsystemBase
                 out.push_back({frame, node});
             return out;
         };
+        auto const named = [&](std::string_view name) {
+            for(auto const& group : map.span(view.render_model->marker_groups))
+                if(map.string(group.name) == name)
+                    return markers(group.name);
+            return std::vector<bound_marker_t>{};
+        };
         /* It balances where its heaviest body does */
         if(view.physics_model)
             if(auto const bodies = map.span(view.physics_model->rigid_bodies); !bodies.empty())
@@ -3569,7 +3577,10 @@ struct H2MapLoader : compo::SubsystemBase
         body.mass_points = world::mass_points(map, *tag, body, markers);
         body.drive       = drive_of(map, *tag);
         world::clear_wheels(body);
-        return world::vehicle_seats<dim::obj::camera_track_t>(map, *tag, markers);
+        auto const guns = map.span(tag->weapons);
+        return world::vehicle_seats<dim::obj::camera_track_t>(
+            map, *tag, markers, {named("primary_trigger"), named("secondary_trigger")},
+            guns.empty() ? GameTag<blam::tag_class_t::weap>{} : GameTag<blam::tag_class_t::weap>{MapGameEvent::halo2, guns[0].tag.tag_id.value()});
     }
 
     /* Every placement block of the scenario, then the multiplayer item and

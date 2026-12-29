@@ -696,8 +696,11 @@ struct H3MapLoader : compo::SubsystemBase
         if(!scnr)
             return;
         u32 count = 0, impacts = 0;
+        std::vector<u32> weapons = world::mounted_guns(m_container, MapGameEvent::halo3);
         for(auto const* ref : holdable_weapons(*scnr))
-            if(auto const weapon = m_map->get<el::weapon_t>(*ref))
+            weapons.push_back(ref->tag_id.value());
+        for(u32 const tag : weapons)
+            if(auto const weapon = m_map->get<el::weapon_t>(el::datum_index::of(tag)))
             {
                 count += ensure_sound(pickup_sound(*weapon)) != 0;
                 for(auto const& mode : firing_modes(*weapon, *m_map))
@@ -2945,10 +2948,19 @@ struct H3MapLoader : compo::SubsystemBase
                 out.push_back({frame, node});
             return out;
         };
+        auto const named = [&](std::string_view name) {
+            for(auto const& group : m_map->span(model.marker_groups))
+                if(m_map->string(group.name) == name)
+                    return markers(group.name);
+            return std::vector<bound_marker_t>{};
+        };
         body.mass_points = world::mass_points(*m_map, *tag, body, markers);
         body.drive       = drive_of(*tag);
         world::clear_wheels(body);
-        return world::vehicle_seats<el::camera_track_t>(*m_map, *tag, markers);
+        auto const guns = m_map->span(tag->weapons);
+        return world::vehicle_seats<el::camera_track_t>(
+            *m_map, *tag, markers, {named("primary_trigger"), named("secondary_trigger")},
+            guns.empty() ? GameTag<blam::tag_class_t::weap>{} : GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, guns[0].tag_id));
     }
 
     std::shared_ptr<blam::unit_armor_t const> armor_of(el::object_view const& view)

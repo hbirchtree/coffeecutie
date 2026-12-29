@@ -1,11 +1,13 @@
 #pragma once
 
 #include "animation/model_markers.h"
+#include "game_events.h"
 
 #include <peripherals/enum/helpers.h>
 #include <peripherals/libc/types.h>
 #include <peripherals/stl/any_of.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,6 +37,9 @@ struct vehicle_seat_t
     std::vector<typing::vector_types::Vecf3> track; /*!< The chase camera's places, looking down to up */
     typing::vector_types::Vecf2              pitch_range{-1.5f, 1.5f};
     libc_types::f32                          reach{.9f}; /*!< wu, from the feet to an entry */
+    GameTag<blam::tag_class_t::weap>         gun; /*!< What its gunner fires */
+    /*! Where each of the gun's triggers fires from */
+    std::array<std::vector<bound_marker_t>, 2> barrels;
 
     bool is(seat_flags_t flag) const
     {

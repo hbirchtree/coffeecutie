@@ -168,12 +168,12 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
              * does a passenger whose seat allows it; the free camera has
              * nothing to shoot with */
             u64 const   riding  = info.riding.vehicle;
-            auto const* mounted = riding && halo1 ? mounted_weapon(p, info, files) : nullptr;
-            bool const  armed   = riding && !mounted && info.riding.armed;
+            auto const  mounted = riding ? mounted_weapon(p, info, files) : weapon_id{};
+            bool const  armed   = riding && !mounted.valid() && info.riding.armed;
             auto*       equip   = p.template get<BipedEquipment>(ent.id());
             auto const* carried = equip ? equip->drawn(files.load_generation) : nullptr;
             weapon_id const weapon =
-                mounted                         ? weapon_id::of(MapGameEvent::halo1, mounted->tag_id)
+                mounted.valid()                 ? mounted
                 : (!riding || armed) && carried ? carried->id
                                                 : weapon_id{};
             /* A body its peer moves switches here, and does nothing else */
@@ -190,7 +190,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                        : !info.mode.physics || !biped_in_play(info, cam, net)))
                 continue;
             world::with_map(p, weapon.game, [&](auto const& map) {
-                operate(p, ent.id(), input, info, cam, equip, mounted, map, weapon, ticks, intent, live);
+                operate(p, ent.id(), input, info, cam, equip, mounted.valid(), map, weapon, ticks, intent, live);
             });
         }
         std::erase_if(m_states, [&live](auto const& e) {
@@ -224,8 +224,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
 
     /* One body's weapon over this frame's ticks: rate of fire, magazine,
      * heat and charge, read from any game's weapon through its firing
-     * overloads. Spin-up, misfires, overcharge, the dry click, a carried
-     * flag and mounted guns are Halo 1's so far */
+     * overloads. Spin-up, misfires, overcharge, the dry click and a carried
+     * flag are Halo 1's so far */
     template<typename Map>
     void operate(
         Proxy&                        p,
@@ -234,7 +234,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         PlayerInfo const&             info,
         PlayerCamera const&           cam,
         BipedEquipment*               equip,
-        blam::tag_t const*            mounted,
+        bool                          mounted,
         Map const&                    map,
         weapon_id                     weapon_tag,
         std::vector<TickEvent> const& ticks,
@@ -275,7 +275,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             state.strike_queued = 0.f;
             state.striking      = melee_time;
             state.reloading = 0.f;
-            pull(p, id, info, cam, weapon_tag, h1_tag, mounted != nullptr, true);
+            pull(p, id, info, cam, weapon_tag, h1_tag, mounted, true);
         }
         /* Nothing to fire (a flag): melee alone; a pull, or switching
          * back to a weapon, lets go of it */
@@ -457,7 +457,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                         ammo->rounds_loaded -= per_shot;
                     if(ammo)
                         heat_up(p, id, *ammo, *weapon, mode);
-                    pull(p, id, info, cam, weapon_tag, h1_tag, mounted != nullptr, false,
+                    pull(p, id, info, cam, weapon_tag, h1_tag, mounted, false,
                          static_cast<u16>(fires), state.error);
                 }
             }
@@ -882,17 +882,19 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     }
 
     /* The weapon of the vehicle seat a gunner sits in */
-    blam::tag_t const* mounted_weapon(
+    weapon_id mounted_weapon(
         Proxy& p, PlayerInfo const& info, BlamFiles<halo_version> const& files)
     {
         using flags_t      = blam::scn::unit::seat_t::seat_flags_t;
         auto const* model  = p.template get<Model>(info.riding.vehicle);
         auto const& magic  = files.container.magic;
+        if(auto const* seat = seat_in(model, info.riding.seat))
+            return seat->gun;
         if(!model || !model->origin_object)
-            return nullptr;
+            return {};
         auto unit = model->origin_object->template data<blam::scn::unit>(magic);
         if(!unit.has_value())
-            return nullptr;
+            return {};
         auto seats   = unit.value()[0].seats.data(magic);
         auto weapons = unit.value()[0].weapons.data(magic);
         if(!seats.has_value() || !weapons.has_value() ||
@@ -900,10 +902,16 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
            static_cast<size_t>(info.riding.seat) >= seats.value().size() ||
            (seats.value()[info.riding.seat].flags & flags_t::gunner) ==
                flags_t::none)
-            return nullptr;
-        blam::tag_index_view<halo_version> index(files.container);
-        auto weapon = index.find(weapons.value()[0].weapon.tag_id);
-        return weapon != index.end() ? &(*weapon) : nullptr;
+            return {};
+        return weapon_id::of(MapGameEvent::halo1, weapons.value()[0].weapon.tag_id);
+    }
+
+    /* A seat its loader read, as another game's do */
+    static world::vehicle_seat_t const* seat_in(Model const* vehicle, i32 seat)
+    {
+        return vehicle && vehicle->seats && seat >= 0 && static_cast<size_t>(seat) < vehicle->seats->size()
+                   ? &(*vehicle->seats)[static_cast<size_t>(seat)]
+                   : nullptr;
     }
 
     /* Raises the shot, from the eye or a vehicle's gun; every peer fires it
@@ -973,15 +981,17 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             /* Every barrel fires at once, each at what the reticle rests
              * on, however the gun itself is posed */
             auto const* model = p.template get<Model>(info.riding.vehicle);
+            auto const* seat  = seat_in(model, info.riding.seat);
             u32 const   barrels =
-                model && model->tag
+                seat ? std::max<u32>(static_cast<u32>(seat->barrels[shot.trigger % seat->barrels.size()].size()), 1u)
+                : model && model->tag
                     ? std::max(marker_instances(*model->tag, gun_marker_of(*model->tag, shot.trigger, files_of(p).container.magic), files_of(p).container.magic), 1u)
                     : 1u;
             for(u32 i = 0; i < barrels; i++)
             {
                 WeaponFireEvent barrel = shot;
                 Vecf3           bore{};
-                mount(p, barrel, info.riding.vehicle, i, &bore);
+                mount(p, barrel, info.riding.vehicle, i, seat, &bore);
                 Vecf3 const to = target - barrel.position;
                 /* A barrel set off the gun's own line keeps that offset */
                 if(glm::dot(to, forward) > 0.f)
@@ -1001,16 +1011,28 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
      * the gunner turns points where they look */
     /* `bore` gets the gun's own forward, before the marker's offset */
     void mount(
-        Proxy& p, WeaponFireEvent& shot, u64 vehicle, u32 instance, Vecf3* bore = nullptr)
+        Proxy&                       p,
+        WeaponFireEvent&             shot,
+        u64                          vehicle,
+        u32                          instance,
+        world::vehicle_seat_t const* seat,
+        Vecf3*                       bore = nullptr)
     {
         auto const* model = p.template get<Model>(vehicle);
-        if(!model || !model->tag)
+        if(!model)
             return;
-        auto marker = bind_marker_node(
-            *model->tag,
-            gun_marker_of(*model->tag, shot.trigger, p.template subsystem<BlamFiles<halo_version>>().container.magic),
-            p.template subsystem<BlamFiles<halo_version>>().container.magic,
-            instance);
+        std::optional<bound_marker_t> marker;
+        if(seat)
+        {
+            auto const& barrels = seat->barrels[shot.trigger % seat->barrels.size()];
+            if(instance < barrels.size())
+                marker = barrels[instance];
+        } else if(model->tag)
+            marker = bind_marker_node(
+                *model->tag,
+                gun_marker_of(*model->tag, shot.trigger, p.template subsystem<BlamFiles<halo_version>>().container.magic),
+                p.template subsystem<BlamFiles<halo_version>>().container.magic,
+                instance);
         if(!marker)
             return;
         Matf4       at   = model->placed();
@@ -1365,8 +1387,14 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             equip.aimed_unit        = 0;
             /* A gunner's is the vehicle's gun; a passenger aims its own */
             auto const*        held    = equip.held(files.load_generation);
-            blam::tag_t const* mounted = info.riding.vehicle ? mounted_weapon(p, info, files) : nullptr;
-            blam::tag_t const* weapon  = mounted ? mounted : held ? held->tag : nullptr;
+            blam::tag_t const* weapon  = held ? held->tag : nullptr;
+            if(auto const mounted = info.riding.vehicle ? mounted_weapon(p, info, files) : weapon_id{};
+               mounted.game == MapGameEvent::halo1 && mounted.valid())
+            {
+                blam::tag_index_view<halo_version> index(files.container);
+                if(auto const tag = index.find(blam::tag_index<>::of(mounted.tag)); tag != index.end())
+                    weapon = &(*tag);
+            }
             if((!weapon && !equip.drawn(files.load_generation)) || !info.mode.physics ||
                (cam.cinematic && !cam.cinematic->theater))
                 continue;
@@ -1617,7 +1645,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 Physics::Raycast ray{
                     .from   = shot.position,
                     .to     = shot.position + dir * aim_reach,
-                    .ignore = shot.shooter,
+                    .ignore = shot.vehicle ? shot.vehicle : shot.shooter,
                 };
                 p.template subsystem<PhysicsBus>().process(ev, &ray);
                 /* What rides on the projectile flies to where it lands */
@@ -1630,7 +1658,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                         .from   = shot.position,
                         .to        = end,
                         .speed     = speed,
-                        .from_view = at_ear(p, shot.shooter),
+                        .from_view = !shot.vehicle && at_ear(p, shot.shooter),
                     };
                     p.template subsystem<GameEventBus>().inject(fly_ev, &fly);
                 }

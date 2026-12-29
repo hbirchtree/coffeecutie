@@ -163,7 +163,12 @@ inline void clear_wheels(ObjectPhysics& body)
 
 /*! A vehicle tag's seats, with their chase cameras of type `Track` */
 template<typename Track, typename Map, typename Vehicle, typename Markers>
-inline std::shared_ptr<vehicle_seats_t const> vehicle_seats(Map const& map, Vehicle const& tag, Markers&& markers_of)
+inline std::shared_ptr<vehicle_seats_t const> vehicle_seats(
+    Map const&                                 map,
+    Vehicle const&                             tag,
+    Markers&&                                  markers_of,
+    std::array<std::vector<bound_marker_t>, 2> barrels,
+    GameTag<blam::tag_class_t::weap> const&    gun)
 {
     using tag_flags_t = blam::unit_seat_flags_t;
     auto       out    = std::make_shared<vehicle_seats_t>();
@@ -171,6 +176,8 @@ inline std::shared_ptr<vehicle_seats_t const> vehicle_seats(Map const& map, Vehi
         auto const found = markers_of(name);
         return found.empty() ? std::nullopt : std::optional<bound_marker_t>(found.front());
     };
+    if(barrels[1].empty())
+        barrels[1] = barrels[0];
     for(auto const& seat : map.span(tag.seats))
     {
         tag_flags_t const flags = seat.flags;
@@ -192,6 +199,11 @@ inline std::shared_ptr<vehicle_seats_t const> vehicle_seats(Map const& map, Vehi
         if(!stl_types::any_flag_of(flags, tag_flags_t::boarding_seat) &&
            !stl_types::any_flag_of(flags, tag_flags_t::invalid_for_player))
             to.flags |= seat_flags_t::offered;
+        if(to.is(seat_flags_t::gunner))
+        {
+            to.gun     = gun;
+            to.barrels = barrels;
+        }
         if(f32 const reach = seat.entry_radius; reach > 0.f)
             to.reach = reach;
         if(Vecf2 const range = seat.pitch_range; range.x < range.y)
