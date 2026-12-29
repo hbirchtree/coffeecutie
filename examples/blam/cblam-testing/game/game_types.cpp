@@ -107,8 +107,8 @@ bool juggernaut(game_type const& def)
 
 /* YES/NO spinners pick YES with 0 */
 std::vector<spinner_t> const spinners = {
-    {"death_bonus_spinner", 1, false, game_type_t::slayer},
-    {"kill_penalty_spinner", 1, false, game_type_t::slayer},
+    {"death_bonus_spinner", 1, true, game_type_t::slayer},
+    {"kill_penalty_spinner", 1, true, game_type_t::slayer},
     {"kill_in_order_spinner", 1, true, game_type_t::slayer},
     {"kills_to_win_spinner", 3, true, game_type_t::slayer}, /* 25 */
     {"team_play_spinner", 1, true},                         /* slayer, oddball and race */
@@ -226,6 +226,10 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     case game_type_t::slayer:
         if(v("kill_in_order_spinner") == yes)
             option("kill_in_order", "true");
+        if(v("death_bonus_spinner") == yes)
+            option("death_bonus", 1);
+        if(v("kill_penalty_spinner") == yes)
+            option("kill_penalty", 1);
         break;
     default:
         break;
