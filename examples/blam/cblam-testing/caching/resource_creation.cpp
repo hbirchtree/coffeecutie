@@ -1084,7 +1084,11 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                                  {"kills", player.kills},
                                  {"deaths", player.deaths},
                              });
+                         nlohmann::json marks = nlohmann::json::array();
+                         for(auto const& nav : game->nav_points)
+                             marks.push_back({{"player", nav.player}, {"unit", nav.unit}, {"flag", nav.flag}});
                          state["game"] = {
+                             {"nav_points", std::move(marks)},
                              {"kind", static_cast<int>(game->kind)},
                              {"phase", static_cast<int>(game->phase)},
                              {"difficulty", game->difficulty},
