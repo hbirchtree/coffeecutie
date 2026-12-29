@@ -450,6 +450,7 @@ struct MultiplayerController
         auto const&   hill = m_hills[static_cast<size_t>(state.hill)];
         std::set<i32> sides;
         i16           holder = -1;
+        m_in_hill.clear();
         for(auto ent : p.template select<PlayerInfo, Model>())
         {
             auto const* status = p.template get<BipedStatus>(ent.id());
@@ -459,6 +460,7 @@ struct MultiplayerController
             auto const* player = state.player(idx);
             sides.insert(state.teams && player ? player->team : static_cast<i32>(idx));
             holder = static_cast<i16>(idx);
+            m_in_hill.insert(idx);
         }
         state.hill_holder = sides.size() > 1 ? GameState::contested : holder;
     }
@@ -715,6 +717,20 @@ struct MultiplayerController
             return value_t::number(type_t::short_, static_cast<f32>(m_hills.size()));
         case mode_op::hill_set:
             place_hill(state, static_cast<i32>(arg(0)));
+            return {};
+        case mode_op::hill_score:
+            if(state.hill < 0 || (state.teams && state.hill_holder < 0))
+                return {};
+            for(u32 const idx : m_in_hill)
+                if(auto* player = state.player(idx))
+                    player->score++;
+            if(auto const* player = state.teams ? state.player(static_cast<u32>(state.hill_holder)) : nullptr;
+               player && player->team >= 0)
+                state.team_scores[static_cast<size_t>(player->team)]++;
+            return {};
+        case mode_op::hill_next:
+            if(auto const n = static_cast<i32>(m_hills.size()); n > 1)
+                place_hill(state, (state.hill + 1 + std::uniform_int_distribution<i32>(0, n - 2)(m_random)) % n);
             return {};
         case mode_op::hill_holder:
             return value_t::number(type_t::short_, state.hill_holder);
@@ -1107,6 +1123,7 @@ struct MultiplayerController
         maximum,
         sum,
     } m_team_scoring{team_scoring_t::minimum};
+    std::set<u32>                   m_in_hill;       /*!< Players in the one in play */
     std::map<u32, i32>              m_balls;         /*!< Reverse Tag and Juggernaut: those held, by player */
     i32                             m_ball_count{1}; /*!< In the game */
     std::set<u32>                   m_at_checkpoint; /*!< Players at theirs, heard of already */
