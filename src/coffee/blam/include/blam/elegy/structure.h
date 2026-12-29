@@ -646,11 +646,18 @@ struct trigger_volume_t
 
 static_assert(sizeof(trigger_volume_t) == 0x44);
 
+enum class zone_set_switch_flags_t : u16
+{
+    none              = 0x0,
+    teleport_vehicles = 0x1,
+};
+C_FLAGS(zone_set_switch_flags_t, u16);
+
 /*! Entering a trigger volume starts loading one zone set and switches to
  * another */
 struct zone_set_switch_trigger_t
 {
-    be<u16> flags;
+    be<zone_set_switch_flags_t> flags;
     be<i16> begin_zone_set;
     be<i16> trigger_volume;
     be<i16> commit_zone_set;

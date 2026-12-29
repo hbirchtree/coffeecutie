@@ -1185,6 +1185,13 @@ enum class barrel_flags_t : u32
 };
 C_FLAGS(barrel_flags_t, u32);
 
+/*! How a shot's projectiles spread */
+enum class distribution_function_t : u16
+{
+    point,
+    horizontal_fan,
+};
+
 enum class barrel_prediction_t : u16
 {
     none = 0,
@@ -1234,7 +1241,7 @@ struct alignas(4) barrel_t
     f32                     minimum_error;   /*!< Radians */
     Vecf2                   error_angle;     /*!< Radians, at rest .. firing */
     f32                     dual_wield_damage_scale;
-    u16                     distribution_function; /*!< 0 point, 1 horizontal fan */
+    distribution_function_t distribution_function;
     i16                     projectiles_per_shot_raw;
     f32                     distribution_angle; /*!< Radians */
     f32                     minimum_error_2;

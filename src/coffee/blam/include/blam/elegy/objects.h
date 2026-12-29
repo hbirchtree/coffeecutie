@@ -227,6 +227,13 @@ struct change_color_t
 
 static_assert(sizeof(change_color_t) == 0x18);
 
+enum class sweetener_mode_t : u8
+{
+    default_,
+    enabled,
+    disabled,
+};
+
 /*! What a material sounds or looks like for one kind of effect */
 struct material_response_t
 {
@@ -234,7 +241,7 @@ struct material_response_t
     tag_reference<> secondary;
     string_id       material; /*!< Global material name */
     be<i16>         material_index;
-    u8              sweetener_mode;
+    sweetener_mode_t sweetener_mode;
     u8              unknown_0;
 };
 
