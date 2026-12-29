@@ -88,14 +88,17 @@ inline bool etc2_on_bc_units(gfx::api& api)
     return tex.gl.etc2 && !tex.ext.s3tc && !tex.angle.s3tc;
 }
 
-/* The mirror and SSR samplers (bindings 18-20) fit beside the uber shader's
- * own (16 with BC, 12 without, 14 with ETC2 in BC's place); the fragment
- * limit, not the combined one, is what a link checks */
+/* The screen samplers (bindings 18-22) fit beside the uber shader's own (16
+ * with BC, 12 without); ETC2 in BC's place takes 15, which leaves room only
+ * on large GPUs. The fragment limit, not the combined one, is what a link
+ * checks */
 inline bool screen_samplers(gfx::api& api)
 {
     auto const& tex   = api.limits().textures;
     auto const  units = tex.fragment_units ? tex.fragment_units : tex.texture_units;
-    return units > 20 || (decodes_bc(api) && units >= (etc2_on_bc_units(api) ? 17 : 16));
+    if(etc2_on_bc_units(api))
+        return units > 20;
+    return units > 20 || (decodes_bc(api) && units >= 16);
 }
 
 /* Halo 2/3's every sampler fits (up to binding 22); where not, their

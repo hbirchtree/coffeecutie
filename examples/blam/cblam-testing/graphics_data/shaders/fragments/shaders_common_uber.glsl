@@ -53,7 +53,8 @@ layout(constant_id = 3) const bool BC_SAMPLERS = true;
 /* Off where any discard turns off early Z for the whole draw (Adreno 3xx);
  * mirrors are not drawn there */
 layout(constant_id = 4) const bool MIRROR_CLIP = true;
-/* On where there is no hardware BCn: ETC2 is bound in BC1's and BC3's place */
+/* On where there is no hardware BCn: ETC2 is bound in BC1's and BC3's place,
+ * and ETC2 RGB cube maps in the BC1 cube array's */
 layout(constant_id = 5) const bool ETC2_SAMPLERS = false;
 layout(location = 35, binding = 18) uniform sampler2D mirror_map;
 /* Screen-space reflections from the last frame's opaque world: its colour,
@@ -474,6 +475,8 @@ vec4 get_cube_color(in vec3 world_dir, in Material mat)
     int tex_id = mat.lightmap.reflection;
     uint source = tex_id >> 24;
     if(BC_SAMPLERS && source == TEX_BC1)
+        return get_cube_map(source_cube_bc1, tex_coord, mat);
+    else if(ETC2_SAMPLERS && source == TEX_ETC2_RGB)
         return get_cube_map(source_cube_bc1, tex_coord, mat);
     else if(source == TEX_RGB565)
         return get_cube_map(source_cube_rgb565, tex_coord, mat);
