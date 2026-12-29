@@ -4298,15 +4298,21 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 if(state.own(idx) || net == player_nets.end() || m_spectators.contains(idx))
                     continue;
                 auto const sent = state.cameras_sent.find(idx);
-                if(sent != state.cameras_sent.end() && sent->second.tick >= latest.tick)
+                /* Come to rest it is told once more, later: a peer carries a
+                 * player on along its last step until one goes nowhere */
+                bool const quiet = latest.tick + settle_ticks <= tick;
+                if(sent != state.cameras_sent.end() &&
+                   sent->second.tick >= latest.tick + (quiet ? settle_ticks : 0))
                     continue;
                 /* New to it, changed mode or deck, or come to rest: reliably */
-                bool const quiet = latest.tick + settle_ticks <= tick;
                 if(sent == state.cameras_sent.end() || sent->second.flags != latest.flags ||
                    sent->second.deck != latest.deck || quiet)
                 {
-                    send_single(connection, Message<CameraSync>(CameraSync(latest)));
-                    state.cameras_sent[idx] = latest;
+                    CameraSync told = latest;
+                    if(quiet)
+                        told.tick += settle_ticks;
+                    send_single(connection, Message<CameraSync>(CameraSync(told)));
+                    state.cameras_sent[idx] = told;
                     continue;
                 }
                 auto const [priority, period] = rating_of(*net->second, state);
