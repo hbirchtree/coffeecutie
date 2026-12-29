@@ -6,6 +6,7 @@
 #include <set>
 
 #include "coffee/core/types/input/event_types.h"
+#include "audio/sounds.h"
 #include "components.h"
 #include "data.h"
 #include "graphics_api.h"
@@ -152,7 +153,8 @@ using UIRendererManifest = compo::SubsystemManifest<
         comp_app::GraphicsFramebuffer,
         comp_app::MouseInput,
         comp_app::KeyboardInput,
-        comp_app::BasicEventBus<Coffee::Input::CIEvent>>>;
+        comp_app::BasicEventBus<Coffee::Input::CIEvent>,
+        comp_app::EventBus<SoundEvent>>>;
 
 struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 {
@@ -345,6 +347,16 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     u64                         m_screen_id{};    /*!< entity of its screen */
     std::optional<u16>          m_selected;       /*!< nearest list's focus */
     std::set<blam::ui_element::function_t> m_unprovided; /*!< functions logged once */
+
+    /* What the event being applied did, for its sound */
+    struct outcome_t
+    {
+        bool                  moved{false};  /*!< a value or a row changed */
+        bool                  acted{false};  /*!< something took the button */
+        bool                  failed{false}; /*!< what it ran said no */
+        blam::tag_t const*    sound{nullptr}; /*!< its handler's own */
+    };
+    outcome_t m_outcome;
 
     /* A handler waiting on a provider's UIFunctionDone */
     struct pending_t
@@ -917,6 +929,15 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             if(flags == 0)
                 continue;
             handled = true;
+            bool const pressed = type != eh_t::type_t::created && type != eh_t::type_t::deleted &&
+                                 type != eh_t::type_t::get_focus && type != eh_t::type_t::lose_focus;
+            if(pressed)
+            {
+                m_outcome.acted = true;
+                if(auto it = eh.sound.valid() ? ui_cache.index.find(eh.sound.tag_id) : ui_cache.index.end();
+                   it != ui_cache.index.end())
+                    m_outcome.sound = &(*it);
+            }
 
             if(auto const ask = asks_text(eh.function); ask && m_keyboard.valid())
             {
@@ -924,6 +945,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 continue;
             }
             auto const result = run_function(el, eh, type);
+            m_outcome.failed |= pressed && result == ui_result_t::failed;
             if(result == ui_result_t::pending)
                 m_pending.back().slot = slot;
             else if(result == ui_result_t::password)
@@ -1034,12 +1056,16 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 auto const& row  = (*rows)[at];
                 i32 const   last = std::max<i32>(static_cast<i32>(row.values.size()) - 1, 0);
                 i32 const   step = nav.action == UINavigation::left ? -1 : 1;
-                row.set(static_cast<u16>(std::clamp(static_cast<i32>(row.get()) + step, 0, last)));
+                i32 const   from = static_cast<i32>(row.get());
+                i32 const   to   = std::clamp(from + step, 0, last);
+                m_outcome.moved |= to != from;
+                row.set(static_cast<u16>(to));
                 return true;
             }
             case UINavigation::accept: {
                 if((*rows)[at].press)
                 {
+                    m_outcome.acted = true;
                     (*rows)[at].press();
                     return true;
                 }
@@ -1048,6 +1074,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 /* On a page, the hidden rows under the focus act on nothing */
                 if(!widget.valid())
                     return paged;
+                m_outcome.acted  = true;
                 std::string name = (*rows)[at].page;
                 open_widget(screen, widget, false);
                 screen.stack.back().page  = std::move(name);
@@ -1099,6 +1126,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
     void spinner_set(UIScreen& screen, UIElementItem const& el, u16 value)
     {
+        m_outcome.moved |= value != spinner_get(&screen, el);
         if(auto const* list = list_of(el))
         {
             list->set(value);
@@ -1476,6 +1504,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             screen.stack.back().extra = focus + 1 < buttons ? focus + 1 : focus;
             break;
         case UINavigation::accept:
+            m_outcome.acted = focus < buttons;
             if(focus < buttons)
                 canvas.press(focus);
             break;
@@ -1657,6 +1686,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         }
         if(auto& keyboard = screen.stack.back().keyboard)
         {
+            m_outcome.moved = m_outcome.acted = true;
             switch(nav.action)
             {
             case UINavigation::up:
@@ -1774,6 +1804,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 if(on_row && sel >= 0 && sel < static_cast<i32>(rows->count()))
                 {
                     rows->set(static_cast<u16>(sel));
+                    m_outcome.moved = true;
                     idx = column_focus(el).value_or(idx);
                     frame.focus.resize(depth + 1);
                     return;
@@ -1816,7 +1847,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         if(m_data)
             for(auto const* el : path)
                 if(m_data->pressed(el->tag_name, nav.action, nav.seat_idx))
+                {
+                    m_outcome.acted = true;
                     return;
+                }
         /* B/back with no handler goes to the previous widget; a handler
          * replaces this, so tags that also want it set the flag */
         if(nav.action == UINavigation::back)
@@ -1828,6 +1862,77 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             "UI: unhandled {} for seat {}",
             magic_enum::enum_name(nav.action),
             nav.seat_idx);
+    }
+
+    /* Where a screen is: its depth, panels' replacements and focus */
+    auto place_of(UIScreen& screen)
+    {
+        size_t                     panels = 0;
+        std::vector<u16>           focus;
+        std::optional<u16>         extra;
+        if(!screen.stack.empty())
+        {
+            auto& top = screen.stack.back();
+            resolve_focus(top);
+            for(auto const& [slot, widgets] : top.replaced)
+                panels += widgets.size();
+            focus = top.focus;
+            extra = top.extra;
+        }
+        return std::make_tuple(screen.stack.size(), panels, std::move(focus), extra);
+    }
+
+    /* apply(), and the sound of what came of it. The tags seldom name one:
+     * the Xbox game knows these four by name */
+    void apply_aloud(Proxy& e, UIScreen& screen, UINavigation const& nav)
+    {
+        m_outcome         = {};
+        auto const before = place_of(screen);
+        apply(screen, nav);
+        bool const elsewhere = place_of(screen) != before;
+
+        std::string_view name;
+        switch(nav.action)
+        {
+        case UINavigation::up:
+        case UINavigation::down:
+        case UINavigation::left:
+        case UINavigation::right:
+            name = elsewhere || m_outcome.moved ? "cursor" : "";
+            break;
+        case UINavigation::back:
+            name = elsewhere || m_outcome.acted ? "back" : "";
+            break;
+        case UINavigation::open:
+        case UINavigation::close:
+            break;
+        default:
+            name = m_outcome.acted || elsewhere ? "forward" : "";
+            break;
+        }
+        if(m_outcome.failed)
+            play(e, "flag_failure");
+        else if(m_outcome.sound)
+            play(e, *m_outcome.sound);
+        else if(!name.empty())
+            play(e, name);
+    }
+
+    void play(Proxy& e, std::string_view name)
+    {
+        auto const path = "sound\\sfx\\ui\\" + std::string(name);
+        if(auto tag = ui_cache.index.tag_of(path); tag.has_value())
+            play(e, **tag);
+    }
+
+    void play(Proxy& e, blam::tag_t const& sound)
+    {
+        auto* bus = e.service<comp_app::EventBus<SoundEvent>>();
+        if(!bus)
+            return;
+        SoundEvent     ev{.type = SoundEvent::play_sound};
+        PlaySoundEvent play{.sound_tag = &sound, .relative = true};
+        bus->inject(ev, &play);
     }
 
     /* One quad per glyph, appended straight into the frame's UI buffers --
@@ -3447,6 +3552,8 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 continue;
             auto const pending = *it;
             m_pending.erase(it);
+            if(!done.ok)
+                play(e, "flag_failure");
             for(auto const& entity : e.select<UIScreen>())
                 if(entity.id() == pending.screen_id)
                 {
@@ -3475,7 +3582,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 bool const was_open = !screen.stack.empty();
                 if(nav.action == UINavigation::open && !was_open && !screen.variants.empty())
                     place_pause(screen, e.subsystem<HudScene>(), nav.seat_idx);
-                apply(screen, nav);
+                apply_aloud(e, screen, nav);
                 if(!screen.variants.empty() && screen.stack.empty())
                     screen.seat = UIScreen::any_seat;
                 if(was_open && screen.stack.empty() &&
