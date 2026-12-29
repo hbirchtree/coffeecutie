@@ -398,7 +398,7 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
         m_released[team] = -1;
         flag.idle    = 0.f;
         /* The ball comes back at any of its spawns */
-        if(team == GameState::ball && !m_ball_spawns.empty())
+        if(team == GameState::ball && state.random_ball && !m_ball_spawns.empty())
             flag.base = m_ball_spawns[std::uniform_int_distribution<size_t>(0, m_ball_spawns.size() - 1)(m_random)];
         spawn(p, state, team);
     }

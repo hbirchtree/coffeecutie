@@ -45,8 +45,11 @@ enum class mode_op : libc_types::u16
     kill_streak,  /*!< (kill_streak <player>): their kills since last dying */
     team_score,   /*!< (team_score <team>) */
 
-    /* Juggernaut, on the authority */
-    juggernaut_set, /*!< (juggernaut_set <player>): marks who is it, -1 for nobody */
+    /* Reverse Tag and Juggernaut, on the authority: whoever holds a ball is it */
+    ball_take,   /*!< (ball_take <player>): one of the free balls, if any */
+    balls_drop,  /*!< (balls_drop <player>): all of theirs are free again */
+    balls_held,  /*!< (balls_held <player>): how many */
+    balls_score, /*!< (balls_score): a point to each holder for each ball */
 
     /* King of the hill; the announcer has the last two too */
     hill_count,  /*!< (hill_count): the map's hills */
@@ -342,9 +345,10 @@ hsc_builder::program_t<BC> ctf(GameSetup const& variant)
 /* Oddball, as CE plays it: the ball starts at one of its spawns; whoever
  * touches it on the ground takes it and scores a point a second carrying it.
  * Dropped, it lies until picked up or gone back (30 s, my pick). First to
- * the limit wins. Ball types 1 and 2 have no ball: the first to kill is
- * "it", and whoever kills it takes over. In Reverse Tag (1) it scores a
- * point a second, in Juggernaut (2) only it scores kills */
+ * the limit wins. Ball types 1 and 2 have no ball to pick up: a kill takes
+ * a free one or the victim's, one at a time, and makes the killer "it"; a
+ * death frees all of theirs. In Reverse Tag (1) each scores a point a
+ * second, in Juggernaut (2) only who is it scores kills */
 template<typename BC>
 hsc_builder::program_t<BC> oddball()
 {
@@ -364,12 +368,6 @@ hsc_builder::program_t<BC> oddball()
                 {b.call(op<BC>(mode_op::leader_score), type_t::short_, {}), short_g(limit)}),
             b.call(op<BC>(mode_op::game_over), type_t::void_, {}));
     };
-    auto const crown = [&](auto who) {
-        return b.begin({
-            b.set("juggernaut", type_t::short_, who),
-            b.call(op<BC>(mode_op::juggernaut_set), type_t::void_, {short_g("juggernaut")}),
-        });
-    };
 
     b.declare_global("score_limit", type_t::short_, b.short_(120)); /* seconds carried */
     b.declare_global("kill_limit", type_t::short_, b.short_(15));   /* Juggernaut's */
@@ -377,7 +375,6 @@ hsc_builder::program_t<BC> oddball()
     b.declare_global("ball_return_time", type_t::real_, b.real(30.f));
     b.declare_global("flag_reach", type_t::real_, b.real(.8f));
     b.declare_global("respawn_delay", type_t::real_, b.real(5.f));
-    b.declare_global("juggernaut", type_t::short_, b.short_(-1));
     b.declare_global("event_killer", type_t::short_, b.short_(-1));
     b.declare_global("event_victim", type_t::short_, b.short_(-1));
     b.declare_global("event_player", type_t::short_, b.short_(-1));
@@ -416,13 +413,9 @@ hsc_builder::program_t<BC> oddball()
                     check_limit("score_limit"),
                 }),
                 b.if_(
-                    b.call(
-                        BC::and_,
-                        type_t::bool_,
-                        {b.call(BC::equal, type_t::bool_, {short_g("ball_type"), b.short_(1)}),
-                         b.call(BC::gequals, type_t::bool_, {short_g("juggernaut"), b.short_(0)})}),
+                    b.call(BC::equal, type_t::bool_, {short_g("ball_type"), b.short_(1)}),
                     b.begin({
-                        b.call(op<BC>(mode_op::score_add), type_t::void_, {short_g("juggernaut"), b.short_(1)}),
+                        b.call(op<BC>(mode_op::balls_score), type_t::void_, {}),
                         check_limit("score_limit"),
                     }))),
         }));
@@ -445,33 +438,34 @@ hsc_builder::program_t<BC> oddball()
     auto const killer   = [&] { return short_g("event_killer"); };
     auto const victim   = [&] { return short_g("event_victim"); };
     auto const is       = [&](auto a, auto c) { return b.call(BC::equal, type_t::bool_, {a, c}); };
-    auto const no_kill  = b.call(BC::or_, type_t::bool_, {is(killer(), b.short_(-1)), is(killer(), victim())});
+    auto const no_kill  = b.call(BC::or_, type_t::bool_, {is(killer(), b.short_(-1)),
+         is(killer(), victim()),
+         b.call(op<BC>(mode_op::same_team), type_t::bool_, {killer(), victim()})});
     b.script(
         "on_unit_killed",
         script_type_t::dormant,
         b.if_(
             tag_game(),
             b.begin({
+                b.call(op<BC>(mode_op::balls_drop), type_t::void_, {victim()}),
                 b.if_(
-                    no_kill,
-                    /* It fell by its own hand or the world's: the next kill crowns */
-                    b.if_(is(victim(), short_g("juggernaut")), crown(b.short_(-1))),
-                    b.if_(
-                        b.call(
-                            BC::or_,
-                            type_t::bool_,
-                            {b.call(BC::less, type_t::bool_, {short_g("juggernaut"), b.short_(0)}),
-                             is(victim(), short_g("juggernaut"))}),
-                        b.begin({
-                            crown(killer()),
-                            b.if_(
-                                juggernaut_game(),
-                                b.call(op<BC>(mode_op::score_add), type_t::void_, {killer(), b.short_(1)})),
-                        }),
+                    b.call(BC::not_, type_t::bool_, {no_kill}),
+                    b.begin({
+                        b.call(op<BC>(mode_op::ball_take), type_t::void_, {killer()}),
                         b.if_(
-                            b.call(BC::and_, type_t::bool_, {juggernaut_game(), is(killer(), short_g("juggernaut"))}),
-                            b.call(op<BC>(mode_op::score_add), type_t::void_, {killer(), b.short_(1)})))),
-                b.if_(juggernaut_game(), check_limit("kill_limit")),
+                            b.call(
+                                BC::and_,
+                                type_t::bool_,
+                                {juggernaut_game(),
+                                 b.call(
+                                     BC::greater,
+                                     type_t::bool_,
+                                     {b.call(op<BC>(mode_op::balls_held), type_t::short_, {killer()}), b.short_(0)})}),
+                            b.begin({
+                                b.call(op<BC>(mode_op::score_add), type_t::void_, {killer(), b.short_(1)}),
+                                check_limit("kill_limit"),
+                            })),
+                    })),
             })));
     return std::move(b).build();
 }

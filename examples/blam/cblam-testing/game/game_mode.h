@@ -146,18 +146,69 @@ struct GameState : compo::SubsystemBase
     };
     std::array<flag_t, 3> flags{};
     static constexpr size_t ball = 2; /*!< Oddball's, among the flags */
-    i32                   juggernaut{-1}; /*!< Juggernaut: the player index who is it */
+    i32                   juggernaut{-1}; /*!< Reverse Tag, Juggernaut: who is it, the one with most balls */
     bool                  timed{false};   /*!< Scores are seconds (King of the hill, Oddball) */
     bool                  no_tracker{false}; /*!< Nobody has a motion tracker */
     libc_types::f32       player_health{1.f}; /*!< Players' body vitality, times the coll's */
     bool                  shields{true};      /*!< Players have their biped's shield */
-    /*! Who is camouflaged by the game: nobody, everyone, or whoever is "it" */
+    /*! Who is camouflaged by the game, besides Oddball's traits */
     enum class unseen_t : libc_types::u8
     {
         nobody,
         everyone,
-        it,
     } unseen{unseen_t::nobody};
+
+    /*! Oddball: what having the ball, or not, does to a player. As the
+     *  editor's spinners */
+    enum class trait_t : libc_types::u8
+    {
+        none,
+        invisible,
+        extra_damage,
+        damage_resistant,
+    } trait_with{trait_t::none}, trait_without{trait_t::none};
+    enum class ball_speed_t : libc_types::u8
+    {
+        normal,
+        slow,
+        fast,
+    } ball_speed{ball_speed_t::normal};
+    bool random_ball{false}; /*!< The ball starts at any of its spawns, not the first */
+
+    /*! Carries the ball, or is it */
+    bool has_ball(u32 player_idx) const
+    {
+        auto const idx = static_cast<i32>(player_idx);
+        if(game_type != GameSetup::game_type_t::oddball)
+            return false;
+        if(flags[ball].carrier == idx || juggernaut == idx)
+            return true;
+        for(auto const& nav : nav_points)
+            if(nav.unit == idx)
+                return true;
+        return false;
+    }
+    trait_t trait(u32 player_idx) const
+    {
+        if(game_type != GameSetup::game_type_t::oddball)
+            return trait_t::none;
+        return has_ball(player_idx) ? trait_with : trait_without;
+    }
+    /*! Of a run; measured on the Xbox */
+    f32 ball_pace(u32 player_idx) const
+    {
+        if(ball_speed == ball_speed_t::normal || !has_ball(player_idx))
+            return 1.f;
+        return ball_speed == ball_speed_t::slow ? .75f : 1.25f;
+    }
+    /*! A blow's damage by who deals it (-1 for no player) and who takes it */
+    f32 damage_scale(i32 dealer, i32 taker) const
+    {
+        constexpr f32 extra     = 1.5f; /* measured on the Xbox */
+        constexpr f32 resistant = .5f;  /* a guess */
+        return (dealer >= 0 && trait(static_cast<u32>(dealer)) == trait_t::extra_damage ? extra : 1.f) *
+               (taker >= 0 && trait(static_cast<u32>(taker)) == trait_t::damage_resistant ? resistant : 1.f);
+    }
 
     bool                  death_bonus{false};  /*!< Slayer: each death makes one run faster */
     bool                  kill_penalty{false}; /*!< Slayer: each kill makes one run slower */
@@ -177,8 +228,7 @@ struct GameState : compo::SubsystemBase
 
     bool unseen_by_game(u32 player_idx) const
     {
-        return unseen == unseen_t::everyone ||
-               (unseen == unseen_t::it && juggernaut >= 0 && juggernaut == static_cast<i32>(player_idx));
+        return unseen == unseen_t::everyone || trait(player_idx) == trait_t::invisible;
     }
     i16                   hill{-1};        /*!< King of the hill: the hill in play */
     /*! Who holds it: a player (with teams, any of the one team in it), -1

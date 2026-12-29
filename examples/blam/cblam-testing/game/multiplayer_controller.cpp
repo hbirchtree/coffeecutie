@@ -122,6 +122,13 @@ struct MultiplayerController
         state.indicator    = static_cast<GameState::indicator_t>(
             std::clamp(static_cast<i32>(option_of(setup, "indicator", 1.f)), 0, 2));
         state.friend_marks = option_of(setup, "friend_marks", 1.f) != 0.f;
+        auto const choice  = [&setup](std::string_view name, i32 last) {
+            return std::clamp(static_cast<i32>(option_of(setup, name)), 0, last);
+        };
+        state.trait_with    = static_cast<GameState::trait_t>(choice("trait_with", 3));
+        state.trait_without = static_cast<GameState::trait_t>(choice("trait_without", 3));
+        state.random_ball   = choice("random_start", 1) != 0;
+        state.ball_speed    = static_cast<GameState::ball_speed_t>(choice("ball_speed", 2));
         if(replica)
             return;
         for(auto const& kill : kills)
@@ -134,6 +141,7 @@ struct MultiplayerController
             state.capture_blocked = -1;
         run_track(p, state);
         run_targets(p, state);
+        mark_balls(state);
         for(auto const& touch : touches)
             touched(state, touch);
         /* Once a game tick, so the rules' sleeps are in ticks */
@@ -175,7 +183,7 @@ struct MultiplayerController
         m_rally             = option("rally") != 0.f;
         m_any_order         = option("any_order") != 0.f;
         m_team_scoring = static_cast<team_scoring_t>(std::clamp(static_cast<i32>(option("team_scoring")), 0, 2));
-        state.unseen     = static_cast<GameState::unseen_t>(std::clamp(static_cast<i32>(option("unseen")), 0, 2));
+        state.unseen     = static_cast<GameState::unseen_t>(std::clamp(static_cast<i32>(option("unseen")), 0, 1));
         state.shields    = option("shields", 1.f) != 0.f;
         m_suicide_penalty = option("suicide_penalty", penalty_delay);
         m_growth          = option("respawn_growth");
@@ -219,6 +227,46 @@ struct MultiplayerController
         m_rally_goal = 0;
         m_at_checkpoint.clear();
         m_targets.clear();
+        m_balls.clear();
+        m_ball_count = std::clamp(static_cast<i32>(option("ball_count", 1.f)), 1, 16);
+    }
+
+    /* ---- Oddball without a ball ---- */
+
+    i32 free_balls() const
+    {
+        i32 out = m_ball_count;
+        for(auto const& [_, n] : m_balls)
+            out -= n;
+        return out;
+    }
+
+    /* Everyone sees who is it, as the game type has it */
+    void mark_balls(GameState& state)
+    {
+        std::erase_if(m_balls, [&](auto const& held) { return held.second <= 0 || !state.player(held.first); });
+        auto navs = state.nav_points;
+        std::erase_if(navs, [](auto const& nav) { return nav.flag == juggernaut_marker; });
+        i32 most = 0;
+        i32 it   = -1;
+        for(auto const& [idx, n] : m_balls)
+        {
+            if(n > most)
+            {
+                most = n;
+                it   = static_cast<i32>(idx);
+            }
+            navs.push_back({
+                .arrow  = state.objective_arrow(),
+                .flag   = std::string(juggernaut_marker),
+                .unit   = static_cast<i32>(idx),
+                .offset = .6f,
+                .team   = static_cast<i16>(blam::scn::unit::team_t::player),
+            });
+        }
+        state.juggernaut = it;
+        if(navs != state.nav_points)
+            state.nav_points = std::move(navs);
     }
 
     /* ---- Slayer's kill in order ---- */
@@ -669,22 +717,29 @@ struct MultiplayerController
             return value_t::number(type_t::short_, state.hill_holder);
         case mode_op::hill_index:
             return value_t::number(type_t::short_, state.hill);
-        case mode_op::juggernaut_set: {
-            state.juggernaut = arg(0) >= 0.f ? static_cast<i32>(arg(0)) : -1;
-            /* Everyone sees who is it, as the game type has it */
-            auto navs = state.nav_points;
-            std::erase_if(navs, [](auto const& nav) { return nav.flag == juggernaut_marker; });
-            if(state.juggernaut >= 0)
-                navs.push_back({
-                    .arrow  = state.objective_arrow(),
-                    .flag   = std::string(juggernaut_marker),
-                    .unit   = state.juggernaut,
-                    .offset = .6f,
-                    .team   = static_cast<i16>(blam::scn::unit::team_t::player),
-                });
-            state.nav_points = std::move(navs);
+        case mode_op::ball_take:
+            if(arg(0) >= 0.f && free_balls() > 0)
+                m_balls[static_cast<u32>(arg(0))]++;
+            mark_balls(state);
             return {};
+        case mode_op::balls_drop:
+            if(arg(0) >= 0.f)
+                m_balls.erase(static_cast<u32>(arg(0)));
+            mark_balls(state);
+            return {};
+        case mode_op::balls_held: {
+            auto const it = arg(0) >= 0.f ? m_balls.find(static_cast<u32>(arg(0))) : m_balls.end();
+            return value_t::number(type_t::short_, it != m_balls.end() ? static_cast<f32>(it->second) : 0.f);
         }
+        case mode_op::balls_score:
+            for(auto const& [idx, n] : m_balls)
+                if(auto* player = state.player(idx))
+                {
+                    player->score += static_cast<i16>(n);
+                    if(player->team >= 0)
+                        state.team_scores[player->team] += static_cast<i16>(n);
+                }
+            return {};
         case mode_op::team_set:
             if(auto* player = arg(0) >= 0.f ? who(0) : nullptr)
                 player->team = static_cast<i16>(arg(1));
@@ -1049,6 +1104,8 @@ struct MultiplayerController
         maximum,
         sum,
     } m_team_scoring{team_scoring_t::minimum};
+    std::map<u32, i32>              m_balls;         /*!< Reverse Tag and Juggernaut: those held, by player */
+    i32                             m_ball_count{1}; /*!< In the game */
     std::set<u32>                   m_at_checkpoint; /*!< Players at theirs, heard of already */
     std::mt19937               m_random{std::random_device{}()};
     libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */

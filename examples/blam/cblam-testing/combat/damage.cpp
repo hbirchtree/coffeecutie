@@ -411,6 +411,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                 allegiance.betray(team, amount / std::max(status->maximum_body(), 1.f));
             }
         }
+        amount *= trait_scale(p, unit, killer);
         /* A variant's player health: as much more for the body to take */
         if(p.template get<PlayerInfo>(unit))
             body_mult /= std::max(p.template subsystem<GameState>().player_health, .01f);
@@ -422,6 +423,15 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         wound(p, unit, *status, amount, shield_mult, body_mult, jpt.damage_flags, headshot, leak, part, head, killer, blow, at);
     }
 
+    /* What Oddball's traits make of a blow */
+    static f32 trait_scale(Proxy& p, u64 unit, u32 killer)
+    {
+        auto const* victim = p.template get<PlayerInfo>(unit);
+        return p.template subsystem<GameState>().damage_scale(
+            killer != ObjectHitEvent::no_player ? static_cast<i32>(killer) : -1,
+            victim ? static_cast<i32>(victim->player_idx) : -1);
+    }
+
     /* Another game's shot landing on a unit: its damage as the shot says,
      * through the same wound as Halo 1's */
     void hurt_by(Proxy& p, ObjectHitEvent const& hit)
@@ -430,9 +440,10 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         if(!status || status->maximum_body() <= 0.f || status->dead || status->invulnerable || forging(p, hit.target))
             return;
         bool const headshot = hit.head && hit.headshots;
-        wound(p, hit.target, *status, hit.amount * hit.power, 1.f, 1.f,
+        auto const killer = player_of(p, hit.shooter);
+        wound(p, hit.target, *status, hit.amount * hit.power * trait_scale(p, hit.target, killer), 1.f, 1.f,
               headshot ? flag_t::can_cause_headshots : flag_t::none, headshot, 0.f, hit.part, hit.head,
-              player_of(p, hit.shooter), hit.direction, hit.point);
+              killer, hit.direction, hit.point);
     }
 
     /* What a blow does once its amount and multipliers are known: the shield,
