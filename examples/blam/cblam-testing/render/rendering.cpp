@@ -2820,7 +2820,8 @@ struct MeshRenderer
                 {"source_cube_bc1"sv, 9},
                 bitm_cache
                     .template get_bucket<gfx::compat::texture_cube_array_t>(
-                        CompFmt(pix_fmt::BCn, comp_flags::BC1),
+                        etc2 ? CompFmt(pix_fmt::ETC2, typing::pixels::pix_flags::RGB)
+                             : CompFmt(pix_fmt::BCn, comp_flags::BC1),
                         blam::bitm::type_t::tex_cube)
                     .sampler});
         samplers.push_back(
