@@ -111,6 +111,26 @@ struct GameState : compo::SubsystemBase
     };
     std::vector<nav_point_t> nav_points;
 
+    /*! How the game type shows its objectives: the editor's order */
+    enum class indicator_t : libc_types::u8
+    {
+        tracker, /*!< Blips on the motion tracker */
+        nav_points,
+        none,
+    } indicator{indicator_t::nav_points};
+    bool friend_marks{true}; /*!< Teammates have a triangle over them */
+
+    /* Arrow names of markers that are not drawn over their spot */
+    static constexpr std::string_view on_tracker = "tracker";
+    static constexpr std::string_view hidden     = "hidden";
+
+    /*! The arrow an objective's marker takes, by the game type's indicator */
+    std::string objective_arrow(std::string_view arrow = "default") const
+    {
+        return std::string(
+            indicator == indicator_t::tracker ? on_tracker : indicator == indicator_t::none ? hidden : arrow);
+    }
+
     /*! Capture the flag: each team's flag (red 0, blue 1), and Oddball's
      *  ball (2). The authority keeps them; the rest is told whether each is
      *  taken and by whom */
