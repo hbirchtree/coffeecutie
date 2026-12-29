@@ -6078,7 +6078,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             game.hill_holder = sync.hill_holder;
             game.capture_blocked = sync.capture_blocked;
             game.no_tracker      = sync.no_tracker != 0;
-            game.unseen          = static_cast<GameState::unseen_t>(std::min<libc_types::u8>(sync.unseen, 2));
+            game.unseen          = static_cast<GameState::unseen_t>(std::min<libc_types::u8>(sync.unseen, 1));
             /* A client spawns its own players: with the server's variant's loadout */
             if(auto& setup = p.subsystem<GameSetup>(); setup.variant != sync.variant || (setup.custom && !sync.custom))
             {

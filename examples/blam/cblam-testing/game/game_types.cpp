@@ -118,12 +118,12 @@ std::vector<spinner_t> const spinners = {
     {"koth_moving_hill_spinner", 1, true, game_type_t::koth},
     {"koth_score_to_win_spinner", 1, true, game_type_t::koth}, /* 2 minutes */
     {"koth_team_play_spinner", 1, true, game_type_t::koth},
-    {"trait_with_ball_spinner", 0, false, game_type_t::oddball},
-    {"trait_without_ball_spinner", 0, false, game_type_t::oddball},
-    {"speed_with_ball_spinner", 0, false, game_type_t::oddball},
+    {"trait_with_ball_spinner", 0, true, game_type_t::oddball},
+    {"trait_without_ball_spinner", 0, true, game_type_t::oddball},
+    {"speed_with_ball_spinner", 0, true, game_type_t::oddball},
     {"ball_type_spinner", 0, true, game_type_t::oddball},
-    {"random_start_spinner", 1, false, game_type_t::oddball},
-    {"ball_spawn_count_spinner", 0, false, game_type_t::oddball},
+    {"random_start_spinner", 1, true, game_type_t::oddball},
+    {"ball_spawn_count_spinner", 0, true, game_type_t::oddball},
     {"score_to_win_spinner", 1, true, game_type_t::oddball}, /* 2 minutes */
     {"race_type_spinner", 0, true, game_type_t::race},
     {"team_scoring_spinner", 0, true, game_type_t::race},
@@ -213,9 +213,12 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
         break;
     case game_type_t::oddball:
         option("ball_type", v("ball_type_spinner"));
-        /* An invisible juggernaut is Stalker's unseen "it" */
-        if(juggernaut(def) && v("trait_with_ball_spinner") == 1)
-            option("unseen", 2);
+        option("ball_count", v("ball_spawn_count_spinner") + 1);
+        option("trait_with", v("trait_with_ball_spinner"));
+        option("trait_without", v("trait_without_ball_spinner"));
+        option("ball_speed", v("speed_with_ball_spinner"));
+        if(v("random_start_spinner") == yes)
+            option("random_start", 1);
         break;
     case game_type_t::race:
         if(v("race_type_spinner") == 2)
@@ -274,9 +277,9 @@ std::vector<std::string_view> not_played(game_type const& def)
         if((!spinner.type || spinner.type == def.type) && def.value(spinner.name) != spinner.fallback)
             if(!spinner.played)
                 out.push_back(spinner.name);
-    /* Some choices of played ones, and Stalker's invisible juggernaut */
-    if(juggernaut(def) && def.value("trait_with_ball_spinner") == 1)
-        std::erase(out, "trait_with_ball_spinner");
+    /* More than one ball to pick up */
+    if(def.type == game_type_t::oddball && def.value("ball_type_spinner") == 0 && def.value("ball_spawn_count_spinner") > 0)
+        out.push_back("ball_spawn_count_spinner");
     return out;
 }
 
