@@ -667,7 +667,12 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             dot.min          = at - Vecf2(half);
             dot.max          = at + Vecf2(half);
             Vecf4 const tint = b.objective ? blip_objective : b.foe ? blip_foe : blip_friend;
-            dot.color        = Vecf4(Vecf3(tint) * glow, 0.f);
+            /* The sweep lights an objective as it reaches it, never quite fading */
+            f32 const lit = !b.objective ? glow
+                                         : std::max(std::exp(-blip_decay * glm::fract(sensor.phase - glm::distance(at, centre) *
+                                                                                      sensor_ring / radius)),
+                                                    objective_glow);
+            dot.color     = Vecf4(Vecf3(tint) * lit, 0.f);
             m_view->sprites.push_back(dot);
         }
     }
@@ -831,7 +836,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     static constexpr f32   sensor_speed = .5f;  /* wu/s, slower goes unseen */
     static constexpr f32   blip_unit    = 5.f;  /* HUD px */
     static constexpr f32   blip_vehicle = 8.f;
-    static constexpr f32   objective_rim = .73f; /* of the range, where far objectives stay */
+    static constexpr f32   objective_rim = .755f; /* of the range, where far objectives stay */
+    static constexpr f32   objective_glow = .4f;
     static inline Vecf4 const blip_objective{.85f, .9f, 1.f, 1.f};
     static inline Vecf4 const blip_foe{1.f, .15f, .1f, 1.f};
     static inline Vecf4 const blip_friend{1.f, .9f, .2f, 1.f};
