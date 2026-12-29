@@ -1,4 +1,5 @@
 #include "combat/damage.h"
+#include "combat/breakage.h"
 #include "game/random.h"
 
 #include "loading/blam_files.h"
@@ -118,6 +119,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             m_gone.clear();
             m_destroyed.clear();
             m_broods.clear();
+            m_breakage.clear();
         }
         /* Looked up each frame: a map loading in replaces what a cached
          * pointer saw */
@@ -162,6 +164,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                     hurt_by(p, hit);
             for(auto const& area : areas)
                 splash(p, area);
+            m_breakage.tick(p, dt);
             for(auto const& s : struck)
                 run_down(p, s);
             for(auto const& respawn : respawns)
@@ -445,9 +448,10 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     }
 
     /* Another game's shot landing on a unit: its damage as the shot says,
-     * through the same wound as Halo 1's */
+     * through the same wound as Halo 1's; or on something that breaks */
     void hurt_by(Proxy& p, ObjectHitEvent const& hit)
     {
+        m_breakage.harm(p, hit.target, hit.amount * hit.power, hit.kind, material_of(p, hit.target, hit.part), false, hit.shooter);
         auto* status = p.template get<BipedStatus>(hit.target);
         if(!status || status->maximum_body() <= 0.f || status->dead || status->invulnerable || forging(p, hit.target))
             return;
@@ -700,6 +704,16 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             wound(p, unit, *status, area.amount * scale * area.power, shield, body, flags_of(area.kind), false, 0.f, -1, false,
                   player_of(p, area.shooter), centre - area.position, area.position);
         });
+        for(auto ent : p.template select<Model>())
+        {
+            auto const& model = ent.template get<Model>();
+            f32 const   d     = model.breakage ? glm::distance(model.position, area.position) : area.radius.y;
+            if(d >= area.radius.y || shielded(p, area.position, model.position, ent.id()))
+                continue;
+            f32 const inner = std::min(area.radius.x, area.radius.y);
+            f32 const scale = d <= inner ? 1.f : 1.f - (d - inner) / std::max(area.radius.y - inner, 1e-3f);
+            m_breakage.harm(p, ent.id(), area.amount * scale * area.power, area.kind, -1, true, area.shooter);
+        }
     }
 
     /* Units a blast at `at` reaches past the level's cover, each with how
@@ -1994,6 +2008,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         u32            like{0};
     };
 
+    BreakageRunner             m_breakage;
     std::unique_ptr<TickQueue> m_ticks;
     std::shared_ptr<GameEventBus::queue_type<ObjectHitEvent>>    m_hit_queue;
     std::shared_ptr<GameEventBus::queue_type<AreaDamageEvent>>   m_area_queue;

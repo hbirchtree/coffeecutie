@@ -63,6 +63,17 @@ enum class output_modifier_t : u8
     times,
 };
 
+/*! What the game knows of a property's function beforehand */
+enum class property_flags_t : u8
+{
+    none     = 0x0,
+    zero     = 0x8,
+    one      = 0x10,
+    constant = 0x20,
+    /* TODO: bits unknown */
+};
+C_FLAGS(property_flags_t, u8);
+
 /*! A property: a mapping function of an input, between its range,
  * optionally added to or times another input */
 template<typename Input>
@@ -74,7 +85,7 @@ struct property_t
     Input             modifier_input;
     data_reference    function;
     be<f32>           constant; /*!< The value when it does not vary */
-    u8                runtime_flags; /* TODO: bits unknown */
+    property_flags_t  runtime_flags;
     u8                unknown_0;
     be<i16>           unknown_1;
 
@@ -429,12 +440,17 @@ struct particle_t
     be<f32>                 curvature;
     std::array<be<f32>, 5>  fades_and_blur; /*!< Angle fade, motion blur scales */
     render_method_t         method;
-    std::array<u8, 0xE4>    unknown_1; /*!< Properties, runtime */
+    particle_property_t     aspect_ratio;
+    particle_property_t     color;
+    particle_property_t     intensity;
+    particle_property_t     alpha;
+    std::array<u8, 0x64>    unknown_1; /*!< Animation, runtime */
     tag_reference<>         model;     /*!< pmdf, for model particles */
 };
 
 static_assert(offsetof(particle_t, billboard) == 0x14);
 static_assert(offsetof(particle_t, method) == 0x3C);
+static_assert(offsetof(particle_t, alpha) == 0xDC);
 static_assert(offsetof(particle_t, model) == 0x160);
 
 /*! particle model ("pmdf"): geometry each model particle draws */

@@ -322,6 +322,8 @@ struct Model
     bool litter{false};
     /*! A breakable object's body left; a vehicle at 0 is a wreck */
     libc_types::f32 body{1.f};
+    /*! Halo 2/3: how it breaks, null when it does not */
+    std::shared_ptr<blam::breakage_t const> breakage;
 
     /*! Active camouflage: drawn as a refraction of what is behind it */
     bool camouflaged{false};

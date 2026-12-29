@@ -302,6 +302,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_model_views.clear();
         m_unit_clips.clear();
         m_damage_table = nullptr;
+        m_breakages.clear();
         m_side_maps.clear();
         m_side_files.clear();
         m_zone_masks.clear();
@@ -735,6 +736,12 @@ struct H3MapLoader : compo::SubsystemBase
                 load_effect_particles(*effect);
             }
         }
+        for(auto const& [_, breakage] : m_breakages)
+            world::each_effect(breakage.get(), [&](blam::breakage_t::effect_t const& effect) {
+                for(u32 const sound : effect.sounds)
+                    impacts += ensure_sound(el::tag_reference<>::of(blam::tag_class_t::snd, sound)) != 0;
+                load_effect_particles(el::tag_reference<>::of(blam::tag_class_t::effe, effect.tag));
+            });
         cDebug("H3: {} weapon firing sounds, {} impact sounds", count, impacts);
         cDebug("H3: {} impact particle systems, {} decals, {} looks", m_scene.particles.systems.size(), m_scene.particles.decals.size(), m_scene.particles.looks.size());
     }
@@ -989,7 +996,9 @@ struct H3MapLoader : compo::SubsystemBase
         bool const model = style == el::particle_billboard_t::world || style == el::particle_billboard_t::velocity_horizontal;
         if(model)
             look.model = particle_model(particle->model);
-        look.hidden = look.hidden || (model && look.model < 0);
+        /* Never seen: it carries what trails behind it (an explosion's ejecta) */
+        bool const clear = stl_types::any_flag_of(particle->alpha.runtime_flags, el::property_flags_t::zero);
+        look.hidden      = look.hidden || clear || (model && look.model < 0);
         look.stretch     = particle->fades_and_blur[2].value();
         u32 const index = static_cast<u32>(m_scene.particles.looks.size());
         m_scene.particles.looks.push_back(std::move(look));
@@ -2195,6 +2204,8 @@ struct H3MapLoader : compo::SubsystemBase
                 physics->sleeping = enum_helpers::feval(
                     object.placement_flags.value(), el::placement_flags_t::create_at_rest);
                 u64 const id = place_moving(view, model, lit, position, q, scale, std::move(*physics), unit, object.variant);
+                if(object_ref && object_ref->matches(blam::tag_class_t::bloc))
+                    m_container.get<Model>(id)->breakage = breakage_for(view, *object_ref);
                 if(item && object_ref)
                     lay(id);
                 moving++;
@@ -2808,6 +2819,16 @@ struct H3MapLoader : compo::SubsystemBase
     }
 
     /* What a unit wears, against this map's damage table */
+    std::shared_ptr<blam::breakage_t const> breakage_for(el::object_view const& view, el::tag_reference<> const& object)
+    {
+        auto [it, fresh] = m_breakages.try_emplace(object.tag_id.value());
+        if(!m_damage_table)
+            m_damage_table = el::damage_table(*m_map);
+        if(fresh && view.object)
+            it->second = breakage(*view.object.data, *m_map, m_damage_table, MapGameEvent::halo3);
+        return it->second;
+    }
+
     std::shared_ptr<blam::unit_armor_t const> armor_of(el::object_view const& view)
     {
         if(!m_damage_table)
@@ -4719,6 +4740,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
+    std::unordered_map<u32, std::shared_ptr<blam::breakage_t const>> m_breakages; /*!< By object tag */
     time_point           m_last_think{};
     bool                 m_allied{false}; /*!< This load's allegiances set */
     std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */

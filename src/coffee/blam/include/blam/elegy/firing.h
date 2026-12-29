@@ -250,22 +250,38 @@ inline std::shared_ptr<damage_table_t const> damage_table(map_container const& m
     return globals ? damage_table_of(map, *globals.data) : nullptr;
 }
 
-/*! What a projectile's detonation does around where it lands */
-struct detonation_t
+/*! What a damage effect does around where it goes off, none without a radius */
+inline std::optional<detonation_t> blast_of(tag_reference<> const& damage, map_container const& map)
 {
-    Vecf2 radius{0.f}; /*!< Full damage within x, none past y */
-    Vecf2 damage{0.f}; /*!< At the core, its range */
-    f32   push{0.f};   /*!< Speed it throws things at */
-    damage_kind_t kind;
-};
+    auto const jpt = map.get<damage_effect_t>(damage);
+    if(!jpt || jpt->radius.value().y <= 0.f)
+        return std::nullopt;
+    return detonation_t{jpt->radius.value(), jpt->damage_upper_bound.value(), jpt->instantaneous_acceleration.value(), damage_kind_of(*jpt.data)};
+}
 
 /*! The barrel's projectile's detonation damage, none when it only hurts what it strikes */
 inline std::optional<detonation_t> detonation(projectile_t const& p, map_container const& map)
 {
-    auto const jpt        = map.get<damage_effect_t>(p.detonation_damage);
-    if(!jpt || jpt->radius.value().y <= 0.f)
-        return std::nullopt;
-    return detonation_t{jpt->radius.value(), jpt->damage_upper_bound.value(), jpt->instantaneous_acceleration.value(), damage_kind_of(*jpt.data)};
+    return blast_of(p.detonation_damage, map);
+}
+
+inline std::optional<detonation_t> response_blast(model_damage_response_t const& response, map_container const& map)
+{
+    return blast_of(response.transition_damage, map);
+}
+
+inline std::array<tag_reference<> const*, 2> response_effects(model_damage_response_t const& response)
+{
+    return {&response.generic_transition_effect, &response.specific_transition_effect};
+}
+
+/*! How an object breaks, null when it does not */
+inline std::shared_ptr<breakage_t const> breakage(
+    object_t const& object, map_container const& map, std::shared_ptr<damage_table_t const> const& table, u16 game)
+{
+    auto const model = map.get<model_t>(object.model);
+    auto const info  = model ? map.span(model->damage_info) : Span<model_damage_info_t const>();
+    return info.empty() ? nullptr : breakage_of(map, info[0], unit_armor(object, map, table), game);
 }
 
 /*! How fast the barrel's projectile flies, world units a second; 0 when it

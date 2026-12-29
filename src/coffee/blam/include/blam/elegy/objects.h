@@ -917,12 +917,39 @@ static_assert(offsetof(light_t, gel) == 0x60);
 static_assert(offsetof(light_t, lens_flare) == 0x84);
 
 /*! A model's damage info, as far as how much it takes */
+struct model_damage_response_t
+{
+    be<damage_response_type_t>  type;
+    be<u16>                     constraint_damage;
+    string_id                   constraint;
+    be<damage_response_flags_t> flags;
+    be<f32>                     damage_threshold; /*!< Of the section left, 1 = unhurt */
+    tag_reference<>             generic_transition_effect;
+    tag_reference<>             specific_transition_effect;
+    tag_reference<>             transition_damage;
+    string_id                   region;
+    be<u16>                     new_state;
+    be<i16>                     runtime_region;
+    std::array<u8, 0x18>        unknown_0; /*!< Second region, markers, custom behaviour */
+    be<f32>                     delay; /*!< s */
+    tag_reference<>             delay_effect;
+    string_id                   delay_marker;
+    string_id                   ejecting_seat;
+    be<f32>                     skip_fraction;
+    string_id                   destroyed_child_marker;
+    be<f32>                     total_damage_threshold;
+};
+
+static_assert(offsetof(model_damage_response_t, delay) == 0x60);
+static_assert(sizeof(model_damage_response_t) == 0x88);
+
 struct model_damage_section_t
 {
-    string_id                  name;
-    be<damage_section_flags_t> flags;
-    be<f32>                    vitality_percentage;
-    std::array<u8, 0x38>       unknown_0; /*!< Responses, resurrection */
+    string_id                          name;
+    be<damage_section_flags_t>         flags;
+    be<f32>                            vitality_percentage;
+    tag_block<model_damage_response_t> responses;
+    std::array<u8, 0x2C>               unknown_0; /*!< Recharge, resurrection */
 };
 
 static_assert(sizeof(model_damage_section_t) == 0x44);

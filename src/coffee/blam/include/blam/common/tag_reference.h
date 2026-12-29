@@ -37,6 +37,15 @@ template<typename V, tag_class_t... Classes>
 struct alignas(4) tag_reference
     : tagref_storage<typename V::block_layout, Classes...>
 {
+    /*! A reference to a tag known by its class and handle */
+    static tag_reference of(tag_class_t cls, libc_types::u32 id)
+    {
+        tag_reference out{};
+        out.tag_class = decltype(out.tag_class)::of(cls);
+        out.tag_id    = decltype(out.tag_id)::of(id);
+        return out;
+    }
+
     inline tag_class_t class_id() const
     {
         return this->tag_class.id();

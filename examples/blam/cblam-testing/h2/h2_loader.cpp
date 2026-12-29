@@ -813,6 +813,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_indices.clear();
         m_material_index.clear();
         m_placed.clear();
+        m_breakages.clear();
         m_textures.clear();
         m_cubes.clear();
         m_buckets.clear();
@@ -2062,6 +2063,12 @@ struct H2MapLoader : compo::SubsystemBase
                 load_effect_particles(map, pool, *effect);
             }
         }
+        for(auto const& [_, breakage] : m_breakages)
+            world::each_effect(breakage.get(), [&](blam::breakage_t::effect_t const& effect) {
+                for(u32 const sound : effect.sounds)
+                    impacts += load(dim::tag_reference<>::of(blam::tag_class_t::snd, sound));
+                load_effect_particles(map, pool, dim::tag_reference<>::of(blam::tag_class_t::effe, effect.tag));
+            });
         cDebug("H2: {} weapon firing sounds, {} impact sounds", count, impacts);
         cDebug("H2: {} impact particle systems, {} decals, {} looks", m_scene.particles.systems.size(), m_scene.particles.decals.size(), m_scene.particles.looks.size());
     }
@@ -3412,6 +3419,15 @@ struct H2MapLoader : compo::SubsystemBase
         return out;
     }
 
+    template<typename V>
+    std::shared_ptr<blam::breakage_t const> breakage_for(dim::map_container<V> const& map, dim::tag_reference<> const& object)
+    {
+        auto [it, fresh] = m_breakages.try_emplace(object.tag_id.value());
+        if(auto const view = dim::object_view::of(map, object); fresh && view.object)
+            it->second = breakage(*view.object, map, m_damage_table, MapGameEvent::halo2);
+        return it->second;
+    }
+
     /* Every placement block of the scenario, then the multiplayer item and
      * vehicle spawns */
     template<typename V>
@@ -3589,6 +3605,8 @@ struct H2MapLoader : compo::SubsystemBase
                 model.rotation = q;
                 model.update_matrix();
                 ref.template get<ObjectPhysics>() = std::move(*physics);
+                if(object_tag && object_tag->matches(blam::tag_class_t::bloc))
+                    model.breakage = breakage_for(map, *object);
                 m_scene.moving_objects.push_back(ref.id());
                 if(object_tag && (object_tag->matches(blam::tag_class_t::weap) || object_tag->matches(blam::tag_class_t::eqip)))
                     m_container.subsystem_cast<world::GameItems>().lay(
@@ -5001,6 +5019,7 @@ struct H2MapLoader : compo::SubsystemBase
     std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
+    std::unordered_map<u32, std::shared_ptr<blam::breakage_t const>> m_breakages; /*!< By object tag */
     std::unordered_map<
         u16,
         std::pair<std::shared_ptr<gfx::texture_cube_t>, std::shared_ptr<gfx::sampler_t>>>
