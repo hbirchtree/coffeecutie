@@ -1454,7 +1454,9 @@ vec4 shader_model(in Material mat)
 #if USE_MODEL_SHADERS == 1
         if(src >= 0 && src < 4)
         {
-            uint own = matrices.data[frag.instanceId].change_colors[src];
+            /* Adreno 540 reads [0] for any variable index into a block's vector */
+            uvec4 colors = matrices.data[frag.instanceId].change_colors;
+            uint  own    = src == 0 ? colors.x : src == 1 ? colors.y : src == 2 ? colors.z : colors.w;
             if((own >> 24) != 0u)
                 primary_change_color.rgb = vec3(
                     float(own & 0xffu), float((own >> 8) & 0xffu), float((own >> 16) & 0xffu)) / 255.0;
