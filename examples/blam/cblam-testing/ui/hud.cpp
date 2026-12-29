@@ -1120,10 +1120,16 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     /* Who a spectator follows, and the button to follow another */
     void watched(Proxy& p, PlayerCamera const& cam, Vecf2 window)
     {
-        f32 const      scale = window.y / HudScene::height;
-        std::u16string text  = u"%y-button Follow a player";
+        std::u16string text = u"%y-button Follow a player";
         if(cam.watched >= 0)
             text = wide(name_of(p, static_cast<u32>(cam.watched))) + u"   %y-button Next player";
+        prompt(p, std::move(text), window);
+    }
+
+    /* A line at the bottom of the view, for those without a HUD */
+    static void prompt(Proxy& p, std::u16string text, Vecf2 window)
+    {
+        f32 const scale = window.y / HudScene::height;
         p.template subsystem<ScreenText>().lines.push_back({
             .text     = std::move(text),
             .baseline = {window.x * .5f, window.y - 24.f * scale},
@@ -2478,8 +2484,11 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                     m_view  = &out;
                     m_width = out.width;
                     kill_feed(p, *info);
-                    if(info->permissions.spectator)
+                    if(info->permissions.spectator || cam->spectating)
                         watched(p, *cam, screen);
+                    else if(status && status->dead && info->mode.physics &&
+                            p.template subsystem<GameState>().kind == GameState::kind_t::multiplayer)
+                        prompt(p, u"%a-button Spectate", screen);
                 }
                 continue;
             }

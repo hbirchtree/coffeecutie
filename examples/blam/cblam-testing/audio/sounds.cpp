@@ -758,7 +758,7 @@ struct SoundSystem
             auto const& cached   = cam.camera_.cached;
             auto&       listener = snd.listener();
             /* Cutscenes are heard from where they are seen */
-            listener_pos = cam.cinematic ? cam.drawn_eye : cam.camera.position;
+            listener_pos = cam.cinematic ? cam.drawn_eye : cam.seen_from();
             has_listener = true;
             listener.template set_property<oaf::listener_property::position>(
                 listener_pos);

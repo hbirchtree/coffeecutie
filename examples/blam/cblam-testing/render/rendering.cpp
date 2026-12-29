@@ -127,7 +127,7 @@ template<class Proxy>
 static bool clear_of_body(Proxy& p, u64 entity)
 {
     auto const* cam = p.template get<PlayerCamera>(entity);
-    return !cam || glm::length(cam->view_offset) >= .5f;
+    return !cam || cam->spectating || glm::length(cam->view_offset) >= .5f;
 }
 
 /* Instances a bucket may hold: what one uniform block window holds, less
@@ -4733,7 +4733,7 @@ struct LegacyMeshRenderer
             .bitm      = &bitm_cache,
             .shaders   = &shader_cache,
             .camera    = cam.matrix,
-            .eye       = cam.camera.position,
+            .eye       = cam.seen_from(),
             .time      = time,
         };
         legacy_materials::world_lighting(frame, resources.world);
