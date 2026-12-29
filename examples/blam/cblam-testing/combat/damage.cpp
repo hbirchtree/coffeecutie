@@ -412,9 +412,13 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             }
         }
         amount *= trait_scale(p, unit, killer);
-        /* A variant's player health: as much more for the body to take */
+        /* A variant's player health: as much more for the body and the shield to take */
         if(p.template get<PlayerInfo>(unit))
-            body_mult /= std::max(p.template subsystem<GameState>().player_health, .01f);
+        {
+            f32 const health = std::max(p.template subsystem<GameState>().player_health, .01f);
+            body_mult /= health;
+            shield_mult /= health;
+        }
         /* A spent arm shield is down: what struck it reaches the body */
         if(body_mult <= 0.f && status->shield <= 0.f)
             body_mult = 1.f;

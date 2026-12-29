@@ -62,9 +62,9 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
         auto&       state = p.template subsystem<GameState>();
         if(m_load_generation != files.load_generation)
             begin(state, files);
-        else if(m_flags_revision != files.flags_revision)
+        else if(m_flags_revision != files.flags_revision || m_assault != state.assault)
         {
-            /* Forge moved a base: a flag at home goes along */
+            /* Forge moved a base, or the game type swapped them: a flag at home goes along */
             auto const before = state.flags;
             bases(state, files);
             for(size_t team = 0; team < GameState::ball; team++)
@@ -118,12 +118,14 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
     void bases(GameState& state, BlamFiles<halo_version> const& files)
     {
         m_flags_revision = files.flags_revision;
+        m_assault        = state.assault;
         m_ball_spawns.clear();
         using type_t = blam::scn::multiplayer_flag::flag_type_t;
         for(auto const& flag : files.netgame_flags)
             if(flag.type == type_t::ctf_flag && flag.team_index < state.flags.size())
             {
-                auto& kept  = state.flags[flag.team_index];
+                auto const team = flag.team_index < GameState::ball && state.assault ? 1 - flag.team_index : flag.team_index;
+                auto&      kept = state.flags[team];
                 kept.base   = flag.pos;
                 kept.placed = true;
             } else if(flag.type == type_t::oddball_spawn)
@@ -443,6 +445,7 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
     std::array<Vecf3, 3>                                        m_last_seen{};
     std::set<std::pair<size_t, u32>>                            m_touching;
     std::array<i32, 3>                                          m_released{-1, -1, -1}; /*!< Let go of it, still in reach */
+    bool                                                        m_assault{false};
     std::vector<Vecf3>                                          m_ball_spawns;
     std::set<u64>                                               m_arming; /*!< Infected handed their ball */
     std::mt19937                                                m_random{std::random_device{}()};

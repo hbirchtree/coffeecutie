@@ -173,6 +173,8 @@ struct GameState : compo::SubsystemBase
         slow,
         fast,
     } ball_speed{ball_speed_t::normal};
+    bool assault{false};     /*!< Capture the flag: the flags stand in each other's bases */
+    bool infinite_grenades{false};
     bool random_ball{false}; /*!< The ball starts at any of its spawns, not the first */
 
     /*! Carries the ball, or is it */

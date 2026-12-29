@@ -1930,7 +1930,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(auto const* type = grenade_of(kinds[equip.grenade].equip))
             {
                 state.queued = 0.f;
-                kinds[equip.grenade].left--;
+                if(!p.template subsystem<GameState>().infinite_grenades)
+                    kinds[equip.grenade].left--;
                 state.projectile = type->projectile;
                 state.windup     = release_time(p, player);
                 state.recover    = state.windup + throw_recovery;

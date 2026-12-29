@@ -127,6 +127,9 @@ struct MultiplayerController
         };
         state.trait_with    = static_cast<GameState::trait_t>(choice("trait_with", 3));
         state.trait_without = static_cast<GameState::trait_t>(choice("trait_without", 3));
+        state.assault       = choice("assault", 1) != 0;
+        /* Only for up to four, as the editor says */
+        state.infinite_grenades = choice("infinite_grenades", 1) != 0 && state.players.size() <= 4;
         state.random_ball   = choice("random_start", 1) != 0;
         state.ball_speed    = static_cast<GameState::ball_speed_t>(choice("ball_speed", 2));
         if(replica)
