@@ -365,18 +365,32 @@ struct alignas(4) pixel_constant_t
 
 static_assert(sizeof(pixel_constant_t) == 4);
 
+/*! What drives a bitmap index, transform or colour as the game runs */
+struct alignas(4) shader_overlay_t
+{
+    string_id      input; /*!< An object's function, e.g. primary_ammunition_ones */
+    string_id      range;
+    f32            period;
+    tag_block<u8>  function;
+};
+
+static_assert(sizeof(shader_overlay_t) == 0x14);
+
 struct alignas(4) shader_properties_t
 {
     tag_index<tag_class_t::stem>   shader_template;
     tag_block<shader_map_t>     bitmaps;
     tag_block<pixel_constant_t> pixel_constants;
     tag_block<vec4_t>           tiling; /* vertex constants, xy = uv scale */
-    u8                          unknown_1[96];
+    u8                          unknown_1[0x20];
+    tag_block<shader_overlay_t> overlays;
+    u8                          unknown_2[0x38];
 };
 
 static_assert(offsetof(shader_properties_t, pixel_constants) == 0x0C);
 
 static_assert(offsetof(shader_properties_t, tiling) == 0x14);
+static_assert(offsetof(shader_properties_t, overlays) == 0x3C);
 static_assert(sizeof(shader_properties_t) == 124);
 
 /*! shad tag body prefix (Xbox: the authoring-time parameter block is

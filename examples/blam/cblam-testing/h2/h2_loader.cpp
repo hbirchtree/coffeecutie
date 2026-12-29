@@ -278,6 +278,51 @@ struct H2MapLoader : compo::SubsystemBase
 
     /* Held weapons follow their units' hands as they are posed; a unit that
      * dies lets go of its weapon */
+    /* The counters on the first seat's weapon */
+    void count_rounds()
+    {
+        if(m_counters.empty())
+            return;
+        for(auto e : m_container.select<PlayerInfo, BipedEquipment>())
+        {
+            if(!world::is_local_seat(e.get<PlayerInfo>()))
+                continue;
+            u32 const loaded = e.get<BipedEquipment>().weapons[0].rounds_loaded;
+            for(size_t const m : m_counters)
+            {
+                auto&       mat   = m_scene.materials[m];
+                auto const& digit = mat.digits[(loaded / mat.digit_place) % mat.digits.size()];
+                mat.texture       = digit.texture;
+                mat.sampler       = digit.sampler;
+            }
+            break;
+        }
+    }
+
+    /* A shader counting rounds: a bitmap for each digit */
+    template<typename V>
+    void load_digits(
+        dim::map_container<V> const& map,
+        dim::raw_pool const&         pool,
+        geo::shad_header_t const&    shad,
+        dim::tag_t const*            bitmap,
+        Material&                    mat)
+    {
+        for(auto const& properties : map.span(shad.properties))
+            for(auto const& overlay : map.span(properties.overlays))
+            {
+                auto const input = map.string(overlay.input);
+                mat.digit_place  = input == "primary_ammunition_ones"   ? 1
+                                   : input == "primary_ammunition_tens" ? 10
+                                                                        : mat.digit_place;
+            }
+        for(size_t i = 0; mat.digit_place && bitmap && i < 10; i++)
+            if(auto digit = texture_for(map, pool, bitmap, i))
+                mat.digits.push_back(*digit);
+        if(mat.digits.size() != 10)
+            mat.digits.clear();
+    }
+
     void carry_weapons(time_point const& now)
     {
         f32 const seconds = world::pose_seconds(now);
@@ -417,6 +462,7 @@ struct H2MapLoader : compo::SubsystemBase
     void start_frame(ContainerProxy&, time_point const& now) override
     {
         carry_weapons(now);
+        count_rounds();
         pose_bodies(now);
         spawn_drops();
         spawn_launches();
@@ -746,6 +792,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_scene.particles.clear();
         m_particle_looks.clear();
         m_container.subsystem_cast<world::GameItems>().items.clear();
+        m_counters.clear();
         m_scene.moving_objects.clear();
         m_posed_bodies.clear();
         m_scene.spawned_lights.clear();
@@ -4125,6 +4172,7 @@ struct H2MapLoader : compo::SubsystemBase
                 mat.texture = tex->texture;
                 mat.sampler = tex->sampler;
             }
+            load_digits(map, pool, *shad, bitm_tag, mat);
             /* Detail layers, by usage: a plain detail map, or two blended by
              * the base map's alpha */
             if(auto d1 = base.layer("blend_detail_map_1"),
@@ -4207,6 +4255,8 @@ struct H2MapLoader : compo::SubsystemBase
         /* Everything after the inserted slot moved by one: only the
          * fallback, which holds no cached index */
         m_material_index.emplace(key, idx);
+        if(!m_scene.materials[static_cast<size_t>(idx)].digits.empty())
+            m_counters.push_back(static_cast<size_t>(idx));
         return idx;
     }
 
@@ -4767,8 +4817,9 @@ struct H2MapLoader : compo::SubsystemBase
     std::shared_ptr<comp_app::FileMapper::FetchSet> m_fetch; /* The files on their way in */
     bool                        m_scripted_shown{false};
     std::vector<std::string> m_font_table;
-    std::vector<std::pair<std::string, std::shared_ptr<comp_app::FileMapper::Resource>>>
-        m_font_files;
+    std::vector<size_t>      m_counters; /* Materials that count rounds */
+    using font_file_t = std::pair<std::string, std::shared_ptr<comp_app::FileMapper::Resource>>;
+    std::vector<font_file_t> m_font_files;
 
     std::vector<Vertex>              m_vertices;
     std::vector<u16>                 m_indices;
