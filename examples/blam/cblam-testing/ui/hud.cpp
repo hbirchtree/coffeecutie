@@ -477,7 +477,10 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         }
         if(shown.health)
             health_panel(hud, watch, health, blink.health);
-        if(!shown.motion_sensor || p.template subsystem<GameState>().no_tracker)
+        /* Without players on it, it still shows the objectives of a game type
+         * that has them there */
+        auto const& game = p.template subsystem<GameState>();
+        if(!shown.motion_sensor || (game.no_tracker && game.indicator != GameState::indicator_t::tracker))
             return;
         /* The motion sensor keeps to the bottom left */
         background(anchor_t::bottom_left, hud.motion_sensor_background, blink.motion_sensor);
@@ -552,8 +555,25 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                     return pl.team;
             return -1;
         }();
+        /* Objectives show wherever they are, at the rim when out of range */
+        for(auto const& nav : game.nav_points)
+        {
+            if(nav.arrow != GameState::on_tracker || !meant_for(game, nav, *info))
+                continue;
+            Vecf3 at = nav.position;
+            if(nav.object || nav.unit >= 0 || nav.net)
+            {
+                auto const* model = p.template get<Model>(marked(p, nav));
+                if(!model)
+                    continue;
+                at = model->position;
+            }
+            sensor.blips.push_back({.at = Vecf2(at), .vehicle = false, .foe = false, .objective = true});
+        }
         for(auto ent : p.template select<Model>())
         {
+            if(game.no_tracker)
+                break;
             if(ent.id() == self || ent.id() == info->riding.vehicle)
                 continue;
             auto const& model = ent.template get<Model>();
@@ -600,6 +620,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             Vecf2 at; /*!< World position when the sweep lit it */
             bool  vehicle;
             bool  foe;
+            bool  objective{false};
         };
         f32                 phase{1.f}; /*!< Through the sweep, 0..1 */
         std::vector<blip_t> blips;
@@ -634,18 +655,34 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         f32 const glow = std::exp(-blip_decay * sensor.phase);
         for(auto const& b : sensor.blips)
         {
-            Vecf2 const rel = b.at - Vecf2(eye);
-            if(glm::length(rel) > range)
+            Vecf2     rel = b.at - Vecf2(eye);
+            f32 const far = glm::length(rel);
+            if(b.objective && far > range * objective_rim)
+                rel *= range * objective_rim / far;
+            else if(far > range)
                 continue;
             Vecf2 const at   = centre + Vecf2(glm::dot(rel, right), -glm::dot(rel, forward)) * (radius / range);
             f32 const   half = (b.vehicle ? blip_vehicle : blip_unit) * .5f;
             auto        dot  = blip.sprite;
             dot.min          = at - Vecf2(half);
             dot.max          = at + Vecf2(half);
-            Vecf4 const tint = b.foe ? blip_foe : blip_friend;
+            Vecf4 const tint = b.objective ? blip_objective : b.foe ? blip_foe : blip_friend;
             dot.color        = Vecf4(Vecf3(tint) * glow, 0.f);
             m_view->sprites.push_back(dot);
         }
+    }
+
+    static bool meant_for(GameState const& game, GameState::nav_point_t const& nav, PlayerInfo const& info)
+    {
+        /* Players are all of the player team to the scripts */
+        if(nav.player >= 0 ? nav.player != static_cast<i32>(info.player_idx)
+                           : nav.team != static_cast<i16>(blam::scn::unit::team_t::player))
+            return false;
+        if(nav.mp_team >= 0)
+            if(auto const* mine = game.player(info.player_idx); !mine || mine->team != nav.mp_team)
+                return false;
+        /* Not over one's own head: a flag carrier's marker is for the team */
+        return nav.unit != static_cast<i32>(info.player_idx);
     }
 
     /* The scripts' nav points this player is shown: the waypoint arrow over
@@ -653,7 +690,6 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
      * it */
     void nav_points(Proxy& p, PlayerInfo const& info, PlayerCamera const& cam)
     {
-        using team_t  = blam::scn::unit::team_t;
         using flags_t = blam::hud_globals::waypoint_arrow_t::flags_t;
         auto const& game = p.template subsystem<GameState>();
         auto const& navs = game.nav_points;
@@ -667,15 +703,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         Vecf2 const hi{m_width - inset.w, HudScene::height - inset.y};
         for(auto const& nav : navs)
         {
-            /* Players are all of the player team to the scripts */
-            if(nav.player >= 0 ? nav.player != static_cast<i32>(info.player_idx)
-                               : nav.team != static_cast<i16>(team_t::player))
-                continue;
-            if(nav.mp_team >= 0)
-                if(auto const* mine = game.player(info.player_idx); !mine || mine->team != nav.mp_team)
-                    continue;
-            /* Not over one's own head: a flag carrier's marker is for the team */
-            if(nav.unit == static_cast<i32>(info.player_idx))
+            if(nav.arrow == GameState::on_tracker || nav.arrow == GameState::hidden || !meant_for(game, nav, info))
                 continue;
             auto const* arrow = [&]() -> blam::hud_globals::waypoint_arrow_t const* {
                 for(auto const& a : arrows.value())
@@ -737,7 +765,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     {
         auto const& game = p.template subsystem<GameState>();
         auto const* mine = game.player(info.player_idx);
-        if(game.kind != GameState::kind_t::multiplayer || !game.teams || !mine || mine->team < 0 || !m_hudg)
+        if(game.kind != GameState::kind_t::multiplayer || !game.teams || !game.friend_marks || !mine || mine->team < 0 ||
+           !m_hudg)
             return;
         auto arrows = m_hudg->waypoint_arrows.data(*m_magic);
         if(!arrows.has_value() || arrows.value().empty())
@@ -802,6 +831,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     static constexpr f32   sensor_speed = .5f;  /* wu/s, slower goes unseen */
     static constexpr f32   blip_unit    = 5.f;  /* HUD px */
     static constexpr f32   blip_vehicle = 8.f;
+    static constexpr f32   objective_rim = .73f; /* of the range, where far objectives stay */
+    static inline Vecf4 const blip_objective{.85f, .9f, 1.f, 1.f};
     static inline Vecf4 const blip_foe{1.f, .15f, .1f, 1.f};
     static inline Vecf4 const blip_friend{1.f, .9f, .2f, 1.f};
     static constexpr f32   sweep_seconds = 1.f;  /* one sweep, and a blip's life */

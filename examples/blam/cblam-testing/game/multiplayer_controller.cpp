@@ -119,6 +119,9 @@ struct MultiplayerController
         auto const& setup  = p.template subsystem<GameSetup>();
         state.death_bonus  = option_of(setup, "death_bonus") != 0.f;
         state.kill_penalty = option_of(setup, "kill_penalty") != 0.f;
+        state.indicator    = static_cast<GameState::indicator_t>(
+            std::clamp(static_cast<i32>(option_of(setup, "indicator", 1.f)), 0, 2));
+        state.friend_marks = option_of(setup, "friend_marks", 1.f) != 0.f;
         if(replica)
             return;
         for(auto const& kill : kills)
@@ -172,7 +175,6 @@ struct MultiplayerController
         m_rally             = option("rally") != 0.f;
         state.unseen     = static_cast<GameState::unseen_t>(std::clamp(static_cast<i32>(option("unseen")), 0, 2));
         state.shields    = option("shields", 1.f) != 0.f;
-        m_nav_points      = option("indicator", 1.f) == 1.f;
         m_suicide_penalty = option("suicide_penalty", penalty_delay);
         m_growth          = option("respawn_growth");
         m_odd_man_out     = option("odd_man_out") != 0.f;
@@ -260,10 +262,10 @@ struct MultiplayerController
                 next_target(state, player.player_idx);
             }
             auto const now = m_targets.find(player.player_idx);
-            if(!m_nav_points || now == m_targets.end() || !alive.contains(now->second))
+            if(now == m_targets.end() || !alive.contains(now->second))
                 continue;
             navs.push_back({
-                .arrow  = "default",
+                .arrow  = state.objective_arrow(),
                 .flag   = std::string(target_marker) + std::to_string(player.player_idx),
                 .unit   = now->second,
                 .offset = .6f,
@@ -324,7 +326,7 @@ struct MultiplayerController
         std::erase_if(navs, [](auto const& nav) { return nav.flag.starts_with(race_marker); });
         for(auto const& player : state.players)
             navs.push_back({
-                .arrow    = "default",
+                .arrow    = state.objective_arrow(),
                 .flag     = std::string(race_marker) + std::to_string(player.player_idx),
                 .position = m_track[static_cast<size_t>(m_race_next[player.player_idx]) % m_track.size()],
                 .offset   = .6f,
@@ -373,7 +375,7 @@ struct MultiplayerController
         std::erase_if(navs, [](auto const& nav) { return nav.flag == hill_marker; });
         if(state.hill >= 0)
             navs.push_back({
-                .arrow    = "default",
+                .arrow    = state.objective_arrow(),
                 .flag     = std::string(hill_marker),
                 .position = m_hills[static_cast<size_t>(state.hill)].centre,
                 .offset   = .6f,
@@ -615,12 +617,12 @@ struct MultiplayerController
             return value_t::number(type_t::short_, state.hill);
         case mode_op::juggernaut_set: {
             state.juggernaut = arg(0) >= 0.f ? static_cast<i32>(arg(0)) : -1;
-            /* Everyone sees who is it, if the game type has nav points */
+            /* Everyone sees who is it, as the game type has it */
             auto navs = state.nav_points;
             std::erase_if(navs, [](auto const& nav) { return nav.flag == juggernaut_marker; });
-            if(state.juggernaut >= 0 && m_nav_points)
+            if(state.juggernaut >= 0)
                 navs.push_back({
-                    .arrow  = "default",
+                    .arrow  = state.objective_arrow(),
                     .flag   = std::string(juggernaut_marker),
                     .unit   = state.juggernaut,
                     .offset = .6f,
@@ -967,7 +969,6 @@ struct MultiplayerController
     std::map<u64, f32>         m_waiting; /*!< Seconds left */
     std::set<u32>              m_placed;  /*!< Players put at their team's start */
     std::map<u32, i32>         m_targets; /*!< Kill in order: who each player is after */
-    bool                       m_nav_points{true}; /*!< The game type marks who is it, or one's target */
 
     hsc_builder::program_t<BC>      m_local_program;
     std::unique_ptr<vm_t>           m_local_vm;

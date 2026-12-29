@@ -264,7 +264,7 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
                 if(flag.carrier < 0 && !flag.object)
                     continue;
                 GameState::nav_point_t ball{
-                    .arrow  = "default",
+                    .arrow  = state.objective_arrow(),
                     .flag   = std::string(marker_prefix) + "ball",
                     .offset = marker_lift,
                     .team   = static_cast<i16>(blam::scn::unit::team_t::player),
@@ -277,7 +277,7 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
                 continue;
             }
             GameState::nav_point_t mark{
-                .arrow    = team == 0 ? "flag_red" : "flag_blue",
+                .arrow    = state.objective_arrow(team == 0 ? "flag_red" : "flag_blue"),
                 .flag     = std::string(marker_prefix) + std::to_string(team),
                 .position = flag.base,
                 .offset   = marker_lift,
@@ -291,7 +291,7 @@ struct FlagSystem : compo::RestrictedSubsystem<FlagSystem, FlagManifest>
             navs.push_back(mark);
             if(flag.carrier >= 0 && 1 - team < state.flags.size())
                 navs.push_back({
-                    .arrow    = "default",
+                    .arrow    = state.objective_arrow(),
                     .flag     = std::string(marker_prefix) + "base",
                     .position = state.flags[1 - team].base,
                     .offset   = marker_lift,

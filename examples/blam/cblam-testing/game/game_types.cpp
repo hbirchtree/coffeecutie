@@ -140,9 +140,9 @@ std::vector<spinner_t> const spinners = {
     {"item_options_vehicle_set_spinner", 0, true},
     {"item_options_weapon_set_spinner", 0, true},
     {"item_options_starting_equipment_spinner", 0, true},
-    {"indicator_options_radar display_spinner", 0, false},
+    {"indicator_options_radar display_spinner", 0, true},
     {"indicator_options_players_on_radar_spinner", 0, true},
-    {"indicator_options_friends_on_screen_spinner", 0, false},
+    {"indicator_options_friends_on_screen_spinner", 0, true},
 };
 
 u16 game_type::value(std::string_view spinner) const
@@ -234,6 +234,7 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
     }
     /* MOTION TRACKER, NAV POINTS, NONE */
     option("indicator", std::min<u16>(v("indicator_options_radar display_spinner"), 2));
+    option("friend_marks", v("indicator_options_friends_on_screen_spinner") == yes ? 1 : 0);
     if(auto const n = pick(lives, v("number_of_lives_spinner")); n > 0)
         option("lives", n);
     if(auto const percent = pick(health_percent, v("maximum_health_spinner")); percent != 100)
