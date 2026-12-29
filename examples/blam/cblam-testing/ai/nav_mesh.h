@@ -64,8 +64,10 @@ struct NavMesh
     void obstruct(std::vector<sphere_t> const& spheres);
 
     /* Points to walk through from `from` to reach `to`, `to` last; empty
-     * when either end is off the mesh or no way joins them */
-    std::vector<Vecf3> route(Vecf3 const& from, Vecf3 const& to) const;
+     * when either end is off the mesh or no way joins them. Not `tight`, it
+     * is the middle of every edge crossed: for a walker that cuts corners by
+     * what it sees, as the floors know nothing of walls standing on them */
+    std::vector<Vecf3> route(Vecf3 const& from, Vecf3 const& to, bool tight = true) const;
 
     /* Floor all the way along a straight walk */
     bool floored(Vecf3 const& from, Vecf3 const& to) const;

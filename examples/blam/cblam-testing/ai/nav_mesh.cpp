@@ -321,7 +321,7 @@ bool NavMesh::floored(Vecf3 const& from, Vecf3 const& to) const
     return true;
 }
 
-std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to) const
+std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight) const
 {
     auto const start = locate(from);
     auto const goal  = locate(to);
@@ -401,6 +401,13 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to) const
     }
     std::reverse(portals.begin(), portals.end());
     portals.emplace_back(to, to);
+    if(!tight)
+    {
+        std::vector<Vecf3> crossed;
+        for(auto const& [left, right] : portals)
+            crossed.push_back((left + right) * .5f);
+        return crossed;
+    }
 
     /* The funnel: corners where the way bends round a portal's end */
     std::vector<Vecf3> out;
