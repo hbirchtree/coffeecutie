@@ -294,8 +294,9 @@ struct UIElementCache
 
     inline void load_from(blam::map_container<V> const& map)
     {
-        index = blam::tag_index_view(map);
-        magic = map.magic;
+        index     = blam::tag_index_view(map);
+        magic     = map.magic;
+        main_menu = map.map->map_type == blam::maptype_t::ui;
         if(m_loc)
             index.add_atlas(blam::atlas_type_t::localization, *m_loc);
         evict_all();
@@ -435,6 +436,7 @@ struct UIElementCache
     blam::tag_index_view<V>      index;
     std::optional<blam::map_ptr> m_loc{};
     blam::map_ptr           magic;
+    bool                    main_menu{false}; /*!< of ui.map, not a game map */
     BitmapCache<V>&         bitm_cache;
     FontCache<V>&           font_cache;
 };
