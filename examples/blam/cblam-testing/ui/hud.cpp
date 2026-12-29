@@ -27,6 +27,8 @@
 
 #include <array>
 #include <map>
+#include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include "audio/sounds.h"
@@ -1629,11 +1631,31 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         text_suicide       = 81,
         text_you_betrayed  = 82,
         text_you_killed    = 88,
+        text_odd_man_out   = 95,
+        text_first_place   = 102, /* on to 117; 16 more from "tied for first place" */
+        text_tied_first    = 118,
         text_even          = 134,
         text_winning       = 135,
         text_losing        = 136,
         text_tied          = 137,
+        text_you_scored    = 141,
+        text_enemy_scored  = 142,
+        text_ally_scored   = 143,
+        text_enemy_has     = 145,
+        text_ally_has      = 147,
+        text_your_returned = 149,
+        text_their_returned = 150,
         text_standing_time = 155,
+        text_you_are_it    = 159,
+        text_ally_is_it    = 160,
+        text_is_it         = 161,
+        text_you_have_ball = 162,
+        text_ally_has_ball = 163,
+        text_has_ball      = 164,
+        text_one_flag      = 174,
+        text_flags         = 175,
+        text_laps_complete = 176,
+        text_lap           = 177,
         text_new_target    = 180,
     };
 
@@ -1681,6 +1703,15 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
     static constexpr f32 aimed_name_drop = 34.f; /* HUD units under the screen's centre */
     static constexpr f32 aimed_name_em   = 11.f;
 
+    static std::u16string shown_name(Proxy& p, u32 player_idx)
+    {
+        if(!p.template subsystem<ChatState>().streaming())
+            for(auto player : p.template select<PlayerInfo>())
+                if(auto const& info = player.template get<PlayerInfo>(); info.player_idx == player_idx && !info.name.empty())
+                    return wide(info.name);
+        return wide(fmt::format("Player {}", player_idx + 1));
+    }
+
     void kill_feed(Proxy& p, PlayerInfo const& viewer)
     {
         auto&       chat   = p.template subsystem<ChatState>();
@@ -1688,13 +1719,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         if((m_feed.empty() && !typing) || !m_hudg)
             return;
         auto const& game    = p.template subsystem<GameState>();
-        auto const  name_of = [&p, &chat](u32 player_idx) {
-            for(auto player : p.template select<PlayerInfo>())
-                if(auto const& info = player.template get<PlayerInfo>();
-                   info.player_idx == player_idx && !info.name.empty() && !chat.streaming())
-                    return wide(info.name);
-            return wide(fmt::format("Player {}", player_idx + 1));
-        };
+        auto const  name_of = [&p](u32 player_idx) { return shown_name(p, player_idx); };
         auto const teammates = [&game](u32 a, u32 b) {
             auto const *x = game.player(a), *y = game.player(b);
             return game.teams && x && y && x->team >= 0 && x->team == y->team;
@@ -1722,6 +1747,12 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
                                       : speaker->team == 1    ? blue
                                                               : name_color;
                 lines.push_back({{name + ":", color}, {" " + entry.chat->text, chat_color}});
+                continue;
+            }
+            if(entry.notice_for)
+            {
+                if(*entry.notice_for == viewer.player_idx)
+                    lines.push_back({{utf8::utf16to8(entry.notice), kill_color}});
                 continue;
             }
             auto const& kill      = entry.kill;
@@ -1812,34 +1843,173 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         }
     }
 
-    /* Timed games: where this player (or team) stands, and its time so far */
-    void standing(Proxy& p, PlayerInfo const& viewer)
+    /* What changed in the game's objectives, told to each player here in
+     * their own terms: who is it, the ball, the flags and their captures */
+    void notices(Proxy& p)
     {
         auto const& game = p.template subsystem<GameState>();
-        auto const* mine = game.player(viewer.player_idx);
-        if(game.kind != GameState::kind_t::multiplayer || !game.timed || !mine || !m_hudg)
-            return;
-        i32  own = mine->score, best_other = 0;
-        bool anyone = false;
-        if(game.teams && mine->team >= 0)
+        seen_t      now{.known = true, .flags = game.flags, .team_scores = game.team_scores};
+        bool const  ctf  = game.game_type == GameSetup::game_type_t::ctf;
+        if(game.kind == GameState::kind_t::multiplayer)
+            for(auto const& player : game.players)
+            {
+                now.scores[player.player_idx] = player.score;
+                if(game.has_ball(player.player_idx))
+                    now.holders.insert(player.player_idx);
+            }
+        auto const before = std::exchange(m_seen, now);
+        for(auto const& [idx, score] : now.scores)
         {
-            own        = game.team_scores[static_cast<size_t>(mine->team & 1)];
-            best_other = game.team_scores[static_cast<size_t>(1 - (mine->team & 1))];
-            anyone     = true;
-        } else
-            for(auto const& other : game.players)
-                if(other.player_idx != viewer.player_idx)
-                {
-                    best_other = anyone ? std::max<i32>(best_other, other.score) : other.score;
-                    anyone     = true;
-                }
-        auto const word = !anyone            ? game_text(text_even, "even")
-                          : own > best_other ? game_text(text_winning, "winning")
-                          : own < best_other ? game_text(text_losing, "losing")
-                                             : game_text(text_tied, "tied");
-        std::u16string line = fill(game_text(text_standing_time, "%s (%d seconds)"), {word});
-        if(auto at = line.find(u"%d"); at != std::u16string::npos)
-            line.replace(at, 2, wide(std::to_string(own)));
+            auto const was = before.scores.find(idx);
+            if(was != before.scores.end() && score > was->second)
+                m_scored_ago[idx] = 0.f;
+            else if(auto const at = m_scored_ago.find(idx); at != m_scored_ago.end())
+                at->second += m_dt;
+        }
+        if(!before.known || (!ctf && now.holders == before.holders))
+            return;
+        for(auto ent : p.template select<PlayerInfo>())
+        {
+            auto const& info = ent.template get<PlayerInfo>();
+            auto const* mine = game.player(info.player_idx);
+            if(!info.is_local_seat() || !mine)
+                continue;
+            auto const say  = [&](std::u16string line) {
+                m_feed.push_back({.notice_for = info.player_idx, .notice = std::move(line)});
+            };
+            auto const ally = [&](u32 idx) {
+                auto const* other = game.player(idx);
+                return game.teams && other && other->team == mine->team;
+            };
+            bool const ball = game.flags[GameState::ball].carrier >= 0;
+            for(u32 const idx : now.holders)
+            {
+                /* Their own is on screen as long as they have it */
+                if(before.holders.contains(idx) || idx == info.player_idx)
+                    continue;
+                if(ally(idx))
+                    say(ball ? game_text(text_ally_has_ball, "An ally has the ball.")
+                             : game_text(text_ally_is_it, "Ally is it!"));
+                else
+                    say(fill(ball ? game_text(text_has_ball, "%s has the ball.") : game_text(text_is_it, "%s is it."),
+                             {shown_name(p, idx)}));
+            }
+            if(ctf && (mine->team == 0 || mine->team == 1))
+                flag_notices(before, now, *mine, say);
+        }
+    }
+
+    template<typename Say>
+    void flag_notices(auto const& before, auto const& now, GameState::player_t const& mine, Say const& say)
+    {
+        size_t const us = static_cast<size_t>(mine.team), them = 1 - us;
+        auto const   tally = [&](game_text_t text, std::string_view fallback) {
+            say(fill_numbers(game_text(text, fallback), {now.team_scores[us], now.team_scores[them]}));
+        };
+        bool const ours   = now.team_scores[us] > before.team_scores[us];
+        bool const theirs = now.team_scores[them] > before.team_scores[them];
+        if(ours)
+        {
+            auto const was = before.scores.find(mine.player_idx);
+            if(was != before.scores.end() && mine.score > was->second)
+                tally(text_you_scored, "You scored %d to %d.");
+            else
+                tally(text_ally_scored, "Your ally scored %d to %d.");
+        }
+        if(theirs)
+            tally(text_enemy_scored, "Enemy scored %d to %d.");
+        for(size_t const t : {us, them})
+        {
+            auto const &was = before.flags[t], &is = now.flags[t];
+            if(is.carrier >= 0 && was.carrier != is.carrier)
+            {
+                if(t == us)
+                    say(game_text(text_enemy_has, "The enemy has your flag."));
+                else if(is.carrier != static_cast<i32>(mine.player_idx))
+                    say(game_text(text_ally_has, "Your ally has the flag."));
+            } else if(was.taken && !is.taken && !(t == us ? theirs : ours))
+                say(t == us ? game_text(text_your_returned, "Your flag was returned.")
+                            : game_text(text_their_returned, "The enemy's flag was returned."));
+        }
+    }
+
+    /* The last to die waits, and is told so */
+    void odd_man(Proxy& p, u32 victim)
+    {
+        auto const& game = p.template subsystem<GameState>();
+        if(!game.odd_man_out || game.players.size() < 2 || std::exchange(m_odd_man, victim) == victim)
+            return;
+        m_feed.push_back({.notice_for = victim, .notice = game_text(text_odd_man_out, "You are the odd man out")});
+    }
+
+    /* %d filled in order */
+    static std::u16string fill_numbers(std::u16string text, std::initializer_list<i32> numbers)
+    {
+        for(i32 const n : numbers)
+            if(auto const at = text.find(u"%d"); at != std::u16string::npos)
+                text.replace(at, 2, wide(std::to_string(n)));
+        return text;
+    }
+
+    /* Where a player stands: a team as winning or losing, anyone else by place */
+    std::u16string place_of(GameState const& game, GameState::player_t const& mine) const
+    {
+        if(game.teams && mine.team >= 0)
+        {
+            auto const own = game.team_scores[static_cast<size_t>(mine.team & 1)];
+            auto const other = game.team_scores[static_cast<size_t>(1 - (mine.team & 1))];
+            return own > other   ? game_text(text_winning, "winning")
+                   : own < other ? game_text(text_losing, "losing")
+                                 : game_text(text_tied, "tied");
+        }
+        size_t ahead = 0, level = 0;
+        for(auto const& other : game.players)
+        {
+            ahead += other.score > mine.score;
+            level += other.score == mine.score && other.player_idx != mine.player_idx;
+        }
+        if(level + 1 >= game.players.size())
+            return game_text(text_even, "even");
+        ahead = std::min<size_t>(ahead, 15);
+        /* An Xbox map does not have these: they are the game's own */
+        constexpr std::array<std::string_view, 8> named{
+            "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"};
+        return game_text(static_cast<game_text_t>((level ? text_tied_first : text_first_place) + ahead),
+                         fmt::format("{}{} place", level ? "tied for " : "",
+                                     ahead < named.size() ? std::string(named[ahead]) : fmt::format("{}th", ahead + 1)));
+    }
+
+    /* The game type's line under the weapon panel, as on the Xbox: a race's
+     * laps or flags, the time of whoever is in the hill, who is it */
+    void standing(Proxy& p, PlayerInfo const& viewer)
+    {
+        using type_t = GameSetup::game_type_t;
+        auto const& game = p.template subsystem<GameState>();
+        auto const* mine = game.player(viewer.player_idx);
+        if(game.kind != GameState::kind_t::multiplayer || !mine || !m_hudg)
+            return;
+        std::u16string line;
+        if(game.has_ball(viewer.player_idx))
+            line = game.flags[GameState::ball].carrier == static_cast<i32>(viewer.player_idx)
+                       ? game_text(text_you_have_ball, "You have the ball.")
+                       : game_text(text_you_are_it, "You are it!");
+        else if(game.game_type == type_t::koth && scoring(viewer.player_idx))
+            line = fill_numbers(
+                fill(game_text(text_standing_time, "%s (%d seconds)"), {place_of(game, *mine)}),
+                {game.teams && mine->team >= 0 ? game.team_scores[static_cast<size_t>(mine->team & 1)] : mine->score});
+        else if(game.game_type == type_t::race && game.rally)
+            line = fill_numbers(
+                fill(mine->score == 1 ? game_text(text_one_flag, "%s 1 flag") : game_text(text_flags, "%s %d flags"),
+                     {place_of(game, *mine)}),
+                {mine->score});
+        else if(game.game_type == type_t::race)
+            line = fill_numbers(
+                fill(mine->score >= game.laps ? game_text(text_laps_complete, "%s all laps complete")
+                                              : game_text(text_lap, "%s lap %d of %d"),
+                     {place_of(game, *mine)}),
+                {mine->score + 1, game.laps});
+        if(line.empty())
+            return;
         Vecf4 const color = Vecf4(m_hudg->text_color.y, m_hudg->text_color.z, m_hudg->text_color.w, 1.f);
         m_view->typeset.push_back({
             .runs   = {{utf8::utf16to8(line), color}},
@@ -1847,6 +2017,13 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             .size   = feed_em,
             .shadow = true,
         });
+    }
+
+    /* Their score rose within the last second or so */
+    bool scoring(u32 player_idx) const
+    {
+        auto const at = m_scored_ago.find(player_idx);
+        return at != m_scored_ago.end() && at->second < 1.2f;
     }
     static constexpr f32 standing_top = 44.f; /* HUD px under the safe inset: below the weapon panel, my pick */
 
@@ -1856,6 +2033,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         std::optional<ChatLineEvent> chat;
         f32                          age{0.f};
         i32                          target_of{-1}; /*!< For this player only: kill.victim is their new target */
+        std::optional<u32>           notice_for{};  /*!< For this player only: notice */
+        std::u16string               notice{};
     };
     static constexpr f32    feed_seconds = 6.f;   /* a message stays, my pick */
     static constexpr f32    chat_seconds = 12.f;  /* a chat line, longer, my pick */
@@ -2187,6 +2366,13 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         if(m_chat_queue)
             m_chat_queue->poll();
         new_targets(p);
+        notices(p);
+        std::vector<u32> died;
+        for(auto const& line : m_feed)
+            if(line.age == 0.f && !line.chat && line.target_of < 0 && !line.notice_for)
+                died.push_back(line.kill.victim);
+        for(u32 const victim : died)
+            odd_man(p, victim);
         for(auto& line : m_feed)
             line.age += dt;
         std::erase_if(m_feed, [](feed_t const& line) {
@@ -2405,6 +2591,9 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             m_report = (*report)->as_ref();
         m_feed.clear();
         m_targets.clear();
+        m_seen = {};
+        m_scored_ago.clear();
+        m_odd_man.reset();
         m_sensor_top.clear();
         m_game_text.clear();
         if(auto text = m_index.tag_of("ui\\multiplayer_game_text"); text.has_value())
@@ -2522,6 +2711,17 @@ if(auto bitmaps = g.interface.data(*m_magic); bitmaps.has_value() && !bitmaps.va
     std::shared_ptr<GameEventBus::queue_type<ChatLineEvent>> m_chat_queue;
     std::shared_ptr<GameEventBus::queue_type<WorldRestoreEvent>> m_restore_queue;
     std::vector<feed_t>                                      m_feed;
+    /* The objectives as last looked at */
+    struct seen_t
+    {
+        bool                                     known{false};
+        decltype(GameState::flags)               flags{};
+        decltype(GameState::team_scores)         team_scores{};
+        std::map<u32, i16>                       scores;  /*!< By player */
+        std::set<u32>                            holders; /*!< Of the ball, or who is it */
+    } m_seen;
+    std::map<u32, f32>                                       m_scored_ago; /*!< Seconds, by player */
+    std::optional<u32>                                       m_odd_man; /*!< The last to die */
     std::map<u32, i32>                                       m_targets; /*!< By player here: who they were last told to kill */
     std::vector<std::u16string>                              m_game_text;
     blam::tagref_t                                           m_report{}; /*!< The carnage report's page */
