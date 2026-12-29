@@ -1623,6 +1623,9 @@ optional<error> api::load(load_options_t options)
                 m_workarounds.bugs.adreno_4xx = true;
             m_workarounds.bugs.adreno = true;
             m_features.draw.indirect  = false;
+            /* Adreno 540 interpolates frag.tex at fp16 under a mediump
+             * default: detail maps at large uv scales turn into blocks */
+            m_workarounds.bugs.es_mediump_default = m_api_type == api_type_t::es;
             // freedreno for some reason on Arduino Q is extremely slow
             m_workarounds.bugs.freedreno = vendor == "freedreno";
             m_workarounds.draw.slow_state_changes =
@@ -1643,7 +1646,7 @@ optional<error> api::load(load_options_t options)
                 m_workarounds.buffer.lowmem = true;
         }
         if(vendor.starts_with("NVIDIA") && m_api_type == api_type_t::es)
-            m_workarounds.bugs.nvidia_es_mediump = true;
+            m_workarounds.bugs.es_mediump_default = true;
     }
 
     if(compile_info::platform::is_emscripten)

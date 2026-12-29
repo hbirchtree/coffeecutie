@@ -590,9 +590,10 @@ struct workarounds
         bool powervr{false};   /*!< Some IMG drivers seem to define
                                 *   extensions which don't exist, like
                                 *   the IMG UBO extension */
-        bool nvidia_es_mediump{false}; /*!< Tegra ES loses precision in
-                                        *   highp math under a mediump
-                                        *   default; fragments use highp */
+        bool es_mediump_default{false}; /*!< Tegra loses precision in highp
+                                         *   math under a mediump default, and
+                                         *   Adreno applies it to highp members
+                                         *   of input blocks; fragments use highp */
     } bugs;
 
     bool ignore_all_warnings{false};
@@ -624,7 +625,7 @@ struct workarounds
                     "\"adreno\":{},"
                     "\"freedreno\":{},"
                     "\"powervr\":{},"
-                    "\"nvidia_es_mediump\":{}"
+                    "\"es_mediump_default\":{}"
                 "}}"
             "}}",
             // clang-format on
@@ -642,7 +643,7 @@ struct workarounds
             bugs.adreno,
             bugs.freedreno,
             bugs.powervr,
-            bugs.nvidia_es_mediump);
+            bugs.es_mediump_default);
     }
 };
 
