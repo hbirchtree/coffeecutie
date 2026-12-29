@@ -53,6 +53,25 @@ bool left_of(Vecf3 const& from, Vecf3 const& to, Vecf3 const& point)
     return dir.x * off.y - dir.y * off.x >= 0.f;
 }
 
+/* Whether a line goes through a flat polygon */
+bool pierces(std::vector<Vecf3> const& corners, Vecf3 const& a, Vecf3 const& b)
+{
+    Vecf3 const normal = glm::cross(corners[1] - corners[0], corners[2] - corners[0]);
+    f32 const   from = glm::dot(normal, a - corners[0]), to = glm::dot(normal, b - corners[0]);
+    if((from >= 0.f) == (to >= 0.f))
+        return false;
+    Vecf3 const at   = glm::mix(a, b, from / (from - to));
+    bool        left = false, right = false;
+    for(size_t i = 0; i < corners.size(); i++)
+    {
+        Vecf3 const& c   = corners[i];
+        f32 const    side = glm::dot(normal, glm::cross(corners[(i + 1) % corners.size()] - c, at - c));
+        left  = left || side > 0.f;
+        right = right || side < 0.f;
+    }
+    return !(left && right);
+}
+
 f32 cross2(Vecf3 const& a, Vecf3 const& b, Vecf3 const& c)
 {
     return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -65,6 +84,8 @@ void NavMesh::clear()
     nodes.clear();
     vertices.clear();
     links.clear();
+    leaps.clear();
+    m_hops.clear();
     m_grid.clear();
     m_standing.clear();
 }
@@ -248,6 +269,276 @@ void NavMesh::build(BSPItem const& item)
     }
 }
 
+void NavMesh::add_leaps(BSPItem const& item, std::vector<hop_t> const& hops)
+{
+    std::vector<std::vector<link_t>> per_node(nodes.size());
+    for(u32 n = 0; n < nodes.size(); n++)
+        per_node[n].assign(links.begin() + nodes[n].first_link, links.begin() + nodes[n].first_link + nodes[n].link_count);
+    auto const leap = [&](u32 from, u32 to, std::vector<Vecf3> points, f32 cost) {
+        if(from == to)
+            return;
+        auto it = std::ranges::find(per_node[from], to, &link_t::to);
+        if(it != per_node[from].end() && (it->leap < 0 || leaps[it->leap].cost <= cost))
+            return;
+        if(it == per_node[from].end())
+            it = per_node[from].insert(it, link_t{.to = to});
+        it->left = it->right = points.front();
+        it->leap             = static_cast<i32>(leaps.size());
+        leaps.push_back({std::move(points), cost});
+    };
+    auto const corners_of = [&item](u32 si) {
+        std::vector<Vecf3> corners;
+        bool const         whole =
+            walk_edges(item.coll_surfaces, item.coll_edges, static_cast<i32>(si), [&](i32, blam::collision::edge const& edge) {
+                corners.push_back(vertex_of(
+                    item.coll_vertices, edge.left_surface == static_cast<i32>(si) ? edge.start_vertex : edge.end_vertex));
+            });
+        return whole && corners.size() > 2 ? corners : std::vector<Vecf3>{};
+    };
+    /* Sheets such as window panes, which the solid tree leaves out */
+    using surface_t = blam::collision::surface;
+    std::vector<std::vector<Vecf3>> sheets;
+    for(u32 si = 0; si < item.coll_surfaces.size(); si++)
+        if(auto const flags = item.coll_surfaces[si].flags; (flags & surface_t::two_sided) && !(flags & surface_t::climbable))
+            if(auto corners = corners_of(si); !corners.empty())
+                sheets.push_back(std::move(corners));
+    /* Room for a body to pass, from the knee to the head */
+    auto const clear = [&](Vecf3 a, Vecf3 b, f32 lift = 0.f) {
+        for(f32 const height : {.2f, .45f, .65f})
+        {
+            Vecf3 const up{0.f, 0.f, height + lift};
+            if(item.raycast(a + up, b + up) ||
+               std::ranges::any_of(sheets, [&](auto const& sheet) { return pierces(sheet, a + up, b + up); }))
+                return false;
+        }
+        return true;
+    };
+
+    /* Ledges: off a floor's edge onto what lies below, and back up if low */
+    for(u32 n = 0; n < nodes.size(); n++)
+    {
+        auto const node = nodes[n];
+        for(u32 i = 0; i < node.vertex_count; i++)
+        {
+            Vecf3 const a    = vertices[node.first_vertex + i];
+            Vecf3 const b    = vertices[node.first_vertex + (i + 1) % node.vertex_count];
+            Vecf2 const side = Vecf2(b) - Vecf2(a);
+            f32 const   len  = glm::length(side);
+            if(len < body_radius)
+                continue;
+            Vecf2 out = Vecf2{side.y, -side.x} / len;
+            if(glm::dot(out, Vecf2(a) - Vecf2(node.center)) < 0.f)
+                out = -out;
+            u32 const samples = std::clamp(static_cast<u32>(len / 2.f), 1u, 4u);
+            for(u32 s = 0; s < samples; s++)
+            {
+                Vecf3 const edge  = glm::mix(a, b, (static_cast<f32>(s) + .5f) / samples);
+                Vecf3 const over  = edge + Vecf3(out * ledge_step, 0.f);
+                auto const  below = floors_at(Vecf2(over), edge.z - max_drop, edge.z + step_height);
+                Vecf3 const back  = edge - Vecf3(out * ledge_step * .5f, 0.f);
+                /* A gap a running jump clears onto a floor about as high */
+                if(below.empty() || edge.z - below.front().first > jump_height)
+                    for(f32 gap = ledge_step; gap <= max_gap; gap += body_radius)
+                    {
+                        Vecf2 const far = Vecf2(edge) + out * gap, in = far + out * ledge_step;
+                        auto const  there = floors_at(far, edge.z - jump_height, edge.z + jump_height);
+                        if(there.empty())
+                            continue;
+                        auto const on = floors_at(in, there.front().first - step_height, there.front().first + step_height);
+                        Vecf3 const high{Vecf2(back), std::max(edge.z, there.front().first)};
+                        if(Vecf3 const land{in, high.z}; !on.empty() && clear(high, land) && clear(high, land, jump_height))
+                            leap(n, on.front().second, {edge, Vecf3(in, on.front().first)}, gap + 4.f);
+                        break;
+                    }
+                if(below.empty() || below.front().second == n)
+                    continue;
+                auto const [z, to] = below.front();
+                f32 const   drop   = edge.z - z;
+                Vecf3 const land{Vecf2(over), z};
+                if(!clear(back, over) ||
+                   item.raycast(over + Vecf3{0.f, 0.f, .2f}, land + Vecf3{0.f, 0.f, .05f}))
+                    continue;
+                f32 const cost = ledge_step + std::max(drop, 0.f) + 1.f;
+                leap(n, to, {edge, land}, cost);
+                if(drop <= jump_height)
+                    leap(to, n, {land, back}, cost);
+            }
+        }
+    }
+
+    /* Ladders: the climbable faces over one another, as columns */
+    struct ladder_t
+    {
+        Vecf2 center;
+        Vecf2 out;
+        f32   low, high;
+    };
+    std::vector<ladder_t> ladders;
+    for(u32 si = 0; si < item.coll_surfaces.size(); si++)
+    {
+        auto const corners = item.coll_surfaces[si].flags & surface_t::climbable ? corners_of(si) : std::vector<Vecf3>{};
+        if(corners.empty())
+            continue;
+        Vecf3 lo = corners[0], hi = corners[0];
+        for(auto const& c : corners)
+        {
+            lo = glm::min(lo, c);
+            hi = glm::max(hi, c);
+        }
+        Vecf3 const normal = glm::cross(corners[1] - corners[0], corners[2] - corners[0]);
+        if(glm::length(Vecf2(normal)) < 1e-6f || std::abs(normal.z) > glm::length(Vecf2(normal)))
+            continue;
+        ladder_t face{Vecf2(lo + hi) * .5f, glm::normalize(Vecf2(normal)), lo.z, hi.z};
+        /* Whatever it touches joins it */
+        for(auto it = ladders.begin(); it != ladders.end();)
+            if(glm::distance(it->center, face.center) < ladder_front && std::abs(glm::dot(it->out, face.out)) > .9f &&
+               it->low < face.high + step_height && it->high > face.low - step_height)
+            {
+                face.low  = std::min(face.low, it->low);
+                face.high = std::max(face.high, it->high);
+                it        = ladders.erase(it);
+            } else
+                ++it;
+        ladders.push_back(face);
+    }
+    struct stop_t
+    {
+        f32   away;
+        u32   node;
+        Vecf3 at;
+    };
+    for(auto const& ladder : ladders)
+        for(f32 const facing : {1.f, -1.f})
+        {
+            Vecf2 const front = ladder.center + ladder.out * facing * ladder_front;
+            auto const  foot  = floors_at(front, ladder.low - jump_height, ladder.low + jump_height);
+            if(foot.empty())
+                continue;
+            Vecf3 const base{front, foot.front().first};
+            Vecf3       start = base;
+            u32         stand = foot.front().second;
+            Vecf2 const off   = ladder.center + ladder.out * facing * ladder_foot;
+            if(auto const wide = floors_at(off, base.z - step_height, base.z + step_height);
+               !wide.empty() && clear(base, Vecf3(off, wide.front().first)))
+            {
+                start = Vecf3(off, wide.front().first);
+                stand = wide.front().second;
+            }
+            f32 const   behind = std::atan2(-ladder.out.y * facing, -ladder.out.x * facing);
+            /* The floors along it, each where it is nearest, straight on first */
+            std::vector<stop_t> stops;
+            for(f32 away = body_radius; away <= ladder_side; away += body_radius)
+                for(i32 way = 0; way < 16; way++)
+                {
+                    f32 const   turn  = glm::two_pi<f32>() / 16.f * static_cast<f32>((way + 1) / 2);
+                    f32 const   angle = behind + (way % 2 ? turn : -turn);
+                    Vecf2 const at    = front + Vecf2{std::cos(angle), std::sin(angle)} * away;
+                    for(auto const& [z, node] : floors_at(at, base.z + jump_height, ladder.high + step_height * 2.f))
+                        if(std::ranges::none_of(stops, [z = z](stop_t const& s) { return std::abs(s.at.z - z) < jump_height; }) &&
+                           clear(Vecf3(front, z), Vecf3(at, z)))
+                            stops.push_back({away, node, Vecf3(at, z)});
+                }
+            for(auto const& stop : stops)
+            {
+                f32 const   rise = stop.at.z - base.z;
+                Vecf3 const into{ladder.center - ladder.out * facing * step_height, stop.at.z + climb_past};
+                leap(stand, stop.node, {start, into, stop.at}, rise * 1.5f + 1.f);
+                if(rise <= max_drop)
+                    leap(stop.node, foot.front().second, {stop.at, base}, rise + 1.f);
+                /* On up from a floor along the way */
+                for(auto const& next : stops)
+                    if(next.at.z > stop.at.z)
+                        leap(stop.node, next.node,
+                             {stop.at, Vecf3(Vecf2(into), next.at.z + climb_past), next.at},
+                             (next.at.z - stop.at.z) * 1.5f + 1.f);
+            }
+        }
+
+    for(auto const& hop : hops)
+        if(auto const from = locate(hop.from), to = locate(hop.to); from && to)
+        {
+            leap(*from, *to, {hop.from, hop.to}, 1.f);
+            m_hops.push_back(hop);
+        }
+
+    links.clear();
+    for(u32 n = 0; n < nodes.size(); n++)
+    {
+        nodes[n].first_link = static_cast<u32>(links.size());
+        nodes[n].link_count = static_cast<u32>(per_node[n].size());
+        links.insert(links.end(), per_node[n].begin(), per_node[n].end());
+    }
+}
+
+std::vector<bool> NavMesh::joined(std::vector<Vecf3> const& starts) const
+{
+    std::vector<std::vector<u32>> back(nodes.size());
+    for(u32 n = 0; n < nodes.size(); n++)
+        for(u32 l = nodes[n].first_link; l < nodes[n].first_link + nodes[n].link_count; l++)
+            back[links[l].to].push_back(n);
+    auto const flood = [&](auto&& next) {
+        std::vector<bool> seen(nodes.size());
+        std::vector<u32>  open;
+        auto const        visit = [&](u32 n) {
+            if(!seen[n])
+                open.push_back(n);
+            seen[n] = true;
+        };
+        for(auto const& start : starts)
+            if(auto const n = locate(start))
+                visit(*n);
+        while(!open.empty())
+        {
+            u32 const n = open.back();
+            open.pop_back();
+            next(n, visit);
+        }
+        return seen;
+    };
+    auto       out  = flood([&](u32 n, auto&& visit) {
+        for(u32 l = nodes[n].first_link; l < nodes[n].first_link + nodes[n].link_count; l++)
+            visit(links[l].to);
+    });
+    auto const home = flood([&](u32 n, auto&& visit) {
+        for(u32 from : back[n])
+            visit(from);
+    });
+    for(size_t n = 0; n < out.size(); n++)
+        out[n] = out[n] && home[n];
+    return out;
+}
+
+std::vector<std::pair<f32, u32>> NavMesh::floors_at(Vecf2 const& at, f32 low, f32 high) const
+{
+    std::vector<std::pair<f32, u32>> out;
+    if(auto const* here = cell(cell_of(at.x, at.y)))
+        for(u32 n : *here)
+            if(contains(nodes[n], at))
+                if(f32 const z = height_at(nodes[n], at); z >= low && z <= high)
+                    out.push_back({z, n});
+    std::ranges::sort(out, std::greater{});
+    return out;
+}
+
+std::optional<Vecf3> NavMesh::footing(Vecf3 const& feet) const
+{
+    for(f32 const away : {0.f, .3f, .6f, 1.f, 1.5f})
+        for(u32 way = 0; way < 8; way++)
+        {
+            f32 const  angle  = glm::two_pi<f32>() * static_cast<f32>(way) / 8.f;
+            Vecf2 const at    = Vecf2(feet) + Vecf2{std::cos(angle), std::sin(angle)} * away;
+            auto const floors = floors_at(at, feet.z - feet_above, feet.z + jump_height);
+            if(!floors.empty())
+                return Vecf3(at, floors.front().first);
+        }
+    return std::nullopt;
+}
+
+bool NavMesh::over_floor(Vecf3 const& feet, f32 drop) const
+{
+    return !floors_at(Vecf2(feet), feet.z - drop, feet.z + jump_height).empty();
+}
+
 i64 NavMesh::cell_of(f32 x, f32 y)
 {
     i64 const cx = static_cast<i64>(std::floor(x / cell_size));
@@ -318,10 +609,11 @@ bool NavMesh::floored(Vecf3 const& from, Vecf3 const& to) const
             return false;
         feet.z = height_at(nodes[*node], Vecf2(feet));
     }
-    return true;
+    /* Not on the floor over or under the one it leads to */
+    return std::abs(feet.z - to.z) < feet_above;
 }
 
-std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight) const
+std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight, bool leaping) const
 {
     auto const start = locate(from);
     auto const goal  = locate(to);
@@ -329,6 +621,18 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
         return {};
     if(*start == *goal)
         return {to};
+
+    /* The least there is to go, a teleporter on the way or not */
+    f32 out_to_goal = std::numeric_limits<f32>::max();
+    for(auto const& hop : m_hops)
+        out_to_goal = std::min(out_to_goal, glm::distance(hop.to, to));
+    auto const ahead = [&](Vecf3 const& p) {
+        f32 least = glm::distance(p, to);
+        if(leaping)
+            for(auto const& hop : m_hops)
+                least = std::min(least, glm::distance(p, hop.from) + out_to_goal);
+        return least;
+    };
 
     /* A* over the nodes, each reached at the middle of the edge crossed */
     struct open_t
@@ -346,7 +650,7 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
     std::vector<std::pair<u32, u32>> came(nodes.size()); /* node: link into it, from */
     cost[*start] = 0.f;
     at[*start]   = from;
-    open.push({glm::distance(from, to), *start});
+    open.push({ahead(from), *start});
     bool found = false;
     while(!open.empty())
     {
@@ -358,22 +662,25 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
             break;
         }
         /* Reached more cheaply since it was queued */
-        if(f > cost[node] + glm::distance(at[node], to) + 1e-3f)
+        if(f > cost[node] + ahead(at[node]) + 1e-3f)
             continue;
         auto const& n = nodes[node];
         for(u32 l = n.first_link; l < n.first_link + n.link_count; l++)
         {
             auto const& link = links[l];
+            if(link.leap >= 0 && !leaping)
+                continue;
             Vecf3 const mid  = (link.left + link.right) * .5f;
             f32 const   past = cost[node] + glm::distance(at[node], mid);
             /* Through something standing there only for want of a way round */
-            f32 const   g = past + (clear_walk(node, at[node], mid, from, to) ? 0.f : through_cost);
+            f32 const   g = past + (clear_walk(node, at[node], mid, from, to) ? 0.f : through_cost) +
+                              (link.leap >= 0 ? leaps[link.leap].cost : 0.f);
             if(cost[link.to] <= g)
                 continue;
             cost[link.to] = g;
-            at[link.to]   = mid;
+            at[link.to]   = link.leap >= 0 ? leaps[link.leap].points.back() : mid;
             came[link.to] = {l, node};
-            open.push({g + glm::distance(mid, to), link.to});
+            open.push({g + ahead(at[link.to]), link.to});
         }
     }
     if(!found)
@@ -386,6 +693,14 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
     {
         auto const& [l, previous] = came[node];
         auto const& link          = links[l];
+        if(link.leap >= 0)
+        {
+            auto const& points = leaps[link.leap].points;
+            for(auto it = points.rbegin(); it != points.rend(); ++it)
+                portals.emplace_back(*it, *it);
+            node = previous;
+            continue;
+        }
         Vecf3 left = link.left, right = link.right;
         f32 const   width = glm::distance(left, right);
         /* Past what stands there as it was found, not pulled tight */
