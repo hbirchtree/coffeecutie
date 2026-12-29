@@ -4,7 +4,8 @@
 #include "../world/column_grid.h"
 #include "../world/game_hud.h"
 #include "../world/game_items.h"
-#include "../world/squad_brain.h"
+#include "../world/squads.h"
+#include "../scripting/level_scripts.h"
 #include "../world/units.h"
 #include "../world/vehicles.h"
 #include "../world/placement.h"
@@ -312,6 +313,10 @@ struct H3MapLoader : compo::SubsystemBase
         m_zone_masks.clear();
         m_switches.clear();
         m_zone_set = -1;
+        stop_level_scripts(m_container);
+        m_container.subsystem_cast<world::Squads>().clear();
+        m_actor_looks.clear();
+        m_held_weapons.clear();
         m_loader.reset();
         m_held.map = nullptr;
         m_map.reset();
@@ -433,6 +438,8 @@ struct H3MapLoader : compo::SubsystemBase
                 }
         }
         world::announce_world_ready(m_container, std::move(ready));
+        if(auto const scnr = m_map->find<el::scenario_t>())
+            load_scripts(*scnr);
         /* The Halo 1 systems key off LoadingStatus; only the app state says
          * "loaded" (which is what the dummy plug waits for) */
         if(auto* app_info = m_container.service<comp_app::AppInfo>())
@@ -1616,21 +1623,17 @@ struct H3MapLoader : compo::SubsystemBase
             arm_players();
             show_players();
         }
-        if(m_scene.loaded && !std::exchange(m_allied, true))
-            world::ally_teams(m_container.subsystem_cast<AllegianceState>(), m_allegiances);
         if(m_scene.loaded)
-        {
-            f32 const dt = m_last_think == time_point{} ? 0.f : std::chrono::duration<f32>(now - m_last_think).count();
-            m_last_think = now;
-            m_brain.think(m_container, std::min(dt, .1f));
-        }
+            place_squads();
         if(m_scene.loaded)
             update_background(now);
         if(m_scene.loaded)
             play_impacts(now);
         if(m_scene.loaded)
             play_footsteps(now);
-        if(!m_scene.loaded || m_switches.empty())
+        auto* level = m_scene.loaded ? script_level(m_container) : nullptr;
+        i32 const wanted = level && level->zone_wanted ? *std::exchange(level->zone_wanted, std::nullopt) : -1;
+        if(!m_scene.loaded || (m_switches.empty() && wanted < 0))
             return;
         std::optional<Vecf3> eye;
         for(auto entity : m_container.select<PlayerCamera, PlayerInfo>())
@@ -1641,6 +1644,11 @@ struct H3MapLoader : compo::SubsystemBase
         }
         if(!eye)
             return;
+        if(wanted >= 0 && wanted != m_zone_set)
+        {
+            switch_zone(wanted, *eye);
+            return;
+        }
         /* On entering, as the game commits them: overlapping triggers of two
          * zone sets would otherwise trade places every frame */
         for(auto& sw : m_switches)
@@ -1669,8 +1677,11 @@ struct H3MapLoader : compo::SubsystemBase
         cDebug("H3: zone set {} '{}': bsps {:#x}", zone_set,
                m_map->string(sets[static_cast<size_t>(zone_set)].name), m_zone_masks[static_cast<size_t>(zone_set)]);
         m_zone_set = zone_set;
+        if(auto* level = script_level(m_container))
+            level->zone = zone_set;
         /* The world placed in the old BSPs goes; textures, cubes and model
          * geometry views are kept */
+        m_container.subsystem_cast<world::Squads>().rebuild();
         world::clear_objects(m_container);
         m_scene.generation++;
         m_scene.materials.clear();
@@ -1690,9 +1701,9 @@ struct H3MapLoader : compo::SubsystemBase
         m_particle_looks.clear();
         m_particle_models.clear();
         m_container.subsystem_cast<world::GameItems>().clear();
-        m_container.subsystem_cast<world::GameHud>().clear();
         m_indices.clear();
         build_zone(*scnr, m_zone_masks[static_cast<size_t>(zone_set)], eye);
+        load_weapon_sounds();
         m_loader->trim();
     }
 
@@ -3174,101 +3185,174 @@ struct H3MapLoader : compo::SubsystemBase
         return nullptr;
     }
 
-    /* Every squad's actors standing at their starting locations in the loaded
-     * BSPs, as units of their characters: until the scripts that place them
-     * (ai_place) run, the level's encounters are all there from the start.
-     * Those starting in a vehicle wait for vehicles */
+    /* The level's squads, those of the loaded BSPs posted for its scripts to
+     * place. Those starting in a vehicle wait for vehicles */
     void load_squads(el::scenario_t const& scnr, u32 bsps)
     {
-        auto const& map = *m_map;
+        auto const& map        = *m_map;
+        auto&       squads     = m_container.subsystem_cast<world::Squads>();
         auto const  characters = map.span(scnr.character_palette);
-        u32         squads = 0, actors = 0, skipped = 0;
-        m_brain.members.clear();
+        u32         skipped    = 0;
         m_held_weapons.clear();
-        m_allied      = false;
-        m_allegiances = scripted_allegiances(scnr);
+        m_actor_looks.clear();
         m_templates.clear();
+        if(squads.squads.empty())
+        {
+            for(auto const& group : map.span(scnr.squad_groups))
+                squads.group_parents.push_back(group.parent.value());
+            for(auto const& squad : map.span(scnr.squads))
+                squads.squads.push_back({.group = squad.parent_group.value(), .objective = squad.initial_objective.value()});
+        }
+        i16 index = 0;
         for(auto const& squad : map.span(scnr.squads))
         {
-            squads++;
-            for(auto const& team : map.span(squad.fire_teams))
-                for(auto const& start : map.span(team.starting_locations))
+            i16 const at   = index++;
+            i16       team = 0;
+            for(auto const& fire_team : map.span(squad.fire_teams))
+            {
+                i16 const of       = team++;
+                i16       location = 0;
+                i16 const count    = fire_team.normal_count.value();
+                for(auto const& start : map.span(fire_team.starting_locations))
                 {
-                    i16 const  bsp       = start.bsp.value();
-                    i16 const  character = start.character.value() >= 0 ? start.character.value() : team.character.value();
-                    auto const* unit_ref = character >= 0 && static_cast<size_t>(character) < characters.size()
-                                               ? character_unit(characters[static_cast<size_t>(character)])
-                                               : nullptr;
-                    auto const view  = unit_ref ? el::object_view::of(map, *unit_ref) : el::object_view{};
-                    auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
-                    if(!model || start.vehicle.value() >= 0 || (bsp >= 0 && bsp < 32 && !(bsps & (1u << bsp))))
+                    i16 const   here      = location++;
+                    i16 const   bsp       = start.bsp.value();
+                    i16 const   character = start.character.value() >= 0 ? start.character.value() : fire_team.character.value();
+                    auto const* unit      = character >= 0 && static_cast<size_t>(character) < characters.size()
+                                                ? character_unit(characters[static_cast<size_t>(character)])
+                                                : nullptr;
+                    if(!unit || start.vehicle.value() >= 0 || (bsp >= 0 && bsp < 32 && !(bsps & (1u << bsp))))
                     {
                         skipped++;
                         continue;
                     }
-                    Vecf3 const position = start.position;
-                    Quatf const q        = glm::angleAxis(start.facing.value().x, Vecf3(0.f, 0.f, 1.f));
-                    auto const  light    = m_scene.light_below(position);
-                    u64 const   id       = place_moving(
-                        view, model, light ? &*light : nullptr, position, q, 1.f, world::hull_body(unit_hulls(view, 1.f)).value_or(world::standing_body(1.f)), true, {});
-                    i16 const weapon = start.weapon.value() >= 0 ? start.weapon.value() : team.weapon.value();
-                    auto const* gun  = squad_weapon(scnr, weapon, characters[static_cast<size_t>(character)]);
-                    /* Standing and walking as its weapon is held */
-                    auto const held = gun ? map.get<el::weapon_t>(*gun) : el::tagged<el::weapon_t>{};
-                    if(auto unit = m_scene.units.find(id); held && unit != m_scene.units.end())
-                        if(auto const stance = map.string(held->weapon_class); !stance.empty())
-                            if(auto const idle = unit_clip(view, *model, unit_clip_t::idle, stance))
-                            {
-                                unit->second.idle = *idle;
-                                unit->second.move = static_cast<i32>(unit_clip(view, *model, unit_clip_t::move, stance).value_or(~0u));
-                            }
-                    if(gun)
-                        hold_weapon(id, model, *gun, position);
-                    bool const holding = gun && !m_held_weapons.empty() && m_held_weapons.back().unit == id;
-                    m_brain.members.push_back({
-                        .entity  = id,
-                        .weapon  = gun ? GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, gun->tag_id)
-                                       : GameTag<blam::tag_class_t::weap>{},
-                        .team    = static_cast<u16>(team_of(squad, *unit_ref)),
-                        .held    = holding ? m_held_weapons.back().entity : 0,
-                        .muzzle  = holding ? muzzle_of(*gun) : Vecf3{},
+                    i16 const  weapon = start.weapon.value() >= 0 ? start.weapon.value() : fire_team.weapon.value();
+                    auto const look   = actor_look(
+                        *unit, squad_weapon(scnr, weapon, characters[static_cast<size_t>(character)]), static_cast<u16>(team_of(squad, *unit)));
+                    if(!look)
+                        continue;
+                    squads.posts.push_back({
+                        .squad    = at,
+                        .team     = of,
+                        .location = here,
+                        .extra    = count > 0 && here >= count,
+                        .look     = *look,
+                        .position = start.position,
+                        .rotation = glm::angleAxis(start.facing.value().x, Vecf3(0.f, 0.f, 1.f)),
                     });
-                    actors++;
                 }
+            }
         }
-        cDebug("H3: squads: {}, {} actors standing, {} not here or in a vehicle", squads, actors, skipped);
+        cDebug("H3: {} squads: {} actors posted, {} kinds, {} not here or in a vehicle", squads.squads.size(),
+               squads.posts.size(), m_actor_looks.size(), skipped);
     }
 
-    /* The teams the level's scripts ally (ai_allegiance), wherever they do:
-     * the scripts do not run, so every such call counts from the start */
-    std::vector<std::pair<u16, u16>> scripted_allegiances(el::scenario_t const& scnr) const
+    static u64 actor_look_entity(size_t look)
     {
-        auto const& map     = *m_map;
-        auto const  strings = scnr.script_strings.span(map.magic());
-        auto const  nodes   = map.span(scnr.script_expressions);
-        auto string = [&](el::script_expression_t const& node) {
-            u32 const at = node.string_address.value();
-            if(at >= strings.size())
-                return std::string_view{};
-            auto const* start = reinterpret_cast<char const*>(strings.data()) + at;
-            return std::string_view(start, ::strnlen(start, strings.size() - at));
+        return h3::actor_look_entity + look;
+    }
+
+    /* A unit holding a weapon, made the first time it is asked for */
+    std::optional<u32> actor_look(el::tag_reference<> const& unit, el::tag_reference<> const* gun, u16 team)
+    {
+        for(size_t i = 0; i < m_actor_looks.size(); i++)
+            if(auto const& look = m_actor_looks[i];
+               look.unit->tag_id.value() == unit.tag_id.value() && look.team == team &&
+               (look.gun ? look.gun->tag_id.value() : 0) == (gun ? gun->tag_id.value() : 0))
+                return static_cast<u32>(i);
+        auto const view  = el::object_view::of(*m_map, unit);
+        auto const model = view.object ? drawn_model(view) : el::tagged<el::render_model_t>{};
+        if(!model)
+            return std::nullopt;
+        /* Standing and walking as its weapon is held */
+        auto const held   = gun ? m_map->get<el::weapon_t>(*gun) : el::tagged<el::weapon_t>{};
+        auto const stance = held ? m_map->string(held->weapon_class) : std::string_view{};
+        auto       clip   = [&](unit_clip_t which) {
+            auto const armed = stance.empty() ? std::nullopt : unit_clip(view, *model, which, stance);
+            return armed ? armed : unit_clip(view, *model, which);
         };
-        auto at = [&](u32 datum) -> el::script_expression_t const* {
-            u32 const index = datum & 0xFFFF;
-            return datum != 0xFFFFFFFF && index < nodes.size() ? &nodes[index] : nullptr;
-        };
-        std::vector<std::pair<u16, u16>> out;
-        for(auto const& node : nodes)
+        auto const idle = clip(unit_clip_t::idle);
+        u64 const  id   = actor_look_entity(m_actor_looks.size());
+        if(!idle || append_model(model, Matf4(1.f), nullptr, id, Quatf(1.f, 0.f, 0.f, 0.f), {}, true) == 0)
+            return std::nullopt;
+        BipedStatus status;
+        world::arm_unit(status, el::vitality(*view.object, *m_map), armor_of(view));
+        m_actor_looks.push_back({
+            .unit    = &unit,
+            .gun     = gun,
+            .model   = model,
+            .clips   = {
+                .idle  = *idle,
+                .death = static_cast<i32>(unit_clip(view, *model, unit_clip_t::death).value_or(~0u)),
+                .move  = static_cast<i32>(clip(unit_clip_t::move).value_or(~0u)),
+            },
+            .physics = world::hull_body(unit_hulls(view, 1.f)).value_or(world::standing_body(1.f)),
+            .status  = std::move(status),
+            .team    = team,
+            .muzzle  = gun ? muzzle_of(*gun) : Vecf3{},
+        });
+        return static_cast<u32>(m_actor_looks.size() - 1);
+    }
+
+    /* Puts the actors the scripts ordered in the world */
+    void place_squads()
+    {
+        auto& squads = m_container.subsystem_cast<world::Squads>();
+        for(auto const& order : std::exchange(squads.orders, {}))
         {
-            if(string(node) != "ai_allegiance")
+            auto const* post = squads.post_of(order);
+            if(!post)
                 continue;
-            auto const* a = at(node.next.value());
-            auto const* b = a ? at(a->next.value()) : nullptr;
-            if(b)
-                out.emplace_back(static_cast<u16>(a->data_u32() >> 16), static_cast<u16>(b->data_u32() >> 16));
+            auto const& look  = m_actor_looks[post->look];
+            auto const  view  = el::object_view::of(*m_map, *look.unit);
+            auto        ref   = m_container.create_entity(unit_recipe);
+            u64 const   id    = ref.id();
+            auto&       model = *m_container.get<Model>(id);
+            model.position      = order.kept ? order.kept->position : post->position;
+            model.rotation      = order.kept ? order.kept->rotation : post->rotation;
+            model.tick_position = model.position;
+            model.tick_rotation = model.rotation;
+            model.update_matrix();
+            Vecf3 const at                                         = model.position;
+            *m_container.get<ObjectPhysics>(id)                    = look.physics;
+            *m_container.get<BipedStatus>(id)                      = order.kept ? order.kept->status : look.status;
+            m_container.get<AnimationPlayback>(id)->posed_elsewhere = true;
+            if(!m_map->span(view.object->change_colors).empty())
+                m_scene.change_colors[id] = change_colors_of(*view.object, {});
+            if(auto sweeteners = impact_sweeteners(view, m_map->find<el::phys::globals_t>()))
+                m_impact_sounds[id] = {.sweeteners = *sweeteners, .mass = look.physics.mass};
+            m_scene.units[id] = look.clips;
+            clone_draws(actor_look_entity(post->look), id, at);
+            attach_lights(view, *look.model, Matf4(1.f), id);
+            if(look.gun)
+                hold_weapon(id, look.model, *look.gun, at);
+            bool const holding = look.gun && !m_held_weapons.empty() && m_held_weapons.back().unit == id;
+            squads.join(order, {
+                .entity = id,
+                .weapon = look.gun ? GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, look.gun->tag_id)
+                                   : GameTag<blam::tag_class_t::weap>{},
+                .team   = look.team,
+                .held   = holding ? m_held_weapons.back().entity : 0,
+                .muzzle = holding ? look.muzzle : Vecf3{},
+            });
         }
-        cDebug("H3: {} scripted allegiances: {}", out.size(), out);
-        return out;
+    }
+
+    /* The level's scripts, and what they refer to by number */
+    void load_scripts(el::scenario_t const& scnr)
+    {
+        ScriptLevel level{
+            .game    = MapGameEvent::halo3,
+            .program = blam::hsc::link(blam::hsc::script_source(*m_map, scnr)),
+            .zone    = m_zone_set,
+        };
+        for(auto const& volume : m_map->span(scnr.trigger_volumes))
+            level.volumes.push_back({volume.forward, volume.up, volume.position, volume.extents});
+        for(auto const& flag : m_map->span(scnr.cutscene_flags))
+            level.flags.push_back({.position = flag.position, .yaw = flag.facing.value().x});
+        for(auto const& objective : m_map->span(scnr.ai_objectives))
+            level.objectives.push_back(m_map->string(objective.name));
+        start_level_scripts(m_container, std::move(level));
     }
 
     /* Each holdable weapon's geometry under a template entity, unlit, for a
@@ -4926,15 +5010,25 @@ struct H3MapLoader : compo::SubsystemBase
         Matf4 rest{1.f}; /*!< The hand marker's frame in the bind pose */
     };
     std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
-    world::squad_brain_t m_brain;      /*!< The squads' actors */
+    /* A unit as a squad's actors look and are made, armed; world::Squads'
+     * posts name one */
+    struct actor_look_t
+    {
+        el::tag_reference<> const*           unit{nullptr};
+        el::tag_reference<> const*           gun{nullptr};
+        el::tagged<el::render_model_t>       model;
+        H3Scene::unit_t                      clips;
+        ObjectPhysics                        physics;
+        BipedStatus                          status;
+        u16                                  team{0};
+        Vecf3                                muzzle{};
+    };
+    std::vector<actor_look_t> m_actor_looks;
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
     std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
     std::unordered_map<u32, std::shared_ptr<blam::breakage_t const>> m_breakages; /*!< By object tag */
-    time_point           m_last_think{};
-    bool                 m_allied{false}; /*!< This load's allegiances set */
-    std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */
     std::unordered_map<el::datum_index, std::optional<CubeTexture>>
         m_cube_textures;
     el::tag_t const*                                     m_pending_environment_map{nullptr};

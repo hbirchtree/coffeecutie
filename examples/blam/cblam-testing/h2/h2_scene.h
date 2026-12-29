@@ -354,6 +354,7 @@ struct H2Scene : compo::SubsystemBase
         i32   move{-1};  /*!< A unit's walk forward, into animations */
         i32   seated{-1};    /*!< A rider's clip in its seat, into animations */
         bool  hidden{false}; /*!< A player's body that nobody is to see */
+        i32   look{-1};      /*!< The slot it was cloned from */
     };
     std::vector<animation_t> animations;
     std::vector<animated_t>  animated_objects;

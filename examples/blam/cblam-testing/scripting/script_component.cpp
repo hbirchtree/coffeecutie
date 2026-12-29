@@ -5488,16 +5488,6 @@ struct BlamScript
                 fn(player.template get<PlayerInfo>().seat_idx);
     }
 
-    /* A view along yaw and pitch, rolled about its line of sight, built as
-     * the player camera's rotation is */
-    static Quatf camera_look(f32 yaw, f32 pitch, f32 roll)
-    {
-        return glm::normalize(
-            glm::angleAxis(roll, Vecf3{0.f, 0.f, -1.f}) *
-            glm::angleAxis(pitch, Vecf3{-1.f, 0.f, 0.f}) *
-            glm::angleAxis(glm::pi<f32>() - yaw, Vecf3{0.f, 1.f, 0.f}));
-    }
-
     /* To a cutscene camera point over `ticks`, in an object's space if
      * given */
     /* A camera point's field of view of 0 is the default */
