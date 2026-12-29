@@ -1028,7 +1028,7 @@ struct PlayerController
         auto const&  game  = p.template subsystem<GameState>();
         bool const   it    = game.timed && game.juggernaut >= 0 && game.juggernaut == static_cast<i32>(info.player_idx);
         f32 const    pace  = (info.crouched ? biped.crouch_speed : 1.f) * (it ? reverse_tag_pace : 1.f) *
-                         (game.infected(info.player_idx) ? infected_pace : 1.f);
+                         (game.infected(info.player_idx) ? infected_pace : 1.f) * game.slayer_pace(info.player_idx);
         f32 const    along = move.x >= 0.f ? biped.run_speed : biped.back_speed;
         Vecf3 const  dir   = (planar(basis.forward) * move.x * along +
                            planar(basis.right) * move.y * biped.strafe_speed) *
