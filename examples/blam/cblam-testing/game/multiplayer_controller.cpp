@@ -35,6 +35,7 @@ constexpr libc_types::f32 capture_blocked_hold = .5f;
 /* A hill's reach, my picks: below and above its flags, and around a hill
  * of fewer than three */
 constexpr std::string_view race_marker = "race:";
+constexpr std::string_view target_marker = "target:";
 /* How near a race checkpoint counts as reaching it, wu; my pick, wide for
  * vehicles */
 constexpr libc_types::f32 checkpoint_reach = 3.f;
@@ -125,6 +126,7 @@ struct MultiplayerController
         if((state.capture_blocked_for -= dt) <= 0.f)
             state.capture_blocked = -1;
         run_track(p, state);
+        run_targets(p, state);
         for(auto const& touch : touches)
             touched(state, touch);
         /* Once a game tick, so the rules' sleeps are in ticks */
@@ -163,6 +165,7 @@ struct MultiplayerController
         m_rally             = option("rally") != 0.f;
         state.unseen     = static_cast<GameState::unseen_t>(std::clamp(static_cast<i32>(option("unseen")), 0, 2));
         state.shields    = option("shields", 1.f) != 0.f;
+        m_nav_points      = option("indicator", 1.f) == 1.f;
         m_suicide_penalty = option("suicide_penalty", penalty_delay);
         m_growth          = option("respawn_growth");
         m_odd_man_out     = option("odd_man_out") != 0.f;
@@ -202,6 +205,66 @@ struct MultiplayerController
         build_track(files);
         m_race_next.clear();
         m_at_checkpoint.clear();
+        m_targets.clear();
+    }
+
+    /* ---- Slayer's kill in order ---- */
+
+    /* Anyone but them, their team and who they had, if there is a choice;
+     * at random, my pick */
+    void next_target(GameState const& state, u32 idx)
+    {
+        auto const*      self = state.player(idx);
+        auto const       it   = m_targets.find(idx);
+        i32 const        had  = it != m_targets.end() ? it->second : -1;
+        std::vector<i32> picks;
+        for(auto const& other : state.players)
+            if(self && target_for(*self, other) && static_cast<i32>(other.player_idx) != had)
+                picks.push_back(static_cast<i32>(other.player_idx));
+        if(!picks.empty())
+            m_targets[idx] = picks[std::uniform_int_distribution<size_t>(0, picks.size() - 1)(m_random)];
+    }
+
+    static bool target_for(GameState::player_t const& self, GameState::player_t const& other)
+    {
+        return other.player_idx != self.player_idx && (self.team < 0 || other.team != self.team);
+    }
+
+    /* Everyone is after someone, whose marker only they see, and not while
+     * that one is dead */
+    void run_targets(Proxy& p, GameState& state)
+    {
+        auto const* in_order = m_vm ? m_vm->global("kill_in_order") : nullptr;
+        if(!in_order || in_order->as_real() == 0.f || state.phase != GameState::phase_t::playing)
+            return;
+        std::set<i32> alive;
+        for(auto ent : p.template select<PlayerInfo, BipedStatus>())
+            if(!ent.template get<BipedStatus>().dead)
+                alive.insert(static_cast<i32>(ent.template get<PlayerInfo>().player_idx));
+        auto navs = state.nav_points;
+        std::erase_if(navs, [](auto const& nav) { return nav.flag.starts_with(target_marker); });
+        for(auto const& player : state.players)
+        {
+            auto const  had    = m_targets.find(player.player_idx);
+            auto const* target = had != m_targets.end() ? state.player(static_cast<u32>(had->second)) : nullptr;
+            if(!target || !target_for(player, *target))
+            {
+                m_targets.erase(player.player_idx);
+                next_target(state, player.player_idx);
+            }
+            auto const now = m_targets.find(player.player_idx);
+            if(!m_nav_points || now == m_targets.end() || !alive.contains(now->second))
+                continue;
+            navs.push_back({
+                .arrow  = "default",
+                .flag   = std::string(target_marker) + std::to_string(player.player_idx),
+                .unit   = now->second,
+                .offset = .6f,
+                .player = static_cast<i32>(player.player_idx),
+            });
+        }
+        if(navs != state.nav_points)
+            state.nav_points = std::move(navs);
     }
 
     /* ---- Race ---- */
@@ -545,10 +608,10 @@ struct MultiplayerController
             return value_t::number(type_t::short_, state.hill);
         case mode_op::juggernaut_set: {
             state.juggernaut = arg(0) >= 0.f ? static_cast<i32>(arg(0)) : -1;
-            /* Everyone sees who is it */
+            /* Everyone sees who is it, if the game type has nav points */
             auto navs = state.nav_points;
             std::erase_if(navs, [](auto const& nav) { return nav.flag == juggernaut_marker; });
-            if(state.juggernaut >= 0)
+            if(state.juggernaut >= 0 && m_nav_points)
                 navs.push_back({
                     .arrow  = "default",
                     .flag   = std::string(juggernaut_marker),
@@ -575,6 +638,14 @@ struct MultiplayerController
             auto const pick = std::uniform_int_distribution<size_t>(0, state.players.size() - 1)(m_random);
             return value_t::number(type_t::short_, static_cast<f32>(state.players[pick].player_idx));
         }
+        case mode_op::target_of: {
+            auto const it = arg(0) >= 0.f ? m_targets.find(static_cast<u32>(arg(0))) : m_targets.end();
+            return value_t::number(type_t::short_, it != m_targets.end() ? static_cast<f32>(it->second) : -1.f);
+        }
+        case mode_op::target_next:
+            if(arg(0) >= 0.f)
+                next_target(state, static_cast<u32>(arg(0)));
+            return {};
         case mode_op::team_of: {
             auto const* player = arg(0) >= 0.f ? who(0) : nullptr;
             return value_t::number(type_t::short_, player ? player->team : -1);
@@ -888,6 +959,8 @@ struct MultiplayerController
     f32                        m_respawn_delay{default_delay};
     std::map<u64, f32>         m_waiting; /*!< Seconds left */
     std::set<u32>              m_placed;  /*!< Players put at their team's start */
+    std::map<u32, i32>         m_targets; /*!< Kill in order: who each player is after */
+    bool                       m_nav_points{true}; /*!< The game type marks who is it, or one's target */
 
     hsc_builder::program_t<BC>      m_local_program;
     std::unique_ptr<vm_t>           m_local_vm;

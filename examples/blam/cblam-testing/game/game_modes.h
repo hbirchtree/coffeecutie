@@ -68,6 +68,10 @@ enum class mode_op : libc_types::u16
     team_set,      /*!< (team_set <player> <team>) */
     team_count,    /*!< (team_count <team>): its players */
     random_player, /*!< (random_player): any one in the game, -1 for none */
+
+    /* Slayer's kill in order, on the authority */
+    target_of,   /*!< (target_of <player>): who they are after, -1 for nobody */
+    target_next, /*!< (target_next <player>): on to someone else */
 };
 
 /* matg's multiplayer sounds, by their place in the block */
@@ -120,7 +124,8 @@ constexpr BC op(mode_op o)
 }
 
 /* Kills score a point; deaths by your own hand or the world's cost one,
- * as does killing a teammate. First to the limit wins */
+ * as does killing a teammate. In order, only one's target counts, and the
+ * next is someone else. First to the limit wins */
 template<typename BC>
 hsc_builder::program_t<BC> slayer(libc_types::i16 score_limit, libc_types::f32 time_limit)
 {
@@ -133,6 +138,7 @@ hsc_builder::program_t<BC> slayer(libc_types::i16 score_limit, libc_types::f32 t
     b.declare_global("score_limit", type_t::short_, b.short_(score_limit));
     b.declare_global("time_limit", type_t::real_, b.real(time_limit));
     b.declare_global("respawn_delay", type_t::real_, b.real(3.f));
+    b.declare_global("kill_in_order", type_t::bool_, b.boolean(false));
     b.declare_global("event_killer", type_t::short_, b.short_(-1));
     b.declare_global("event_victim", type_t::short_, b.short_(-1));
 
@@ -160,7 +166,18 @@ hsc_builder::program_t<BC> slayer(libc_types::i16 score_limit, libc_types::f32 t
                 b.if_(
                     betrayal,
                     b.call(op<BC>(mode_op::score_add), type_t::void_, {killer(), b.short_(-1)}),
-                    b.call(op<BC>(mode_op::score_add), type_t::void_, {killer(), b.short_(1)}))),
+                    b.if_(
+                        b.global("kill_in_order", type_t::bool_),
+                        b.if_(
+                            b.call(
+                                BC::equal,
+                                type_t::bool_,
+                                {b.call(op<BC>(mode_op::target_of), type_t::short_, {killer()}), victim()}),
+                            b.begin({
+                                b.call(op<BC>(mode_op::score_add), type_t::void_, {killer(), b.short_(1)}),
+                                b.call(op<BC>(mode_op::target_next), type_t::void_, {killer()}),
+                            })),
+                        b.call(op<BC>(mode_op::score_add), type_t::void_, {killer(), b.short_(1)})))),
             b.if_(
                 b.call(
                     BC::gequals,

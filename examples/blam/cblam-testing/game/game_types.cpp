@@ -107,7 +107,7 @@ bool juggernaut(game_type const& def)
 std::vector<spinner_t> const spinners = {
     {"death_bonus_spinner", 1, false, game_type_t::slayer},
     {"kill_penalty_spinner", 1, false, game_type_t::slayer},
-    {"kill_in_order_spinner", 1, false, game_type_t::slayer},
+    {"kill_in_order_spinner", 1, true, game_type_t::slayer},
     {"kills_to_win_spinner", 3, true, game_type_t::slayer}, /* 25 */
     {"team_play_spinner", 1, true},                         /* slayer, oddball and race */
     {"assault_spinner", 1, true, game_type_t::ctf},
@@ -221,9 +221,15 @@ void apply(GameSetup& setup, game_type const& def, u16 index)
         if(v("race_type_spinner") == 2)
             option("rally", 1);
         break;
+    case game_type_t::slayer:
+        if(v("kill_in_order_spinner") == yes)
+            option("kill_in_order", "true");
+        break;
     default:
         break;
     }
+    /* MOTION TRACKER, NAV POINTS, NONE */
+    option("indicator", std::min<u16>(v("indicator_options_radar display_spinner"), 2));
     if(auto const n = pick(lives, v("number_of_lives_spinner")); n > 0)
         option("lives", n);
     if(auto const percent = pick(health_percent, v("maximum_health_spinner")); percent != 100)
