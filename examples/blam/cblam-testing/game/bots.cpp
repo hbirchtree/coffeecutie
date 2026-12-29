@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <map>
 #include <random>
+#include <set>
 
 using BotManifest = compo::SubsystemManifest<
     type_list_t<
@@ -29,9 +30,11 @@ using BotManifest = compo::SubsystemManifest<
         const Model,
         const BipedStatus,
         const BipedEquipment,
+        const ObjectPhysics,
         const NetworkInfo>,
     type_list_t<
         PhysicsBus,
+        GameEventBus,
         const BlamFiles<halo_version>,
         const BSPCache<halo_version>,
         const GameState,
@@ -113,6 +116,15 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         f32                     detour{0.f};     /*!< s it keeps to brain.goal, having been stuck */
         Vecf3                   post{};          /*!< Where it stands guard, or in a hill */
         f32                     post_in{0.f};    /*!< s to another spot there */
+        u64                     ride{0};         /*!< A vehicle it means to get into */
+        f32                     ride_left{0.f};  /*!< s before it gives that up */
+        f32                     ride_wait{0.f};  /*!< s before it looks for one again */
+        f32                     alone_for{0.f};  /*!< s sat beside an empty driver's seat */
+        f32                     reverse_for{0.f};
+        f32                     round_for{0.f};  /*!< s it has driven about its goal without reaching it */
+        f32                     moved_in{0.f};   /*!< s to the next look whether it moves */
+        Vecf3                   drove_from{};
+        int                     bumps{0};        /*!< Times stuck in a row */
         std::map<u32, f32>      visited;         /*!< When it was last at each of m_spots */
         std::mt19937            rng;
     };
@@ -192,6 +204,11 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 brain.memory = 0.f;
             }
         }
+        if(info.riding.vehicle)
+        {
+            ride_along(p, id, info, input, cam, brain, skill, dt);
+            return;
+        }
         Vecf3 aim_at{};
         bool  engaged = false;
         shot_t const shot = shot_of(p, id);
@@ -260,6 +277,32 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         }
         if(brain.last_seen && brain.memory <= 0.f)
             brain.last_seen.reset();
+
+        brain.ride_wait -= dt;
+        bool const laden = equip && equip->objective.weapon;
+        if(brain.target || laden || unarmed || (brain.ride_left -= dt) <= 0.f)
+            brain.ride = 0;
+        if(!brain.ride && !brain.target && !laden && !unarmed && !brain.errand && brain.ride_wait <= 0.f)
+        {
+            brain.ride_wait = ride_pause;
+            if(glm::distance(goal, model.position) > (duty ? ride_worth : ride_idle))
+                /* Alone in a Warthog it has no gun: only to get somewhere */
+                brain.ride = ride_near(p, info, model.position, duty || p.template subsystem<GameState>().teams);
+            brain.ride_left = ride_time;
+        }
+        if(auto const* vehicle = brain.ride ? p.template get<Model>(brain.ride) : nullptr)
+        {
+            goal = vehicle->position;
+            if(glm::distance(Vecf2(goal), Vecf2(model.position)) < board_reach)
+            {
+                board(p, id, info, brain.ride);
+                brain.ride      = 0;
+                brain.ride_wait = ride_pause;
+                brain.bumps     = 0;
+                brain.alone_for = 0.f;
+                brain.path.clear();
+            }
+        }
 
         Vecf3 const way = waypoint(p, id, brain, model.position, goal, dt);
 
@@ -397,6 +440,233 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         input.look_delta.x += std::clamp(dyaw, -step, step);
         input.look_delta.y += std::clamp(dpitch, -step, step);
         return std::sqrt(dyaw * dyaw + dpitch * dpitch);
+    }
+
+    using seat_t = blam::scn::unit::seat_t;
+
+    static std::optional<semantic::Span<seat_t const>> seats_of(Proxy& p, u64 vehicle)
+    {
+        auto const* model = p.template get<Model>(vehicle);
+        if(!model || !model->origin_object)
+            return std::nullopt;
+        auto const& magic = p.template subsystem<BlamFiles<halo_version>>().container.magic;
+        auto        unit  = model->origin_object->template data<blam::scn::unit>(magic);
+        if(!unit.has_value())
+            return std::nullopt;
+        auto seats = unit.value()[0].seats.data(magic);
+        return seats.has_value() ? std::optional<semantic::Span<seat_t const>>(seats.value()) : std::nullopt;
+    }
+
+    static bool upright(Model const& vehicle)
+    {
+        return (vehicle.rotation * Vecf3{0.f, 0.f, 1.f}).z > .5f;
+    }
+
+    /* The seat it may have: the driver's, or beside a friend at the wheel,
+     * the gun first; -1 for none */
+    static i16 seat_for(Proxy& p, PlayerInfo const& info, u64 vehicle)
+    {
+        using flags_t    = seat_t::seat_flags_t;
+        auto const seats = seats_of(p, vehicle);
+        if(!seats)
+            return -1;
+        auto const&          state = p.template subsystem<GameState>();
+        auto const*          mine  = state.player(info.player_idx);
+        std::set<i16>        taken;
+        PlayerInfo const*    driver = nullptr;
+        for(auto rider : p.template select<PlayerInfo>())
+            if(auto const& other = rider.template get<PlayerInfo>(); other.riding.vehicle == vehicle)
+            {
+                taken.insert(other.riding.seat);
+                if(other.riding.driver)
+                    driver = &other;
+            }
+        if(driver)
+        {
+            auto const* theirs = state.player(driver->player_idx);
+            if(!state.teams || !mine || !theirs || theirs->team != mine->team)
+                return -1;
+        } else if(!taken.empty())
+            return -1;
+        i16 found = -1;
+        for(i16 i = 0; i < static_cast<i16>(seats->size()); i++)
+        {
+            auto const& seat = (*seats)[i];
+            if(taken.contains(i) || seat.hud_text_message_index == 0)
+                continue;
+            if(!driver)
+            {
+                if((seat.flags & flags_t::driver) != flags_t::none)
+                    return i;
+                continue;
+            }
+            if((seat.flags & flags_t::gunner) != flags_t::none)
+                return i;
+            if(found < 0)
+                found = i;
+        }
+        return found;
+    }
+
+    u64 ride_near(Proxy& p, PlayerInfo const& info, Vecf3 const& at, bool unarmed_too)
+    {
+        u64 best   = 0;
+        f32 best_d = ride_reach;
+        for(auto object : p.template select<Model, ObjectPhysics>())
+        {
+            auto [model, body] = object.components();
+            if(!body.drive || !body.player_enterable || model.body <= 0.f || !upright(model) ||
+               (!(unarmed_too && body.drive->type == VehicleDrive::human_jeep) && body.drive->type != VehicleDrive::alien_scout &&
+                body.drive->type != VehicleDrive::human_tank))
+                continue;
+            f32 const d = glm::distance(model.position, at);
+            if(d >= best_d || seat_for(p, info, object.id()) < 0 || m_nav.route(at, model.position, false).empty())
+                continue;
+            best   = object.id();
+            best_d = d;
+        }
+        return best;
+    }
+
+    static void board(Proxy& p, u64 id, PlayerInfo const& info, u64 vehicle)
+    {
+        i16 const seat = seat_for(p, info, vehicle);
+        if(seat < 0)
+            return;
+        GameEvent             ev{.type = GameEvent::UnitEnterVehicle};
+        UnitEnterVehicleEvent enter{
+            .unit = id, .vehicle = vehicle, .seat = (*seats_of(p, vehicle))[seat].label, .seat_index = seat};
+        p.template subsystem<GameEventBus>().inject(ev, &enter);
+    }
+
+    void get_out(Proxy& p, u64 id, brain_t& brain)
+    {
+        if(brain.ride_wait > ride_pause)
+            return;
+        brain.ride_wait = ride_again;
+        brain.path.clear();
+        GameEvent            ev{.type = GameEvent::UnitExitVehicle};
+        UnitExitVehicleEvent exit{.unit = id};
+        p.template subsystem<GameEventBus>().inject(ev, &exit);
+    }
+
+    /* In a vehicle: at the wheel, on its gun or beside them */
+    void ride_along(
+        Proxy&              p,
+        u64                 id,
+        PlayerInfo const&   info,
+        PlayerInput&        input,
+        PlayerCamera const& cam,
+        brain_t&            brain,
+        skill_t const&      skill,
+        f32                 dt)
+    {
+        auto&       intent  = *input.driven;
+        auto const* vehicle = p.template get<Model>(info.riding.vehicle);
+        auto const* body    = p.template get<ObjectPhysics>(info.riding.vehicle);
+        brain.ride_wait -= dt;
+        brain.errand.reset();
+        if(info.riding.exiting || !vehicle || !body || !body->drive)
+            return;
+        if(!upright(*vehicle))
+            return get_out(p, id, brain);
+        Vecf3 const eye     = cam.camera.position;
+        Vecf3 const forward = cam.camera_.cached.forward;
+        Vecf3 const at      = vehicle->position;
+
+        std::optional<Vecf3> aim_at;
+        if(auto const* other = brain.target ? p.template get<PlayerCamera>(brain.target) : nullptr)
+        {
+            brain.seen_for += dt;
+            aim_at = other->camera.position - Vecf3{0.f, 0.f, chest_drop};
+        }
+        auto const duty = duty_of(p, info, at, brain, dt);
+        bool const race = p.template subsystem<GameState>().game_type == GameSetup::game_type_t::race;
+        bool const near = duty && !race && glm::distance(duty->at, at) < alight_reach;
+
+        if(!info.riding.driver)
+        {
+            bool driven = false;
+            for(auto rider : p.template select<PlayerInfo>())
+                if(auto const& other = rider.template get<PlayerInfo>();
+                   other.riding.vehicle == info.riding.vehicle && other.riding.driver)
+                    driven = true;
+            brain.alone_for = driven ? 0.f : brain.alone_for + dt;
+            if(brain.alone_for > alone_time || near)
+                return get_out(p, id, brain);
+            Vecf3 const look = aim_at ? *aim_at - eye : vehicle->rotation * Vecf3{1.f, 0.f, 0.f};
+            f32 const   off  = turn_toward(input, forward, look, {}, skill.turn_rate, dt);
+            intent.fire      = aim_at && brain.seen_for >= skill.reaction && off < fire_cone;
+            return;
+        }
+
+        if(near)
+            return get_out(p, id, brain);
+        if(!duty && (!brain.has_goal || glm::distance(Vecf2(at), Vecf2(brain.goal)) < alight_reach))
+            pick_roam(brain, at);
+        bool const guns = body->drive->type != VehicleDrive::human_jeep;
+        /* Nothing better to do, a Warthog runs at who it sees */
+        Vecf3 const goal = duty ? duty->at : aim_at && !guns ? *aim_at - Vecf3{0.f, 0.f, chest_drop} : brain.goal;
+
+        if(brain.path.empty() || glm::distance(brain.path.back(), goal) > replan_distance || (brain.replan_in -= dt) <= 0.f)
+        {
+            brain.replan_in = replan_time;
+            brain.path      = m_nav.route(at, goal, false);
+            if(brain.path.empty())
+                brain.path.push_back(goal);
+        }
+        for(int cuts = 0; cuts < max_cuts && brain.path.size() > 1; cuts++)
+        {
+            Vecf2 const to    = Vecf2(brain.path.front()) - Vecf2(at);
+            Vecf2 const nose  = Vecf2(vehicle->rotation * Vecf3{1.f, 0.f, 0.f});
+            /* Alongside or behind, inside its turning circle: passed */
+            bool const  passed = glm::length(to) < turn_circle && glm::dot(to, nose) < glm::length(to) * .5f;
+            if(!passed && glm::length(to) >= drove_past &&
+               !(m_nav.floored(at, brain.path[1]) && walkable(p, info.riding.vehicle, at, brain.path[1])))
+                break;
+            brain.path.erase(brain.path.begin());
+        }
+
+        /* Round and round what it wants to reach: the last steps on foot */
+        brain.round_for = glm::distance(at, goal) < circling_reach && duty ? brain.round_for + dt : 0.f;
+        if(brain.round_for > circling_time)
+        {
+            brain.round_for = 0.f;
+            return get_out(p, id, brain);
+        }
+
+        /* Getting nowhere: back off, and out after a few tries */
+        if((brain.moved_in -= dt) <= 0.f)
+        {
+            if(glm::distance(at, brain.drove_from) < drive_stall && brain.reverse_for <= 0.f)
+            {
+                if(++brain.bumps > max_bumps)
+                    return get_out(p, id, brain);
+                brain.reverse_for = 1.2f;
+            } else if(brain.reverse_for <= 0.f)
+                brain.bumps = 0;
+            brain.drove_from = at;
+            brain.moved_in   = 1.5f;
+        }
+
+        /* A Ghost and a tank point their guns where the driver looks */
+        bool const fights = guns && aim_at && brain.seen_for >= skill.reaction;
+        Vecf3      look   = fights ? *aim_at - eye : brain.path.front() - at;
+        if(!fights)
+            look.z = 0.f;
+        f32 const off = turn_toward(input, forward, look, {}, std::max(skill.turn_rate, drive_turn), dt);
+        f32 const ahead = glm::distance(Vecf2(at), Vecf2(brain.path.front()));
+        /* Behind it and close, it backs round; else slower the sharper the turn */
+        Vecf3 const nose = vehicle->rotation * Vecf3{1.f, 0.f, 0.f};
+        f32 const   bend = std::acos(std::clamp(glm::dot(glm::normalize(Vecf3(Vecf2(look), 1e-4f)), nose), -1.f, 1.f));
+        intent.throttle  = fights ? (glm::distance(*aim_at, at) < keep_near * 2.f ? .2f : 1.f)
+                           : bend > 1.1f && ahead < turn_circle * 1.5f ? -.7f
+                           : bend > .5f && ahead < turn_circle * 2.f   ? .3f
+                           : bend > 1.f                                ? .5f
+                                                                       : 1.f;
+        if((brain.reverse_for -= dt) > 0.f)
+            intent.throttle = -1.f;
+        intent.fire = fights && off < fire_cone * 1.5f;
     }
 
     /* What the game type asks of it now */
@@ -913,6 +1183,22 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr size_t route_tries    = 4;    /* routes looked for before settling */
     static constexpr f32   errand_reach    = 35.f; /* wu it goes for an item */
     static constexpr f32   errand_time     = 25.f; /* s before it gives one up */
+    static constexpr f32   ride_worth      = 35.f; /* wu to go before a vehicle is worth it */
+    static constexpr f32   ride_idle       = 12.f; /* wu, with no objective */
+    static constexpr f32   ride_reach      = 20.f; /* wu it walks to one */
+    static constexpr f32   ride_time       = 12.f; /* s it tries to get to one */
+    static constexpr f32   ride_pause      = 1.f;  /* s between looks for one */
+    static constexpr f32   ride_again      = 8.f;  /* s on foot after getting out */
+    static constexpr f32   board_reach     = 2.f;  /* wu */
+    static constexpr f32   alight_reach    = 7.f;  /* wu from the goal, it gets out */
+    static constexpr f32   alone_time      = 3.f;
+    static constexpr f32   drove_past      = 2.f;  /* wu a point on the way counts as passed */
+    static constexpr f32   circling_reach  = 9.f;  /* wu */
+    static constexpr f32   circling_time   = 4.f;
+    static constexpr f32   turn_circle     = 5.f;  /* wu */
+    static constexpr f32   drive_stall     = .8f;  /* wu in 1.5 s it calls stuck */
+    static constexpr int   max_bumps       = 3;
+    static constexpr f32   drive_turn      = 3.f;  /* rad/s a driver looks round, at least */
     static constexpr f32   guard_reach     = 12.f; /* wu a guard keeps to */
     static constexpr f32   rush_reach      = 15.f; /* wu from a flag, nothing else matters */
     static constexpr f32   hill_reach      = 8.f;  /* wu a spot is still in the same hill */
