@@ -351,9 +351,21 @@ struct H2MapLoader : compo::SubsystemBase
     {
         f32 const seconds = world::pose_seconds(now);
         for(auto const& body : m_posed_bodies)
-            if(auto* anim = m_container.get<AnimationPlayback>(body.entity);
-               anim && body.animated < m_scene.animated_objects.size())
-                world::pose_body(*anim, playing(body.animated), seconds);
+        {
+            auto* anim = m_container.get<AnimationPlayback>(body.entity);
+            if(!anim || body.animated >= m_scene.animated_objects.size())
+                continue;
+            i32 const   death  = m_scene.animated_objects[body.animated].death;
+            auto const* status = m_container.get<BipedStatus>(body.entity);
+            if(status && status->dead && death >= 0)
+            {
+                f32 const since = seconds - m_died.try_emplace(body.entity, seconds).first->second;
+                world::pose_fallen(*anim, m_scene.animations[static_cast<size_t>(death)], since);
+                continue;
+            }
+            m_died.erase(body.entity);
+            world::pose_body(*anim, playing(body.animated), seconds);
+        }
     }
 
     void start_frame(ContainerProxy&, time_point const& now) override
@@ -676,6 +688,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_map.release();
         m_source.reset();
         m_player_unit.reset();
+        m_died.clear();
         m_loadout = {};
         m_shell.loaded = false;
         m_bank.loaded  = false;
@@ -4696,6 +4709,7 @@ struct H2MapLoader : compo::SubsystemBase
     time_point           m_last_think{};
     std::string          m_map_name;        /*!< The map's file, as peers are told of it */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
+    std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
     std::unordered_map<

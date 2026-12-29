@@ -253,6 +253,7 @@ struct H3MapLoader : compo::SubsystemBase
     void unload()
     {
         m_player_unit.reset();
+        m_died.clear();
         m_water = {};
         m_footsteps = nullptr;
         m_step_from.reset();
@@ -2959,6 +2960,13 @@ struct H3MapLoader : compo::SubsystemBase
             if(!anim || !physics || !physics->collision || physics->collision->nodes.empty() ||
                physics->collision->nodes[0].bone < 0)
                 continue;
+            if(auto const* status = m_container.get<BipedStatus>(entity); status && status->dead && unit.death >= 0)
+            {
+                f32 const since = seconds - m_died.try_emplace(entity, seconds).first->second;
+                world::pose_fallen(*anim, m_scene.animations[static_cast<size_t>(unit.death)], since);
+                continue;
+            }
+            m_died.erase(entity);
             world::pose_body(*anim, playing(entity, unit), seconds + unit_phase(entity));
         }
     }
@@ -4433,6 +4441,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
     world::squad_brain_t m_brain;      /*!< The squads' actors */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
+    std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
     time_point           m_last_think{};

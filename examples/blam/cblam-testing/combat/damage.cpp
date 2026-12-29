@@ -1187,12 +1187,10 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     {
         using flags_t = blam::scn::unit::unit_flags_t;
         auto const* u = unit_of(p, unit);
-        /* Another game's unit lies as a corpse a while, out of the way of shots */
+        /* Another game's unit lies as a corpse a while */
         if(!u && !p.template get<PlayerInfo>(unit) && !p.template get<NetworkInfo>(unit) && !m_destroyed.contains(unit))
         {
             m_dying.emplace(unit, corpse_time);
-            if(auto* body = p.template get<ObjectPhysics>(unit))
-                body->collideable = false;
             return;
         }
         if(u && (u->unit_flags & flags_t::destroyed_after_dying) != flags_t::none &&
