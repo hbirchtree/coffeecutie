@@ -173,6 +173,8 @@ struct MultiplayerController
         state.no_tracker = option("no_tracker") != 0.f;
         state.player_health = option("health") > 0.f ? option("health") : 1.f;
         m_rally             = option("rally") != 0.f;
+        m_any_order         = option("any_order") != 0.f;
+        m_team_scoring = static_cast<team_scoring_t>(std::clamp(static_cast<i32>(option("team_scoring")), 0, 2));
         state.unseen     = static_cast<GameState::unseen_t>(std::clamp(static_cast<i32>(option("unseen")), 0, 2));
         state.shields    = option("shields", 1.f) != 0.f;
         m_suicide_penalty = option("suicide_penalty", penalty_delay);
@@ -213,6 +215,8 @@ struct MultiplayerController
         build_hills(files);
         build_track(files);
         m_race_next.clear();
+        m_touched.clear();
+        m_rally_goal = 0;
         m_at_checkpoint.clear();
         m_targets.clear();
     }
@@ -302,6 +306,7 @@ struct MultiplayerController
         if(state.game_type != GameSetup::game_type_t::race || m_track.empty() || !m_vm ||
            state.phase != GameState::phase_t::playing)
             return;
+        rank_teams(state);
         std::set<u32> arrived;
         for(auto ent : p.template select<PlayerInfo, Model>())
         {
@@ -309,9 +314,13 @@ struct MultiplayerController
             u32 const   idx    = ent.template get<PlayerInfo>().player_idx;
             if((status && status->dead) || !state.player(idx))
                 continue;
-            auto const next = static_cast<size_t>(m_race_next[idx]) % m_track.size();
-            if(glm::distance(ent.template get<Model>().position, m_track[next]) > checkpoint_reach)
+            auto const open = goals(idx);
+            auto const at   = std::find_if(open.begin(), open.end(), [&](size_t c) {
+                return glm::distance(ent.template get<Model>().position, m_track[c]) <= checkpoint_reach;
+            });
+            if(at == open.end())
                 continue;
+            m_reached = *at;
             arrived.insert(idx);
             if(m_at_checkpoint.contains(idx))
                 continue;
@@ -325,15 +334,50 @@ struct MultiplayerController
         auto navs = state.nav_points;
         std::erase_if(navs, [](auto const& nav) { return nav.flag.starts_with(race_marker); });
         for(auto const& player : state.players)
-            navs.push_back({
-                .arrow    = state.objective_arrow(),
-                .flag     = std::string(race_marker) + std::to_string(player.player_idx),
-                .position = m_track[static_cast<size_t>(m_race_next[player.player_idx]) % m_track.size()],
-                .offset   = .6f,
-                .player   = static_cast<i32>(player.player_idx),
-            });
+            for(size_t const goal : goals(player.player_idx))
+                navs.push_back({
+                    .arrow    = state.objective_arrow(),
+                    .flag     = std::string(race_marker) + std::to_string(player.player_idx),
+                    .position = m_track[goal],
+                    .offset   = .6f,
+                    .player   = static_cast<i32>(player.player_idx),
+                });
         if(navs != state.nav_points)
             state.nav_points = std::move(navs);
+    }
+
+    /* The checkpoints a player may go for: the next in order, in a rally
+     * the one everyone goes for, in any order all not yet touched this lap */
+    std::vector<size_t> goals(u32 idx)
+    {
+        if(m_rally)
+            return {m_rally_goal % m_track.size()};
+        if(!m_any_order)
+            return {static_cast<size_t>(m_race_next[idx]) % m_track.size()};
+        std::vector<size_t> out;
+        auto const&         touched = m_touched[idx];
+        for(size_t c = 0; c < m_track.size(); c++)
+            if(!touched.contains(c))
+                out.push_back(c);
+        return out;
+    }
+
+    /* A racing team stands by its last member, its first or all of them */
+    void rank_teams(GameState& state) const
+    {
+        if(!state.teams)
+            return;
+        for(size_t t = 0; t < state.team_scores.size(); t++)
+        {
+            std::optional<i16> score;
+            for(auto const& player : state.players)
+                if(player.team == static_cast<i16>(t))
+                    score = !score                                           ? player.score
+                            : m_team_scoring == team_scoring_t::minimum ? std::min(*score, player.score)
+                            : m_team_scoring == team_scoring_t::maximum ? std::max(*score, player.score)
+                                                                        : static_cast<i16>(*score + player.score);
+            state.team_scores[t] = score.value_or(0);
+        }
     }
 
     /* ---- King of the hill ---- */
@@ -528,7 +572,9 @@ struct MultiplayerController
             if(auto* player = arg(0) >= 0.f ? who(0) : nullptr)
             {
                 player->score += static_cast<i16>(arg(1));
-                if(player->team >= 0)
+                if(state.game_type == GameSetup::game_type_t::race)
+                    rank_teams(state);
+                else if(player->team >= 0)
                     state.team_scores[player->team] += static_cast<i16>(arg(1));
             }
             return {};
@@ -595,10 +641,18 @@ struct MultiplayerController
             {
                 auto&     next  = m_race_next[static_cast<u32>(arg(0))];
                 i16 const count = static_cast<i16>(m_track.size());
-                /* A rally's next flag point is any other, at random */
+                /* A rally's next flag point is any other, at random, for everyone */
                 if(m_rally && count > 1)
-                    next = static_cast<i16>((next + 1 + std::uniform_int_distribution<i16>(0, count - 2)(m_random)) % count);
-                else
+                    m_rally_goal = (m_rally_goal + 1 + std::uniform_int_distribution<size_t>(0, m_track.size() - 2)(m_random)) %
+                                   m_track.size();
+                else if(m_any_order)
+                {
+                    auto& touched = m_touched[static_cast<u32>(arg(0))];
+                    touched.insert(m_reached);
+                    if(touched.size() >= m_track.size())
+                        touched.clear();
+                    next = static_cast<i16>(touched.size());
+                } else
                     next = static_cast<i16>((next + 1) % count);
             }
             return {};
@@ -984,6 +1038,17 @@ struct MultiplayerController
     u32                             m_track_revision{0};
     std::map<u32, i16>              m_race_next;     /*!< By player: the checkpoint they go for */
     bool                            m_rally{false};  /*!< Race flag points come at random, each one scoring */
+    size_t                          m_rally_goal{0}; /*!< The checkpoint everyone goes for in a rally */
+    bool                            m_any_order{false};
+    std::map<u32, std::set<size_t>> m_touched;    /*!< By player: this lap's checkpoints, in any order */
+    size_t                          m_reached{0}; /*!< The checkpoint the running arrival is at */
+    /* As the editor's spinner */
+    enum class team_scoring_t
+    {
+        minimum,
+        maximum,
+        sum,
+    } m_team_scoring{team_scoring_t::minimum};
     std::set<u32>                   m_at_checkpoint; /*!< Players at theirs, heard of already */
     std::mt19937               m_random{std::random_device{}()};
     libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */

@@ -754,10 +754,16 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
                 if(mark.player == self && mark.unit >= 0)
                     if(auto const spot = body_of(p, mark.unit))
                         return duty_t{.at = *spot, .pressing = true};
+        /* The nearest checkpoint they may go for */
         if(state.game_type == game_type_t::race)
+        {
+            std::optional<duty_t> goal;
             for(auto const& mark : state.nav_points)
-                if(mark.player == self && mark.unit < 0 && !mark.object)
-                    return duty_t{.at = mark.position, .pressing = true};
+                if(mark.player == self && mark.unit < 0 && !mark.object &&
+                   (!goal || glm::distance(mark.position, at) < glm::distance(goal->at, at)))
+                    goal = duty_t{.at = mark.position, .pressing = true};
+            return goal;
+        }
         return std::nullopt;
     }
 
