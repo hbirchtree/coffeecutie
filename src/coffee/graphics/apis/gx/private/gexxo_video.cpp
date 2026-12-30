@@ -16,6 +16,10 @@
  * windowing bridge (cog_comp) build on. Reused largely unchanged from the
  * previous Gexxo implementation. */
 
+namespace gekko::console {
+void release();
+}
+
 namespace gexxo {
 
 namespace {
@@ -82,6 +86,7 @@ void initialize()
         g_context->rmode->fbWidth,
         g_context->rmode->xfbHeight,
         g_context->rmode->fbWidth * 2);
+    gekko::console::release();
 
     /* stdout and stderr go to Dolphin's OSReport UART, nowhere on hardware,
      * and to a USB Gecko if there is one; only with GEXXO_SCREEN_LOG also to

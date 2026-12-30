@@ -8,11 +8,13 @@
 #include <platforms/gekko/dvd.h>
 #include <sdcard/gcsd.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 namespace gekko::console {
+static void* xfb = nullptr;
+
 void init()
 {
-    static void*       xfb   = nullptr;
     static GXRModeObj* rmode = nullptr;
 
     printf("Booting console\n");
@@ -41,6 +43,14 @@ void init()
     // the buffer flushes (manifests as a blank screen).
     setvbuf(stdout, nullptr, _IONBF, 0);
     setvbuf(stderr, nullptr, _IONBF, 0);
+}
+
+/* Once another framebuffer is shown and written to */
+void release()
+{
+    if(xfb)
+        free(MEM_K1_TO_K0(xfb));
+    xfb = nullptr;
 }
 
 void infinite_loop()
