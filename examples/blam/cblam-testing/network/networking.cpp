@@ -3315,6 +3315,17 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         if(m_left_server)
             leave_server(p);
         leave_out_seats(p, m_connection && m_spectate);
+        /* What there is nobody to send to isn't kept */
+        if(m_input_queue && !(m_connection && m_join_confirmed))
+        {
+            m_input_queue->poll();
+            m_local_inputs.clear();
+        }
+        if(m_impact_queue && !is_server())
+        {
+            m_impact_queue->poll();
+            m_impacts.clear();
+        }
         if(m_connection)
         {
             if(m_join_confirmed)
