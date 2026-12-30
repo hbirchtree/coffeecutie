@@ -1267,6 +1267,16 @@ static f32 mix_scale(f32 a, f32 b, f32 t)
     return a == b ? a : glm::mix(a, b, t);
 }
 
+/* Turns this close go the same way straight through, without the arc's
+ * angles, to a tenth of a degree */
+static Quatf mix_turn(Quatf const& from, Quatf const& to, f32 t)
+{
+    f32 const cos_half = glm::dot(from, to);
+    if(!compile_info::low_memory || std::abs(cos_half) < .95f)
+        return glm::slerp(from, to, t);
+    return glm::normalize(from * (1.f - t) + to * (cos_half < 0.f ? -t : t));
+}
+
 /* Blends `from` toward `to` by t, node by node */
 static void mix_into(
     std::vector<Quatf>&       rot,
@@ -1279,7 +1289,7 @@ static void mix_into(
 {
     for(size_t i = 0; i < rot.size(); i++)
     {
-        rot[i]   = glm::slerp(rot[i], to_rot[i], t);
+        rot[i]   = mix_turn(rot[i], to_rot[i], t);
         trans[i] = glm::mix(trans[i], to_trans[i], t);
         scale[i] = mix_scale(scale[i], to_scale[i], t);
     }

@@ -1823,6 +1823,8 @@ struct AnimationController
     /* Sound keys the clocks just passed, and feet that came down */
     void hear(Proxy& p, u64 entity, AnimationPlayback& anim)
     {
+        if(anim.cue_count == 0 && !anim.footsteps)
+            return;
         auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
         auto const& magic =
             p.template subsystem<BlamFiles<halo_version>>().container.magic;

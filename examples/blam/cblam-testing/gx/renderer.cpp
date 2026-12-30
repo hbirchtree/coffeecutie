@@ -55,6 +55,7 @@ using RendererManifest = compo::SubsystemManifest<
 constexpr f32 world_near = .0625f, world_far = 400.f;
 constexpr f32 sky_near = 1.f, sky_far = 20000.f;
 constexpr f32 fp_near = .01f, fp_far = 10.f;
+constexpr u32 tick_millis  = 33;
 constexpr u32 cover_millis = 10000;
 constexpr u32 cover_reads  = 500'000; /*!< Microseconds of each frame under it */
 constexpr u32 keep_free    = 3 * 1024 * 1024 / 4; /* for the game to work with */
@@ -194,6 +195,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             menu.clear();
             textures.shrink();
         }
+        u64 const now = SYS_Time();
+        m_slow        = ticks_to_millisecs(now - std::exchange(m_began, now)) >= tick_millis;
         textures.begin_frame();
         geometry.begin_frame();
         textures.read_more();
@@ -414,7 +417,11 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         if(!bones)
             return ~0u;
         std::vector<Matf4> out(bones, Matf4(1));
-        models.evaluate_pose(mod.model, *anim, semantic::Span<Matf4>(out.data(), bones), anim->lookahead);
+        /* The tick's own pose will do when frames are further apart */
+        if(m_slow && anim->pose.size() == bones)
+            std::copy(anim->pose.begin(), anim->pose.end(), out.begin());
+        else
+            models.evaluate_pose(mod.model, *anim, semantic::Span<Matf4>(out.data(), bones), anim->lookahead);
         m_poses.push_back(std::move(out));
         return it->second = static_cast<u32>(m_poses.size() - 1);
     }
@@ -713,6 +720,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     u32                                               m_covered{1}; /*!< Frames so far, 0 when it is over */
     u64                                               m_cover_start{0};
     u64                                               m_reported{0};
+    u64                                               m_began{0};
+    bool                                              m_slow{false};
     u32 m_card_errors = 0;
     u32                                               m_frame{0};
 };

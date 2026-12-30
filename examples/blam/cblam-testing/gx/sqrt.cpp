@@ -12,8 +12,8 @@ inline float root(float x)
     double const value = x;
     double       over;
     __asm__("frsqrte %0,%1" : "=f"(over) : "f"(value));
-    /* Good to 5 bits, twice as many each time */
-    for(int i = 0; i < 3; i++)
+    /* Good to 12 bits, twice as many each time */
+    for(int i = 0; i < 2; i++)
         over *= 1.5 - .5 * value * over * over;
     return static_cast<float>(value * over);
 }
