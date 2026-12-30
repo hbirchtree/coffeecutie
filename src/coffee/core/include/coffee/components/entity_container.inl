@@ -445,6 +445,8 @@ FORCEDINLINE void EntityContainer::register_component(
     if(C_RCAST<void*>(adapted) != C_RCAST<void*>(c.get()))
         Throw(implementation_error("pointer casts will fail"));
 
+    if(auto& near = component_slot(type_id); !near.container)
+        near = {type_id, adapted};
     components.emplace(type_id, std::move(c));
 }
 
