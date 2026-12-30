@@ -247,8 +247,19 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             engaged = false;
         auto const duty = duty_of(p, info, model.position, brain, dt);
         /* A flag in hand is run home, not fought over */
+        bool weaves = false, caught = false;
         if(duty && duty->flee)
         {
+            weaves = brain.target != 0;
+            /* But one that has caught up is struck */
+            brain.melee_in -= dt;
+            caught = carries && brain.target && glm::distance(eye, aim_at) < caught_reach;
+            if(caught && brain.melee_in <= 0.f && glm::distance(eye, aim_at) < melee_range &&
+               glm::dot(glm::normalize(aim_at - eye), forward) > std::cos(melee_cone))
+            {
+                intent.melee   = true;
+                brain.melee_in = uniform(1.f, 2.f);
+            }
             engaged      = false;
             brain.target = 0;
         }
@@ -312,6 +323,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         /* Where it looks: the target, with its aim error, else along the way */
         Vecf3 look_dir = way - eye;
         look_dir.z     = 0.f;
+        if(caught)
+            look_dir = aim_at - eye;
         if(engaged || brain.target)
         {
             if((brain.reroll_in -= dt) <= 0.f)
@@ -330,13 +343,15 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         to_way.z               = 0.f;
         Vecf3 const along      = glm::length(to_way) > .05f ? glm::normalize(to_way) : Vecf3{};
         Vecf2       move{glm::dot(along, flat_fwd), glm::dot(along, flat_right)};
+        if((engaged || weaves) && (brain.strafe_in -= dt) <= 0.f)
+        {
+            brain.strafe_in = uniform(.5f, 1.4f);
+            brain.strafe    = brain.strafe > 0.f ? -1.f : 1.f;
+        }
+        if(weaves)
+            move.y += brain.strafe * .5f;
         if(engaged)
         {
-            if((brain.strafe_in -= dt) <= 0.f)
-            {
-                brain.strafe_in = uniform(.5f, 1.4f);
-                brain.strafe    = brain.strafe > 0.f ? -1.f : 1.f;
-            }
             f32 const range = glm::distance(eye, aim_at);
             f32 const close = brawler || range > keep_far ? 1.f : range < keep_near || too_close ? -.6f : 0.f;
             Vecf2 const dodge{close, brawler ? brain.strafe * .25f : brain.strafe};
@@ -765,8 +780,11 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         {
             auto const& ball = state.flags[GameState::ball];
             i32 const   it   = state.juggernaut >= 0 ? state.juggernaut : ball.carrier;
+            /* Time held is what counts: away with it, shooting back only
+             * where there is no ball in hand. Juggernauts are after kills */
             if(it == self)
-                return std::nullopt; /* keeps moving */
+                return state.timed ? std::optional(duty_t{.at = refuge(p, info, brain, at), .pressing = true, .flee = ball.carrier == self})
+                                   : std::nullopt;
             if(it >= 0)
             {
                 auto const spot = body_of(p, it);
@@ -793,6 +811,73 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             return goal;
         }
         return std::nullopt;
+    }
+
+    /* Where to take the ball: far from the enemies about, near friends, and
+     * not past an enemy. Kept for as long as it is quiet */
+    Vecf3 refuge(Proxy& p, PlayerInfo const& info, brain_t& brain, Vecf3 const& at)
+    {
+        if(brain.post_in > 0.f || m_spots.empty())
+            return brain.post_in > 0.f ? brain.post : at;
+        brain.post_in = 1.5f;
+        auto const&        state = p.template subsystem<GameState>();
+        auto const*        mine  = state.player(info.player_idx);
+        std::vector<Vecf3> enemies, friends;
+        for(auto ent : p.template select<PlayerInfo, PlayerCamera, Model, BipedStatus>())
+        {
+            auto const& other = ent.template get<PlayerInfo>();
+            auto const& body  = ent.template get<Model>().position;
+            if(other.player_idx == info.player_idx || other.permissions.spectator || !other.mode.physics ||
+               seat_unused(other, ent.template get<PlayerCamera>()) || ent.template get<BipedStatus>().dead)
+                continue;
+            auto const* theirs = state.player(other.player_idx);
+            if(state.teams && mine && theirs && theirs->team == mine->team)
+                friends.push_back(body);
+            else if(glm::distance(body, at) < danger_reach)
+                enemies.push_back(body);
+        }
+        auto const score = [&](Vecf3 const& spot) {
+            f32 safe = danger_reach, company = 0.f;
+            for(auto const& enemy : enemies)
+            {
+                safe = std::min(safe, glm::distance(enemy, spot));
+                /* Nearest the way there it comes to them */
+                Vecf3 const way = spot - at;
+                f32 const   t   = std::clamp(glm::dot(enemy - at, way) / std::max(glm::dot(way, way), 1e-3f), 0.f, 1.f);
+                if(t > 0.f && glm::distance(at + way * t, enemy) < pass_reach)
+                    safe -= danger_reach;
+            }
+            for(auto const& ally : friends)
+                company = std::max(company, 1.f - glm::distance(ally, spot) / danger_reach);
+            return safe + company * company_worth - glm::distance(spot, at) * .2f;
+        };
+        std::vector<std::pair<f32, Vecf3>> found;
+        for(auto const& spot : m_spots)
+            found.emplace_back(score(spot), spot);
+        auto const by_score = [](auto const& a) { return a.first; };
+        size_t const few    = std::min(cover_tries, found.size());
+        std::ranges::partial_sort(found, found.begin() + few, std::greater{}, by_score);
+        found.resize(few);
+        /* Where it is hangs on, if it can be hidden there too */
+        if(std::ranges::find(m_spots, brain.post) != m_spots.end() && glm::distance(brain.post, at) < danger_reach)
+            found.emplace_back(score(brain.post) + settle, brain.post);
+        for(auto& [worth, spot] : found)
+            for(auto const& enemy : enemies)
+            {
+                Physics::Event   ev{Physics::Event::Raycast};
+                Physics::Raycast ray{
+                    .from           = enemy + Vecf3{0.f, 0.f, eye_rise},
+                    .to             = spot + Vecf3{0.f, 0.f, eye_rise},
+                    .structure_only = true};
+                p.template subsystem<PhysicsBus>().process(ev, &ray);
+                if(!ray.hit)
+                    worth -= seen_cost;
+            }
+        std::ranges::sort(found, std::greater{}, by_score);
+        for(size_t i = 0; i < std::min(route_tries, found.size()); i++)
+            if(!way_to(at, found[i].second).empty())
+                return brain.post = found[i].second;
+        return brain.post = found.front().second;
     }
 
     static std::optional<Vecf3> body_of(Proxy& p, i32 player_idx)
@@ -1289,6 +1374,14 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr int   max_bumps       = 3;
     static constexpr f32   turn_rate       = 1.5708f; /* rad/s the view comes round, at any skill: 90 degrees */
     static constexpr f32   guard_reach     = 12.f; /* wu a guard keeps to */
+    static constexpr f32   danger_reach    = 20.f; /* wu enemies matter within to who has the ball */
+    static constexpr f32   caught_reach    = 1.8f; /* wu a pursuer is turned on within */
+    static constexpr f32   pass_reach      = 3.f;  /* wu it would not pass one within */
+    static constexpr f32   company_worth   = 6.f;  /* wu further from an enemy a friend beside it is worth */
+    static constexpr f32   seen_cost       = 6.f;  /* wu nearer an enemy it would be than in sight of one */
+    static constexpr f32   eye_rise        = .5f;
+    static constexpr size_t cover_tries    = 16;   /* places looked at for cover */
+    static constexpr f32   settle          = 3.f;  /* wu better a place must be to move on */
     static constexpr f32   rush_reach      = 15.f; /* wu from a flag, nothing else matters */
     static constexpr f32   hill_reach      = 8.f;  /* wu a spot is still in the same hill */
     static constexpr f32   detour_time     = 3.f;  /* s it walks elsewhere after sticking */
@@ -1311,6 +1404,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr f32   keep_near   = 4.f;  /* wu: backs off inside, closes in past keep_far */
     static constexpr f32   keep_far    = 14.f;
     static constexpr f32   melee_range = 1.2f;
+    static constexpr f32   melee_cone  = .5f; /* rad off its aim a gunner swings within */
     static constexpr f32   fire_cone   = .12f; /* rad */
     static constexpr f32   view_cos    = .3f;  /* about 70 degrees each side */
     static constexpr f32   hear_range  = 6.f;
@@ -1354,4 +1448,3 @@ void ensure_bots(compo::EntityContainer& e, bool multiplayer)
         info.spawned = false;
     }
 }
-    static constexpr f32   melee_cone  = .5f; /* rad off its aim a gunner swings within */
