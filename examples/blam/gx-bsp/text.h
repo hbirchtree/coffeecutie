@@ -129,6 +129,7 @@ class font_t
         DCFlushRange(m_pixels, bytes);
         texture = std::make_shared<gexxo::texture_t>(
             gexxo::textures::type::d2, typing::pixels::PixDesc{}, 1);
+        texture->m_storage = m_pixels; // freed with it
         texture->init_raw(m_pixels, atlas_width, height, GX_TF_IA8);
         return true;
     }
