@@ -9,6 +9,7 @@
 #include "game/game_mode.h"
 #include "animation/model_markers.h"
 #include "ai/nav_mesh.h"
+#include "ai/obstacles.h"
 #include "network/networking.h"
 #include "physics.h"
 #include "selected_version.h"
@@ -83,14 +84,6 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     {
         return true;
     }
-
-    /* An object pathfinding sphere the AI walks round */
-    struct obstacle_t
-    {
-        Vecf3 center{};
-        f32   radius{0.f};
-        u64   entity{0};
-    };
 
     /* What an actor is, by its squad */
     struct kind_t
@@ -200,7 +193,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             m_generation = files.load_generation;
             m_kinds.clear();
             m_links.clear();
-            m_spheres.clear();
+            m_obstacles.clear();
         }
         if(ticks.empty() || !m_scenario ||
            p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded ||
@@ -253,7 +246,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if((m_obstacles_in -= dt) <= 0.f)
         {
             m_obstacles_in = 1.f;
-            gather_obstacles(p);
+            m_obstacles.gather(p, m_nav, [&p](u64 id) { return p.template get<Actor>(id) || p.template get<PlayerInfo>(id); });
         }
         if((m_platoon_in -= dt) <= 0.f)
         {
@@ -474,8 +467,6 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     static constexpr f32 route_height    = .5f;  /* wu above the feet a walk is checked at */
     static constexpr f32 route_knee      = .2f;  /* wu above the feet, for what is low */
     static constexpr f32 body_radius     = .3f;  /* wu either side of a walking body */
-    static constexpr f32 steer_ahead     = 2.f;  /* wu ahead obstacles are steered round */
-    static constexpr f32 fallback_obstacle = 3.f; /* wu, the most an object's bounds count for */
     static constexpr f32 default_windup  = .35f; /* s before a blow lands, a swing without a key frame */
     static constexpr f32 strike_reach    = .9f;  /* wu, feet to feet, a blow lands within: an arm past two bodies */
     static constexpr f32 far_reach       = 1.5f; /* wu, for a carrier's burst, and across a vehicle to its rider */
@@ -1942,25 +1933,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         /* Around what is in the way, by its encounter's positions */
         Vecf3 to = waypoint(p, id, actor, model, kind, goal, dt) - model.position;
         to.z     = 0.f;
-        /* And round an obstacle just ahead, on the side nearer its way */
-        if(glm::dot(to, to) > 1e-6f)
-            if(auto const* o = obstacle_on(
-                   model.position, model.position + glm::normalize(to) * std::min(glm::length(to), steer_ahead), actor.board))
-            {
-                Vecf3 off = model.position - o->center;
-                off.z     = 0.f;
-                Vecf3 const round = glm::cross(Vecf3{0, 0, 1}, glm::normalize(off));
-                bool const  left  = (glm::dot(round, to) >= 0.f) != actor.steer_other;
-                to                = (left ? round : -round) * glm::length(to);
-            }
-        /* Standing in one, it edges out as it goes */
-        if(auto const* o = obstacle_at(model.position, goal, actor.board); o && glm::dot(to, to) > 1e-6f)
-        {
-            Vecf3 out = model.position - o->center;
-            out.z     = 0.f;
-            if(glm::dot(out, out) > 1e-6f)
-                to = glm::normalize(glm::normalize(to) + glm::normalize(out)) * glm::length(to);
-        }
+        /* And round an obstacle just ahead */
+        to = m_obstacles.round(model.position, to, goal, actor.steer_other, actor.board);
         /* Held by something unseen, it steps aside for a moment */
         if(actor.unstick_in > 0.f && glm::dot(to, to) > 1e-6f)
         {
@@ -2017,90 +1991,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                     return false;
             }
         /* Around what the AI is told to keep clear of */
-        return !obstacle_on(a, b, aboard);
-    }
-
-    /* The obstacle a point stands inside, unless the goal is in it too */
-    obstacle_t const* obstacle_at(Vecf3 const& at, Vecf3 const& goal, u64 aboard = 0) const
-    {
-        for(auto const& o : m_obstacles)
-            if(o.entity != aboard && std::abs(o.center.z - at.z) < o.radius + 1.f &&
-               glm::distance(Vecf2(at), Vecf2(o.center)) < o.radius + body_radius &&
-               glm::distance(Vecf2(goal), Vecf2(o.center)) >= o.radius + body_radius)
-                return &o;
-        return nullptr;
-    }
-
-    /* The first object pathfinding sphere a walk from a to b runs into */
-    obstacle_t const* obstacle_on(Vecf3 const& a, Vecf3 const& b, u64 aboard = 0) const
-    {
-        Vecf2 const      from{a}, to{b};
-        Vecf2 const      step = to - from;
-        f32 const        len2 = glm::dot(step, step);
-        obstacle_t const* first = nullptr;
-        f32               along = std::numeric_limits<f32>::max();
-        for(auto const& o : m_obstacles)
-        {
-            if(o.entity == aboard || o.center.z + o.radius < std::min(a.z, b.z) - .5f ||
-               o.center.z - o.radius > std::max(a.z, b.z) + 1.5f)
-                continue;
-            Vecf2 const c{o.center};
-            f32 const   t = len2 > 0.f ? std::clamp(glm::dot(c - from, step) / len2, 0.f, 1.f) : 0.f;
-            f32 const   reach = (o.radius + body_radius) * (o.radius + body_radius);
-            auto const  inside = [&](Vecf2 const& at) { return glm::dot(at - c, at - c) < reach; };
-            /* Already inside one, or going into one: only what lies
-             * between counts */
-            if(t >= along || !inside(from + step * t) || inside(from) || inside(to))
-                continue;
-            along = t;
-            first = &o;
-        }
-        return first;
-    }
-
-    /* Objects' pathfinding spheres, as they stand, every second */
-    void gather_obstacles(Proxy& p)
-    {
-        m_obstacles.clear();
-        auto const& files = p.template subsystem<BlamFiles<halo_version>>();
-        blam::tag_index_view<halo_version> index(files.container);
-        for(auto ent : p.template select<Model>())
-        {
-            auto const& model = ent.template get<Model>();
-            auto const* tag   = model.origin_object;
-            if(!tag || p.template get<Actor>(ent.id()) || p.template get<PlayerInfo>(ent.id()) ||
-               !(tag->matches(blam::tag_class_t::scen) || tag->matches(blam::tag_class_t::vehi) ||
-                 tag->matches(blam::tag_class_t::mach) || tag->matches(blam::tag_class_t::ctrl)))
-                continue;
-            auto [spheres, fresh] = m_spheres.try_emplace(tag);
-            if(fresh)
-                if(auto object = tag->template data<blam::scn::object>(*s_magic); object.has_value())
-                {
-                    auto coll_tag = index.find(object.value()[0].collider.tag_id);
-                    if(coll_tag != index.end())
-                        if(auto coll = (*coll_tag).template data<blam::coll::header>(*s_magic); coll.has_value())
-                            if(auto list = coll.value()[0].pathfinding_spheres.data(*s_magic); list.has_value())
-                                for(auto const& s : list.value())
-                                    spheres->second.push_back({s.center, s.radius});
-                    /* Scenery with none, such as boulders and crates, is kept
-                     * clear of by its bounds, which are generous; shrubs
-                     * don't collide at all */
-                    auto const& o = object.value()[0];
-                    if(coll_tag != index.end() && spheres->second.empty() && !tag->matches(blam::tag_class_t::vehi) && o.bound_radius > 0.f)
-                        spheres->second.push_back({o.bound_offset, std::min(o.bound_radius, fallback_obstacle) * .7f});
-                }
-            for(auto const& [center, radius] : spheres->second)
-                m_obstacles.push_back({
-                    .center = Vecf3(model.placed() * Vecf4(center, 1.f)),
-                    .radius = radius,
-                    .entity = ent.id(),
-                });
-        }
-        std::vector<NavMesh::sphere_t> standing;
-        standing.reserve(m_obstacles.size());
-        for(auto const& o : m_obstacles)
-            standing.push_back({o.center, o.radius});
-        m_nav.obstruct(standing);
+        return !m_obstacles.on(a, b, aboard);
     }
 
     /* The positions a position has a clear walk to, found once each */
@@ -3676,8 +3567,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     u32                                                              m_generation{0};
     std::map<std::tuple<i16, i16, i16, u32>, kind_t>                 m_kinds;
     std::map<i16, std::vector<std::optional<std::vector<i32>>>>      m_links; /* encounter: per position */
-    std::vector<obstacle_t>                                          m_obstacles;
-    std::map<blam::tag_t const*, std::vector<std::pair<Vecf3, f32>>> m_spheres; /* object tag: its spheres */
+    Obstacles                                                        m_obstacles;
     f32                                                              m_obstacles_in{0.f};
     std::map<std::pair<i16, i16>, platoon_t>                         m_platoons;
     f32                                                              m_platoon_in{0.f};
