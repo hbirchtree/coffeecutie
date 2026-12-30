@@ -233,6 +233,11 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         if(auto const& overlay = p.subsystem<HudScene>(); overlay.generation == files.load_generation)
             hud.draw(quads, overlay, files, bitmaps, textures);
         textures.read_more();
+        if(platform::file::gekko::card::g_errors != m_card_errors)
+        {
+            m_card_errors = platform::file::gekko::card::g_errors;
+            cWarning("gx: {} card reads failed so far, {} MHz", m_card_errors, platform::file::gekko::card::g_mhz);
+        }
         /* A new map stays covered while what it starts with is read */
         if(m_covered && m_covered++ > 2 && (!textures.waiting() || m_covered > cover_frames))
         {
@@ -667,6 +672,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     f32                                               m_secs{0.f};
     u32                                               m_generation{0};
     u32                                               m_covered{1}; /*!< Frames so far, 0 when it is over */
+    u32 m_card_errors = 0;
     u32                                               m_frame{0};
 };
 
