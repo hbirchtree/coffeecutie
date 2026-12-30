@@ -2612,6 +2612,7 @@ struct ResourceLoader
 
         auto geometry = std::make_shared<CollisionGeometry>();
         std::vector<i32> polygon;
+        size_t           points_before = 0;
         for(auto const& node : nodes.value())
         {
             CollisionGeometry::node_t hull;
@@ -2639,6 +2640,7 @@ struct ResourceLoader
                     continue;
                 auto const& vs = verts.value();
                 auto const& es = edges.value();
+                size_t const first = hull.points.size();
                 for(auto const& v : vs)
                     hull.points.push_back(Vecf3(bind * Vecf4(v.point, 1.f)));
                 /* Winged-edge walk, fanned into triangles */
@@ -2662,14 +2664,14 @@ struct ResourceLoader
                     {
                         bool whole = true;
                         for(i32 corner : {polygon[0], polygon[i - 1], polygon[i]})
-                            whole = whole && corner >= 0 && static_cast<u32>(corner) < vs.size();
+                            whole = whole && corner >= 0 && static_cast<u32>(corner) < vs.size() &&
+                                    points_before + first + corner <= 0xFFFF;
                         if(!whole)
                             continue;
                         for(i32 corner : {polygon[0], polygon[i - 1], polygon[i]})
                         {
-                            Vecf3 const at = Vecf3(bind * Vecf4(vs[corner].point, 1.f));
-                            geometry->triangles.push_back(at);
-                            hull.concave.push_back(at);
+                            geometry->triangles.push_back(static_cast<u16>(points_before + first + corner));
+                            hull.concave.push_back(static_cast<u16>(first + corner));
                         }
                         geometry->triangle_materials.push_back(material_type);
                     }
@@ -2700,10 +2702,11 @@ struct ResourceLoader
                 hull.material      = static_cast<i16>(most->first);
                 hull.material_type = materials.value()[most->first].material_type;
             }
+            points_before += hull.points.size();
             geometry->nodes.push_back(std::move(hull));
         }
-        /* Corners that fell outside the vertex list break the triples */
-        geometry->triangles.resize(geometry->triangles.size() / 3 * 3);
+        geometry->triangles.shrink_to_fit();
+        geometry->triangle_materials.shrink_to_fit();
         if(!geometry->nodes.empty())
             out = std::move(geometry);
         return out;

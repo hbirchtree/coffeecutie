@@ -2605,9 +2605,8 @@ struct PhysicsSystem
 
         btIndexedMesh mesh;
         mesh.m_numTriangles = static_cast<int>(m_triangles.size() / 3);
-        mesh.m_triangleIndexBase =
-            reinterpret_cast<unsigned char const*>(m_triangles.data());
-        mesh.m_triangleIndexStride = 3 * sizeof(i32);
+        mesh.m_triangleIndexBase   = m_triangles.data();
+        mesh.m_triangleIndexStride = static_cast<int>(3 * m_triangles.stride());
         mesh.m_numVertices = static_cast<int>(item->coll_vertices.size());
         /* Zero-copy: vertex positions read in place from the mapped tag
          * data; collision::vertex is {Vecf3 point; i32 first_edge} = 16 B */
@@ -2617,7 +2616,7 @@ struct PhysicsSystem
         mesh.m_vertexType   = PHY_FLOAT;
 
         m_mesh_iface = std::make_unique<btTriangleIndexVertexArray>();
-        m_mesh_iface->addIndexedMesh(mesh, PHY_INTEGER);
+        m_mesh_iface->addIndexedMesh(mesh, m_triangles.wide() ? PHY_INTEGER : PHY_SHORT);
 
         auto t2       = steady_clock::now();
         m_world_shape = std::make_unique<btBvhTriangleMeshShape>(
@@ -2729,7 +2728,6 @@ struct PhysicsSystem
             entity_body.world_body.reset();
             entity_body.world_shape.reset();
             entity_body.child_shapes.clear();
-            entity_body.child_meshes.clear();
             entity_body.mesh_iface.reset();
         }
         entity_body.child_bones.clear();
@@ -2768,21 +2766,12 @@ struct PhysicsSystem
                 if(!node.concave.empty() && !Physics::BodyCreationShape::is_biped(body_create.group) &&
                    (body_create.kinematic || body_create.mass <= 0.f))
                 {
-                    auto mesh = std::make_unique<btTriangleMesh>();
-                    for(size_t i = 0; i + 2 < node.concave.size(); i += 3)
-                    {
-                        auto pt = [&](Vecf3 const& v) {
-                            Vecf3 const at = v + body_create.offset;
-                            return btVector3(at.x, at.y, at.z);
-                        };
-                        mesh->addTriangle(pt(node.concave[i]), pt(node.concave[i + 1]), pt(node.concave[i + 2]));
-                    }
-                    auto shape = std::make_unique<btBvhTriangleMeshShape>(mesh.get(), true);
+                    auto shape = surface_shape(std::make_shared<surface_t>(
+                        body_create.hulls, std::span(&node, 1), node.concave, body_create.offset));
                     btTransform identity;
                     identity.setIdentity();
                     compound->addChildShape(identity, shape.get());
                     entity_body.child_shapes.push_back(std::move(shape));
-                    entity_body.child_meshes.push_back(std::move(mesh));
                     if(body_create.posed)
                     {
                         Vecf3 lo(std::numeric_limits<f32>::max());
@@ -2811,15 +2800,9 @@ struct PhysicsSystem
                     entity_body.shared_shapes.push_back(std::move(slabs));
                     continue;
                 }
-                auto hull = std::make_unique<btConvexHullShape>();
-                for(auto const& pt : node.points)
-                {
-                    Vecf3 const at = pt + body_create.offset;
-                    hull->addPoint(btVector3(at.x, at.y, at.z), false);
-                }
-                /* Bullet's default 0.04 margin would grow every node */
-                hull->setMargin(hull_margin);
-                hull->recalcLocalAabb();
+                /* What follows an animation keeps its size, see follow_scales() */
+                auto hull = body_create.posed ? shared_hull_of(body_create.hulls, node, body_create.offset)
+                                              : hull_of(node, body_create.offset);
                 btTransform identity;
                 identity.setIdentity();
                 compound->addChildShape(identity, hull.get());
@@ -2856,9 +2839,8 @@ struct PhysicsSystem
         case Physics::BodyCreationShape::Mesh: {
             if(!body_create.hulls || body_create.hulls->triangles.empty())
                 break;
-            auto const exact        = exact_of(body_create.hulls, body_create.offset);
-            entity_body.world_shape = std::shared_ptr<btCollisionShape>(exact, exact->shape.get());
-            entity_body.triangle_materials = body_create.hulls->triangle_materials;
+            entity_body.world_shape = exact_of(body_create.hulls, body_create.offset);
+            entity_body.triangle_materials = {body_create.hulls, &body_create.hulls->triangle_materials};
             break;
         }
         }
@@ -3202,7 +3184,8 @@ struct PhysicsSystem
         body.mesh_iface   = std::move(body_create.mesh_iface);
         body.world_shape  = std::move(body_create.shape);
         body.keep_alive   = std::move(body_create.keep_alive);
-        body.triangle_materials = std::move(body_create.triangle_materials);
+        body.triangle_materials =
+            std::make_shared<std::vector<u16> const>(std::move(body_create.triangle_materials));
 
         btRigidBody::btRigidBodyConstructionInfo info{
             0.f,
@@ -3925,9 +3908,9 @@ struct PhysicsSystem
             ray.part = static_cast<i16>(closest.triangle);
             auto const& heads = it->second.child_heads;
             ray.head = ray.part < static_cast<i16>(heads.size()) && heads[ray.part];
-        } else if(it != m_bodies.end() && !structure && closest.triangle >= 0 &&
-                  static_cast<size_t>(closest.triangle) < it->second.triangle_materials.size())
-            ray.material_type = it->second.triangle_materials[closest.triangle];
+        } else if(it != m_bodies.end() && !structure && closest.triangle >= 0 && it->second.triangle_materials &&
+                  static_cast<size_t>(closest.triangle) < it->second.triangle_materials->size())
+            ray.material_type = (*it->second.triangle_materials)[closest.triangle];
     }
 
     /* A stride told to it this step or the one before; otherwise it is
@@ -4043,8 +4026,8 @@ struct PhysicsSystem
             blam::collision::walk_surface(surfaces, item.coll_edges, si, [&](i32) { corners++; }, 32);
             triangles += corners > 2 ? corners - 2 : 0;
         }
-        m_triangles.reserve(triangles * 3);
-        m_tri_surface.reserve(triangles);
+        m_triangles.start(triangles * 3, item.coll_vertices.size());
+        m_tri_surface.start(triangles, surfaces.size());
         for(u32 si = 0; si < surfaces.size(); si++)
         {
             polygon.clear();
@@ -4236,9 +4219,8 @@ struct PhysicsSystem
     struct entity_body
     {
         std::unique_ptr<btTriangleIndexVertexArray> mesh_iface;
-        std::vector<u16> triangle_materials; /*!< An exact surface's, per triangle */
+        std::shared_ptr<std::vector<u16> const> triangle_materials; /*!< An exact surface's, per triangle */
         /* Children of a compound world_shape */
-        std::vector<std::unique_ptr<btTriangleMesh>>   child_meshes; /* under hollow children */
         std::vector<std::shared_ptr<btCollisionShape>> child_shapes;
         /* Hollow nodes' slabs, shared between bodies of one kind */
         std::vector<std::shared_ptr<std::vector<std::shared_ptr<btConvexHullShape>> const>> shared_shapes;
@@ -4734,38 +4716,97 @@ struct PhysicsSystem
         return built;
     }
 
-    /* An exact surface, shared by the bodies of one kind */
-    struct exact_t
+    static std::shared_ptr<btConvexHullShape> hull_of(CollisionGeometry::node_t const& node, Vecf3 const& offset)
+    {
+        std::vector<btVector3> points;
+        points.reserve(node.points.size());
+        for(auto const& pt : node.points)
+        {
+            Vecf3 const at = pt + offset;
+            points.emplace_back(at.x, at.y, at.z);
+        }
+        auto hull = std::make_shared<btConvexHullShape>(
+            points.empty() ? nullptr : &points[0][0], static_cast<int>(points.size()), sizeof(btVector3));
+        /* Bullet's default 0.04 margin would grow every node */
+        hull->setMargin(hull_margin);
+        hull->recalcLocalAabb();
+        return hull;
+    }
+
+    /* A node's hull, shared by the bodies of one kind */
+    struct shared_hull_t
     {
         std::shared_ptr<CollisionGeometry const> of;
-        std::unique_ptr<btTriangleMesh>          mesh;
+        std::shared_ptr<btConvexHullShape>       shape;
+    };
+    std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<shared_hull_t const>> m_hulls;
+
+    std::shared_ptr<btConvexHullShape> shared_hull_of(
+        std::shared_ptr<CollisionGeometry const> const& geometry, CollisionGeometry::node_t const& node,
+        Vecf3 const& offset)
+    {
+        auto& cached = m_hulls[{&node, offset.x, offset.y, offset.z}];
+        auto  out    = cached.lock();
+        if(!out)
+        {
+            out    = std::make_shared<shared_hull_t>(geometry, hull_of(node, offset));
+            cached = out;
+        }
+        return {out, out->shape.get()};
+    }
+
+    /* Triangles of some nodes' points, whose indices are read where they are */
+    struct surface_t
+    {
+        surface_t(
+            std::shared_ptr<CollisionGeometry const> geometry, std::span<CollisionGeometry::node_t const> nodes,
+            std::vector<u16> const& triangles, Vecf3 const& offset)
+            : of(std::move(geometry))
+        {
+            size_t count = 0;
+            for(auto const& node : nodes)
+                count += node.points.size();
+            corners.reserve(count);
+            for(auto const& node : nodes)
+                for(auto const& pt : node.points)
+                    corners.push_back(pt + offset);
+            btIndexedMesh part;
+            part.m_numTriangles        = static_cast<int>(triangles.size() / 3);
+            part.m_triangleIndexBase   = reinterpret_cast<unsigned char const*>(triangles.data());
+            part.m_triangleIndexStride = 3 * sizeof(u16);
+            part.m_numVertices         = static_cast<int>(corners.size());
+            part.m_vertexBase          = reinterpret_cast<unsigned char const*>(corners.data());
+            part.m_vertexStride        = sizeof(Vecf3);
+            part.m_vertexType          = PHY_FLOAT;
+            mesh.addIndexedMesh(part, PHY_SHORT);
+            shape = std::make_unique<btBvhTriangleMeshShape>(&mesh, true);
+        }
+
+        std::shared_ptr<CollisionGeometry const> of;
+        std::vector<Vecf3>                       corners;
+        btTriangleIndexVertexArray               mesh;
         std::unique_ptr<btBvhTriangleMeshShape>  shape;
     };
-    std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<exact_t const>> m_exact;
 
-    std::shared_ptr<exact_t const> exact_of(
+    static std::shared_ptr<btCollisionShape> surface_shape(std::shared_ptr<surface_t> const& surface)
+    {
+        return {surface, surface->shape.get()};
+    }
+
+    /* An exact surface, shared by the bodies of one kind */
+    std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<surface_t>> m_exact;
+
+    std::shared_ptr<btCollisionShape> exact_of(
         std::shared_ptr<CollisionGeometry const> const& geometry, Vecf3 const& offset)
     {
         auto& cached = m_exact[{geometry.get(), offset.x, offset.y, offset.z}];
-        if(auto out = cached.lock())
-            return out;
-        auto const& tris  = geometry->triangles;
-        auto        built = std::make_shared<exact_t>();
-        built->of         = geometry;
-        built->mesh       = std::make_unique<btTriangleMesh>(tris.size() > 0xFFFF, false);
-        built->mesh->preallocateVertices(static_cast<int>(tris.size() * 3)); /* In floats */
-        built->mesh->preallocateIndices(static_cast<int>(tris.size()));
-        for(size_t i = 0; i + 2 < tris.size(); i += 3)
+        auto  out    = cached.lock();
+        if(!out)
         {
-            auto pt = [&](Vecf3 const& v) {
-                Vecf3 const at = v + offset;
-                return btVector3(at.x, at.y, at.z);
-            };
-            built->mesh->addTriangle(pt(tris[i]), pt(tris[i + 1]), pt(tris[i + 2]));
+            out    = std::make_shared<surface_t>(geometry, geometry->nodes, geometry->triangles, offset);
+            cached = out;
         }
-        built->shape = std::make_unique<btBvhTriangleMeshShape>(built->mesh.get(), true);
-        cached       = built;
-        return built;
+        return surface_shape(out);
     }
     static constexpr f32           foot_radius  = .02f; /* wu */
     /* Friction of a biped standing still */
@@ -4938,10 +4979,56 @@ struct PhysicsSystem
     /* Event bus for outgoing events (Overlap); wired by alloc_physics */
     PhysicsBus* m_bus{};
 
+    /* Indices in 16 bits where what they count fits */
+    struct index_list_t
+    {
+        void start(size_t size, size_t limit)
+        {
+            clear();
+            m_wide = limit > 0x10000;
+            m_bytes.reserve(size * stride());
+        }
+        void push_back(u32 value)
+        {
+            u16 const   narrow = static_cast<u16>(value);
+            auto const* bytes  = m_wide ? reinterpret_cast<u8 const*>(&value) : reinterpret_cast<u8 const*>(&narrow);
+            m_bytes.insert(m_bytes.end(), bytes, bytes + stride());
+        }
+        u32 operator[](size_t i) const
+        {
+            return m_wide ? reinterpret_cast<u32 const*>(m_bytes.data())[i]
+                          : reinterpret_cast<u16 const*>(m_bytes.data())[i];
+        }
+        void clear()
+        {
+            m_bytes.clear();
+        }
+        size_t size() const
+        {
+            return m_bytes.size() / stride();
+        }
+        size_t stride() const
+        {
+            return m_wide ? sizeof(u32) : sizeof(u16);
+        }
+        bool wide() const
+        {
+            return m_wide;
+        }
+        u8 const* data() const
+        {
+            return m_bytes.data();
+        }
+
+      private:
+        std::vector<u8> m_bytes;
+        bool            m_wide{false};
+    };
+
     /* Index buffer for the world shape + triangle → collision surface
      * mapping (material lookup on hit) */
-    std::vector<i32> m_triangles;
-    std::vector<u32> m_tri_surface;
+    index_list_t m_triangles;
+    index_list_t m_tri_surface;
 
     static constexpr f32 probe_radius = 0.2f;
 

@@ -713,9 +713,9 @@ struct CollisionGeometry
     struct node_t
     {
         std::vector<Vecf3> points;
-        /*! Its surfaces, 3 per triangle, kept only where it isn't convex
+        /*! Its surfaces, 3 of its points per triangle, kept only where it isn't convex
          * (an elevator car), as a hull would fill it in */
-        std::vector<Vecf3> concave;
+        std::vector<libc_types::u16> concave;
         /*! The same surfaces as convex polygons, where it isn't convex: a
          *  moving body gets a thin slab per polygon, keeping it hollow */
         std::vector<std::vector<Vecf3>> polygons;
@@ -728,7 +728,8 @@ struct CollisionGeometry
     };
 
     std::vector<node_t> nodes;
-    std::vector<Vecf3>  triangles; /*!< Exact surfaces, 3 per triangle */
+    /*! Exact surfaces, 3 per triangle, of the nodes' points counted through */
+    std::vector<libc_types::u16> triangles;
     /*! Each triangle's material kind, as node_t::material_type */
     std::vector<libc_types::u16> triangle_materials;
 };
