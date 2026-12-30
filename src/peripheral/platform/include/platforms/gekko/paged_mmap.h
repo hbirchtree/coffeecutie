@@ -46,7 +46,10 @@ constexpr u32 kPageSize   = 0x1000;
 constexpr u32 kWindowBase = 0x90000000; // segment 9: free on GC, no BAT
 constexpr u32 kWindowSpan = 0x10000000; // 256MB (one segment)
 constexpr u32 kWindowVsid = 9;
-constexpr u32 kPoolPages  = 64; // 256KB shared frame pool
+#ifndef GEKKO_MMAP_POOL_PAGES
+#define GEKKO_MMAP_POOL_PAGES 64
+#endif
+constexpr u32 kPoolPages  = GEKKO_MMAP_POOL_PAGES; // shared frame pool, 4KB each
 
 // Max files mapped concurrently. Set via CMake (GEKKO_MMAP_MAX_REGIONS); a
 // fixed array so the DSI handler can scan it without allocating.
@@ -185,6 +188,8 @@ inline pte_t* g_frame_pte[kPoolPages] = {}; // its PTE slot
 
 inline u32  g_fault_count = 0;
 inline bool g_failed      = false;
+inline u32  g_last_page   = 0; // the page of the last fault
+inline u32  g_repeats     = 0; // times in a row it was that one
 
 // One read off the disc in the background, see request()
 constexpr u32        kStreamBytes    = 0x4000;
@@ -391,8 +396,50 @@ inline void reload_fpu(PPCContext* ctx)
     ctx->msr &= ~MSR_FP;
 }
 
+// The thread whose fault waits for the drive, see wait_for_drive()
+inline PPCContext g_waiter  = {};
+inline bool       g_waiting = false;
+
+/* A background read has the drive until its interrupt, which an exception
+ * handler keeps out: a fault that needs it waits here, as the thread it is */
+[[gnu::noinline, gnu::used]] inline void wait_for_drive()
+{
+    while(g_stream_busy && !g_stream_done)
+        ;
+    __asm__ __volatile__("trap");
+}
+
+/* Send the faulting thread to wait. False if it can't be interrupted */
+inline bool park(PPCContext* ctx)
+{
+    if(g_waiting || !(ctx->msr & MSR_EE))
+        return false;
+    g_waiter  = *ctx;
+    g_waiting = true;
+    u32 const stack = (ctx->gpr[1] - 64) & ~15u;
+    *reinterpret_cast<u32*>(stack) = ctx->gpr[1];
+    ctx->gpr[1] = stack;
+    ctx->pc     = reinterpret_cast<u32>(&wait_for_drive);
+    reload_fpu(ctx);
+    return true;
+}
+
+/* Done waiting: back to the instruction that faulted */
+inline bool unpark(PPCContext* ctx)
+{
+    if(!g_waiting || *reinterpret_cast<u32*>(ctx->pc) != 0x7FE00008 ||
+       g_waiter.gpr[1] - ctx->gpr[1] > 512)
+        return false;
+    memcpy(ctx, &g_waiter, offsetof(PPCContext, fpscr));
+    g_waiting = false;
+    reload_fpu(ctx);
+    return true;
+}
+
 inline void dsi_handler(unsigned exid, PPCContext* ctx)
 {
+    if(exid == PPC_EXCPT_UNDEF && unpark(ctx))
+        return;
     if(exid == PPC_EXCPT_DSI)
     {
         u32 const dar = PPCMfspr(DAR);
@@ -401,11 +448,17 @@ inline void dsi_handler(unsigned exid, PPCContext* ctx)
             region_t const& r = g_regions[i];
             if(r.active && dar >= r.base && dar < r.base + r.size)
             {
-                // The drive is taken by a background read
-                if(g_stream_busy && r.fd < 0 && on_disc(r, dar - r.base))
+                if(g_stream_busy && !g_stream_done && on_disc(r, dar - r.base))
+                {
+                    if(park(ctx))
+                        return;
                     break;
+                }
                 g_fault_count++;
-                if(g_fault_count > 0x40000) // safety valve: never hang headless
+                u32 const page = dar & ~(kPageSize - 1);
+                g_repeats      = page == g_last_page ? g_repeats + 1 : 0;
+                g_last_page    = page;
+                if(g_repeats > 0x1000) // it won't map: never hang headless
                 {
                     g_failed = true;
                     ctx->pc += 4;
@@ -701,8 +754,8 @@ inline std::optional<std::pair<mapping, u32>> mapping_of(void const* at)
 
 /* Streaming a mapping without stopping the game for the disc: ask with
  * first_missing() what isn't in the page cache, request() it, and poll() until
- * it is. While a request is out, reading a page first_missing() names faults
- * into a panic, as the drive can't be shared. */
+ * it is. While a request is out, reading a page first_missing() names waits for
+ * it to finish, as the drive can't be shared. */
 inline std::optional<u32> first_missing(mapping const& m, u32 off, u32 size)
 {
     auto const* r = detail::region_of(m);

@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <platforms/file.h>
 #include <url/url.h>
 
 namespace rq {
@@ -49,6 +50,8 @@ class FileMapper : public compo::SubsystemBase
 #if defined(COFFEE_EMSCRIPTEN)
         /* Emscripten needs to store a vector */
         std::vector<char> m_alloc;
+#elif defined(COFFEE_GEKKO)
+        bool m_paged{false}; /*!< m_mapping is in the demand-paged window */
 #endif
     };
 

@@ -27,9 +27,9 @@
 #include <platforms/stacktrace.h>
 #include <utility>
 
+#include <coffee/comp_app/file_mapper.h>
 #if !defined(COFFEE_GEKKO)
 // Not implementable on Gekko
-#include <coffee/comp_app/file_mapper.h>
 #include <coffee/comp_app/file_watcher.h>
 #endif
 
@@ -533,8 +533,8 @@ void addDefaults(
         BasicEventBus<AppEvent>,
         DefaultHIDPreferences,
         DefaultAppInfo>>(container, ec);
-#if !defined(COFFEE_GEKKO)
     container.register_subsystem_inplace<FileMapper>();
+#if !defined(COFFEE_GEKKO)
     container.register_subsystem_inplace<FileWatcher>();
 #endif
 

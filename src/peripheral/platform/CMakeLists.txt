@@ -196,6 +196,7 @@ if(GAMECUBE OR WII)
     PeripheralPlatform
     PRIVATE # platforms/posix/environment.cpp platforms/posix/file.cpp
             # platforms/posix/stacktrace.cpp
+      gekko/atomic64.cpp
       gekko/boot.cpp
   )
   find_package(libogc CONFIG REQUIRED)
@@ -213,8 +214,12 @@ if(GAMECUBE OR WII)
   # Max files the demand-paged mmap window can map at once (paged_mmap.h).
   set(GEKKO_MMAP_MAX_REGIONS "8"
       CACHE STRING "Max concurrent gekko paged_mmap regions")
+  # 4 KB pages of them it keeps in memory
+  set(GEKKO_MMAP_POOL_PAGES "64"
+      CACHE STRING "Pages the gekko paged_mmap keeps in memory")
   target_compile_definitions(
     PeripheralPlatform
     PUBLIC GEKKO_MMAP_MAX_REGIONS=${GEKKO_MMAP_MAX_REGIONS}
+           GEKKO_MMAP_POOL_PAGES=${GEKKO_MMAP_POOL_PAGES}
   )
 endif()
