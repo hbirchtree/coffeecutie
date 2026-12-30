@@ -6,6 +6,7 @@ coffee_library(
     private/comp_app.cpp
     private/fps_counter.cpp
     private/subsystems.cpp
+    private/file_mapper.cpp
   LIBRARIES EntComp Core
   HEADER_DIRS $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
               $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bundle_include>
@@ -13,7 +14,6 @@ coffee_library(
 
 if(NOT GAMECUBE AND NOT WII)
   target_sources(ComponentApp PRIVATE
-    private/file_mapper.cpp
     private/file_watcher.cpp
   )
 endif()

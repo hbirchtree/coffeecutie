@@ -8,14 +8,14 @@
 #include <platforms/emscripten/mmio.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#elif defined(COFFEE_GEKKO)
+#include <platforms/gekko/paged_mmap.h>
 #endif
 
 #include <cstring>
 #include <fmt/core.h>
 
 namespace comp_app {
-
-#if !defined(COFFEE_GEKKO)
 
 void FileMapper::set_io_queue(rq::runtime_queue* queue)
 {
@@ -312,6 +312,15 @@ std::future<std::shared_ptr<FileMapper::Resource>> FileMapper::fetch_cached(
 
 FileMapper::Resource::~Resource()
 {
+#if defined(COFFEE_GEKKO)
+    if(m_paged)
+    {
+        auto view = static_cast<gsl::span<char>>(m_mapping);
+        platform::file::gekko::vmem::unmap(
+            {reinterpret_cast<libc_types::u8*>(view.data()), static_cast<libc_types::u32>(view.size())});
+        return;
+    }
+#endif
     if(static_cast<gsl::span<char>>(m_mapping).data())
         platform::file::unmap(std::move(m_mapping));
 }
@@ -383,6 +392,17 @@ std::future<std::shared_ptr<FileMapper::Resource>> FileMapper::fetch(
 /* A local file mapped, outside fetch()'s cache so any thread may do it */
 std::shared_ptr<FileMapper::Resource> FileMapper::map_local(platform::url::Url const& src)
 {
+#if defined(COFFEE_GEKKO)
+    /* A map is larger than the memory: paged in as it is read */
+    if(auto paged = platform::file::gekko::vmem::map(src))
+    {
+        auto res            = std::make_shared<FileMapper::Resource>();
+        res->m_mapping.view = {reinterpret_cast<char*>(paged.base), paged.size};
+        res->m_paged        = true;
+        res->m_url          = src;
+        return res;
+    }
+#endif
     auto size = platform::file::size(src);
     if(!size.has_value())
         return nullptr;
@@ -688,7 +708,5 @@ std::future<std::vector<char>> FileMapper::read_head(platform::url::Url const& s
     out.set_value(std::move(head));
     return fut;
 }
-
-#endif
 
 } // namespace comp_app
