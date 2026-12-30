@@ -500,6 +500,9 @@ inline void ensure_init()
     PPCMtspr(SDR1, g_htab_phys & 0xFFFF0000u);
     PPCIsync();
     set_sr(kWindowBase >> 28, kWindowVsid);
+    // A reset keeps the TLB, and with it the last program's pages; 64 sets
+    for(u32 set = 0; set < 64; set++)
+        tlbie(set * kPageSize);
 
     hook_panic();
     g_init = true;
