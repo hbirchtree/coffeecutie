@@ -18,6 +18,9 @@ inline bool is_local_seat(PlayerInfo const& info, u32 seat = 0)
  * does, flying, rather than as the last map left them */
 void reset_players_between_games(compo::EntityContainer& container);
 
+/*! Has players go where PlayerTeleportEvent sends them, and wait while suspended */
+void move_players(compo::EntityContainer& e);
+
 /*! Puts the local players' cameras (their eyes) at `position` facing `yaw`.
  * With a `unit` they walk as it does, on whatever ground the map gives
  * Physics; without one they fly */

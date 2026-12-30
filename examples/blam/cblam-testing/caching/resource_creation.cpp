@@ -40,6 +40,7 @@
 
 #include "tag_json.h"
 #include "ui/ui_profile.h"
+#include "world/player_spawn.h"
 
 #if defined(FEATURE_ENABLE_ComponentBundleSetup_DummyPlug)
 #include <coffee/comp_app/dummy_plug.h>
@@ -386,54 +387,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                     window.lock()->close();
                 }));
 
-        auto& gbus = e.subsystem_cast<GameEventBus>();
-        auto& pbus = e.subsystem_cast<PhysicsBus>();
-        gbus.addEventFunction<PlayerSuspendEvent>(1024, [&e](GameEvent&, PlayerSuspendEvent* suspend) {
-            if(auto* info = e.get<PlayerInfo>(suspend->entity_id))
-                info->suspended = suspend->suspended;
-        });
-        gbus.addEventFunction<PlayerTeleportEvent>(
-            1024, [&e, &pbus](GameEvent&, PlayerTeleportEvent* teleport) {
-                auto player = [&e, teleport] {
-                    if(teleport->entity_id != 0)
-                        return e.ref(teleport->entity_id);
-                    for(auto const& player : e.select<PlayerInfo>())
-                    {
-                        if(player.get<PlayerInfo>().seat_idx !=
-                           teleport->seat_idx)
-                            continue;
-                        return e.ref(player.id());
-                    }
-                    Throw(
-                        std::out_of_range(
-                            "tried to teleport player, but no target"));
-                }();
-                auto& cam  = player.get<PlayerCamera>();
-                auto& net  = player.get<NetworkInfo>();
-                auto& info = player.get<PlayerInfo>();
-                if(info.mode.physics)
-                {
-                    Physics::Event     ev{Physics::Event::Translate};
-                    Physics::Translate translate{
-                        .entity_id = player.id(),
-                        .position  = teleport->position,
-                    };
-                    pbus.process(ev, &translate);
-                    /* A body rebuilt before the next step (a section switch) starts here */
-                    cam.camera.position = teleport->position;
-                    if(teleport->rotation)
-                    {
-                        cam.camera.rotation  = *teleport->rotation;
-                        net.changes.viewport = net.changes.transform = true;
-                    }
-                } else
-                {
-                    auto& input          = player.get<PlayerInput>();
-                    input.position       = teleport->position;
-                    input.rotation       = teleport->rotation;
-                    net.changes.viewport = net.changes.transform = true;
-                }
-            });
+        world::move_players(e);
         eventhandler->addEventFunction<CIControllerConnectEvent>(
             1024, [&e](CIEvent& ev, CIControllerConnectEvent* connect) {
                 auto* controllers = e.service<comp_app::ControllerInput>();

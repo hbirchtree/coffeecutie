@@ -64,6 +64,7 @@ coffee_application(
     ${GAME}/ui/ui_game_types.cpp
     ${GAME}/ui/ui_profile.cpp
     ${GAME}/world/devices.cpp
+    ${GAME}/world/player_spawn.cpp
   LIBRARIES Core EntComp ComponentBundleSetup Blam
   RESOURCES ${PROJECT_SOURCE_DIR}/examples/blam/gx-bsp/resources
 )

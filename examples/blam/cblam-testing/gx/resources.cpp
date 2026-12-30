@@ -8,6 +8,7 @@
 #include "ui/ui.h"
 #include "ui/ui_caching.h"
 #include "ui/ui_data.h"
+#include "world/player_spawn.h"
 
 #include <coffee/comp_app/file_mapper.h>
 
@@ -17,6 +18,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     resources.background_worker = background_worker;
     e.subsystem_cast<comp_app::FileMapper>().set_io_queue(background_worker);
     e.register_subsystem_inplace<PostProcessParameters>();
+    world::move_players(e);
 }
 
 /* Nothing to keep them on */

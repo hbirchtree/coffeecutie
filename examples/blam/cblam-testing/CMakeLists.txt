@@ -97,6 +97,7 @@ coffee_application(
         ui/ui_game_types.cpp
         ui/ui_profile.cpp
         ui/ui_server_browser.cpp
+        world/player_spawn.cpp
         world/devices.cpp
   LIBRARIES Blam Core Image GLeamRHI ComponentBundleSetup
   BUNDLE_LIBRARIES ${BUNDLED_LIBS}
@@ -254,7 +255,6 @@ if(BUILD_BLAM_DIMETER OR BUILD_BLAM_ELEGY)
     target_sources(BlamGraphics PRIVATE
       world/looping_music.cpp
       world/map_lifecycle.cpp
-      world/player_spawn.cpp
       world/texels.cpp
       world/world_gpu.cpp
     )
