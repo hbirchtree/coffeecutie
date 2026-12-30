@@ -1313,7 +1313,8 @@ struct EffectSystem
     /* Each object's attachments and widgets start once, when it is seen */
     void attach(Proxy& p)
     {
-        std::set<u64> live;
+        std::vector<u64> live;
+        live.reserve(m_attached.size() + 16);
         for(auto ent : p.template select<Model>())
         {
             auto const& model = ent.template get<Model>();
@@ -1324,10 +1325,9 @@ struct EffectSystem
                                                                         : model.colors_of;
             if(!origin)
                 continue;
-            live.insert(ent.id());
-            if(m_attached.contains(ent.id()))
+            live.push_back(ent.id());
+            if(!m_attached.insert(ent.id()).second)
                 continue;
-            m_attached.insert(ent.id());
             auto object = origin->template data<blam::scn::object>(*m_magic);
             if(!object.has_value())
                 continue;
@@ -1348,8 +1348,13 @@ struct EffectSystem
                 for(auto const& w : widgets.value())
                     attach_one(p, ent.id(), w.widget, {}, scale_t::none);
         }
-        for(auto it = m_attached.begin(); it != m_attached.end();)
-            it = live.contains(*it) ? std::next(it) : m_attached.erase(it);
+        /* All that live are attached, so with as many none is gone */
+        if(live.size() == m_attached.size())
+            return;
+        std::sort(live.begin(), live.end());
+        std::erase_if(m_attached, [&live](u64 id) {
+            return !std::binary_search(live.begin(), live.end(), id);
+        });
     }
 
     void attach_one(
@@ -2684,7 +2689,8 @@ struct EffectSystem
         if(viewers.empty())
             return;
 
-        std::vector<flare_source_t> sources;
+        auto& sources = m_flare_sources;
+        sources.clear();
         for(auto const& l : m_lights)
             if(auto const* lens = l.level <= 0.f ? nullptr :
                    tag_data<lens_flare>(l.tag->lens_flare, blam::tag_class_t::lens))
@@ -3265,6 +3271,7 @@ struct EffectSystem
     };
 
     std::unordered_map<u64, flare_seen_t> m_flare_seen;
+    std::vector<flare_source_t>           m_flare_sources; /* kept for its room */
 
     BSPItem const*                            m_decal_bsp{nullptr};
     world::decal_surfaces_t                   m_decal_surfaces;
