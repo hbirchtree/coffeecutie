@@ -29,12 +29,15 @@ struct TexturePack : compo::SubsystemBase
         normal  = 2, /*!< RG = x, y; +y along +v */
         surface = 3, /*!< 2x2 skin parameters, read on the CPU, see surface_t */
         mask    = 4, /*!< R = flesh, G = thin flesh that lets light through */
+        relief = 5, /*!< R = a model's height, .5 at the surface, relief_max widths of the texture at 0 and 1 */
         kind_count,
     };
 
     /*! A detail map's normals hold this many repeats of it each way; they tile
      *  densely, and few texels to a repeat are what stays visible from afar */
     static constexpr libc_types::f32 detail_repeats = 2.f;
+
+    static constexpr libc_types::f32 relief_max = .02f;
 
     /*! An image for the bitmap atlas, posing as one of the map's own */
     struct atlas_image_t

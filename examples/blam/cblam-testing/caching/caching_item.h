@@ -288,6 +288,8 @@ struct ModelItem
         blam::mod2::part const*   header{nullptr};
         gfx::draw_command::data_t draw;
         generation_idx_t          shader;
+        /*! World units a width of its texture spans, for relief */
+        f32 texture_width{0.f};
     };
 
     struct LOD
@@ -401,6 +403,8 @@ struct ShaderItem
         generation_idx_t mask_bitm;
         /* normal_bitm is the detail map's, for want of one for the base */
         bool normal_is_detail{false};
+        /* TexturePack relief layer of the base map; -1 for none */
+        libc_types::i32 relief;
         /* TexturePack surface entry (scatter, sheen) of the base map; -1 for none */
         libc_types::i32 surface;
     };

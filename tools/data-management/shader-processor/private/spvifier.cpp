@@ -106,6 +106,10 @@ shaderc_shader_kind to_shaderc(typing::graphics::ShaderStage stage)
         return shaderc_fragment_shader;
     case Stage::Compute:
         return shaderc_compute_shader;
+    case Stage::TessControl:
+        return shaderc_tess_control_shader;
+    case Stage::TessEval:
+        return shaderc_tess_evaluation_shader;
     default:
         throw std::runtime_error("type not implemented");
     }

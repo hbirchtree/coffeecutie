@@ -96,6 +96,9 @@ struct BlamBspWidget
                     ImGui::Text("Texture pack");
                     ImGui::Checkbox("Parallax", &rendering->parallax);
                     ImGui::Checkbox("Model normal maps", &rendering->model_normals);
+                    ImGui::Checkbox("Tessellate models", &rendering->tessellation);
+                    ImGui::Checkbox("Model height maps", &rendering->model_relief);
+                    ImGui::SliderFloat("Tessellated edge, px", &rendering->tessellation_edge, 2.f, 40.f);
                     ImGui::Checkbox("Subsurface scattering", &rendering->skin);
                     ImGui::Text("Shadows");
                     ImGui::Checkbox("Cascaded shadows", &rendering->shadows);

@@ -1,4 +1,5 @@
 #include "caching/caching.h"
+#include "caching/model_weld.h"
 
 #include <coffee/core/CProfiling>
 
@@ -21,6 +22,31 @@
 using Profiler = Coffee::Profiler;
 
 namespace {
+
+/* Skin and nature, which height maps may shape; they only dent metal and armor */
+bool is_uneven(blam::shader::radiosity_properties::physics_material material)
+{
+    using material_t = blam::shader::radiosity_properties::physics_material;
+    switch(material)
+    {
+    case material_t::dirt:
+    case material_t::sand:
+    case material_t::stone:
+    case material_t::snow:
+    case material_t::wood:
+    case material_t::ice:
+    case material_t::grunt:
+    case material_t::hunter_skin:
+    case material_t::jackal:
+    case material_t::engineer_skin:
+    case material_t::flood_combat_form:
+    case material_t::flood_carrier_form:
+    case material_t::human_skin:
+        return true;
+    default:
+        return false;
+    }
+}
 
 /* The shortest turn taking direction `from` onto `to` */
 Quatf arc(Vecf3 const& from, Vecf3 const& to)
@@ -842,6 +868,9 @@ ModelItem<V> ModelCache<V>::predict_impl(
         //            out.mesh.header = &geom;
 
         //            for(auto const& model : geom.meshes(magic))
+        std::vector<model_weld::source_t> welds;
+        std::vector<u32>                  weld_triangles;
+        u32 weld_first = 0; /* Vertex the model starts at */
         for(auto const* part : model_data.parts)
         {
             auto elements_ = index_data(*part);
@@ -873,8 +902,9 @@ ModelItem<V> ModelCache<V>::predict_impl(
             out.mesh.sub.emplace_back();
             auto& draw_data         = out.mesh.sub.back();
             draw_data.header        = part;
+            auto const triangles = model_weld::strip_to_list(elements.data(), elements.size());
             draw_data.draw.elements = {
-                .count         = static_cast<u32>(elements.size()),
+                .count         = static_cast<u32>(triangles.size()),
                 .offset        = element_ptr,
                 .vertex_offset = vert_ptr / sizeof(vertex_type),
                 .type          = semantic::type_t::u16,
@@ -893,7 +923,28 @@ ModelItem<V> ModelCache<V>::predict_impl(
                 if(snorm8_normals)
                     for(auto i : range<size_t>(vertices.size()))
                         repack_normals_snorm8(vert_dest[i]);
-            std::copy(elements.begin(), elements.end(), element_dest.begin());
+            std::copy(triangles.begin(), triangles.end(), element_dest.begin());
+
+            if(!weld_buffer.empty())
+            {
+                size_t const first = welds.size();
+                if(first == 0)
+                    weld_first = vert_ptr / sizeof(vertex_type);
+                Vecf2 const scale = header->uvscale;
+                for(auto const& v : vertices)
+                    if constexpr(std::is_same_v<V, blam::xbox_version_t>)
+                        welds.push_back({
+                            .position = v.position,
+                            .normal   = blam::vertex_pack::unpack_11_11_10(v.normal),
+                            .uv       = Vecf2(v.texcoord.x, v.texcoord.y) / 32767.f * scale,
+                            .shader   = part->shader_idx,
+                        });
+                    else
+                        welds.push_back({v.position, v.normal, v.texcoord * scale, part->shader_idx});
+                for(auto i : triangles)
+                    weld_triangles.push_back(static_cast<u32>(first + i));
+                draw_data.texture_width = model_weld::texture_width(welds.data() + first, triangles);
+            }
 
             /* Remap local node indices to global bone indices (PC only) */
             if constexpr(!std::is_same_v<V, blam::xbox_version_t>)
@@ -925,7 +976,14 @@ ModelItem<V> ModelCache<V>::predict_impl(
             }
 
             vert_ptr += vertices.size_bytes();
-            element_ptr += elements.size_bytes();
+            element_ptr += triangles.size() * sizeof(element_type);
+        }
+        if(!welds.empty())
+        {
+            auto const made = model_weld::weld(welds, weld_triangles);
+            auto       dest = (*weld_buffer.at(weld_first * sizeof(model_weld::vertex_t)))
+                            .template as<model_weld::vertex_t>();
+            std::copy(made.begin(), made.end(), dest.begin());
         }
     }
 
@@ -1524,6 +1582,9 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
             get_bitm_idx(shader_model.reflection.reflection);
         out.soso.surface = textures && shader_model.maps.base.valid()
             ? (*textures)[TexturePack::surface].layer_of(shader_model.maps.base.to_name().to_string(magic))
+            : -1;
+        out.soso.relief = textures && shader_model.maps.base.valid() && is_uneven(shader_model.physics)
+            ? (*textures)[TexturePack::relief].layer_of(shader_model.maps.base.to_name().to_string(magic))
             : -1;
         out.soso.normal_bitm = bitm_cache.pack_image(shader_model.maps.base, TexturePack::normal);
         if(textures && !out.soso.normal_bitm.valid())

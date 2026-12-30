@@ -232,6 +232,11 @@ struct ResourceLoader
                 auto index             = m_gpu.model_index->map(0);
                 m_cache.vert_buffer    = Bytes::ofContainer(vert);
                 m_cache.element_buffer = Bytes::ofContainer(index);
+                if(m_gpu.model_weld)
+                {
+                    auto weld           = m_gpu.model_weld->map(0);
+                    m_cache.weld_buffer = Bytes::ofContainer(weld);
+                }
             };
         }
 
@@ -242,6 +247,9 @@ struct ResourceLoader
                 return;
             m_gpu.model_buf->unmap();
             m_gpu.model_index->unmap();
+            if(m_gpu.model_weld)
+                m_gpu.model_weld->unmap();
+            m_cache.weld_buffer    = {};
             m_cache.vert_buffer    = {};
             m_cache.element_buffer = {};
         }

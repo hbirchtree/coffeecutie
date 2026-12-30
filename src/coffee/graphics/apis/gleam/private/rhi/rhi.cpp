@@ -532,6 +532,7 @@ tuple<features, api_type_t, u32> api::query_native_api_features(
 
         out.texture.cube_array = api_version >= 0x400;
         out.draw.clip_distance = true;
+        out.draw.tessellation  = api_version >= 0x410;
 
         out.draw.indexed = api_version >= 0x410;
         out.program.binary = api_version >= 0x410;
@@ -617,6 +618,7 @@ tuple<features, api_type_t, u32> api::query_native_api_features(
     {
         out.draw.clip_distance =
             supports_extension(extensions, ext::clip_cull_distance::name);
+        out.draw.tessellation = api_version >= 0x320;
         out.rendertarget.color_buffer_half_float =
             supports_extension(extensions, ext::color_buffer_half_float::name);
         out.rendertarget.color_buffer_float =

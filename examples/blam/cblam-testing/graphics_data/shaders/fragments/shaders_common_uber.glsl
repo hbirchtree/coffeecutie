@@ -126,23 +126,7 @@ struct PointLight
 };
 
 #if USE_MODEL_SHADERS == 1
-/* Same block as scenery_common.glsl: the lightmap under the object */
-struct InstanceData {
-    mat4 transform;
-    int  bone_base;
-    int  light_layer;
-    uint light_uv;
-    uint light_dir;
-    uvec2 cut_bones; /* clipped away: a player's own body above its legs */
-    float inflate;
-    uint  cut_padding;
-    uvec4 change_colors; /* the object's own A..D, rgb8 with bit 24 set */
-};
-
-layout(binding = 0, std140) uniform MatrixStore
-{
-    InstanceData data[BLOCK_INSTANCES];
-} matrices;
+#include "model_instances.glsl"
 #endif
 
 layout(binding = 2, std140) uniform WorldProperties

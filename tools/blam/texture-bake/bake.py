@@ -14,6 +14,8 @@ Reads the maps through VoltaInfo. Kinds of image, each optional per bitmap:
           (sheen, log2 sheen power / 7), (wrap, unused)
   mask    model shaders whose "surface" asks for one: R = flesh, G = thin
           flesh that lets light through
+  relief  model shaders: the height those normals describe, for displacing
+          tessellated models. R = height over relief_max, .5 at the surface
 
 Per-bitmap overrides come from a JSON file (see materials.json), keyed by tag
 path or a * wildcard. All images of one kind are the same size, base level only:
@@ -43,6 +45,8 @@ KIND_HEIGHT = 1
 KIND_NORMAL = 2
 KIND_SURFACE = 3
 KIND_MASK = 4
+KIND_RELIEF = 5
+RELIEF_MAX = 0.02  # height at either end, in widths of the texture: TexturePack::relief_max
 # Self-illumination in the multipurpose map, the same on every version
 GLOW_CHANNEL = 1
 REFLECT_CHANNEL = {"xbox": 0}  # blue elsewhere
@@ -185,6 +189,19 @@ def height_from_normals(rgba, flip_green):
     z = (-1j * u * np.fft.fft2(p) - 1j * v * np.fft.fft2(q)) / denom
     z[0, 0] = 0
     return np.real(np.fft.ifft2(z))
+
+
+def relief(rg, size):
+    """Height of a model's normals, in widths of the texture. Broad swells go:
+    they are the shape of the model itself, or drift between texture islands"""
+    n = np.concatenate([rg.astype(np.float32) / 255, np.ones(rg.shape[:2] + (1,), np.float32)], -1)
+    xy = n[..., :2] * 2 - 1
+    n[..., 2] = np.sqrt(np.maximum(1 - (xy ** 2).sum(-1), 0.04)) / 2 + 0.5
+    h = height_from_normals(n, False)
+    h = (h - blur(h, h.shape[0] / 24)) / h.shape[0]
+    h = np.clip(blur(h, h.shape[0] / size / 2) / RELIEF_MAX, -1, 1) / 2 + 0.5
+    h = resample(h, size)
+    return (np.stack([h, h], -1) * 255 + 0.5).astype(np.uint8)
 
 
 def blur(img, radius):
@@ -821,6 +838,8 @@ def main():
     ap.add_argument("--mask-size", type=int, default=128)
     ap.add_argument("--only", help="bake just the bitmaps matching this wildcard")
     ap.add_argument("--no-normals", action="store_true")
+    ap.add_argument("--relief-size", type=int, default=256)
+    ap.add_argument("--no-relief", action="store_true")
     ap.add_argument("--deepbump", help="DeepBump's ONNX model (deepbump256.onnx) for model normals")
     ap.add_argument("--out", required=True)
     ap.add_argument("--preview", help="directory for PNGs of each baked image")
@@ -949,6 +968,10 @@ def main():
         entries.setdefault(tag, []).append((KIND_NORMAL, rg))
         print(f"  normal  {'deepbump' if deepbump else 'brightness':10} {tag}")
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
+        # Cut-outs are flat cards
+        if not args.no_relief and not cfg.get("cutout") and not cfg.get("detail_map"):
+            entries[tag].append((KIND_RELIEF, relief(rg, args.relief_size)))
+            preview(tag, "_relief", entries[tag][-1][1][..., 0])
         if "surface" in cfg:
             entries[tag].append((KIND_SURFACE, surface_params(cfg["surface"])))
             mask = cfg["surface"].get("mask")

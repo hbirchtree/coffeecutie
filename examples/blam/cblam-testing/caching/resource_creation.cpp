@@ -2,6 +2,7 @@
 #include "ui/chat_input.h"
 #include "game/game_mode.h"
 #include "caching/resource_creation.h"
+#include "caching/model_weld.h"
 #include "game/film.h"
 #include "game/save_state.h"
 
@@ -659,6 +660,10 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("bump_maps", rp.bump_maps);
                      set_val("parallax", rp.parallax);
                      set_val("model_normals", rp.model_normals);
+                     set_val("tessellation", rp.tessellation);
+                     set_val("model_relief", rp.model_relief);
+                     set_val("tessellation_edge", rp.tessellation_edge);
+                     set_val("tessellation_size", rp.tessellation_size);
                      set_val("skin", rp.skin);
                      for(auto i : stl_types::range<size_t>(4))
                      {
@@ -1595,6 +1600,14 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     resources.model_index = api.alloc_buffer(gfx::buffers::element, access);
     resources.model_index->alloc();
     resources.model_index->commit(budget.mesh_elements);
+    if(tessellates(api))
+    {
+        constexpr size_t vertex_size = sizeof(blam::vert::mod2_vertex<std::conditional_t<
+            std::is_same_v<halo_version, blam::xbox_version_t>, blam::vert::compressed, blam::vert::uncompressed>>);
+        resources.model_weld = api.alloc_buffer(gfx::buffers::vertex, access);
+        resources.model_weld->alloc();
+        resources.model_weld->commit(budget.mesh_buffer / vertex_size * sizeof(model_weld::vertex_t));
+    }
 
     const u32 per_frame_bufs =
         compile_info::platform::is_emscripten || api.workarounds().buffer.lowmem ? 1 : 3;
@@ -1802,6 +1815,26 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
         mod2_array.add(node_wt_attr);
     }
 
+    if(resources.model_weld)
+    {
+        using weld_t = model_weld::vertex_t;
+        for(u32 i : {0u, 1u})
+        {
+            gfx::vertex_attribute weld;
+            weld.index = 7 + i;
+            weld.value = {
+                .offset = i == 0 ? offsetof(weld_t, normal) : offsetof(weld_t, relief),
+                .stride = sizeof(weld_t),
+                .count  = i == 0 ? 4u : 1u,
+                .type   = i == 0 ? semantic::type_t::i8 : semantic::type_t::u8,
+                .flags  = gfx::vertex_attribute::attribute_flags::packed |
+                         gfx::vertex_attribute::attribute_flags::normalized,
+            };
+            weld.buffer.id = 1;
+            mod2_array.add(weld);
+        }
+        mod2_array.set_buffer(gfx::buffers::vertex, resources.model_weld, 1);
+    }
     mod2_array.set_buffer(gfx::buffers::vertex, resources.model_buf, 0);
     mod2_array.set_buffer(gfx::buffers::element, resources.model_index);
     constexpr std::string_view node_weight_name =
@@ -2114,6 +2147,17 @@ static void create_uber_shaders(gfx::api& api, BlamResources& resources)
     }};
 
     create_shaders(api, std::move(shaders));
+
+    if(resources.model_weld)
+    {
+        std::array<shader_pair_t, 1> tessellated = {{{
+            .vertex_file       = is_xbox ? "scenery_tess_xbox"sv : "scenery_tess"sv,
+            .fragment_file     = scenery_frag_soso,
+            .shader            = resources.model_pipeline_tess,
+            .tessellation_file = "scenery"sv,
+        }}};
+        create_shaders(api, std::move(tessellated));
+    }
 }
 
 static void create_uber_lite_shaders(gfx::api& api, BlamResources& resources)
@@ -2291,6 +2335,8 @@ void set_resource_labels(EntityContainer& e)
         debug.annotate(*resources.model_pipeline_chicago, "mod2_chicago");
     if(resources.model_pipeline_sotr)
         debug.annotate(*resources.model_pipeline_sotr, "mod2_sotr");
+    if(resources.model_pipeline_tess)
+        debug.annotate(*resources.model_pipeline_tess, "mod2_tess");
     if(resources.model_pipeline_soso)
         debug.annotate(*resources.model_pipeline_soso, "mod2_soso");
     if(resources.camo)

@@ -94,6 +94,7 @@ struct features
         bool clip_control{false};
         bool clip_distance{false}; /* gl_ClipDistance, on ES by extension */
         bool indexed{false};
+        bool tessellation{false};
 
         struct
         {

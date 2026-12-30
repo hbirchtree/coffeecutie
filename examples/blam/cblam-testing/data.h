@@ -81,6 +81,7 @@ struct BlamResources : compo::SubsystemBase
     std::shared_ptr<gfx::program_t> model_pipeline_chicago;
     std::shared_ptr<gfx::program_t> model_pipeline_sotr;
     std::shared_ptr<gfx::program_t> model_pipeline_soso; /*!< Only with the full uber shaders */
+    std::shared_ptr<gfx::program_t> model_pipeline_tess; /*!< soso, tessellated; only where the GPU can */
 
     std::shared_ptr<gfx::program_t> camo;
     /* Depth-only object casters; only with the full uber shaders */
@@ -98,6 +99,7 @@ struct BlamResources : compo::SubsystemBase
 
     std::shared_ptr<gfx::buffer_t>       model_buf;
     std::shared_ptr<gfx::buffer_t>       model_index;
+    std::shared_ptr<gfx::buffer_t>       model_weld; /*!< model_weld::vertex_t; only where the GPU tessellates */
     std::shared_ptr<gfx::vertex_array_t> model_attr;
 
     std::shared_ptr<gfx::buffer_t>       debug_lines;
@@ -144,6 +146,7 @@ struct BlamResources : compo::SubsystemBase
                 named_t{"model_chicago", model_pipeline_chicago.get()},
                 named_t{"model_sotr", model_pipeline_sotr.get()},
                 named_t{"model_soso", model_pipeline_soso.get()},
+                named_t{"model_tess", model_pipeline_tess.get()},
                 named_t{"camo", camo.get()},
                 named_t{"chicago", chicago_pipeline.get()},
                 named_t{"water", water_pipeline.get()},
@@ -318,6 +321,11 @@ struct RenderingParameters : compo::SubsystemBase
     /* What TexturePack adds, where it has it */
     bool parallax{true};      /*!< Depth on the ground and walls */
     bool model_normals{true}; /*!< Normal maps on models */
+    /* Models up close, on GPUs that tessellate */
+    bool tessellation{true};        /*!< Rounded */
+    bool model_relief{true};        /*!< and moved by the pack's height maps */
+    f32  tessellation_edge{8.f};    /*!< Pixels an edge is cut to */
+    f32  tessellation_size{120.f};  /*!< Smallest on screen, in pixels, that is cut */
     bool skin{true};          /*!< Light scattering in flesh, and its sheen */
     bool first_person_legs{true}; /*!< A player's own body below the view */
 

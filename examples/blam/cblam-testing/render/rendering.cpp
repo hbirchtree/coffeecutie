@@ -39,6 +39,7 @@
 #include <coffee/graphics/apis/gleam/rhi_texture.h>
 #include <coffee/graphics/apis/gleam/rhi_urls.h>
 #include <coffee/image/ktx_load.h>
+#include <glm/gtc/matrix_access.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <peripherals/concepts/graphics_api.h>
 #include <peripherals/constants.h>
@@ -99,9 +100,11 @@ struct alignas(16) PerInstanceData
     u32 padding{0};
     /* The object's own change colours A..D, see Model::change_colors */
     std::array<u32, 4> change_colors{};
+    /* Height map of a tessellated model: layer or -1, wu to its peaks, uv scale */
+    Vecf4 relief{-1.f, 0.f, 1.f, 1.f};
 };
 
-static_assert(sizeof(PerInstanceData) == 112);
+static_assert(sizeof(PerInstanceData) == 128);
 
 using draw_data_t = gfx::draw_command::data_t;
 
@@ -151,6 +154,7 @@ enum MaterialClass : u8
     MatClass_Camo    = 0x8,
     MatClass_Soso    = 0x10, /* Most models; base where it has no program */
     MatClass_TwoSided = 0x20, /* On top of the others: no back-face culling */
+    MatClass_Tessellated = 0x40, /* On top of soso: drawn as patches */
 };
 
 /* How far to split the uber shader. Splitting cuts register pressure but costs
@@ -177,9 +181,12 @@ struct PassPrograms
     std::shared_ptr<gfx::program_t> sotr;
     std::shared_ptr<gfx::program_t> camo;
     std::shared_ptr<gfx::program_t> soso;
+    std::shared_ptr<gfx::program_t> tess;
 
     std::shared_ptr<gfx::program_t> const& for_classes(u8 classes) const
     {
+        if(classes & MatClass_Tessellated)
+            return tess;
         classes &= ~MatClass_TwoSided;
         switch(shader_split_mode())
         {
@@ -293,7 +300,7 @@ struct Pass
         switch(shader_split_mode())
         {
         case shader_split_t::off:
-            return cls & MatClass_TwoSided;
+            return cls & (MatClass_TwoSided | MatClass_Tessellated);
         case shader_split_t::full:
             return cls;
         }
@@ -729,6 +736,7 @@ struct DrawListBuilder
                                .sotr     = resources.model_pipeline_sotr,
                                .camo     = resources.camo,
                                .soso     = resources.model_pipeline_soso,
+                               .tess     = resources.model_pipeline_tess,
                     };
                     pass.bucket_instances = bucket_limit(*api);
                     pass.name = fmt::format(
@@ -798,6 +806,8 @@ struct DrawListBuilder
             m_views.push_back({
                 .seat     = info.seat_idx,
                 .position = cam.drawn_eye,
+                .pixels   = glm::length(Vecf3(glm::row(cam.matrix, 1))) *
+                          static_cast<f32>(m_resources.offscreen_size.y) * .5f,
             });
         }
         std::sort(
@@ -911,6 +921,7 @@ struct DrawListBuilder
     {
         u32   seat{0};
         Vecf3 position{};
+        f32   pixels{0.f}; /* a world unit covers at depth 1 */
         bool  mirror{
             false}; /* Its seat's reflection, see RenderingParameters::mirror */
     };
@@ -1105,6 +1116,20 @@ struct DrawListBuilder
         }
     }
 
+    /* Opaque parts large enough on screen to be worth cutting finer */
+    bool tessellated(SubModel const& part, Model const& model, Passes pass) const
+    {
+        if(!m_render_params.tessellation || !m_resources.model_pipeline_tess || part.texture_width <= 0.f)
+            return false;
+        if(pass == Pass_FP_Opaque)
+            return true;
+        if(pass > Pass_LastOpaque)
+            return false;
+        auto const& view = m_views[m_vp];
+        f32 const   away = std::max(glm::distance(view.position, model.position), .1f);
+        return 2.f * model.render_radius * view.pixels / away >= m_render_params.tessellation_size;
+    }
+
     void generate_draws(Proxy& p)
     {
         ProfContext _;
@@ -1200,7 +1225,7 @@ struct DrawListBuilder
                 wf.command.call     = {
                         .indexed   = true,
                         .instanced = true,
-                        .mode      = gfx::drawing::primitive::triangle_strip,
+                        .mode      = gfx::drawing::primitive::triangle,
                 };
                 u8 mat_cls = pass_is_postprocess(model_draw.current_pass)
                                    ? MatClass_Camo
@@ -1209,6 +1234,8 @@ struct DrawListBuilder
                                    : MatClass_Base;
                 if(two_sided)
                     mat_cls |= MatClass_TwoSided;
+                else if(mat_cls == MatClass_Soso && tessellated(model, mod, model_draw.current_pass))
+                    mat_cls |= MatClass_Tessellated;
                 wf.material_classes |= mat_cls;
 
                 /* Own buckets for skinned draws, so the window only ever
@@ -1220,11 +1247,13 @@ struct DrawListBuilder
                                          : 0;
                 bool const skinned = bones > 0;
 
+                auto draw = model_draw.draw.data.front();
+
                 if(pass_is_sorted(model_draw.current_pass))
                 {
                     Vecf3 center   = Vecf3(mod.transform[3]);
                     track.model_id = wf.insert_sortable(
-                        model_draw.draw.data.front(),
+                        draw,
                         center,
                         mat_cls,
                         skinned,
@@ -1232,7 +1261,7 @@ struct DrawListBuilder
                         bones);
                 } else
                     track.model_id = wf.insert_draw(
-                        model_draw.draw.data.front(),
+                        draw,
                         mat_cls,
                         skinned,
                         model.parent,
@@ -1340,6 +1369,12 @@ struct DrawListBuilder
                    !parent.template get<Visibility>().visible_for(m_seat, m_mirror, third_person))
                     pid.light_layer = kLightShadowOnly;
             }
+            if(auto shader = shader_cache.find(smodel.shader);
+               shader != shader_cache.end() && shader->second.tag_class == blam::tag_class_t::soso)
+                pid.relief = Vecf4(
+                    static_cast<f32>(shader->second.soso.relief),
+                    smodel.texture_width * TexturePack::relief_max,
+                    cache_item.header->uvscale);
             pid.light_uv      = light.uv;
             pid.light_dir     = light.dir;
             u64 const cut     = self ? legs_cut(cache_item) : 0;
@@ -2005,7 +2040,9 @@ struct MeshRenderer
     /* TexturePack's height maps. ES2 has no texture arrays, and goes without */
 #if GLEAM_MAX_VERSION_ES != 0x200
     std::shared_ptr<gfx::texture_2da_t>  m_heights;
+    std::shared_ptr<gfx::texture_2da_t>  m_reliefs; /* the same for models */
 #endif
+    std::shared_ptr<gfx::sampler_t>      m_reliefs_sampler;
     std::shared_ptr<gfx::sampler_t>      m_heights_sampler;
     u32                                  m_heights_of{0}; /* TexturePack::revision they came from */
     blam_render::ssr_capture_t           m_ssr;
@@ -2097,6 +2134,7 @@ struct MeshRenderer
 #if GLEAM_MAX_VERSION_ES != 0x200
         if(std::exchange(m_heights_of, pack.revision) == pack.revision || !screen_samplers(*m_api))
             return;
+        upload_reliefs(pack);
         m_heights.reset();
         m_heights_sampler.reset();
         auto const& set    = pack[TexturePack::height];
@@ -2149,6 +2187,56 @@ struct MeshRenderer
         m_heights         = std::move(tex);
         m_heights_sampler = std::move(sampler);
         cDebug("Texture pack: {} height layers of {}x{}, {} mips", layers, set.size, set.size, mips);
+#endif
+    }
+
+    /* What tessellated models are moved by */
+    void upload_reliefs([[maybe_unused]] TexturePack const& pack)
+    {
+#if GLEAM_MAX_VERSION_ES != 0x200
+        m_reliefs.reset();
+        m_reliefs_sampler.reset();
+        auto const& set    = pack[TexturePack::relief];
+        u32 const   layers = static_cast<u32>(set.images.size());
+        if(layers == 0 || !m_resources.model_pipeline_tess)
+            return;
+        u32 mips = 1;
+        while((set.size >> mips) >= 4)
+            mips++;
+        auto tex = m_api->alloc_texture(gfx::textures::d2_array, PixDesc(pix_fmt::R8), mips);
+        tex->alloc(size_3d<u32>{set.size, set.size, layers});
+        std::vector<u8> level;
+        for(auto const* image : set.images)
+            for(size_t i = 0; i < static_cast<size_t>(set.size) * set.size; i++)
+                level.push_back(image[i * 2]);
+        u32 size = set.size;
+        for(u32 mip = 0; mip < mips; mip++)
+        {
+            tex->upload(
+                semantic::Span<const u8>(level.data(), level.size()),
+                Veci3{0, 0, 0},
+                Veci3{static_cast<i32>(size), static_cast<i32>(size), static_cast<i32>(layers)},
+                static_cast<i32>(mip));
+            u32 const       half = size / 2;
+            std::vector<u8> next;
+            for(u32 l = 0; l < layers; l++)
+                for(u32 y = 0; y < half; y++)
+                    for(u32 x = 0; x < half; x++)
+                    {
+                        auto const* at = &level[(static_cast<size_t>(l) * size + y * 2) * size + x * 2];
+                        next.push_back(static_cast<u8>((at[0] + at[1] + at[size] + at[size + 1] + 2) / 4));
+                    }
+            level = std::move(next);
+            size  = half;
+        }
+        auto sampler = tex->sampler();
+        sampler->alloc();
+        sampler->set_filtering(typing::Filtering::Linear, typing::Filtering::Linear, typing::Filtering::Linear);
+        sampler->set_edge_policy(0, typing::WrapPolicy::Repeat);
+        sampler->set_edge_policy(1, typing::WrapPolicy::Repeat);
+        m_reliefs         = std::move(tex);
+        m_reliefs_sampler = std::move(sampler);
+        cDebug("Texture pack: {} model height layers of {}x{}", layers, set.size, set.size);
 #endif
     }
 
@@ -2986,6 +3074,26 @@ struct MeshRenderer
         add_pack_samplers(samplers);
         auto cube_fallback = reflection_fallback(pass);
 
+        f32 const   rows = m_players.size() > 1 ? 2.f : 1.f;
+        Vecf4 const cuts{
+            glm::length(Vecf3(glm::row(player.matrix, 1))) *
+                static_cast<f32>(m_resources.offscreen_size.y) * .5f / rows,
+            std::max(m_render_params.tessellation_edge, 1.f),
+            32.f,
+            0.f};
+        Vecf4 const relief{1.f, m_reliefs_sampler && m_render_params.model_relief ? 1.f : 0.f, 0.f, 0.f};
+        auto tess_control_u = gfx::make_uniform_list(
+            typing::graphics::ShaderStage::TessControl,
+            gfx::uniform_pair{{"tessellation"sv, 60}, semantic::SpanOne(cuts)});
+        auto tess_eval_u = gfx::make_uniform_list(
+            typing::graphics::ShaderStage::TessEval,
+            gfx::uniform_pair{{"camera"sv, 1}, semantic::SpanOne<const Matf4>(player.matrix)},
+            gfx::uniform_pair{{"relief_params"sv, 61}, semantic::SpanOne(relief)});
+        std::vector<gfx::sampler_definition_t> relief_samplers;
+        if(m_reliefs_sampler)
+            relief_samplers.push_back(gfx::sampler_definition_t{
+                typing::graphics::ShaderStage::TessEval, {"relief_maps"sv, 23}, m_reliefs_sampler});
+
         for(size_t bucket_idx = 0; bucket_idx < pass.draws.size(); bucket_idx++)
         {
             auto const& draw = pass.draws[bucket_idx];
@@ -3019,26 +3127,34 @@ struct MeshRenderer
                     state.two_sided = two_sided;
                 return state;
             };
-            auto res = m_api->submit(
-                {
-                    .program = pass.programs.for_classes(
-                        bucket_idx < pass.bucket_classes.size()
-                            ? pass.bucket_classes[bucket_idx]
-                            : pass.material_classes),
-                    .vertices      = pass.command.vertices,
-                    .render_target = target(),
-                    .call          = pass.command.call,
-                    .data          = draw,
-                },
-                vertex_u,
-                fragment_u,
-                buffers,
-                get_view_state(idx),
-                gfx::draw_buffer_t{.index = 0},
-                gfx::draw_buffer_t{.index = m_write_normals ? 1u : 0u},
-                samplers,
-                cube_slots,
-                sided(extra)...);
+            u8 const classes = bucket_idx < pass.bucket_classes.size()
+                                   ? pass.bucket_classes[bucket_idx]
+                                   : pass.material_classes;
+            auto     call    = pass.command.call;
+            bool const cut   = (classes & MatClass_Tessellated) != 0;
+            if(cut)
+                call.mode = gfx::drawing::primitive::patch;
+            auto submit = [&](auto&... stages) {
+                return m_api->submit(
+                    {
+                        .program       = pass.programs.for_classes(classes),
+                        .vertices      = pass.command.vertices,
+                        .render_target = target(),
+                        .call          = call,
+                        .data          = draw,
+                    },
+                    vertex_u,
+                    fragment_u,
+                    stages...,
+                    buffers,
+                    get_view_state(idx),
+                    gfx::draw_buffer_t{.index = 0},
+                    gfx::draw_buffer_t{.index = m_write_normals ? 1u : 0u},
+                    samplers,
+                    cube_slots,
+                    sided(extra)...);
+            };
+            auto res = cut ? submit(tess_control_u, tess_eval_u, relief_samplers) : submit();
             if(res)
                 cFatal("submit error: {}", std::get<1>(*res));
         }
@@ -3536,8 +3652,6 @@ struct MeshRenderer
         }
     }
 
-    /* Every viewport's sprites go into one upload, then one draw per
-     * viewport and sprite plate */
     template<typename... Args>
     void render_detail_objects(Args&&... extra)
     {
@@ -4746,7 +4860,7 @@ struct LegacyMeshRenderer
         };
         gfx::draw_command::call_spec_t const model_call{
             .indexed = true,
-            .mode    = gfx::drawing::primitive::triangle_strip,
+            .mode    = gfx::drawing::primitive::triangle,
         };
         /* The BSP is in world space already; a list may not be empty */
         Vecf4 const no_probe{};
@@ -5599,7 +5713,7 @@ struct LegacyMeshRenderer
                         .call =
                             gfx::draw_command::call_spec_t{
                                 .indexed = true,
-                                .mode = gfx::drawing::primitive::triangle_strip,
+                                .mode = gfx::drawing::primitive::triangle,
                             },
                         .data = sm_draw.draw.data,
                     },
@@ -5703,7 +5817,7 @@ struct LegacyMeshRenderer
                         .call =
                             gfx::draw_command::call_spec_t{
                                 .indexed = true,
-                                .mode = gfx::drawing::primitive::triangle_strip,
+                                .mode = gfx::drawing::primitive::triangle,
                             },
                         .data = data,
                     },
