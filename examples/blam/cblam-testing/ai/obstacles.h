@@ -100,14 +100,20 @@ struct Obstacles
         f32 const        len2 = glm::dot(step, step);
         obstacle_t const* first = nullptr;
         f32               along = std::numeric_limits<f32>::max();
+        Vecf2 const      low = glm::min(from, to), high = glm::max(from, to);
         for(auto const& o : all)
         {
+            /* Most are nowhere near */
+            f32 const wide = o.radius + body_radius;
+            if(o.center.x + wide < low.x || o.center.x - wide > high.x || o.center.y + wide < low.y ||
+               o.center.y - wide > high.y)
+                continue;
             if(o.entity == aboard || o.center.z + o.radius < std::min(a.z, b.z) - .5f ||
                o.center.z - o.radius > std::max(a.z, b.z) + 1.5f)
                 continue;
             Vecf2 const c{o.center};
             f32 const   t = len2 > 0.f ? std::clamp(glm::dot(c - from, step) / len2, 0.f, 1.f) : 0.f;
-            f32 const   reach = (o.radius + body_radius) * (o.radius + body_radius);
+            f32 const   reach = wide * wide;
             auto const  inside = [&](Vecf2 const& spot) { return glm::dot(spot - c, spot - c) < reach; };
             /* Already inside one, or going into one: only what lies
              * between counts */

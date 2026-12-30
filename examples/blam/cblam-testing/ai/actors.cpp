@@ -214,6 +214,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             m_fire_queue->poll();
         /* Each tick on its own, its walking given to that tick's step, so a
          * slow frame's AI goes as a fast one's would */
+        m_plans_left = plans_per_frame;
         for(m_tick_no = 0; m_tick_no < ticks.size(); m_tick_no++)
             advance(p, ticks[m_tick_no].seconds);
         m_tick_no = 0;
@@ -1296,6 +1297,15 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         return Vecf3((at * marker->transform)[3]);
     }
 
+    struct noticed_t
+    {
+        u64   other, vehicle;
+        Vecf3 to;
+        f32   rank;
+        bool  sighted, footsteps;
+    };
+    std::vector<noticed_t> m_noticed; /* look()'s, kept for its memory */
+
     /* The nearest enemy in the actor's vision, with a clear line to it */
     u64 look(Proxy& p, u64 id, Actor const& actor, Model const& model, actr_t const& actr, bool all_round = false)
     {
@@ -1307,11 +1317,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         f32 const   widest  = std::max(seen.max_vision, central);
         f32 const   corner  = std::max(seen.peripheral_vision, widest);
         f32 const   heard   = (seen.hearing_dist > 0.f ? seen.hearing_dist : 15.f) * footstep_share;
-        /* What it sees beats what it only hears, however near */
-        u64   best     = 0, best_heard = 0;
-        f32   best_d   = std::numeric_limits<f32>::max(), best_heard_d = best_d;
         /* Only blows to fight with: what flies is out of its reach */
         bool const grounded_only = !holds_gun(p, id);
+        auto&      noticed       = m_noticed;
+        noticed.clear();
         auto  consider = [&](u64 other, Model const& target, u64 vehicle, bool quiet, bool cloaked) {
             if(grounded_only)
                 if(auto const* flier = p.template get<ObjectPhysics>(other); flier && flier->flying)
@@ -1322,7 +1331,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
              * fighting a little, so it does not flit between two */
             f32 const rank = (m_preferred && m_preferred->contains(other) ? d * preferred_scale : d) *
                              (other == actor.target ? current_scale : 1.f);
-            if((rank >= best_d && rank >= best_heard_d) || d < 1e-3f)
+            if(d < 1e-3f)
                 return;
             /* Camouflage goes unseen and unheard but up close; its shots
              * still give it away (hear) */
@@ -1344,23 +1353,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             bool const sighted = d <= range;
             /* Footsteps close by give away who does not creep */
             bool const footsteps = !quiet && !vehicle && d <= heard;
-            if(!sighted && !footsteps)
-                return;
-            /* Inside a vehicle it is the vehicle the eye meets, and a
-             * vehicle is noticed by the actor's chance for it */
-            bool in_view = sighted && rank < best_d && clear(p, id, eye, eye + to, other, vehicle);
-            if(in_view && vehicle && other != actor.target &&
-               !chance(seen.vehicle_awareness > 0.f ? seen.vehicle_awareness : 1.f))
-                in_view = false;
-            if(in_view)
-            {
-                best   = other;
-                best_d = rank;
-            } else if(footsteps && rank < best_heard_d)
-            {
-                best_heard   = other;
-                best_heard_d = rank;
-            }
+            if(sighted || footsteps)
+                noticed.push_back({other, vehicle, to, rank, sighted, footsteps});
         };
         auto moving = [&p](u64 other) {
             auto const* physics = p.template get<ObjectPhysics>(other);
@@ -1387,7 +1381,22 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             consider(other.id(), target, vehicle, (anim && anim->stance == "crouch") || !moving(other.id()),
                      target.camouflaged);
         }
-        return best ? best : best_heard;
+        /* Nearest first: the first in plain view settles it */
+        std::sort(noticed.begin(), noticed.end(), [](auto const& a, auto const& b) { return a.rank < b.rank; });
+        u64 heard_one = 0;
+        for(auto const& n : noticed)
+        {
+            /* Inside a vehicle it is the vehicle the eye meets, and a
+             * vehicle is noticed by the actor's chance for it */
+            if(n.sighted && clear(p, id, eye, eye + n.to, n.other, n.vehicle) &&
+               (!n.vehicle || n.other == actor.target ||
+                chance(seen.vehicle_awareness > 0.f ? seen.vehicle_awareness : 1.f)))
+                return n.other;
+            if(n.footsteps && !heard_one)
+                heard_one = n.other;
+        }
+        /* What it sees beats what it only hears, however near */
+        return heard_one;
     }
 
     /* A unit of its own side standing between its muzzle and its aim */
@@ -1975,6 +1984,9 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
      * move on */
     bool walkable(Proxy& p, u64 self, Vecf3 const& a, Vecf3 const& b, u64 aboard = 0)
     {
+        /* Around what the AI is told to keep clear of */
+        if(m_obstacles.on(a, b, aboard))
+            return false;
         /* A body's width, at the knee and the waist */
         Vecf3 flat = b - a;
         flat.z     = 0.f;
@@ -1990,8 +2002,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                                                        p.template get<PlayerInfo>(ray.entity_id))))
                     return false;
             }
-        /* Around what the AI is told to keep clear of */
-        return !m_obstacles.on(a, b, aboard);
+        return true;
     }
 
     /* The positions a position has a clear walk to, found once each */
@@ -2104,8 +2115,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             if(!actor.route.empty())
                 actor.path.clear();
         };
-        if(glm::distance(goal, actor.route_goal) > 1.f)
+        /* The further off the goal, the less its moving changes the way there */
+        if(m_plans_left > 0 &&
+           glm::distance(goal, actor.route_goal) > std::max(1.f, glm::distance(goal, model.position) * .1f))
         {
+            m_plans_left--;
             actor.route_goal = goal;
             replan();
             actor.stuck_at = model.position;
@@ -2127,10 +2141,12 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         /* A goal moved by less than a replan still ends the path */
         if(!actor.path.empty())
             actor.path.back() = goal;
-        /* Points reached, or that can be cut straight past, are dropped */
+        /* Points reached, or that can be cut straight past, are dropped. Behind,
+         * a small machine looks for a cut once a frame, not every tick */
+        bool const cuts = !compile_info::low_memory || m_tick_no == 0;
         while(actor.path.size() > 1 &&
               (glm::distance(Vecf2(model.position), Vecf2(actor.path.front())) < arrive_radius * 2.f ||
-               (m_nav.floored(model.position, actor.path[1]) &&
+               (cuts && m_nav.floored(model.position, actor.path[1]) &&
                 walkable(p, id, model.position, actor.path[1], actor.board))))
             actor.path.erase(actor.path.begin());
         if(!actor.path.empty())
@@ -3590,6 +3606,9 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     BSPItem const*                                                   m_nav_item{nullptr};
     std::map<u32, nlohmann::json>                                    m_reading; /*!< Actors a disk checkpoint names, by net id */
     u32                                                              m_tick_no{0}; /*!< Of the frame's ticks, the one being run */
+    /* A small machine finds new ways for a few a frame; the others keep to the way they had */
+    static constexpr u32                                             plans_per_frame = compile_info::low_memory ? 2 : 1024;
+    u32                                                              m_plans_left{plans_per_frame};
     u32                                                              m_reading_frames{0};
     static constexpr u32                                             reading_frames = 300;
     AllegianceState*                                                 m_allegiance{nullptr};
