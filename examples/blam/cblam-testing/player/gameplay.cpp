@@ -306,9 +306,9 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         {
             auto [model, net] = item.components();
             auto const* tag   = model.origin_object;
-            if(!tag || !tag->matches(blam::tag_class_t::weap) || tag == m_flag || net.instance_id == 0 ||
-               SpawnObjectEvent::is_impostor(net.instance_id) ||
-               p.template get<PlayerInfo>(item.id()) || !within_pickup_reach(info, cam, model.position))
+            if(!tag || net.instance_id == 0 || !within_pickup_reach(info, cam, model.position) ||
+               !tag->matches(blam::tag_class_t::weap) || tag == m_flag ||
+               SpawnObjectEvent::is_impostor(net.instance_id) || p.template get<PlayerInfo>(item.id()))
                 continue;
             /* The kind in hand only for a fresher battery, the slung one not
              * at all; another kind only once both hands are full */
