@@ -978,7 +978,13 @@ struct PhysicsSystem
         /* After everything that moves bodies or asks the world questions;
          * PhysicsStep and PhysicsApply follow */
         this->priority = 3069;
-        m_config       = std::make_unique<btDefaultCollisionConfiguration>();
+        btDefaultCollisionConstructionInfo pools;
+#if defined(COFFEE_GEKKO)
+        /* Megabytes at the default 4096. Past the pool the heap serves */
+        pools.m_defaultMaxPersistentManifoldPoolSize = 256;
+        pools.m_defaultMaxCollisionAlgorithmPoolSize = 256;
+#endif
+        m_config     = std::make_unique<btDefaultCollisionConfiguration>(pools);
         m_dispatcher = std::make_unique<dispatcher_t>(m_config.get());
         m_broadphase = std::make_unique<btDbvtBroadphase>();
         m_solver     = std::make_unique<btSequentialImpulseConstraintSolver>();
