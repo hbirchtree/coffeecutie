@@ -66,11 +66,12 @@
         {
             "kind": "git",
             "repository": "https://github.com/hbirchtree/vcpkg-devkit",
-            "baseline": "a22d2cb65973ac84230035706db015b6dc6a4ed0",
+            "baseline": "c81dcb0014a821e802a57aab9f363b8e9d21adef",
             "packages": [
                 "gctools",
                 "libogc",
-                "libfat"
+                "libfat",
+                "libansnd"
             ]
         },
         {
