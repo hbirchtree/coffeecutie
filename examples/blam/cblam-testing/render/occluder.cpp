@@ -553,6 +553,8 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
 
         /* Counters describe the primary viewport, as they did when culling was
          * single-view. */
+        /* An animation this close to where it was last looked up is there still */
+        static constexpr f32 pose_sway = compile_info::low_memory ? .3f : .05f;
         if(m_placed_bsp != cull_bsp)
         {
             m_placed.clear();
@@ -615,10 +617,25 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
                     radius += glm::length(hi - lo) * .5f;
                 }
 
+                /* Out of every view, it matters not which cluster it is in */
+                if(std::ranges::none_of(cull_targets, [&](auto const& target) {
+                       return target.second.f.sphere_visible(centre, radius);
+                   }))
+                {
+                    for(auto const& [idx, view] : cull_targets)
+                    {
+                        vis.set_visibility(false, idx.first, idx.second);
+                        if(idx == primary_view)
+                            model_frustum_culled++;
+                    }
+                    continue;
+                }
+
                 std::optional<u32> cidx;
                 bool               in_section{false};
                 if(auto placed = m_placed.find(ent.id());
-                   !posed && placed != m_placed.end() && placed->second.centre == centre)
+                   placed != m_placed.end() &&
+                   glm::distance(placed->second.centre, centre) <= (posed ? pose_sway : 0.f))
                 {
                     cidx       = placed->second.cluster;
                     in_section = placed->second.in_section;
@@ -626,8 +643,7 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
                 {
                     cidx       = resolve_cluster(cull_bsp, centre);
                     in_section = cidx.has_value() || within_section(cull_bsp, centre);
-                    if(!posed)
-                        m_placed[ent.id()] = {centre, cidx, in_section};
+                    m_placed[ent.id()] = {centre, cidx, in_section};
                 }
                 if(cidx)
                 {
