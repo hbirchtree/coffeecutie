@@ -98,6 +98,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
   add_compile_options($<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Werror=narrowing>)
 endif()
+# The Gekko traps on float loads off a word boundary, which GCC makes of a memcpy
+# and Dolphin lets through
+if(GAMECUBE)
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-mstrict-align>)
+  # Its calls can be traced without
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fomit-frame-pointer>)
+endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
 set(CMAKE_CXX_SCAN_FOR_MODULES FALSE)
 
