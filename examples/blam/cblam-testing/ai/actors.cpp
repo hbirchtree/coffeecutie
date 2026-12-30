@@ -2046,16 +2046,14 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 continue;
             Vecf2 const c{o.center};
             f32 const   t = len2 > 0.f ? std::clamp(glm::dot(c - from, step) / len2, 0.f, 1.f) : 0.f;
-            f32 const   d = glm::distance(from + step * t, c);
+            f32 const   reach = (o.radius + body_radius) * (o.radius + body_radius);
+            auto const  inside = [&](Vecf2 const& at) { return glm::dot(at - c, at - c) < reach; };
             /* Already inside one, or going into one: only what lies
              * between counts */
-            if(glm::distance(from, c) < o.radius + body_radius || glm::distance(to, c) < o.radius + body_radius)
+            if(t >= along || !inside(from + step * t) || inside(from) || inside(to))
                 continue;
-            if(d < o.radius + body_radius && t < along)
-            {
-                along = t;
-                first = &o;
-            }
+            along = t;
+            first = &o;
         }
         return first;
     }
