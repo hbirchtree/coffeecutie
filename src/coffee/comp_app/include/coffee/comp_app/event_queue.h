@@ -38,18 +38,10 @@ struct event_queue
     {
         std::lock_guard _(m_lock);
 
-        if(m_pending.size() >= m_capacity)
-        {
-            for(libc_types::szptr i = 1; i < m_pending.size(); i++)
-                m_pending[i - 1] = std::move(m_pending[i]);
-            m_pending.pop_back();
-            m_dropped++;
-        }
-
         if(data)
-            m_pending.push_back({event, *data});
+            append({event, *data});
         else if constexpr(std::is_default_constructible_v<SubEventType>)
-            m_pending.push_back({event, SubEventType{}});
+            append({event, SubEventType{}});
         else
             m_dropped++;
     }
@@ -61,13 +53,18 @@ struct event_queue
     libc_types::szptr poll()
     {
         compo::alloc::chunked_vector<entry> batch;
+        libc_types::szptr                   oldest = 0;
         {
             std::lock_guard _(m_lock);
-            batch = std::move(m_pending);
+            batch  = std::move(m_pending);
+            oldest = std::exchange(m_oldest, 0);
         }
 
         for(libc_types::szptr i = 0; i < batch.size(); i++)
-            m_handler(batch[i].event, &batch[i].data);
+        {
+            auto& queued = batch[(oldest + i) % batch.size()];
+            m_handler(queued.event, &queued.data);
+        }
 
         return batch.size();
     }
@@ -91,9 +88,25 @@ struct event_queue
         SubEventType data;
     };
 
+    /* Full, the newest takes the oldest's place */
+    void append(entry&& queued)
+    {
+        if(m_pending.size() < m_capacity)
+        {
+            m_pending.push_back(std::move(queued));
+            return;
+        }
+        m_dropped++;
+        if(m_pending.size() == 0)
+            return;
+        m_pending[m_oldest] = std::move(queued);
+        m_oldest            = (m_oldest + 1) % m_pending.size();
+    }
+
     mutable std::mutex             m_lock;
     /* Events are large, and a slow frame has many */
     compo::alloc::chunked_vector<entry> m_pending;
+    libc_types::szptr              m_oldest{0}; /*!< Once full, where it starts */
     handler_type                   m_handler;
     libc_types::szptr              m_capacity;
     std::atomic<libc_types::szptr> m_dropped{0};
