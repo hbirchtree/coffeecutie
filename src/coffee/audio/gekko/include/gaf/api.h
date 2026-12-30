@@ -68,9 +68,29 @@ struct filter_t
     f32 m_gain{1.f}, m_gain_hf{1.f};
 };
 
+struct reverb_t
+{
+    f32 density, diffusion, gain, gain_hf, decay_time, decay_hf_ratio,
+        reflections_gain, reflections_delay, late_reverb_gain,
+        late_reverb_delay, room_rolloff, hf_reference;
+};
+
 /* No effect sends: never allocated */
 struct effect_slot_t
 {
+    void set_reverb(reverb_t const&)
+    {
+    }
+
+    void set_bass()
+    {
+    }
+
+    void set_gain(f32)
+    {
+    }
+
+    static constexpr f32 bass_boost{7.94f};
 };
 
 struct buffer_t
@@ -123,6 +143,8 @@ struct source_t
     void queue(buffer_t const& buf);
     /* Takes back a buffer that has played */
     void unqueue(buffer_t const& buf);
+    /* The oldest `count` played buffers, whichever they are */
+    void unqueue_processed(u32 count);
     /* Buffers queued, and how many of them have played */
     std::pair<u32, u32> buffer_queue();
 
@@ -250,6 +272,12 @@ struct api
     };
 
     void set_distance_model(distance_model_t model, bool clamped = false);
+
+    /* The TV's stereo is all there is */
+    bool set_output(output_mode_t)
+    {
+        return false;
+    }
 
   private:
     std::unique_ptr<detail::mixer> m_mixer;
