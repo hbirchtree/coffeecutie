@@ -4,6 +4,7 @@
 #include "loading/blam_files.h"
 #include "selected_version.h"
 
+#include <oaf/api_system.h>
 #include <platforms/gekko/paged_mmap.h>
 
 namespace gx {
@@ -20,6 +21,10 @@ void alloc_map_staging(compo::EntityContainer& e)
 {
     e.subsystem_cast<GameEventBus>().addEventFunction<MapLoadFinishedEvent<halo_version>>(
         0, [&e](GameEvent&, MapLoadFinishedEvent<halo_version>* finished) {
+            // The map first, sounds take what is left
+            auto& audio = e.subsystem_cast<oaf::system>();
+            audio.lend_aram(0);
+
             auto const&         files = e.subsystem_cast<BlamFiles<halo_version>>();
             auto const          bytes = static_cast<semantic::BytesConst>(*files.map_file);
             vmem::mapping const map{const_cast<u8*>(bytes.data), static_cast<u32>(bytes.size)};
@@ -44,6 +49,7 @@ void alloc_map_staging(compo::EntityContainer& e)
             stage(map, "tags", tags, map.size - tags);
             if(bsp_size)
                 stage(map, "bsp", bsp, bsp_size);
+            audio.lend_aram(vmem::aram_free());
         });
 }
 
