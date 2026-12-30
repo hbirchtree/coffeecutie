@@ -1,5 +1,7 @@
 #pragma once
 
+#include <coffee/components/chunked_vector.h>
+#include <coffee/components/paged_index.h>
 #include <coffee/components/types.h>
 
 #include <limits>
@@ -27,41 +29,46 @@ struct VectorBaseContainer : ComponentContainer<ComponentType>
 {
     using typename ComponentContainer<ComponentType>::type;
 
-    using vector_type = std::vector<AllocationType>;
+    /* A console's heap has no large hole to spare for a growing array */
+    using vector_type = std::conditional_t<
+        compile_info::platform::is_gekko,
+        chunked_vector<AllocationType>,
+        std::vector<AllocationType>>;
     using value_type  = AllocationType;
 
-    static constexpr u32 sparse_npos = std::numeric_limits<u32>::max();
+    using index_type  = std::conditional_t<
+        compile_info::platform::is_gekko,
+        paged_index,
+        flat_index>;
 
     vector_type      m_data;   /*!< dense payload */
     std::vector<u64> m_dense;  /*!< dense entity ids, parallel to m_data */
-    std::vector<u32> m_sparse; /*!< entity id -> dense index */
+    index_type       m_sparse; /*!< entity id -> dense index */
 
     virtual void register_entity(u64 id) override
     {
         if(contains_entity(id))
             return;
-        if(m_sparse.size() <= id)
-            m_sparse.resize(id + 1, sparse_npos);
-        m_sparse[id] = static_cast<u32>(m_dense.size());
+        m_sparse.set(id, static_cast<u32>(m_dense.size()));
         m_dense.push_back(id);
-        m_data.push_back(typename vector_type::value_type());
+        m_data.push_back(AllocationType());
     }
 
     virtual void unregister_entity(u64 id) override
     {
         if(!contains_entity(id))
             return;
-        const u32 idx  = m_sparse[id];
+        const u32 idx  = m_sparse.find(id);
         const u32 last = static_cast<u32>(m_dense.size() - 1);
         if(idx != last)
         {
             m_data[idx]            = std::move(m_data[last]);
             m_dense[idx]           = m_dense[last];
-            m_sparse[m_dense[idx]] = idx;
+            m_sparse.set(m_dense[idx], idx);
         }
         m_data.pop_back();
         m_dense.pop_back();
-        m_sparse[id] = sparse_npos;
+        m_sparse.erase(id);
     }
 
     virtual void prealloc(szptr count) override
@@ -74,7 +81,7 @@ struct VectorBaseContainer : ComponentContainer<ComponentType>
      * devirtualize + inline */
     virtual bool contains_entity(u64 id) const final
     {
-        return id < m_sparse.size() && m_sparse[id] != sparse_npos;
+        return m_sparse.find(id) != index_type::npos;
     }
 
     virtual std::vector<u64> const* dense_ids() const final
@@ -108,7 +115,7 @@ struct VectorContainer : VectorBaseContainer<ComponentType, AllocationType>
         if(!this->contains_entity(id))
             return nullptr;
 
-        return &this->m_data[this->m_sparse[id]];
+        return &this->m_data[this->m_sparse.find(id)];
     }
 
     /*!
@@ -120,7 +127,7 @@ struct VectorContainer : VectorBaseContainer<ComponentType, AllocationType>
      */
     typename ComponentType::value_type* resolve(u64 id, size_t /*offset*/)
     {
-        return &this->m_data[this->m_sparse[id]];
+        return &this->m_data[this->m_sparse.find(id)];
     }
 };
 
@@ -180,7 +187,7 @@ struct BufferedContainer : VectorBaseContainer<ComponentType, AllocationType>
     {
         if(!this->contains_entity(id))
             return;
-        const u32 idx  = this->m_sparse[id];
+        const u32 idx  = this->m_sparse.find(id);
         const u32 last = static_cast<u32>(this->m_dense.size() - 1);
         for(auto& extra : m_extra)
         {
@@ -222,7 +229,7 @@ struct BufferedContainer : VectorBaseContainer<ComponentType, AllocationType>
         if(!this->contains_entity(id))
             return nullptr;
 
-        return &buffer(m_read)[this->m_sparse[id]];
+        return &buffer(m_read)[this->m_sparse.find(id)];
     }
 
     virtual typename ComponentType::value_type* get_at(
@@ -236,7 +243,7 @@ struct BufferedContainer : VectorBaseContainer<ComponentType, AllocationType>
 
     typename ComponentType::value_type* resolve(u64 id, size_t offset)
     {
-        return &buffer(frame_index(offset))[this->m_sparse[id]];
+        return &buffer(frame_index(offset))[this->m_sparse.find(id)];
     }
 };
 
