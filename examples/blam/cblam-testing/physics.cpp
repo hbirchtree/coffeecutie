@@ -19,6 +19,7 @@
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 #include <BulletCollision/CollisionShapes/btBvhTriangleMeshShape.h>
+#include <BulletCollision/CollisionShapes/btScaledBvhTriangleMeshShape.h>
 #include <BulletCollision/CollisionShapes/btCapsuleShape.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <BulletCollision/CollisionShapes/btCollisionShape.h>
@@ -1895,7 +1896,16 @@ struct PhysicsSystem
             if(!model || model->scale == body.scale || !body.world_shape || !body.child_bones.empty())
                 continue;
             body.scale = model->scale;
-            body.world_shape->setLocalScaling(btVector3(body.scale, body.scale, body.scale));
+            btVector3 const scaling(body.scale, body.scale, body.scale);
+            /* Others of its kind keep the size they have */
+            if(body.world_shape->getShapeType() == TRIANGLE_MESH_SHAPE_PROXYTYPE && body.world_body)
+            {
+                body.unscaled_shape = body.world_shape;
+                body.world_shape    = std::make_shared<btScaledBvhTriangleMeshShape>(
+                    static_cast<btBvhTriangleMeshShape*>(body.unscaled_shape.get()), scaling);
+                body.world_body->setCollisionShape(body.world_shape.get());
+            } else
+                body.world_shape->setLocalScaling(scaling);
             if(body.world_body && body.world_body->isInWorld())
                 m_world->updateSingleAabb(body.world_body.get());
         }
@@ -2846,19 +2856,8 @@ struct PhysicsSystem
         case Physics::BodyCreationShape::Mesh: {
             if(!body_create.hulls || body_create.hulls->triangles.empty())
                 break;
-            auto        mesh = std::make_unique<btTriangleMesh>();
-            auto const& tris = body_create.hulls->triangles;
-            for(size_t i = 0; i + 2 < tris.size(); i += 3)
-            {
-                auto pt = [&](Vecf3 const& v) {
-                    Vecf3 const at = v + body_create.offset;
-                    return btVector3(at.x, at.y, at.z);
-                };
-                mesh->addTriangle(pt(tris[i]), pt(tris[i + 1]), pt(tris[i + 2]));
-            }
-            entity_body.world_shape =
-                std::make_unique<btBvhTriangleMeshShape>(mesh.get(), true);
-            entity_body.mesh_iface         = std::move(mesh);
+            auto const exact        = exact_of(body_create.hulls, body_create.offset);
+            entity_body.world_shape = std::shared_ptr<btCollisionShape>(exact, exact->shape.get());
             entity_body.triangle_materials = body_create.hulls->triangle_materials;
             break;
         }
@@ -4036,6 +4035,16 @@ struct PhysicsSystem
         auto const&         surfaces = item.coll_surfaces;
 
         std::vector<i32> polygon;
+        /* Two less than its edges each: grown, they'd take up to twice that */
+        size_t triangles = 0;
+        for(u32 si = 0; si < surfaces.size(); si++)
+        {
+            u32 corners = 0;
+            blam::collision::walk_surface(surfaces, item.coll_edges, si, [&](i32) { corners++; }, 32);
+            triangles += corners > 2 ? corners - 2 : 0;
+        }
+        m_triangles.reserve(triangles * 3);
+        m_tri_surface.reserve(triangles);
         for(u32 si = 0; si < surfaces.size(); si++)
         {
             polygon.clear();
@@ -4230,11 +4239,12 @@ struct PhysicsSystem
         std::vector<u16> triangle_materials; /*!< An exact surface's, per triangle */
         /* Children of a compound world_shape */
         std::vector<std::unique_ptr<btTriangleMesh>>   child_meshes; /* under hollow children */
-        std::vector<std::unique_ptr<btCollisionShape>> child_shapes;
+        std::vector<std::shared_ptr<btCollisionShape>> child_shapes;
         /* Hollow nodes' slabs, shared between bodies of one kind */
         std::vector<std::shared_ptr<std::vector<std::shared_ptr<btConvexHullShape>> const>> shared_shapes;
         std::unique_ptr<btCollisionShape>              foot; /* past the hull children */
-        std::unique_ptr<btCollisionShape>               world_shape;
+        std::shared_ptr<btCollisionShape>              unscaled_shape; /* what a scaled world_shape is of */
+        std::shared_ptr<btCollisionShape>              world_shape;
         std::unique_ptr<btRigidBody>                world_body;
         f32                                         scale{1.f}; /*!< Its Model's, as its shape has it */
         std::shared_ptr<void>                       keep_alive;
@@ -4721,6 +4731,40 @@ struct PhysicsSystem
         };
         piece(piece, std::span<face_t>(faces), 0);
         m_slabs[key] = built;
+        return built;
+    }
+
+    /* An exact surface, shared by the bodies of one kind */
+    struct exact_t
+    {
+        std::shared_ptr<CollisionGeometry const> of;
+        std::unique_ptr<btTriangleMesh>          mesh;
+        std::unique_ptr<btBvhTriangleMeshShape>  shape;
+    };
+    std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<exact_t const>> m_exact;
+
+    std::shared_ptr<exact_t const> exact_of(
+        std::shared_ptr<CollisionGeometry const> const& geometry, Vecf3 const& offset)
+    {
+        auto& cached = m_exact[{geometry.get(), offset.x, offset.y, offset.z}];
+        if(auto out = cached.lock())
+            return out;
+        auto const& tris  = geometry->triangles;
+        auto        built = std::make_shared<exact_t>();
+        built->of         = geometry;
+        built->mesh       = std::make_unique<btTriangleMesh>(tris.size() > 0xFFFF, false);
+        built->mesh->preallocateVertices(static_cast<int>(tris.size() * 3)); /* In floats */
+        built->mesh->preallocateIndices(static_cast<int>(tris.size()));
+        for(size_t i = 0; i + 2 < tris.size(); i += 3)
+        {
+            auto pt = [&](Vecf3 const& v) {
+                Vecf3 const at = v + offset;
+                return btVector3(at.x, at.y, at.z);
+            };
+            built->mesh->addTriangle(pt(tris[i]), pt(tris[i + 1]), pt(tris[i + 2]));
+        }
+        built->shape = std::make_unique<btBvhTriangleMeshShape>(built->mesh.get(), true);
+        cached       = built;
         return built;
     }
     static constexpr f32           foot_radius  = .02f; /* wu */

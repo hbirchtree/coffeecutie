@@ -2677,11 +2677,15 @@ struct ResourceLoader
             }
             if(hull.points.empty())
                 continue;
-            if(world::hull_fits(hull.points, hull.concave))
-            {
-                hull.concave.clear();
-                hull.polygons.clear();
-            }
+            /* Freed, not only emptied: there is one of these per object kind */
+            bool const fits = world::hull_fits(hull.points, hull.concave);
+            if(fits)
+                hull.concave = {};
+            /* Slabs are too many for a GameCube, see Physics::create_body() */
+            if(fits || compile_info::platform::is_gekko)
+                hull.polygons = {};
+            hull.points.shrink_to_fit();
+            hull.concave.shrink_to_fit();
             /* A node is the material most of its surfaces are */
             auto most = std::max_element(
                 uses.begin(), uses.end(), [](auto const& a, auto const& b) {
