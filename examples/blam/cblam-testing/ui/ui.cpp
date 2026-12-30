@@ -3721,14 +3721,15 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     leaf->focused = false;
                 auto const& frame = screen.stack.back();
                 auto const* page  = m_data && !frame.page.empty() ? m_data->page(frame.page) : nullptr;
-                auto const* top   = find_item(frame.widget);
                 if(page && page->focus)
                     page->focus(frame.extra.value_or(0));
                 /* A page's overlay is its own, not its screen's */
-                auto const* overlay = !m_data ? nullptr
-                                      : page  ? m_data->overlay(frame.page)
-                                      : top   ? m_data->overlay(top->tag_name)
-                                              : nullptr;
+                auto const* overlay = page ? m_data->overlay(frame.page) : nullptr;
+                /* A screen may be in a wrapper */
+                if(m_data && !page)
+                    for(auto const* el : path)
+                        if(!overlay)
+                            overlay = m_data->overlay(el->tag_name);
                 if(overlay)
                     draw_elements(
                         widget_data_t{
