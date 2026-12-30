@@ -1,6 +1,7 @@
 /* BlamGraphics on the GameCube: graphics.cpp's setup with a GX renderer, pads
- * and GX audio, and none of GL, networking or the menus */
+ * and GX audio, and none of GL. Joins the server in gateway.txt, if there is one */
 #include "gx/faults.h"
+#include "gx/gateway_link.h"
 #include "gx/map_window.h"
 #include "gx/renderer.h"
 
@@ -141,6 +142,7 @@ static void setup_game(compo::EntityContainer& e, std::string const& map)
     alloc_game_types_provider(e);
     alloc_objective_provider(e);
     alloc_networking(e, {}, queue);
+    gx::link::alloc_link(e);
     alloc_ticks(e);
     alloc_player_controller(e);
     alloc_view_kick(e);
@@ -149,6 +151,22 @@ static void setup_game(compo::EntityContainer& e, std::string const& map)
     auto const file = MkUrl(map, semantic::RSCA::AssetFile);
     auto const dir  = file.path().dirname().url(file.flags);
     e.subsystem_cast<BlamFiles<halo_version>>().map_directory = dir;
+
+    if(auto line = Coffee::Resource(dir / "gateway.txt"); Coffee::FileExists(line))
+    {
+        auto const text = C_OCAST<semantic::BytesConst>(line);
+        gx::link::configure(std::string(reinterpret_cast<char const*>(text.data), text.size));
+    }
+    if(auto const server = gx::link::server())
+    {
+        GameEvent              event{GameEvent::MapRequestListing};
+        MapRequestListingEvent request{};
+        e.subsystem_cast<GameEventBus>().inject(event, &request);
+        event = {GameEvent::ServerConnect};
+        ServerConnectEvent connect{.type = ServerConnectEvent::Server, .remote = *server};
+        e.subsystem_cast<GameEventBus>().inject(event, &connect);
+        return;
+    }
     GameEvent    event{GameEvent::MapLoadStart};
     MapLoadEvent load{.directory = dir, .file = file};
     e.subsystem_cast<GameEventBus>().inject(event, &load);

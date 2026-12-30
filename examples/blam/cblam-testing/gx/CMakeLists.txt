@@ -1,5 +1,5 @@
 # BlamGraphics on the GameCube: the game's own systems, with a GX renderer and
-# no GL or GameNetworkingSockets.
+# no GL. Joins servers through BlamGCGateway in place of GameNetworkingSockets.
 # Its maps go through map-big-endian.
 find_package(Bullet CONFIG REQUIRED)
 find_package(libogc CONFIG REQUIRED)
@@ -12,14 +12,17 @@ coffee_application(
     main.cpp
     map_window.cpp
     block_pool.cpp
+    gateway_link.cpp
     geometry.cpp
     effects.cpp
     hud.cpp
+    identity.cpp
     menu.cpp
     materials.cpp
     quads.cpp
     renderer.cpp
     textures.cpp
+    wire_order.cpp
     resources.cpp
     faults.cpp
     sqrt.cpp
@@ -73,8 +76,10 @@ coffee_application(
   RESOURCES ${PROJECT_SOURCE_DIR}/examples/blam/gx-bsp/resources
 )
 # The shim stands in for gleam, so it goes first
-target_include_directories(BlamGraphicsGX BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shim ${GAME})
-target_compile_definitions(BlamGraphicsGX PRIVATE BLAM_HALO_VERSION=xbox_version_t FEATURE_ENABLE_BULLET3=1 FEATURE_ENABLE_OAF=1)
+target_include_directories(BlamGraphicsGX BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shim ${GAME}
+    ${PROJECT_SOURCE_DIR}/tools/blam/gc-gateway/include)
+target_compile_definitions(BlamGraphicsGX PRIVATE BLAM_HALO_VERSION=xbox_version_t FEATURE_ENABLE_BULLET3=1 FEATURE_ENABLE_OAF=1
+    USE_NETWORKING=1 NETWORK_CLIENT_ONLY=1)
 target_compile_options(BlamGraphicsGX PRIVATE -Os -ffunction-sections -fdata-sections -w)
 target_include_directories(BlamGraphicsGX SYSTEM PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(BlamGraphicsGX PRIVATE Gexxo libogc::bba GekkoAudio GCDolBoot ${BULLET_LIBRARIES})
