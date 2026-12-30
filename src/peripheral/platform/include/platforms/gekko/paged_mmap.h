@@ -1200,6 +1200,29 @@ inline u32 aram_free()
     return detail::g_aram.free_bytes();
 }
 
+/* A part of ARAM for something other than maps, for good; 0 if it's full */
+inline u32 aram_take(u32 size)
+{
+    detail::ensure_init();
+    return detail::g_aram.alloc(detail::align_up(size));
+}
+
+/* Between RAM and ARAM, 32-byte aligned; the RAM is in no cache. In parts, as
+ * the pager uses the same DMA and interrupts have to wait for each */
+inline void aram_copy(u32 direction, void* ram, u32 aram, u32 size)
+{
+    for(u32 at = 0; at < size; at += detail::kPageSize)
+    {
+        PPCIrqState const irqs = PPCIrqLockByMsr();
+        AR_StartDMA(
+            direction, detail::virt_to_phys(static_cast<u8*>(ram) + at),
+            aram + at, std::min(detail::kPageSize, size - at));
+        while(AR_GetDMAStatus())
+            ;
+        PPCIrqUnlockByMsr(irqs);
+    }
+}
+
 /* Page faults serviced since the last full unmap -- instrumentation. */
 inline u32 fault_count()
 {
