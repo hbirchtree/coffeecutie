@@ -70,7 +70,7 @@ void describe(gexxo::vertex_array_t& out, skinned_vertex const*)
 } // namespace
 
 /* What the game may ask for between two frames */
-constexpr u32 play_needs = 640 * 1024;
+constexpr u32 play_needs = 1024 * 1024;
 
 void* geometry_memory::do_allocate(size_t bytes, size_t align)
 {

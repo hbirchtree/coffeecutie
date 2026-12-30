@@ -25,7 +25,7 @@
                 "BUILD_GNS": "OFF",
                 "BUILD_GRAPHICS_COMMON": "ON",
                 "BUILD_GX": "ON",
-                "GEKKO_MMAP_POOL_PAGES": "256",
+                "GEKKO_MMAP_POOL_PAGES": "320",
                 "BUILD_HEADFUL": "ON",
                 "BUILD_IMGUI": "OFF",
                 "BUILD_LIBOGC": "ON",
