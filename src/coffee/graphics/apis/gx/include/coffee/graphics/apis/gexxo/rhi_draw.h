@@ -116,15 +116,25 @@ inline u8 prim_to_gx(drawing::primitive prim)
     }
 }
 
-/* A direct matrix index, out of the vertex it belongs to */
-inline libc_types::u8 matrix_index_of(
-    vertex_array_t const& array, vertex_attribute const& attr, size_t vertex)
+/* What each vertex gives of itself: its index, or the matrix index it has */
+struct indexed_attribute
 {
-    auto buffer = array.m_vertex_buffers.find(attr.buffer.id);
-    if(buffer == array.m_vertex_buffers.end() || !buffer->second)
-        return 0;
-    return buffer->second->map<libc_types::u8>()
-        [attr.buffer.offset + attr.value.offset + vertex * attr.value.stride];
+    libc_types::u8 const* matrices{nullptr};
+    size_t                stride{0};
+};
+
+template<typename T>
+inline void write_indices(
+    gsl::span<T const> indices, gsl::span<indexed_attribute const> attributes)
+{
+    for(T idx : indices)
+        for(indexed_attribute const& attr : attributes)
+            if(attr.matrices)
+                ::wgPipe->U8 = attr.matrices[idx * attr.stride];
+            else if constexpr(sizeof(T) == 2)
+                ::wgPipe->U16 = idx;
+            else
+                ::wgPipe->U8 = idx;
 }
 
 inline void iterate_indices(
@@ -133,27 +143,37 @@ inline void iterate_indices(
     if(!array.m_element_buffer)
         Throw(std::out_of_range("indexed draw: no element buffer bound"));
 
-    if(data.elements.type == semantic::type_t::u16)
+    static constexpr libc_types::u8 none = 0;
+
+    std::array<indexed_attribute, GX_MAX_VTXDESC_LISTSIZE> attributes{};
+    size_t                                                 count = 0;
+    for(vertex_attribute const& attr : array.m_attributes)
     {
-        gsl::span<u16> indices = array.m_element_buffer->map<u16>(
-            data.elements.offset * sizeof(u16),
-            data.elements.count * sizeof(u16));
-        for(u16 idx : indices)
-            for(vertex_attribute const& attr : array.m_attributes)
-                if(attr.role == vertex_attribute::matrix_index)
-                    ::wgPipe->U8 = matrix_index_of(array, attr, idx);
-                else
-                    ::wgPipe->U16 = idx;
-    } else
-    {
-        gsl::span<u8> indices = array.m_element_buffer->map<u8>(
-            data.elements.offset, data.elements.count);
-        for(u8 idx : indices)
-            for(vertex_attribute const& attr : array.m_attributes)
-                ::wgPipe->U8 = attr.role == vertex_attribute::matrix_index
-                                   ? matrix_index_of(array, attr, idx)
-                                   : idx;
+        auto& out = attributes.at(count++);
+        if(attr.role != vertex_attribute::matrix_index)
+            continue;
+        auto buffer = array.m_vertex_buffers.find(attr.buffer.id);
+        if(buffer == array.m_vertex_buffers.end() || !buffer->second)
+            out = {&none, 0};
+        else
+            out = {
+                buffer->second->map<libc_types::u8>().data() +
+                    attr.buffer.offset + attr.value.offset,
+                static_cast<size_t>(attr.value.stride)};
     }
+    gsl::span<indexed_attribute const> const used(attributes.data(), count);
+
+    if(data.elements.type == semantic::type_t::u16)
+        write_indices<u16>(
+            array.m_element_buffer->map<u16>(
+                data.elements.offset * sizeof(u16),
+                data.elements.count * sizeof(u16)),
+            used);
+    else
+        write_indices<u8>(
+            array.m_element_buffer->map<u8>(
+                data.elements.offset, data.elements.count),
+            used);
 }
 
 inline void iterate_arrays(
