@@ -3706,7 +3706,24 @@ struct ResourceLoader
         game_bus->inject(ev, &spawn);
     }
 
-    /* The scenario's first starting profile, else the map's first weapon */
+    /* What the map starts players with in this game type */
+    blam::scn::starting_equip const* map_start(BlamFiles<Ver> const& files, GameSetup const& setup)
+    {
+        auto const* scenario = files.container.scenario().value_or(nullptr);
+        if(!scenario || files.container.map->map_type != blam::maptype_t::multiplayer)
+            return nullptr;
+        auto list = scenario->starting_equipment.data(files.container.magic);
+        if(!list.has_value())
+            return nullptr;
+        auto const mode = spawn_points::game_mode_of(setup.game_type);
+        for(auto const& entry : list.value())
+            if(std::ranges::any_of(entry.types, [mode](auto t) { return spawn_points::fits(t, mode); }))
+                return &entry;
+        return nullptr;
+    }
+
+    /* The scenario's first starting profile, else what it gives in the game
+     * type; failing both a plasma pistol, or the map's first weapon */
     void starting_loadout(BipedEquipment& equip, BlamFiles<Ver> const& files, GameSetup const& setup)
     {
         auto const& magic    = files.container.magic;
@@ -3728,7 +3745,8 @@ struct ResourceLoader
             }
             return out;
         };
-        bool const multiplayer = files.container.map->map_type == blam::maptype_t::multiplayer;
+        bool const  multiplayer = files.container.map->map_type == blam::maptype_t::multiplayer;
+        auto const* start       = map_start(files, setup);
         if(multiplayer && !setup.start_weapons.empty())
         {
             /* The variant's loadout instead of the map's */
@@ -3744,6 +3762,20 @@ struct ResourceLoader
                 profile->primary_weapon, profile->rounds1_loaded, profile->rounds1_total);
             equip.weapons[1] = slot(
                 profile->secondary_weapon, profile->rounds2_loaded, profile->rounds2_total);
+        } else if(start)
+        {
+            size_t next = 0;
+            for(auto const& item : start->items)
+            {
+                if(!item.valid() || next >= equip.weapons.size())
+                    continue;
+                auto collection = index.template data<blam::scn::item_collection>(item);
+                if(!collection.has_value())
+                    continue;
+                auto perms = collection.value()->items.data(magic);
+                if(perms.has_value() && !perms.value().empty() && perms.value()[0].item.tag_class == blam::tag_class_t::weap)
+                    equip.weapons[next++] = slot(perms.value()[0].item, 0, 0);
+            }
         }
         /* Whoever chose them, nothing the game type's weapon set lacks */
         auto const& set = weapon_sets::of(multiplayer ? setup.weapon_set : std::string{});
@@ -3755,6 +3787,8 @@ struct ResourceLoader
         for(size_t i = 0; i < set.size() && !equip.weapons[0].weapon; i++)
             if(auto tag = index.tag_of(set.weapons[i]); tag.has_value())
                 equip.weapons[0] = armed(*tag, files);
+        if(auto tag = index.tag_of(weapon_sets::plasma_pistol); multiplayer && !equip.weapons[0].weapon && set.size() == 0 && tag.has_value())
+            equip.weapons[0] = armed(*tag, files);
         if(!equip.weapons[0].weapon && set.size() == 0)
             equip.weapons[0] = armed(biped_model.weapon, files);
 
@@ -3775,6 +3809,18 @@ struct ResourceLoader
                                               profile->c_nades,
                                               profile->d_nades}
                                                   : std::array<u16, 4>{};
+        using start_t    = blam::scn::starting_equip::grenades_t;
+        /* By kind, frags first: what a multiplayer spawn has of it */
+        auto const given = [&](size_t kind) -> i16 {
+            if(setup.start_grenades >= 0)
+                return kind == 0 ? setup.start_grenades : i16(0);
+            auto const flags = start ? start->flags : start_t::none;
+            if((flags & start_t::no_grenades) != start_t::none)
+                return 0;
+            if((flags & start_t::plasma_grenades) != start_t::none && grenades.value().size() > 1)
+                kind = kind < 2 ? 1 - kind : kind;
+            return grenades.value()[kind].multiplayer_spawn_default;
+        };
         for(size_t i = 0; i < grenades.value().size() && i < counts.size(); i++)
         {
             auto tag = index.find(grenades.value()[i].equipment.tag_id);
@@ -3784,10 +3830,7 @@ struct ResourceLoader
             if(!eqip.has_value())
                 continue;
             u16 const most = static_cast<u16>(std::max<i16>(grenades.value()[i].maximum_count, 0));
-            u16 const left = !multiplayer               ? counts[i]
-                             : setup.start_grenades >= 0 ? (i == 0 ? static_cast<u16>(setup.start_grenades) : u16(0))
-                                                         : static_cast<u16>(std::max<i16>(
-                                                               grenades.value()[i].multiplayer_spawn_default, 0));
+            u16 const left = multiplayer ? static_cast<u16>(std::max<i16>(given(i), 0)) : counts[i];
             equip.equipment.push_back({
                 .equip = eqip.value(),
                 .tag   = &(*tag),
