@@ -18,6 +18,27 @@
 
 #include <peripherals/libc/types.h>
 
+#if defined(COFFEE_GEKKO)
+/* libogc's, in paired singles. Its matrices are rows where glm's are columns,
+ * so the operands trade places */
+extern "C" void ps_guMtx44Concat(
+    float const (*)[4], float const (*)[4], float (*)[4]);
+
+template<>
+struct glm::detail::mul4x4<float, glm::defaultp, false>
+{
+    static glm::mat4 call(glm::mat4 const& m1, glm::mat4 const& m2)
+    {
+        glm::mat4 out;
+        ps_guMtx44Concat(
+            reinterpret_cast<float const (*)[4]>(&m2),
+            reinterpret_cast<float const (*)[4]>(&m1),
+            reinterpret_cast<float (*)[4]>(&out));
+        return out;
+    }
+};
+#endif
+
 namespace typing::vectors {
 
 template<typename T>
