@@ -1,6 +1,9 @@
 /* Rewrites a Halo 1 map's tag data big-endian, for hosts that read the blam
- * structs in place. Runs after MapTranscode: vertices, indices and pixels are
- * left as they are. Needs C++26 reflection. */
+ * structs in place, and its sounds for the GameCube's DSP. Runs after
+ * MapTranscode: vertices, indices and pixels are left as they are. Needs C++26
+ * reflection. */
+
+#include "dsp_sounds.h"
 
 #include <blam/volta/blam_actor.h>
 #include <blam/volta/blam_antr.h>
@@ -421,6 +424,40 @@ struct swapper
     }
 };
 
+/* Each run of chunks that plays through without a seam */
+void add_sounds(tag_t const& entry, map_ptr const& magic, size_t map_size, std::vector<dsp_sounds::piece_t>& out)
+{
+    auto data = entry.data<sound::sound>(magic);
+    if(!data.has_value() || data.value()->codec != sound::sound::xbox_adpcm)
+        return;
+    sound::sound const& sound = *data.value();
+    for(auto const& range : sound.pitch_ranges_.span(magic))
+    {
+        auto const        chunks = range.permutations_.span(magic);
+        std::vector<bool> follows(chunks.size()), taken(chunks.size());
+        for(auto const& chunk : chunks)
+            if(chunk.next_permutation_idx >= 0 && size_t(chunk.next_permutation_idx) < chunks.size())
+                follows[chunk.next_permutation_idx] = true;
+        for(size_t first = 0; first < chunks.size(); first++)
+        {
+            if(follows[first])
+                continue;
+            dsp_sounds::piece_t piece{
+                .rate     = sound.sample_rate == sound::sound::_22kHz ? 22050u : 44100u,
+                .channels = sound.channels == sound::sound::stereo ? 2u : 1u,
+            };
+            for(size_t i = first; i < chunks.size() && !taken[i]; i = static_cast<size_t>(chunks[i].next_permutation_idx))
+            {
+                taken[i] = true;
+                if(size_t(chunks[i].sample_offset) + chunks[i].sample_size > map_size)
+                    break;
+                piece.chunks.push_back({chunks[i].sample_offset, chunks[i].sample_size});
+            }
+            out.push_back(std::move(piece));
+        }
+    }
+}
+
 } // namespace
 
 static int swap_map(int argc, char** argv)
@@ -447,7 +484,8 @@ static int swap_map(int argc, char** argv)
     auto const& index = tag_index_t<V>::from_header(&header);
     work.magic        = index.get_magic(&header, static_cast<u32>(data.size()));
 
-    std::map<std::string, u32> untyped;
+    std::map<std::string, u32>       untyped;
+    std::vector<dsp_sounds::piece_t> sounds;
     tag_t const*               tags = index.tags(&header);
     for(u32 i = 0; i < index.tag_count; i++)
     {
@@ -456,6 +494,8 @@ static int swap_map(int argc, char** argv)
         work.visit(tags[i], work.magic);
         if(!work.visit_tag(tags[i]))
             untyped[work.tag.substr(0, 4)]++;
+        if(tags[i].matches(tag_class_t::snd))
+            add_sounds(tags[i], work.magic, data.size(), sounds);
     }
     u32 sections = 0;
     if(auto scenario = index.scenario(&header, work.magic))
@@ -481,6 +521,11 @@ static int swap_map(int argc, char** argv)
 
     if(std::string_view(argv[2]) == "-")
         return work.conflicts.empty() ? 0 : 1;
+
+    auto const report = dsp_sounds::transcode(work.in, data, sounds);
+    fmt::print(
+        "  {} sounds for the DSP, 22 and 44 kHz down to {} Hz at the least, {:.1f} dB, {:.1f} at worst\n", report.pieces,
+        report.lowest_rate, report.mean_db, report.worst_db);
     std::ofstream(argv[2], std::ios::binary)
         .write(reinterpret_cast<char const*>(data.data()), static_cast<std::streamsize>(data.size()));
     return 0;
