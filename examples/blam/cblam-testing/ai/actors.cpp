@@ -2097,6 +2097,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                 });
         }
         std::vector<NavMesh::sphere_t> standing;
+        standing.reserve(m_obstacles.size());
         for(auto const& o : m_obstacles)
             standing.push_back({o.center, o.radius});
         m_nav.obstruct(standing);

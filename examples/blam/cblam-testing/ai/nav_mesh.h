@@ -7,7 +7,6 @@
 #include <limits>
 #include <optional>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 /* The walkable collision surfaces of a BSP section as a graph: a node per
@@ -163,6 +162,17 @@ struct NavMesh
         u32 from{0};
     };
     mutable std::vector<way_t>                     m_way;
-    std::unordered_map<u32, std::vector<sphere_t>> m_standing; /* by node */
-    std::vector<hop_t>                             m_hops;
+    std::vector<hop_t> m_hops;
+
+    /* Which of the spheres stand on which node, sorted by node */
+    struct standing_t
+    {
+        u32  node;
+        u32  sphere;
+        auto operator<=>(standing_t const&) const = default;
+    };
+    std::span<standing_t const> standing_on(u32 node) const;
+
+    std::vector<sphere_t>   m_spheres;
+    std::vector<standing_t> m_standing;
 };

@@ -114,29 +114,39 @@ void NavMesh::clear()
 
 void NavMesh::obstruct(std::vector<sphere_t> const& spheres)
 {
+    m_spheres = spheres;
     m_standing.clear();
-    for(auto const& s : spheres)
+    for(u32 i = 0; i < m_spheres.size(); i++)
+    {
+        auto const& s     = m_spheres[i];
+        auto const  first = m_standing.size();
         for(f32 y = std::floor((s.center.y - s.radius) / cell_size); y <= std::floor((s.center.y + s.radius) / cell_size); y++)
             for(f32 x = std::floor((s.center.x - s.radius) / cell_size); x <= std::floor((s.center.x + s.radius) / cell_size);
                 x++)
                 near(x * cell_size, y * cell_size, [&](u32 n) {
                     if(std::abs(height_at(nodes[n], Vecf2(s.center)) - s.center.z) >= s.radius + 1.f)
                         return;
-                    auto& on = m_standing[n];
-                    /* Once for a floor over several cells */
-                    if(on.empty() || on.back().center != s.center)
-                        on.push_back(s);
+                    m_standing.push_back({n, i});
                 });
+        /* Once for a floor over several cells */
+        std::sort(m_standing.begin() + first, m_standing.end());
+        m_standing.erase(std::unique(m_standing.begin() + first, m_standing.end()), m_standing.end());
+    }
+    std::sort(m_standing.begin(), m_standing.end());
+}
+
+std::span<NavMesh::standing_t const> NavMesh::standing_on(u32 node) const
+{
+    auto const on = std::ranges::equal_range(m_standing, node, {}, &standing_t::node);
+    return {on.begin(), on.end()};
 }
 
 /* A walk across a node past what stands there, save what it starts or ends in */
 bool NavMesh::clear_walk(u32 node, Vecf3 const& a, Vecf3 const& b, Vecf3 const& from, Vecf3 const& to) const
 {
-    auto it = m_standing.find(node);
-    if(it == m_standing.end())
-        return true;
-    for(auto const& s : it->second)
+    for(auto const& on : standing_on(node))
     {
+        auto const& s = m_spheres[on.sphere];
         Vecf2 const c{s.center};
         f32 const   reach = s.radius + body_radius;
         if(glm::distance(Vecf2(from), c) < reach || glm::distance(Vecf2(to), c) < reach)
@@ -764,7 +774,7 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
         Vecf3 left = vertices[link.left], right = vertices[link.right];
         f32 const   width = glm::distance(left, right);
         /* Past what stands there as it was found, not pulled tight */
-        if(width > body_radius * 2.f && !m_standing.contains(node) && !m_standing.contains(previous))
+        if(width > body_radius * 2.f && standing_on(node).empty() && standing_on(previous).empty())
         {
             Vecf3 const in = (right - left) / width * body_radius;
             left += in;
