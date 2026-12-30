@@ -2789,8 +2789,9 @@ struct PhysicsSystem
                     continue;
                 }
                 /* Moving and hollow: a thin slab per surface, so a bay or
-                 * cockpit stays open where one hull would fill it in */
-                if(!node.polygons.empty() && !body_create.posed && !Physics::BodyCreationShape::is_biped(body_create.group))
+                 * cockpit stays open where one hull would fill it in. Two
+                 * such bodies touching is more pairs than a GameCube holds */
+                if(!compile_info::platform::is_gekko && !node.polygons.empty() && !body_create.posed && !Physics::BodyCreationShape::is_biped(body_create.group))
                 {
                     btTransform identity;
                     identity.setIdentity();
