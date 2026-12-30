@@ -208,22 +208,31 @@ FORCEDINLINE void EntityContainer::exec_batched(
 
     size_t const stages = schedule_batches.size();
 
-    for(size_t step = 0; step < stages; step++)
+    try
     {
-        size_t const current = reverse ? stages - 1u - step : step;
+        for(size_t step = 0; step < stages; step++)
+        {
+            size_t const current = reverse ? stages - 1u - step : step;
 
+            if(schedule_offloads)
+                for(auto index : opening.at(current))
+                    schedule_jobs.at(index) =
+                        workers->submit([&run, index]() { run(index); });
+
+            for(auto member : schedule_batches.at(current).members)
+                if(!schedule_windows.at(member).offloaded())
+                    run(member);
+
+            if(schedule_offloads)
+                for(auto index : closing.at(current))
+                    workers->wait(schedule_jobs.at(index));
+        }
+    } catch(...)
+    {
+        /* The jobs still out use what unwinds here */
         if(schedule_offloads)
-            for(auto index : opening.at(current))
-                schedule_jobs.at(index) =
-                    workers->submit([&run, index]() { run(index); });
-
-        for(auto member : schedule_batches.at(current).members)
-            if(!schedule_windows.at(member).offloaded())
-                run(member);
-
-        if(schedule_offloads)
-            for(auto index : closing.at(current))
-                workers->wait(schedule_jobs.at(index));
+            workers->wait_all();
+        throw;
     }
 
     /* Nothing escapes the pass it was submitted in */
