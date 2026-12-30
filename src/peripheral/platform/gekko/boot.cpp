@@ -4,6 +4,7 @@
 #include <debug.h>
 #include <fat.h>
 #include <gccore.h>
+#include <platforms/gekko/card.h>
 #include <platforms/gekko/dvd.h>
 #include <sdcard/gcsd.h>
 #include <stdio.h>
@@ -57,6 +58,21 @@ void mount_debugger()
     _break();
 }
 
+/* Whether the card keeps up at 32 MHz */
+static void speed_up()
+{
+    namespace card = platform::file::gekko::card;
+    constexpr u32 sectors = 32;
+    static u8     data[sectors * card::kSector] __attribute__((aligned(32)));
+    card::set_speed(32);
+    for(int i = 0; i < 4; i++)
+        if(!card::g_device->readSectors(0, sectors, data))
+        {
+            card::restart(16);
+            return;
+        }
+}
+
 void mount_storage()
 {
     setvbuf(stdout, nullptr, _IONBF, 0); // flush each line (debug visibility)
@@ -67,10 +83,23 @@ void mount_storage()
         printf("- DVD mount failed (no disc?)\n");
 
     // SD2SP2 under the console first, then an adapter in either card slot
-    if(fatMountSimple("sd", &__io_gcsd2) || fatMountSimple("sd", &__io_gcsda) ||
-       fatMountSimple("sd", &__io_gcsdb))
+    auto& card = platform::file::gekko::card::g_device;
+    struct
+    {
+        DISC_INTERFACE const* device;
+        int                   channel;
+    } const slots[] = {{&__io_gcsd2, 2}, {&__io_gcsda, 0}, {&__io_gcsdb, 1}};
+    for(auto const& slot : slots)
+        if(!card && fatMountSimple("sd", slot.device))
+        {
+            card = slot.device;
+            platform::file::gekko::card::g_channel = slot.channel;
+        }
+    if(card)
+    {
+        speed_up();
         printf("- SD mounted read/write at sd:/\n");
-    else
+    } else
         printf("- SD not present (sd:/ unavailable)\n");
 }
 } // namespace gekko
