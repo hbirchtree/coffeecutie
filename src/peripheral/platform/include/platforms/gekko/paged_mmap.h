@@ -2,8 +2,8 @@
 
 /* Demand-paged virtual memory on the GameCube (PowerPC 750 / Gekko).
  *
- * See PAGED_MMAP.md for the design and staged plan. A 256MB virtual window at
- * 0x90000000 (segment 9, no BAT) is translated through a hashed page table we
+ * See PAGED_MMAP.md for the design and staged plan. A 512MB virtual window at
+ * 0x90000000 (segments 9 and 10, no BAT) is translated through a hashed page table we
  * own; the first access to each page raises a DSI, and a pure-C handler fills a
  * frame from backing storage, installs a PTE and returns -- retrying the
  * instruction. Multiple files can be mapped at once: each gets a sub-range of
@@ -44,9 +44,9 @@ namespace detail {
 
 constexpr u32 kHtabSize   = 0x10000; // 64KB page table = 1024 PTEGs * 64B
 constexpr u32 kPageSize   = 0x1000;
-constexpr u32 kWindowBase = 0x90000000; // segment 9: free on GC, no BAT
-constexpr u32 kWindowSpan = 0x10000000; // 256MB (one segment)
-constexpr u32 kWindowVsid = 9;
+constexpr u32 kSegment    = 0x10000000; // 256MB
+constexpr u32 kWindowBase = 0x90000000; // segments 9 and 10: free on GC, no BAT
+constexpr u32 kWindowSpan = 2 * kSegment;
 #ifndef GEKKO_MMAP_POOL_PAGES
 #define GEKKO_MMAP_POOL_PAGES 64
 #endif
@@ -241,7 +241,7 @@ inline void tlbie(u32 ea)
  * Returns the PTE slot written (so it can be invalidated on eviction). */
 inline pte_t* map_page(u32 va, u32 phys)
 {
-    u32 const vsid = kWindowVsid;
+    u32 const vsid = va / kSegment;
     u32 const pi   = (va >> 12) & 0xFFFF;
     u32 const api  = (pi >> 10) & 0x3F;
     u32 const hash = (vsid ^ pi) & 0x7FFFF;
@@ -598,7 +598,8 @@ inline void ensure_init()
 
     PPCMtspr(SDR1, g_htab_phys & 0xFFFF0000u);
     PPCIsync();
-    set_sr(kWindowBase >> 28, kWindowVsid);
+    for(u32 va = kWindowBase; va < kWindowBase + kWindowSpan; va += kSegment)
+        set_sr(va / kSegment, va / kSegment);
     // A reset keeps the TLB, and with it the last program's pages; 64 sets
     for(u32 set = 0; set < 64; set++)
         tlbie(set * kPageSize);
@@ -683,7 +684,7 @@ inline int find_free_lock()
 /* Clear the PTE for a single window VA (used to drop a lock's 1:1 mapping). */
 inline void clear_pte(u32 va)
 {
-    u32 const vsid = kWindowVsid;
+    u32 const vsid = va / kSegment;
     u32 const pi   = (va >> 12) & 0xFFFF;
     u32 const api  = (pi >> 10) & 0x3F;
     u32 const hash = (vsid ^ pi) & 0x7FFFF;
