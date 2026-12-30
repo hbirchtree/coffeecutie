@@ -4009,7 +4009,7 @@ struct PhysicsSystem
             translation.position.y,
             translation.position.z));
         if(!translation.preserve_momentum)
-            body.world_body->setLinearVelocity(btVector3());
+            body.world_body->setLinearVelocity(btVector3(0, 0, 0));
         body.world_body->setWorldTransform(transform);
     }
 
