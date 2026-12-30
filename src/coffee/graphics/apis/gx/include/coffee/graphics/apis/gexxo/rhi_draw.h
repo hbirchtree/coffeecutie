@@ -127,6 +127,29 @@ template<typename T>
 inline void write_indices(
     gsl::span<T const> indices, gsl::span<indexed_attribute const> attributes)
 {
+    /* Mostly a matrix index at the front if any, and then the index over and
+     * over, which goes out by twos */
+    size_t const first = !attributes.empty() && attributes[0].matrices ? 1 : 0;
+    bool const   plain = std::none_of(
+        attributes.begin() + first, attributes.end(), [](auto const& attr) {
+            return attr.matrices != nullptr;
+        });
+    if constexpr(sizeof(T) == 2)
+        if(plain)
+        {
+            size_t const count = attributes.size() - first;
+            for(T idx : indices)
+            {
+                if(first)
+                    ::wgPipe->U8 =
+                        attributes[0].matrices[idx * attributes[0].stride];
+                for(size_t i = 0; i < count / 2; i++)
+                    ::wgPipe->U32 = idx * 0x10001u;
+                if(count & 1)
+                    ::wgPipe->U16 = idx;
+            }
+            return;
+        }
     for(T idx : indices)
         for(indexed_attribute const& attr : attributes)
             if(attr.matrices)
