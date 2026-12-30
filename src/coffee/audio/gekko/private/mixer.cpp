@@ -40,8 +40,8 @@ constexpr u32 kMaxSamples   = kAdpcmSamples;
 // don't push shorter sounds out of the page cache
 constexpr u32 kPrivateFrom = 32 * 1024;
 constexpr u32 kRings       = 4;
-constexpr u32 kRingParts   = 6; // as a piece ends in tiny chunks
-constexpr u32 kPartBytes   = kAdpcmBlock * 2 * 112;
+constexpr u32 kRingParts   = 3; // as a piece ends in tiny chunks
+constexpr u32 kPartBytes   = kAdpcmBlock * 2 * 336; // large, for the seeks
 constexpr u32 kReadAhead   = 8192;
 constexpr f32 kRingUrgent  = .5f; // seconds left before a ring jumps ahead
 
@@ -170,6 +170,7 @@ struct source_data
     bool started{false};
     bool fresh{false};   // queued anew since it last played
     bool waiting{false}; // for its next block to come off the disc
+    bool heard{false};   // else it only keeps its place, nothing is read
     i16  pcm[2][kMaxSamples + 1]{};
     i32  lowpassed[2]{0, 0};
     i32  volume[2]{0, 0};
@@ -384,7 +385,7 @@ class mixer
     }
 
     /* The next block into pcm, or just skipped for a voice nobody hears */
-    block_t next_block(source_data& s, bool heard)
+    block_t next_block(source_data& s)
     {
         buffer_data* buf = current(s);
         while(buf && s.cursor + buf->block_bytes() > buf->size)
@@ -400,6 +401,14 @@ class mixer
         u8 const* at    = nullptr;
         if(std::exchange(s.fresh, false) && s.ring >= 0)
             release(*m_rings[s.ring]); // planned for what played before
+        if(!s.heard)
+        {
+            if(s.ring >= 0)
+                release(*m_rings[s.ring]);
+            s.waiting = false;
+            s.cursor += block;
+            return block_t::decoded;
+        }
         if(uses_ring(s, *buf))
         {
             if(s.ring < 0)
@@ -417,20 +426,19 @@ class mixer
         s.waiting = !at;
         if(!at)
             return block_t::waiting;
-        if(heard)
-            for(u32 c = 0; c < buf->channels(); c++)
+        for(u32 c = 0; c < buf->channels(); c++)
+        {
+            u32 const n = buf->block_samples();
+            s.pcm[c][0] = s.pcm[c][n];
+            if(buf->adpcm())
+                decode_adpcm(at, buf->channels(), c, &s.pcm[c][1]);
+            else
             {
-                u32 const n = buf->block_samples();
-                s.pcm[c][0] = s.pcm[c][n];
-                if(buf->adpcm())
-                    decode_adpcm(at, buf->channels(), c, &s.pcm[c][1]);
-                else
-                {
-                    auto const* samples = reinterpret_cast<i16 const*>(at);
-                    for(u32 i = 0; i < n; i++)
-                        s.pcm[c][1 + i] = samples[i * buf->channels() + c];
-                }
+                auto const* samples = reinterpret_cast<i16 const*>(at);
+                for(u32 i = 0; i < n; i++)
+                    s.pcm[c][1 + i] = samples[i * buf->channels() + c];
             }
+        }
         s.cursor += block;
         return block_t::decoded;
     }
@@ -453,13 +461,17 @@ class mixer
 
         std::memset(m_mix, 0, sizeof(m_mix));
         for(size_t i = 0; i < playing.size(); i++)
-            mix_source(*playing[i], i < kVoices);
+        {
+            auto& s = *playing[i];
+            s.heard = i < kVoices && s.volume[0] + s.volume[1] > 0;
+            mix_source(s);
+        }
         for(u32 i = 0; i < kFrames * 2; i++)
             out[i] = static_cast<i16>(
                 std::clamp((m_mix[i] * kHeadroom) >> 8, -32768, 32767));
     }
 
-    void mix_source(source_data& s, bool heard)
+    void mix_source(source_data& s)
     {
         for(u32 f = 0; f < kFrames; f++)
         {
@@ -472,7 +484,7 @@ class mixer
             u32 const n = buf->block_samples();
             if(!s.started || s.pos >= n << 16)
             {
-                auto const got = next_block(s, heard);
+                auto const got = next_block(s);
                 if(got == block_t::over)
                 {
                     s.playing = false;
@@ -486,7 +498,7 @@ class mixer
                 s.step    = static_cast<u32>(
                     buf->format.frequency * s.pitch / kOutputRate * 65536.f);
             }
-            if(heard)
+            if(s.heard)
             {
                 u32 const i    = s.pos >> 16;
                 i32 const frac = static_cast<i32>((s.pos & 0xFFFF) >> 1);
@@ -667,15 +679,17 @@ class mixer
         if(vmem::reading())
             return {};
         for(auto& s : m_sources)
-            if(s->playing && s->waiting && s->ring < 0)
+            if(s->playing && s->heard && s->waiting && s->ring < 0)
                 if(auto r = page_read(*s, kAdpcmBlock * 2))
                     return *r;
         for(auto& r : m_rings)
             if(r->owner && ring_left(*r) < kRingUrgent)
                 if(auto read = ring_read(*r))
                     return *read;
+        if(vmem::drive_wanted())
+            return {};
         for(auto& s : m_sources)
-            if(s->playing && s->ring < 0)
+            if(s->playing && s->heard && s->ring < 0)
                 if(auto r = page_read(*s, kReadAhead))
                     return *r;
         for(auto& r : m_rings)
