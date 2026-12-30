@@ -4,6 +4,9 @@
 #include <peripherals/stl/decl_member_function.h>
 #include <peripherals/stl/type_list.h>
 
+#include <array>
+#include <atomic>
+#include <cstdlib>
 #include <type_traits>
 #include <typeinfo>
 #include <vector>
@@ -193,8 +196,28 @@ struct runtime_flags
  */
 inline runtime_flags*& current_scope()
 {
+#if defined(COFFEE_GEKKO)
+    /* thread_local writes to read-only data here: libogc sets no TLS up */
+    struct slot_t
+    {
+        std::atomic<void*> thread;
+        runtime_flags*     scope;
+    };
+    static constinit std::array<slot_t, 8> slots{};
+
+    void* self;
+    __asm__("mfsprg2 %0" : "=r"(self));
+    for(auto& slot : slots)
+    {
+        void* owner = nullptr;
+        if(slot.thread == self || slot.thread.compare_exchange_strong(owner, self))
+            return slot.scope;
+    }
+    std::abort();
+#else
     static thread_local runtime_flags* scope = nullptr;
     return scope;
+#endif
 }
 
 inline void note_structural_mutation()
