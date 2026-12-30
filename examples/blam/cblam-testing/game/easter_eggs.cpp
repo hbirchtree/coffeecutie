@@ -325,7 +325,7 @@ struct EasterEggs
     }
 #endif
 
-    /* Follows the wasp while `on`, many times louder right by the ear */
+    /* Follows the wasp while `on`, louder by the ear */
     void buzz([[maybe_unused]] bool on, [[maybe_unused]] Vecf3 const& eye)
     {
 #if defined(FEATURE_ENABLE_OAF)
@@ -347,8 +347,8 @@ struct EasterEggs
         if(fresh)
         {
             m_buzz_source = m_audio->alloc_source();
-            m_buzz_source->set_property<oaf::source_property::reference_distance>(.06f);
-            m_buzz_source->set_property<oaf::source_property::gain>(.7f);
+            m_buzz_source->set_property<oaf::source_property::reference_distance>(.12f);
+            m_buzz_source->set_property<oaf::source_property::gain>(.4f);
             m_buzz_source->set_property<oaf::source_property::looping>(true);
         }
         m_buzz_source->set_property<oaf::source_property::position>(m_wasp.at);

@@ -12,8 +12,8 @@
 #include <vector>
 
 /* A wasp that takes an interest in a player who stands still too long: it
- * circles their ears until they walk off, swat it or bore it. Only seen and
- * heard on the machine it bothers */
+ * circles them, at times close by an ear, until they walk off, swat it or
+ * bore it. Only seen and heard on the machine it bothers */
 struct wasp_t
 {
     enum phase_t
@@ -68,32 +68,40 @@ struct wasp_t
                 return;
             go(circling);
             at       = eye + ahead * 4.f + up * 1.5f;
+            m_angle  = std::atan2(ahead.y, ahead.x);
+            m_ear    = 0.f;
+            m_side   = between(0.f, 1.f) < .5f ? -1.f : 1.f;
+            m_turn   = between(4.f, 9.f);
             velocity = {};
             break;
         case circling: {
             if(m_age > interest)
                 return leave();
-            /* Off, then right into an ear, then round the face or the neck to
-             * the other side */
-            if((m_turn -= dt) <= 0.f)
+            /* Round and round, and now and then a while by the one ear it likes */
+            f32 const t = m_age;
+            m_turn -= dt;
+            if(m_ear != 0.f && m_turn <= 0.f)
             {
-                m_close = !m_close;
-                if(!m_close)
+                m_ear   = 0.f;
+                m_turn  = between(4.f, 9.f);
+                m_angle = std::atan2(at.y - eye.y, at.x - eye.x);
+                m_spin  = between(1.4f, 2.4f) * (between(0.f, 1.f) < .5f ? -1.f : 1.f);
+            } else if(m_ear == 0.f)
+            {
+                m_angle += m_spin * (1.f + .35f * std::sin(t * 1.7f)) * dt;
+                if(m_turn <= 0.f && glm::dot(glm::normalize(at - eye), right) * m_side > .85f)
                 {
-                    m_side = -m_side;
-                    m_past = std::uniform_real_distribution<f32>(0.f, 1.f)(m_random) < .6f ? .3f : -.2f;
+                    m_ear  = m_side;
+                    m_turn = between(1.2f, 2.5f);
                 }
-                m_turn = m_close ? std::uniform_real_distribution<f32>(.8f, 2.5f)(m_random)
-                                 : std::uniform_real_distribution<f32>(.4f, 1.f)(m_random);
             }
-            f32 const   t = m_age;
             Vecf3 const target =
-                m_close ? eye + right * (m_side * (ear + .035f + .02f * std::sin(t * 5.3f))) + ahead * (.03f * std::sin(t * 8.9f)) +
-                              up * (.03f * std::sin(t * 7.7f) + .01f * std::sin(t * 23.f))
-                        : eye + right * (m_side * (.3f + .08f * std::sin(t * 5.3f))) + ahead * m_past +
-                              up * (.05f + .08f * std::sin(t * 7.7f));
+                m_ear != 0.f ? eye + right * (m_ear * (.11f + .025f * std::sin(t * 5.3f))) + ahead * (.04f * std::sin(t * 3.1f)) +
+                                   up * (.03f * std::sin(t * 4.7f))
+                             : eye + Vecf3{std::cos(m_angle), std::sin(m_angle), 0.f} * (.55f + .15f * std::sin(t * 1.1f)) +
+                                   Vecf3{0.f, 0.f, .05f + .12f * std::sin(t * 2.3f) + .02f * std::sin(t * 13.f)};
             Vecf3 const before = at;
-            at += (target - at) * std::min(dt * 9.f, 1.f);
+            at += (target - at) * std::min(dt * 5.f, 1.f);
             /* Never through the head */
             if(Vecf3 const off = at - eye; glm::length(off) < ear + .02f)
                 at = eye + (glm::length(off) > 1e-4f ? glm::normalize(off) : ahead) * (ear + .02f);
@@ -218,6 +226,11 @@ struct wasp_t
     }
 
   private:
+    f32 between(f32 low, f32 high)
+    {
+        return std::uniform_real_distribution<f32>(low, high)(m_random);
+    }
+
     void go(phase_t next)
     {
         if(next == away)
@@ -231,9 +244,10 @@ struct wasp_t
     f32              m_still{0.f};
     f32              m_age{0.f};
     f32              m_rest{0.f};
-    f32              m_turn{0.f};
-    f32              m_side{1.f};
-    f32              m_past{.3f};    /*!< wu ahead it passes the head at, behind if negative */
-    bool             m_close{false}; /*!< At the ear, else further out */
+    f32              m_turn{5.f};  /*!< s left by the ear, or until it goes to one */
+    f32              m_ear{0.f};   /*!< The one it is by: 1 right, -1 left, 0 neither */
+    f32              m_side{1.f};  /*!< The one it likes this time */
+    f32              m_angle{0.f}; /*!< Where round the player it is */
+    f32              m_spin{1.8f}; /*!< rad/s */
     std::minstd_rand m_random{486};
 };
