@@ -29,6 +29,7 @@
 #include <LinearMath/btQuaternion.h>
 #include <LinearMath/btTransform.h>
 #include <LinearMath/btVector3.h>
+#include <BulletCollision/CollisionDispatch/btCompoundCollisionAlgorithm.h>
 #include <btBulletDynamicsCommon.h>
 
 #include <algorithm>
@@ -998,6 +999,8 @@ struct PhysicsSystem
         m_world->setGravity(btVector3(0, 0, -halo_gravity));
         m_world->getPairCache()->setOverlapFilterCallback(&m_pair_filter);
         gContactAddedCallback = deck_contact;
+        if constexpr(compile_info::low_memory)
+            gCompoundChildShapePairCallback = limb_meets;
         m_world_basis.setIdentity();
         m_world_basis.setRotation(
             btQuaternion(btVector3(1, 0, 0), stl_types::math::pi / 2));
@@ -4733,6 +4736,33 @@ struct PhysicsSystem
         return hull;
     }
 
+    /* Marks the hulls of a biped that its larger ones and its foot keep out of
+     * walls: each hull costs a contact manifold wherever it is */
+    static constexpr int limb        = 1;
+    static constexpr u32 trunk_nodes = 3;
+
+    static bool is_limb(CollisionGeometry const& geometry, CollisionGeometry::node_t const& node)
+    {
+        auto const volume = [](CollisionGeometry::node_t const& of) {
+            Vecf3 lo(std::numeric_limits<f32>::max()), hi(std::numeric_limits<f32>::lowest());
+            for(auto const& pt : of.points)
+            {
+                lo = glm::min(lo, pt);
+                hi = glm::max(hi, pt);
+            }
+            Vecf3 const size = hi - lo;
+            return size.x * size.y * size.z;
+        };
+        f32 const own = volume(node);
+        return std::ranges::count_if(geometry.nodes, [&](auto const& other) { return volume(other) > own; }) >=
+               trunk_nodes;
+    }
+
+    static bool limb_meets(btCollisionShape const* other, btCollisionShape const* child)
+    {
+        return child->getUserIndex() != limb || !other->isConcave();
+    }
+
     /* A node's hull, shared by the bodies of one kind */
     struct shared_hull_t
     {
@@ -4751,6 +4781,8 @@ struct PhysicsSystem
         {
             out    = std::make_shared<shared_hull_t>(geometry, hull_of(node, offset));
             cached = out;
+            if(is_limb(*geometry, node))
+                out->shape->setUserIndex(limb);
         }
         return {out, out->shape.get()};
     }
