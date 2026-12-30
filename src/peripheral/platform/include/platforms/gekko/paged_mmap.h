@@ -15,6 +15,7 @@
  * eviction; unmapping a region frees its frames.
  */
 
+#include <platforms/gekko/card.h>
 #include <platforms/gekko/dvd.h>
 #include <url/url.h> // FST lookup for DVD-backed regions
 
@@ -94,6 +95,7 @@ struct region_t
     span_t spans[kMaxSpans] = {};
     u32    span_count       = 0;
     int    fd               = -1; // a file through the filesystem, not the disc
+    std::vector<card::extent_t> on_card; // where it lies, if that is known
 };
 
 inline pte_t*          g_htab       = nullptr;
@@ -341,6 +343,8 @@ inline bool on_disc(region_t const& r, u32 off)
  * too: nothing else uses the card, so its locks are never contended */
 inline bool file_read(region_t const& r, void* dst, u32 len, u32 off)
 {
+    if(!r.on_card.empty())
+        return card::read(r.on_card, off, len, static_cast<u8*>(dst));
     return ::lseek(r.fd, static_cast<off_t>(off), SEEK_SET) ==
                static_cast<off_t>(off) &&
            ::read(r.fd, dst, len) >= 0;
@@ -696,6 +700,8 @@ inline mapping map_file(char const* path)
     r.base   = base;
     r.size   = size;
     r.fd     = fd;
+    if(std::string_view(path).starts_with("sd:"))
+        r.on_card = card::locate(static_cast<u32>(st.st_ino), size);
     if(u32 const aoff = detail::g_aram.alloc(rounded))
     {
         if(detail::stage_to_aram(0, size, aoff, &r))
