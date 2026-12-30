@@ -387,6 +387,8 @@ struct EffectSystem
             m_volumes.clear();
             m_lightning.clear();
             m_particles.clear();
+            if constexpr(compile_info::low_memory)
+                m_particles.reserve(max_particles);
             m_attached.clear();
             m_requests.clear();
             m_flare_seen.clear();
@@ -2152,21 +2154,22 @@ struct EffectSystem
                 bsp = &item;
         if(std::pair{bsp, bitm_cache.generation} != m_light_source)
         {
-            m_light_cells.clear();
+            m_light_cells.fill({});
             m_light_source = {bsp, bitm_cache.generation};
         }
         if(!bsp)
             return Vecf3(1.f);
         auto const cell = [](f32 v) { return static_cast<u64>(static_cast<libc_types::i64>(std::floor(v / light_cell)) & 0x1FFFFF); };
         u64 const  key  = cell(at.x) | cell(at.y) << 21 | cell(at.z) << 42;
-        if(auto it = m_light_cells.find(key); it != m_light_cells.end())
-            return it->second;
+        auto&      kept = m_light_cells[(key * 0x9E3779B97F4A7C15ull) >> (64 - light_cell_bits)];
+        if(kept.key == key)
+            return kept.light;
         Vecf3 light(1.f);
         if(auto sample = bsp->light_below(at); sample && sample->light_bitm.gen == bitm_cache.generation)
             if(auto item = bitm_cache.find(sample->light_bitm); item != bitm_cache.m_cache.end())
                 if(auto texel = lightmap_texel(bitm_cache, item->second, sample->uv))
                     light = glm::clamp(*texel, Vecf3(.1f), Vecf3(1.f));
-        m_light_cells.emplace(key, light);
+        kept = {key, light};
         return light;
     }
 
@@ -3190,7 +3193,7 @@ struct EffectSystem
         return false;
     }
 
-    static constexpr size_t max_particles        = 4096;
+    static constexpr size_t max_particles = compile_info::low_memory ? 256 : 4096;
     /* Share of the tags' particles spawned, from the particles setting */
     f32    m_density{1.f};
     size_t particle_limit() const
@@ -3287,7 +3290,15 @@ struct EffectSystem
     std::unique_ptr<TickQueue>                                  m_ticks;
     f32 m_lookahead{0.f}; /*!< Seconds past the last tick, for drawing */
     /* Baked light by grid cell, for the BSP and bitmaps it was read from */
-    std::unordered_map<u64, Vecf3> m_light_cells;
+    /* The last cell asked for of those that share a place */
+    struct light_cell_t
+    {
+        u64   key{~u64(0)};
+        Vecf3 light{1.f};
+    };
+    static constexpr u32 light_cell_bits = compile_info::low_memory ? 10 : 13;
+
+    std::array<light_cell_t, 1u << light_cell_bits> m_light_cells{};
     std::pair<BSPItem const*, u32> m_light_source{nullptr, 0};
 };
 
