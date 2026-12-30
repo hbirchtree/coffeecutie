@@ -92,7 +92,7 @@ void NavMesh::near(f32 x, f32 y, Visit&& visit) const
     if(it != m_cells.end() && it->key == key)
         for(u32 i = 0; i < it->count; i++)
             visit(m_cell_nodes[it->first + i]);
-    Vecf2 const at{std::floor(x / cell_size), std::floor(y / cell_size)};
+    Vecf2 const at{std::floor(x / m_cell), std::floor(y / m_cell)};
     for(auto const& wide : m_wide)
         if(glm::all(glm::lessThanEqual(wide.lo, at)) && glm::all(glm::lessThanEqual(at, wide.hi)))
             visit(wide.node);
@@ -120,10 +120,10 @@ void NavMesh::obstruct(std::vector<sphere_t> const& spheres)
     {
         auto const& s     = m_spheres[i];
         auto const  first = m_standing.size();
-        for(f32 y = std::floor((s.center.y - s.radius) / cell_size); y <= std::floor((s.center.y + s.radius) / cell_size); y++)
-            for(f32 x = std::floor((s.center.x - s.radius) / cell_size); x <= std::floor((s.center.x + s.radius) / cell_size);
+        for(f32 y = std::floor((s.center.y - s.radius) / m_cell); y <= std::floor((s.center.y + s.radius) / m_cell); y++)
+            for(f32 x = std::floor((s.center.x - s.radius) / m_cell); x <= std::floor((s.center.x + s.radius) / m_cell);
                 x++)
-                near(x * cell_size, y * cell_size, [&](u32 n) {
+                near(x * m_cell, y * m_cell, [&](u32 n) {
                     if(std::abs(height_at(nodes[n], Vecf2(s.center)) - s.center.z) >= s.radius + 1.f)
                         return;
                     m_standing.push_back({n, i});
@@ -316,8 +316,8 @@ void NavMesh::build(BSPItem const& item)
                 lo            = glm::min(lo, Vecf2{v.x, v.y});
                 hi            = glm::max(hi, Vecf2{v.x, v.y});
             }
-            lo = glm::floor(lo / cell_size);
-            hi = glm::floor(hi / cell_size);
+            lo = glm::floor(lo / m_cell);
+            hi = glm::floor(hi / m_cell);
             if((hi.x - lo.x + 1.f) * (hi.y - lo.y + 1.f) > wide_cells)
             {
                 visit_wide(wide_t{.node = n, .lo = lo, .hi = hi});
@@ -325,11 +325,18 @@ void NavMesh::build(BSPItem const& item)
             }
             for(f32 y = lo.y; y <= hi.y; y++)
                 for(f32 x = lo.x; x <= hi.x; x++)
-                    visit(cell_of(x * cell_size, y * cell_size), n);
+                    visit(cell_of(x * m_cell, y * m_cell), n);
         }
     };
     size_t placed = 0;
-    each_cell([&placed](i64, u32) { placed++; }, [this](wide_t const& wide) { m_wide.push_back(wide); });
+    for(m_cell = cell_size;; m_cell *= 2.f)
+    {
+        placed = 0;
+        each_cell([&placed](i64, u32) { placed++; }, [](wide_t const&) {});
+        if(placed <= nodes.size() * floor_cells)
+            break;
+    }
+    each_cell([](i64, u32) {}, [this](wide_t const& wide) { m_wide.push_back(wide); });
     std::vector<std::pair<i64, u32>> by_cell;
     by_cell.reserve(placed);
     each_cell([&by_cell](i64 key, u32 n) { by_cell.emplace_back(key, n); }, [](wide_t const&) {});
@@ -616,10 +623,10 @@ bool NavMesh::over_floor(Vecf3 const& feet, f32 drop) const
     return !floors_at(Vecf2(feet), feet.z - drop, feet.z + jump_height).empty();
 }
 
-i64 NavMesh::cell_of(f32 x, f32 y)
+i64 NavMesh::cell_of(f32 x, f32 y) const
 {
-    i64 const cx = static_cast<i64>(std::floor(x / cell_size));
-    i64 const cy = static_cast<i64>(std::floor(y / cell_size));
+    i64 const cx = static_cast<i64>(std::floor(x / m_cell));
+    i64 const cy = static_cast<i64>(std::floor(y / m_cell));
     return (cx << 32) ^ (cy & 0xffffffff);
 }
 

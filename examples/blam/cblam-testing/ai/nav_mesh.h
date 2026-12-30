@@ -112,7 +112,8 @@ struct NavMesh
     static constexpr f32 body_radius  = .25f; /* wu a route keeps off an edge's ends, and the walls they meet */
     static constexpr f32 through_cost = 50.f; /* wu a route goes round to miss an obstacle */
     static constexpr f32 stride       = .5f;  /* wu between the spots a straight walk is tested at */
-    static constexpr f32 cell_size    = 4.f;  /* wu, the lookup grid */
+    static constexpr f32 cell_size    = 4.f;  /* wu, the lookup grid, at the least */
+    static constexpr u32 floor_cells  = 8;    /* it gets coarser until floors take fewer than this each */
     static constexpr u32 wide_cells   = 128;  /* a floor over more of them is kept out of the grid */
     static constexpr f32 feet_below   = .25f; /* wu a floor may lie over the feet and still be theirs */
     static constexpr f32 feet_above   = 1.f;  /* wu a floor may lie under the feet */
@@ -126,7 +127,7 @@ struct NavMesh
     static constexpr f32 climb_past   = .3f;  /* wu over a floor a climb aims, to clear its edge */
 
   private:
-    static i64 cell_of(f32 x, f32 y);
+    i64 cell_of(f32 x, f32 y) const;
     /* Every node whose bounds reach the cell at a spot */
     template<typename Visit>
     void near(f32 x, f32 y, Visit&& visit) const;
@@ -144,6 +145,7 @@ struct NavMesh
         u32 first;
         u32 count;
     };
+    f32                                            m_cell{cell_size};
     std::vector<cell_t>                            m_cells;
     std::vector<u32>                               m_cell_nodes;
     /* Floors as wide as a level: a few, but each in every cell */
