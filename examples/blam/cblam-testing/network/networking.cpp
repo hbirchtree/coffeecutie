@@ -7397,5 +7397,12 @@ void alloc_networking(
                 if(networking.is_server())
                     networking.m_impacts.push_back(*impact);
             });
+#else
+    /* What spawns still goes by its id, for pickups and respawns */
+    e.subsystem_cast<GameEventBus>().addEventFunction<SpawnObjectEvent>(
+        0, [next = 0u](GameEvent&, SpawnObjectEvent* spawn) mutable {
+            if(spawn->net_id == 0 && !spawn->local_only)
+                spawn->net_id = SpawnObjectEvent::dynamic_net_id_base + next++;
+        });
 #endif
 }
