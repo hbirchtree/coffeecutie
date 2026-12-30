@@ -135,6 +135,8 @@ struct ring_t
         std::shared_ptr<buffer_data> buffer;
         u32                          at{0}, len{0}, skip{0};
         bool                         asked{false}, ready{false};
+        // Not only this thread polls
+        volatile vmem::read_state_t  state{vmem::read_state_t::idle};
     };
 
     part_t       part[kRingParts];
@@ -263,15 +265,15 @@ class mixer
     /* Mix what the DMA has room for, then start a read if one's needed */
     void service()
     {
-        if(auto done = vmem::poll(); done.into)
+        vmem::poll();
         {
             lock_t _(*this);
             for(auto& r : m_rings)
                 for(auto& p : r->part)
-                    if(r->store[&p - r->part] == done.into && p.asked)
+                    if(p.asked && p.state != vmem::read_state_t::reading)
                     {
                         p.asked = false;
-                        p.ready = done.ok;
+                        p.ready = p.state == vmem::read_state_t::done;
                     }
         }
         read_t read;
@@ -293,7 +295,9 @@ class mixer
         // Outside the lock: an SD card is read there and then
         if(read.into)
         {
-            if(!vmem::read(read.map, read.at, read.len, read.into, *read.skip))
+            if(!vmem::read(
+                   read.map, read.at, read.len, read.into, *read.skip,
+                   read.state))
             {
                 lock_t _(*this);
                 for(auto& r : m_rings)
@@ -357,6 +361,12 @@ class mixer
     {
         s.current++;
         s.cursor = 0;
+        // Its ring was still at the last one: that place means nothing here
+        if(s.ring >= 0 && s.plan_index < s.current)
+        {
+            s.plan_index              = s.current;
+            m_rings[s.ring]->plan_at = 0;
+        }
         if(s.current < s.queue.size())
             return true;
         if(s.looping && !s.queue.empty())
@@ -607,6 +617,7 @@ class mixer
         u32           at{0}, len{0};
         u8*           into{nullptr}; // a ring part, else the page cache
         u32*          skip{nullptr};
+        volatile vmem::read_state_t* state{nullptr};
     };
 
     std::optional<read_t> ring_read(ring_t& r)
@@ -621,7 +632,8 @@ class mixer
                 return std::nullopt;
             p.asked = true;
             return read_t{
-                p.buffer->map, p.buffer->at + p.at, p.len, r.store[i], &p.skip};
+                p.buffer->map, p.buffer->at + p.at, p.len, r.store[i],
+                &p.skip, &p.state};
         }
         return std::nullopt;
     }
