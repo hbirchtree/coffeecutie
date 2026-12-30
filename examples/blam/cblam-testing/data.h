@@ -293,8 +293,9 @@ struct RenderingParameters : compo::SubsystemBase
 
     f32 tex_res{0.f};
     f32 draw_distance{500.f};
-    f32 lod_scale{1.f};
-    libc_types::u32 lod_cap{0};
+    /* A small machine has less detail, from closer by */
+    f32 lod_scale{compile_info::low_memory ? .5f : 1.f};
+    libc_types::u32 lod_cap{compile_info::low_memory ? 1u : 0u};
 
     /* Cascaded shadows: near cascades per seat, plus one shared */
     bool            shadows{true};
