@@ -14,7 +14,7 @@ Quatf quat48(u8 const* at)
     u16 words[3];
     std::memcpy(words, at, sizeof(words));
     for(auto& w : words)
-        w = from_le(w);
+        w = from_le_stream(w);
     u64 const bits = u64(words[2]) | (u64(words[1]) << 16) | (u64(words[0]) << 32);
     auto part = [bits](u32 shift) {
         i32 const v = static_cast<i32>((bits >> shift) & 0xfff);
@@ -29,14 +29,14 @@ Vecf3 vec3_at(u8 const* at)
 {
     Vecf3 out;
     std::memcpy(&out, at, sizeof(out));
-    return {from_le(out.x), from_le(out.y), from_le(out.z)};
+    return {from_le_stream(out.x), from_le_stream(out.y), from_le_stream(out.z)};
 }
 
 f32 f32_at(u8 const* at)
 {
     f32 out;
     std::memcpy(&out, at, sizeof(out));
-    return from_le(out);
+    return from_le_stream(out);
 }
 
 Quatf nlerp(Quatf const& a, Quatf b, f32 t)
@@ -72,7 +72,7 @@ T sample_channel(
         return fallback;
     u32 head;
     std::memcpy(&head, block.data() + head_at, 4);
-    head            = from_le(head);
+    head            = from_le_stream(head);
     u32 const count = head & 0xfff, first = head >> 12;
     if(count == 0 || !fits(stream.frames + 2u * (first + count), 0) ||
        !fits(stream.values + size * (first + count), 0))
@@ -80,7 +80,7 @@ T sample_channel(
     auto key = [&](u32 i) {
         u16 v;
         std::memcpy(&v, block.data() + stream.frames + 2u * (first + i), 2);
-        return static_cast<u32>(from_le(v));
+        return static_cast<u32>(from_le_stream(v));
     };
     auto value = [&](u32 i) { return decode(block.data() + stream.values + size * (first + i)); };
     if(frame < key(0))
@@ -114,7 +114,7 @@ bool sample_compressed(
     u32        h[11];
     std::memcpy(h, block.data(), sizeof(h));
     for(auto& v : h)
-        v = from_le(v);
+        v = from_le_stream(v);
     auto const size = static_cast<u32>(block.size());
     compressed_stream_t const rotation{header_size, h[0], h[1], h[2], h[3]};
     compressed_stream_t const translation{h[3], h[4], h[5], h[6], h[7]};
@@ -235,7 +235,7 @@ std::pair<Vecf3, f32> root_motion(animation const& clip, Span<const u8> frame_in
     f32 delta[4]{};
     std::memcpy(delta, frame_info.data() + frame * stride, stride);
     for(auto& d : delta)
-        d = from_le(d);
+        d = from_le_stream(d);
     Vecf3 const move{delta[0], delta[1], stride == 16 ? delta[2] : 0.f};
     f32 const   yaw = stride == 16 ? delta[3] : stride == 12 ? delta[2] : 0.f;
     return {move, yaw};

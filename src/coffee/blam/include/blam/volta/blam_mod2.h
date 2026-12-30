@@ -278,6 +278,13 @@ struct part
         }
     }
 
+    /* Bytes from one vertex to the next; each starts with its position */
+    template<typename Vertex>
+    inline size_t vertex_stride() const
+    {
+        return from_le(vertex_type) == vert::vertex_type_t::mod2_gx_skinned_vertex ? 28 : sizeof(Vertex);
+    }
+
     template<typename V>
     /*!
      * \brief Gives the indices **for a triangle strip**

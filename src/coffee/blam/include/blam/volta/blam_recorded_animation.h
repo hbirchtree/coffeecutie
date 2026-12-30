@@ -417,7 +417,7 @@ private:
     {
         T out{};
         std::memcpy(&out, operands.data() + offset, sizeof(T));
-        return from_le(out);
+        return from_le_stream(out);
     }
 
     inline void apply(event_ref const& event)

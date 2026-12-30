@@ -129,7 +129,9 @@ struct bl_string_var
             return {};
 
         auto out = std::string(data.data(), Size);
+#if !defined(BLAM_NATIVE_ENDIAN_MAPS)
         std::reverse(out.begin(), out.end());
+#endif
         return out;
     }
 
