@@ -337,8 +337,14 @@ MapFingerprint fingerprint_of(blam::map_container<halo_version> const& map)
     for(blam::tag_t const& tag : index)
     {
         auto name = index.name_of(tag);
-        update(tag.tagclass_e.data(), sizeof(tag.tagclass_e));
-        update(&tag.tag_id, sizeof(tag.tag_id));
+        /* As a map from the disc has them, whichever order this one is in */
+        for(auto tag_class : tag.tagclass_e)
+        {
+            u32 const value = blam::from_le_stream(std::to_underlying(tag_class));
+            update(&value, sizeof(value));
+        }
+        u32 const id = blam::from_le_stream(tag.tag_id.value());
+        update(&id, sizeof(id));
         update(name.data(), name.size());
         ++out.tag_count;
     }
@@ -405,6 +411,9 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
     bool is_server() const
     {
+#if defined(NETWORK_CLIENT_ONLY)
+        return false;
+#endif
         if(m_socket && m_socket != k_HSteamListenSocket_Invalid)
             return true;
 #if defined(USE_WEBRTC_TRANSPORT)
@@ -2449,6 +2458,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
     void create_server(std::string const& local)
     {
+#if defined(NETWORK_CLIENT_ONLY)
+        hosting_failed("This build can only join games.");
+        return;
+#endif
         if(m_socket)
         {
             cWarning("Server already started");
@@ -2617,11 +2630,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             magic_enum::enum_name(info->m_eOldState),
             magic_enum::enum_name(info->m_info.m_eState));
 
-        bool isServer = m_socket && m_socket != k_HSteamListenSocket_Invalid;
-#if defined(USE_WEBRTC_TRANSPORT)
-        isServer = isServer || (bool)m_webrtcServer;
-#endif
-        if(isServer)
+        if(is_server())
             server_connection_status_changed(info);
         if(m_connection && m_connection != k_HSteamNetConnection_Invalid)
             client_connection_status_changed(info);
