@@ -1,5 +1,5 @@
 # BlamGraphics on the GameCube: the game's own systems, with a GX renderer and
-# no GL, GameNetworkingSockets or menus.
+# no GL or GameNetworkingSockets.
 # Its maps go through map-big-endian.
 find_package(Bullet CONFIG REQUIRED)
 find_package(libogc CONFIG REQUIRED)
@@ -14,6 +14,7 @@ coffee_application(
     geometry.cpp
     effects.cpp
     hud.cpp
+    menu.cpp
     materials.cpp
     quads.cpp
     renderer.cpp
@@ -60,6 +61,7 @@ coffee_application(
     ${GAME}/ticks.cpp
     ${GAME}/ui/chat_input.cpp
     ${GAME}/ui/hud.cpp
+    ${GAME}/ui/ui.cpp
     ${GAME}/ui/ui_game_setup.cpp
     ${GAME}/ui/ui_game_types.cpp
     ${GAME}/ui/ui_profile.cpp

@@ -55,7 +55,7 @@ void quads_t::load_swap_tables()
 std::shared_ptr<gexxo::program_t> const& quads_t::program(kind_t kind, gexxo::texture_t const* texture)
 {
     swap_t swap = as_is;
-    if(texture && kind != meter && kind != text)
+    if(texture && kind != meter && kind != text && kind != coverage)
     {
         bool const no_alpha = texture->m_gxfmt == GX_TF_CMPR || texture->m_gxfmt == GX_TF_RGB565;
         if(texture->m_gxfmt == GX_TF_IA8)
@@ -102,6 +102,9 @@ std::shared_ptr<gexxo::program_t> const& quads_t::program(kind_t kind, gexxo::te
         out->stages          = {first, tint, shape};
         return out;
     }
+    case coverage:
+        first.color_combiner = {GX_CC_RASC, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO};
+        break;
     case darken:
         first.color_combiner = {GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO};
         break;
@@ -187,6 +190,7 @@ void quads_t::flush(target_t const& target)
         {
         case alpha:
         case text:
+        case coverage:
             break;
         case add:
         case meter:

@@ -19,6 +19,7 @@ struct quads_t
     {
         alpha,           /*!< Texture times colour, over what is behind */
         text,            /*!< As alpha, from a font's atlas */
+        coverage,        /*!< The colour, as much as the texel is bright */
         add,             /*!< Black adds nothing */
         multiply,        /*!< Towards white where the alpha is low */
         double_multiply, /*!< As multiply, grey changes nothing */

@@ -8,6 +8,7 @@
 #include "gx/geometry.h"
 #include "gx/hud.h"
 #include "gx/materials.h"
+#include "gx/menu.h"
 #include "gx/textures.h"
 #include "loading/blam_files.h"
 
@@ -42,11 +43,13 @@ using RendererManifest = compo::SubsystemManifest<
         const BlamResources,
         const BSPCache<halo_version>,
         const EffectScene,
+        FontCache<halo_version>,
         const HudScene,
         LoadingStatus,
         ModelCache<halo_version>,
         const RenderingParameters,
-        ShaderCache<halo_version>>,
+        ShaderCache<halo_version>,
+        const UIQuads>,
     empty_list_t>;
 
 constexpr f32 world_near = .0625f, world_far = 400.f;
@@ -230,8 +233,12 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             effects.build_flares(quads, scene, bitmaps, textures, viewer);
             quads.flush({.view = &in_place, .lens = m_world_lens});
         }
-        if(auto const& overlay = p.subsystem<HudScene>(); overlay.generation == files.load_generation)
+        auto const& params = p.subsystem<RenderingParameters>();
+        if(auto const& overlay = p.subsystem<HudScene>();
+           params.render_hud && !params.render_ui && overlay.generation == files.load_generation)
             hud.draw(quads, overlay, files, bitmaps, textures);
+        if(params.render_ui)
+            menu.draw(quads, p.subsystem<UIQuads>(), bitmaps, p.subsystem<FontCache<halo_version>>(), textures);
         textures.read_more();
         if(platform::file::gekko::card::g_errors != m_card_errors)
         {
@@ -275,6 +282,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         m_items.clear();
         effects.clear();
         hud.clear();
+        menu.clear();
         geometry.clear();
         materials.clear();
         textures.clear();
@@ -658,6 +666,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     quads_t                                quads;
     effects_t                              effects;
     hud_t                                  hud;
+    menu_t                                 menu;
 
     std::vector<item_t>                               m_items;
     std::vector<std::vector<Matf4>>                   m_poses;

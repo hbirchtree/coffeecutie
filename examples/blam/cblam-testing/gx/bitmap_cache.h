@@ -116,7 +116,7 @@ struct BitmapCache
             return nullptr;
         out.atlas_offset = it->second.image.offset;
         out.atlas_scale  = it->second.image.scale;
-        out.layer        = 0;
+        out.layer        = static_cast<u32>(bitm.i); /* For gx/menu.cpp to find it by */
         return &it->second;
     }
 

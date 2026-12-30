@@ -170,7 +170,7 @@ static void report(std::exception const& ex)
 i32 blam_main(i32 argc, char** argv)
 {
     gx::log_faults();
-    std::string map = "bloodgulch.map";
+    std::string map = "ui.map";
     for(i32 i = 1; i + 1 < argc; i++)
         if(argv[i] && std::string_view(argv[i]) == "--map")
             map = argv[i + 1];

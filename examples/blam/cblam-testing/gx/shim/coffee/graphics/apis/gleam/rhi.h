@@ -74,6 +74,12 @@ struct draw_command
     std::vector<data_t> data;
 };
 
+struct blend_state
+{
+    bool additive{false};
+    bool multiply{false};
+    bool premultiplied{false};
+};
 struct sampler_t
 {
 };
@@ -224,6 +230,10 @@ struct texture_2da_t : texture_t
     std::shared_ptr<sampler_t> sampler() const
     {
         return nullptr;
+    }
+    template<typename... T>
+    void upload(T const&...)
+    {
     }
 };
 } // namespace compat
