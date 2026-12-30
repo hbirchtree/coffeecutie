@@ -9,4 +9,8 @@ void report_memory(char const* what);
 /* Bytes nothing holds, in the heap and above it */
 unsigned free_memory();
 
+/* Holds a block for an allocation that finds no room, which takes it by itself;
+ * false while it is gone and there is no room for another */
+bool hold_cushion();
+
 } // namespace gx

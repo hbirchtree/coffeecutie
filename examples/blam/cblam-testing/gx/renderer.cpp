@@ -56,8 +56,10 @@ constexpr f32 world_near = .0625f, world_far = 400.f;
 constexpr f32 sky_near = 1.f, sky_far = 20000.f;
 constexpr f32 fp_near = .01f, fp_far = 10.f;
 constexpr u32 cover_millis = 6000;
-constexpr u32 keep_free    = 3 * 1024 * 1024 / 2; /* for the game to work with */
-constexpr u32 map_needs    = 25 * 1024 * 1024 / 4; /* past the first frame, but for textures */
+constexpr u32 keep_free    = 3 * 1024 * 1024 / 4; /* for the game to work with */
+constexpr u32 list_room    = 3 * 1024 * 1024 / 2; /* display lists are only for what is over this */
+constexpr u32 geometry_block = 3 * 1024 * 1024 / 2;
+constexpr u32 map_needs    = 41 * 1024 * 1024 / 8; /* past the first frame, but for these two */
 constexpr f32 fp_depth = .05f; /*!< The nearest slice of depth, which first person draws in */
 
 GXColor to_gx(Vecf3 const& c)
@@ -115,7 +117,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     {
         this->priority = 3072;
         api.load({});
-        api.reserve_memory(keep_free);
+        api.reserve_memory(list_room);
         target = api.default_rendertarget();
         gx_sotr::load_swap_table();
         quads_t::load_swap_tables();
@@ -180,6 +182,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         m_sky_lens   = {.fov_y = fov, .aspect = aspect, .z_near = sky_near, .z_far = sky_far};
         m_fp_lens    = {.fov_y = fov, .aspect = aspect, .z_near = fp_near, .z_far = fp_far};
 
+        geometry.hold(geometry_block);
         textures.hold(free_memory(), map_needs);
         if(textures.short_of_room())
         {
@@ -281,7 +284,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         if(m_frame++ % 2 == 0)
         {
             u32 const have = free_memory();
-            if(have < keep_free)
+            if(!hold_cushion() || geometry.short_of_room() || have < keep_free)
             {
                 api.drop_display_lists();
                 geometry.drop_unused();

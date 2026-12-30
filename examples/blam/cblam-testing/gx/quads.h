@@ -54,7 +54,9 @@ struct quads_t
     void use(kind_t kind, texture_ptr const& texture, f32 fill = 0.f, Vecf4 const& empty = Vecf4{0.f});
     void add_vertex(Vecf3 const& position, std::array<u8, 4> const& color, Vecf2 const& tex)
     {
-        m_vertices.push_back({position, color, tex});
+        if(m_count % block_size == 0)
+            start_block();
+        m_block[m_count++ % block_size] = {position, color, tex};
     }
     /* A rectangle in clip space, y up; rect is left, top, right, bottom */
     void add_rect(Vecf4 const& rect, std::array<u8, 4> const& color, Vecf4 const& uv = {0.f, 0.f, 1.f, 1.f});
@@ -85,14 +87,18 @@ struct quads_t
         u32         offset;
     };
 
+    void start_block();
     std::shared_ptr<gexxo::program_t> const& program(kind_t kind, gexxo::texture_t const* texture);
 
     gexxo::api&                                                            m_api;
-    std::shared_ptr<gexxo::buffer_t>                                       m_buffer;
+    /* Vertices in pieces of whole triangles: a growing array finds no room
+     * in a full heap. Sent before a flush returns */
+    static constexpr u32                                                   block_size = 1020;
+    std::vector<std::shared_ptr<gexxo::buffer_t>>                          m_blocks;
     std::shared_ptr<gexxo::vertex_array_t>                                 m_array;
-    size_t                                                                 m_capacity{0};
+    vertex_t*                                                              m_block{nullptr}; /*!< The one being filled */
+    u32                                                                    m_count{0};
     std::array<std::array<std::shared_ptr<gexxo::program_t>, swaps>, kinds> m_programs;
-    std::vector<vertex_t>                                                  m_vertices;
     std::vector<run_t>                                                     m_runs;
 };
 

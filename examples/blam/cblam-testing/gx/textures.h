@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gx/block_pool.h"
+
 #include "caching/bitmap_cache.h"
 #include "selected_version.h"
 
@@ -12,32 +14,6 @@
 namespace gx {
 
 using texture_ptr = std::shared_ptr<gexxo::texture_t>;
-
-/* One block for all texels, so that their coming and going leaves the rest of
- * memory whole */
-struct texel_pool_t
-{
-    explicit texel_pool_t(u32 size);
-    ~texel_pool_t();
-    texel_pool_t(texel_pool_t const&) = delete;
-
-    u8*  alloc(u32 bytes);
-    void free(u8* block, u32 bytes);
-    u32  size() const
-    {
-        return m_size;
-    }
-
-  private:
-    static u32 round(u32 bytes)
-    {
-        return (bytes + 31) & ~31u;
-    }
-
-    u8*                m_base;
-    u32                m_size;
-    std::map<u32, u32> m_holes; /*!< Size by offset */
-};
 
 /* The images being drawn with, read out of the map as they are asked for:
  * MapTranscode stored them the way GX reads them. One is empty until it is
@@ -127,7 +103,7 @@ struct texture_store
     bool next_job();
     void finish_job(bool ok);
 
-    std::shared_ptr<texel_pool_t>         m_pool; /*!< Kept by each texture too */
+    std::shared_ptr<block_pool_t>         m_pool; /*!< Kept by each texture too */
     std::map<key_t, entry_t>              m_entries;
     std::multimap<u8 const*, job_t>       m_queue; /*!< By place on the disc */
     std::optional<job_t>                  m_job;

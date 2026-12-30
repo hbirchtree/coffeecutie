@@ -22,8 +22,7 @@ quads_t::quads_t(gexxo::api& api)
     : m_api(api)
 {
     using gexxo::vertex_attribute;
-    m_buffer = api.alloc_buffer(gexxo::buffers::vertex, semantic::RSCA::ReadWrite);
-    m_array  = api.alloc_vertex_array();
+    m_array = api.alloc_vertex_array();
     m_array->add({
         .index = 0,
         .role  = vertex_attribute::position,
@@ -43,7 +42,6 @@ quads_t::quads_t(gexxo::api& api)
         .role  = vertex_attribute::texcoord0,
         .value = {.offset = offsetof(vertex_t, tex), .stride = sizeof(vertex_t), .count = 2},
     });
-    m_array->set_buffer(gexxo::buffers::vertex, m_buffer, 0);
 }
 
 void quads_t::load_swap_tables()
@@ -122,6 +120,17 @@ std::shared_ptr<gexxo::program_t> const& quads_t::program(kind_t kind, gexxo::te
     return out;
 }
 
+void quads_t::start_block()
+{
+    u32 const at = m_count / block_size;
+    if(at == m_blocks.size())
+    {
+        m_blocks.push_back(m_api.alloc_buffer(gexxo::buffers::vertex, semantic::RSCA::ReadWrite));
+        m_blocks.back()->commit(block_size * sizeof(vertex_t));
+    }
+    m_block = m_blocks[at]->map<vertex_t>().data();
+}
+
 void quads_t::use(kind_t kind, texture_ptr const& texture, f32 fill, Vecf4 const& empty)
 {
     if(!m_runs.empty())
@@ -130,45 +139,36 @@ void quads_t::use(kind_t kind, texture_ptr const& texture, f32 fill, Vecf4 const
         if(last.kind == kind && last.texture == texture && kind != meter)
             return;
         /* Nothing came of the last one */
-        if(last.offset == m_vertices.size())
+        if(last.offset == m_count)
             m_runs.pop_back();
     }
-    m_runs.push_back({kind, texture, fill, empty, static_cast<u32>(m_vertices.size())});
+    m_runs.push_back({kind, texture, fill, empty, m_count});
 }
 
 void quads_t::add_rect(Vecf4 const& r, std::array<u8, 4> const& color, Vecf4 const& uv)
 {
     vertex_t const tl{{r.x, r.y, 0.f}, color, {uv.x, uv.y}}, tr{{r.z, r.y, 0.f}, color, {uv.z, uv.y}},
         br{{r.z, r.w, 0.f}, color, {uv.z, uv.w}}, bl{{r.x, r.w, 0.f}, color, {uv.x, uv.w}};
-    m_vertices.insert(m_vertices.end(), {tl, tr, br, tl, br, bl});
+    for(auto const& v : {tl, tr, br, tl, br, bl})
+        add_vertex(v.position, v.color, v.tex);
 }
 
 void quads_t::flush(target_t const& target)
 {
-    size_t const bytes = m_vertices.size() * sizeof(vertex_t);
-    if(!bytes)
+    if(!m_count)
     {
         m_runs.clear();
         return;
     }
-    if(bytes > m_capacity)
-    {
-        m_capacity = bytes + bytes / 2;
-        m_buffer->commit(m_capacity);
-    }
-    auto out = m_buffer->map<vertex_t>(0, bytes);
-    std::copy(m_vertices.begin(), m_vertices.end(), out.begin());
-    m_buffer->unmap();
-
     for(size_t i = 0; i < m_runs.size(); i++)
     {
         auto const& run = m_runs[i];
-        u32 const   end = i + 1 < m_runs.size() ? m_runs[i + 1].offset : static_cast<u32>(m_vertices.size());
+        u32 const   end = i + 1 < m_runs.size() ? m_runs[i + 1].offset : m_count;
         if(end == run.offset)
             continue;
         gexxo::draw_command cmd{
             .call = {.indexed = false, .instanced = true, .mode = gexxo::drawing::primitive::triangle, .streamed = true},
-            .data     = {.arrays = {.count = end - run.offset, .offset = run.offset}, .instances = {.count = 1}},
+            .data     = {.instances = {.count = 1}},
             .program  = program(run.kind, run.texture.get()),
             .vertices = m_array,
         };
@@ -204,9 +204,18 @@ void quads_t::flush(target_t const& target)
             blend.premultiplied = true;
             break;
         }
-        m_api.submit(cmd, gexxo::cull_state{.none = true}, blend, gexxo::depth_state{.test = target.depth, .write = false});
+        for(u32 at = run.offset; at < end;)
+        {
+            u32 const in_block = at % block_size;
+            u32 const count    = std::min(end - at, block_size - in_block);
+            m_array->set_buffer(gexxo::buffers::vertex, m_blocks[at / block_size], 0);
+            cmd.data.arrays = {.count = count, .offset = in_block};
+            m_api.submit(
+                cmd, gexxo::cull_state{.none = true}, blend, gexxo::depth_state{.test = target.depth, .write = false});
+            at += count;
+        }
     }
-    m_vertices.clear();
+    m_count = 0;
     m_runs.clear();
 }
 

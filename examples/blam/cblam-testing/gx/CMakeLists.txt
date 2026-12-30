@@ -11,6 +11,7 @@ coffee_application(
   SOURCES
     main.cpp
     map_window.cpp
+    block_pool.cpp
     geometry.cpp
     effects.cpp
     hud.cpp
@@ -77,7 +78,7 @@ target_compile_definitions(BlamGraphicsGX PRIVATE BLAM_HALO_VERSION=xbox_version
 target_compile_options(BlamGraphicsGX PRIVATE -Os -ffunction-sections -fdata-sections -w)
 target_include_directories(BlamGraphicsGX SYSTEM PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(BlamGraphicsGX PRIVATE Gexxo libogc::bba GekkoAudio GCDolBoot ${BULLET_LIBRARIES})
-target_link_options(BlamGraphicsGX PRIVATE -Wl,--gc-sections -Wl,--wrap=__cxa_throw -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/BlamGraphicsGX.ld.txt)
+target_link_options(BlamGraphicsGX PRIVATE -Wl,--gc-sections -Wl,--no-eh-frame-hdr -Wl,--wrap=__cxa_throw -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/BlamGraphicsGX.ld.txt)
 # Linked at a fixed address, so what's global needs no table to be found through
 set_target_properties(BlamGraphicsGX PROPERTIES POSITION_INDEPENDENT_CODE OFF)
 set_source_files_properties(sqrt.cpp PROPERTIES COMPILE_OPTIONS "-O2")

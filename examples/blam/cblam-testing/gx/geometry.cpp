@@ -1,6 +1,10 @@
 #include "gx/geometry.h"
 
+#include "gx/faults.h"
+
 #include <coffee/core/CDebug>
+
+#include <new>
 
 namespace gx {
 namespace {
@@ -65,47 +69,102 @@ void describe(gexxo::vertex_array_t& out, skinned_vertex const*)
 
 } // namespace
 
+/* What the game may ask for between two frames */
+constexpr u32 play_needs = 640 * 1024;
+
+void* geometry_memory::do_allocate(size_t bytes, size_t align)
+{
+    if(m_pool)
+        if(auto* block = m_pool->alloc(bytes))
+            return block;
+    if(free_memory() < bytes + play_needs)
+        throw std::bad_alloc();
+    return std::pmr::new_delete_resource()->allocate(bytes, align);
+}
+
+void geometry_memory::do_deallocate(void* block, size_t bytes, size_t align)
+{
+    if(m_pool && m_pool->holds(static_cast<u8*>(block)))
+        m_pool->free(static_cast<u8*>(block), bytes);
+    else
+        std::pmr::new_delete_resource()->deallocate(block, bytes, align);
+}
+
 template<typename Vertex>
 mesh_t geometry_store::upload(semantic::Span<Vertex const> vertices, semantic::Span<u16 const> indices)
 {
-    auto vbo = m_api.alloc_buffer(gexxo::buffers::vertex, semantic::RSCA::ReadOnly);
-    auto ebo = m_api.alloc_buffer(gexxo::buffers::element, semantic::RSCA::ReadOnly);
-    vbo->commit(gsl::span<Vertex const>(vertices.data(), vertices.size()));
+    return upload<Vertex>(
+        vertices.size(), [&](Vertex* out) { std::copy(vertices.begin(), vertices.end(), out); }, indices);
+}
+
+template<typename Vertex, typename Fill>
+mesh_t geometry_store::upload(size_t count, Fill&& fill, semantic::Span<u16 const> indices)
+{
+    auto const buffer = [this](auto type) {
+        return m_api.alloc_buffer(type, semantic::RSCA::ReadOnly, {.memory = &m_memory});
+    };
+    auto vbo = buffer(gexxo::buffers::vertex);
+    auto ebo = buffer(gexxo::buffers::element);
+    vbo->commit(count * sizeof(Vertex));
+    fill(vbo->template map<Vertex>().data());
+    vbo->unmap();
     ebo->commit(gsl::span<u16 const>(indices.data(), indices.size()));
     mesh_t out{
         .array    = m_api.alloc_vertex_array(),
         .indices  = static_cast<u32>(indices.size()),
-        .vertices = static_cast<u32>(vertices.size()),
+        .vertices = static_cast<u32>(count),
     };
     describe(*out.array, static_cast<Vertex const*>(nullptr));
     out.array->set_buffer(gexxo::buffers::vertex, vbo, 0);
     out.array->set_buffer(gexxo::buffers::element, ebo);
-    out.bytes = vertices.size_bytes() + indices.size_bytes();
+    out.bytes = count * sizeof(Vertex) + indices.size_bytes();
     m_bytes += out.bytes;
     return out;
 }
 
-mesh_t const& geometry_store::structure(BSPItem const& bsp, blam::bsp::material const& material)
+template<typename Mesh, typename Make>
+Mesh const& geometry_store::find_or_make(std::map<void const*, Mesh>& made, void const* key, Make&& make)
 {
-    auto [it, added] = m_structure.try_emplace(&material);
-    it->second.used  = m_frame;
-    if(!added)
-        return it->second;
-    auto const vertices = material.vertices().data(bsp.bsp_magic);
-    auto const faces    = material.indices(*bsp.mesh).data(bsp.bsp_magic);
-    if(vertices.has_error() || faces.has_error() || vertices.value().empty() || faces.value().empty())
-        return it->second;
-    if(blam::from_le(material.pc.type) != blam::vert::vertex_type_t::sbsp_gx_vertex)
+    static Mesh const none{};
+
+    if(auto it = made.find(key); it != made.end())
     {
-        cWarning("gx: structure without GX vertices, was the map transcoded?");
+        it->second.used = m_frame;
         return it->second;
     }
-    it->second = upload<bsp_vertex>(
-        {reinterpret_cast<bsp_vertex const*>(vertices.value().data()),
-         vertices.value().size_bytes() / sizeof(bsp_vertex)},
-        {reinterpret_cast<u16 const*>(faces.value().data()), faces.value().size() * 3});
-    it->second.used = m_frame;
-    return it->second;
+    if(m_short)
+        return none;
+    u32 const before = m_bytes;
+    try
+    {
+        Mesh mesh = make();
+        mesh.used = m_frame;
+        return made.emplace(key, std::move(mesh)).first->second;
+    } catch(std::bad_alloc const&)
+    {
+        m_bytes = before;
+        m_short = true;
+        return none;
+    }
+}
+
+mesh_t const& geometry_store::structure(BSPItem const& bsp, blam::bsp::material const& material)
+{
+    return find_or_make(m_structure, &material, [&]() -> mesh_t {
+        auto const vertices = material.vertices().data(bsp.bsp_magic);
+        auto const faces    = material.indices(*bsp.mesh).data(bsp.bsp_magic);
+        if(vertices.has_error() || faces.has_error() || vertices.value().empty() || faces.value().empty())
+            return {};
+        if(blam::from_le(material.pc.type) != blam::vert::vertex_type_t::sbsp_gx_vertex)
+        {
+            cWarning("gx: structure without GX vertices, was the map transcoded?");
+            return {};
+        }
+        return upload<bsp_vertex>(
+            {reinterpret_cast<bsp_vertex const*>(vertices.value().data()),
+             vertices.value().size_bytes() / sizeof(bsp_vertex)},
+            {reinterpret_cast<u16 const*>(faces.value().data()), faces.value().size() * 3});
+    });
 }
 
 std::optional<geometry_store::source_t> geometry_store::source(
@@ -127,39 +186,34 @@ std::optional<geometry_store::source_t> geometry_store::source(
 
 mesh_t const& geometry_store::model(ModelCache<halo_version>& cache, blam::mod2::part const& part)
 {
-    auto [it, added] = m_models.try_emplace(&part);
-    if(added)
-        if(auto const from = source(cache, part))
-            it->second = upload<model_vertex>(from->vertices, from->strip);
-    it->second.used = m_frame;
-    return it->second;
+    return find_or_make(m_models, &part, [&]() -> mesh_t {
+        auto const from = source(cache, part);
+        return from ? upload<model_vertex>(from->vertices, from->strip) : mesh_t{};
+    });
 }
 
 skinned_mesh_t const& geometry_store::skinned(ModelCache<halo_version>& cache, blam::mod2::part const& part)
 {
-    auto [it, added] = m_skinned.try_emplace(&part);
-    it->second.used  = m_frame;
-    if(!added)
-        return it->second;
-    auto const from = source(cache, part);
-    if(!from)
-        return it->second;
-    for(auto& batch : gx_skin::split(
-            std::vector<model_vertex>(from->vertices.begin(), from->vertices.end()),
-            std::vector<u16>(from->strip.begin(), from->strip.end())))
-        it->second.batches.push_back({
-            .mesh = upload<skinned_vertex>(
-                {batch.verts.data(), batch.verts.size()}, {batch.triangles.data(), batch.triangles.size()}),
-            .keys = std::move(batch.keys),
-        });
-    return it->second;
+    return find_or_make(m_skinned, &part, [&] {
+        skinned_mesh_t out;
+        if(auto const from = source(cache, part))
+            gx_skin::split_each(
+                from->vertices, from->strip,
+                [&](size_t count, auto const& fill, auto const& triangles, auto const& keys) {
+                    out.batches.push_back({
+                        .mesh = upload<skinned_vertex>(count, fill, {triangles.data(), triangles.size()}),
+                        .keys = keys,
+                    });
+                });
+        return out;
+    });
 }
 
 void geometry_store::drop_unused()
 {
-    constexpr u32 idle = 8; /* frames */
+    u32 const idle = m_short ? 1 : 8; /* frames */
 
-    auto const unused = [this](auto const& entry) { return entry.second.used + idle < m_frame; };
+    auto const unused = [this, idle](auto const& entry) { return entry.second.used + idle < m_frame; };
     auto const drop   = [&](auto const& entry) {
         if(unused(entry))
             m_bytes -= entry.second.bytes;
@@ -180,6 +234,7 @@ void geometry_store::clear()
     m_structure.clear();
     m_models.clear();
     m_skinned.clear();
+    m_memory.release();
     m_bytes = 0;
 }
 

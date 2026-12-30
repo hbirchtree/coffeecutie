@@ -1,6 +1,7 @@
 #pragma once
 
 #include "caching/caching.h"
+#include "gx/block_pool.h"
 #include "selected_version.h"
 
 #define GLM_ENABLE_EXPERIMENTAL
@@ -9,6 +10,8 @@
 #include <coffee/graphics/apis/gexxo/rhi.h>
 
 #include <memory>
+#include <memory_resource>
+#include <optional>
 #include <vector>
 
 namespace gx {
@@ -60,6 +63,31 @@ struct skinned_mesh_t
     u32                  used{0};
 };
 
+/* A block for vertices and indices; what it has no room for goes elsewhere */
+struct geometry_memory final : std::pmr::memory_resource
+{
+    void hold(u32 size)
+    {
+        if(!m_pool)
+            m_pool.emplace(size);
+    }
+    /* Once nothing is in it */
+    void release()
+    {
+        m_pool.reset();
+    }
+
+  private:
+    void* do_allocate(size_t bytes, size_t align) override;
+    void  do_deallocate(void* block, size_t bytes, size_t align) override;
+    bool  do_is_equal(std::pmr::memory_resource const& other) const noexcept override
+    {
+        return this == &other;
+    }
+
+    std::optional<block_pool_t> m_pool;
+};
+
 /* What has been drawn of the map so far, copied when it is first seen */
 struct geometry_store
 {
@@ -72,9 +100,20 @@ struct geometry_store
     mesh_t const& model(ModelCache<halo_version>& cache, blam::mod2::part const& part);
     skinned_mesh_t const& skinned(ModelCache<halo_version>& cache, blam::mod2::part const& part);
 
+    /* Takes a map's block, once */
+    void hold(u32 size)
+    {
+        m_memory.hold(size);
+    }
     void begin_frame()
     {
         m_frame++;
+        m_short = false;
+    }
+    /* Something had no room this frame: it is left out until there is */
+    bool short_of_room() const
+    {
+        return m_short;
     }
     /* What wasn't drawn for a while, once the GP is done */
     void drop_unused();
@@ -94,14 +133,23 @@ struct geometry_store
 
     static std::optional<source_t> source(ModelCache<halo_version>& cache, blam::mod2::part const& part);
 
+    /* What `make` fills in when it isn't in `made` yet, or nothing if there is no room */
+    template<typename Mesh, typename Make>
+    Mesh const& find_or_make(std::map<void const*, Mesh>& made, void const* key, Make&& make);
+
     template<typename Vertex>
     mesh_t upload(semantic::Span<Vertex const> vertices, semantic::Span<u16 const> indices);
+    /* fill() writes `count` vertices to where they stay */
+    template<typename Vertex, typename Fill>
+    mesh_t upload(size_t count, Fill&& fill, semantic::Span<u16 const> indices);
 
-    gexxo::api&                    m_api;
+    gexxo::api&                           m_api;
+    geometry_memory                       m_memory; /*!< Before what is in it */
     std::map<void const*, mesh_t>         m_structure, m_models;
     std::map<void const*, skinned_mesh_t> m_skinned;
     u32                                   m_bytes{0};
     u32                                   m_frame{0};
+    bool                                  m_short{false};
 };
 
 } // namespace gx
