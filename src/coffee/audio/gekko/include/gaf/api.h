@@ -271,6 +271,10 @@ struct api
         exponential,
     };
 
+    /* Up to so much ARAM more to keep sounds in, and none of what it had
+     * before: give 0 to have it back for a new map. Stops short of 5 MiB */
+    void lend_aram(u32 bytes);
+
     void set_distance_model(distance_model_t model, bool clamped = false);
 
     /* The TV's stereo is all there is */

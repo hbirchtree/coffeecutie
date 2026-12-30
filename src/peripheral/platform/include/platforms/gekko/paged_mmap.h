@@ -1200,11 +1200,16 @@ inline u32 aram_free()
     return detail::g_aram.free_bytes();
 }
 
-/* A part of ARAM for something other than maps, for good; 0 if it's full */
+/* A part of ARAM for something other than maps; 0 if there is none so big */
 inline u32 aram_take(u32 size)
 {
     detail::ensure_init();
     return detail::g_aram.alloc(detail::align_up(size));
+}
+
+inline void aram_give_back(u32 at, u32 size)
+{
+    detail::g_aram.free(at, detail::align_up(size));
 }
 
 /* Between RAM and ARAM, 32-byte aligned; the RAM is in no cache. In parts, as
