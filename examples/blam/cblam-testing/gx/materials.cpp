@@ -266,6 +266,16 @@ Matf4 material_t::layer_t::matrix(f32 secs) const
         glm::translate(Matf4{1.f}, Vecf3{offset + Vecf2{scrolled(u), scrolled(v)}, 0.f}), Vecf3{scale, 1.f});
 }
 
+i16 material_t::counter_t::digit(f32 function, u32 place) const
+{
+    u32 n = static_cast<u32>(std::lround(std::clamp(function, 0.f, 1.f) * limit));
+    if(down)
+        n = limit - n;
+    for(; place; place--)
+        n /= 10;
+    return static_cast<i16>(n % 10);
+}
+
 std::array<std::optional<Vecf4>, 4> material_t::konst(f32 secs, std::array<f32, 4> const& functions) const
 {
     std::array<std::optional<Vecf4>, 4> out{};
@@ -321,10 +331,21 @@ material_t const& material_store::get(
         out.maps = {{.map = item.swat.base}, {.map = item.swat.reflection}, {.map = item.swat.bump}};
         break;
     case tc::schi:
-        if(auto tags = item.header->as<blam::shader::shader_chicago<halo_version>>()->maps.data(shaders.magic);
-           !tags.has_error())
-            build_layers(out, api, item.schi.maps, tags.value());
+    {
+        auto const* info = item.header->as<blam::shader::shader_chicago<halo_version>>();
+        auto const  tags = info->maps.data(shaders.magic);
+        if(tags.has_error())
+            break;
+        build_layers(out, api, item.schi.maps, tags.value());
+        if(shaders.numeric(shader) && !tags.value().empty())
+            out.counter = {
+                .digits = &static_cast<blam::tagref_t const&>(tags.value()[0].map.map),
+                .limit  = std::max<u32>(info->transparent.numeric_counter_limit, 1),
+                .down   = (static_cast<u32>(info->ex_flags) &
+                           static_cast<u32>(chicago::extra_flags::numeric_countdown_timer)) != 0,
+            };
         break;
+    }
     case tc::scex:
         if(auto tags = item.header->as<blam::shader::shader_chicago_extended<halo_version>>()->maps_4stage.data(
                shaders.magic);

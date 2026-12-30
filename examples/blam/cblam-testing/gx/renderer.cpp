@@ -3,8 +3,10 @@
 #include "caching/caching.h"
 #include "components.h"
 #include "data.h"
+#include "gx/effects.h"
 #include "gx/faults.h"
 #include "gx/geometry.h"
+#include "gx/hud.h"
 #include "gx/materials.h"
 #include "gx/textures.h"
 #include "loading/blam_files.h"
@@ -38,6 +40,8 @@ using RendererManifest = compo::SubsystemManifest<
         const BlamFiles<halo_version>,
         const BlamResources,
         const BSPCache<halo_version>,
+        const EffectScene,
+        const HudScene,
         LoadingStatus,
         ModelCache<halo_version>,
         const RenderingParameters,
@@ -47,6 +51,7 @@ using RendererManifest = compo::SubsystemManifest<
 constexpr f32 world_near = .0625f, world_far = 400.f;
 constexpr f32 sky_near = 1.f, sky_far = 20000.f;
 constexpr f32 fp_near = .01f, fp_far = 10.f;
+constexpr u32 cover_frames = 150;
 constexpr f32 fp_depth = .05f; /*!< The nearest slice of depth, which first person draws in */
 
 GXColor to_gx(Vecf3 const& c)
@@ -100,6 +105,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     Renderer()
         : geometry(api)
         , programs(api)
+        , quads(api)
     {
         this->priority = 3072;
         api.load({});
@@ -107,6 +113,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         target = api.default_rendertarget();
         gx_sotr::load_swap_table();
     }
+        quads_t::load_swap_tables();
 
     bool main_thread_only() const override
     {
@@ -122,6 +129,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         BspReference const* structure{nullptr};
         DrawState const*    draw{nullptr};
         Model const*        model{nullptr};
+        SubModel const*     sub{nullptr};
         blam::mod2::part const* part{nullptr};
         u32                 pose{~0u}; /*!< Into m_poses */
     };
@@ -167,8 +175,11 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         m_fp_lens    = {.fov_y = fov, .aspect = aspect, .z_near = fp_near, .z_far = fp_far};
 
         textures.begin_frame();
+        textures.read_more();
         collect(p);
         load_lights(world);
+
+        textures.read_more();
 
         set_fog(nullptr);
         GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
@@ -182,6 +193,22 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             draw_pass(p, static_cast<Passes>(pass), m_world_lens);
         for(i32 pass = Pass_LastOpaque + 1; pass <= Pass_Max; pass++)
             draw_pass(p, static_cast<Passes>(pass), m_world_lens);
+
+        auto&       bitmaps = p.subsystem<BitmapCache<halo_version>>();
+        auto const& scene   = p.subsystem<EffectScene>();
+        /* A scene from before a map switch names the old map's bitmaps */
+        bool const                shown  = scene.generation == files.load_generation;
+        effects_t::viewer_t const viewer{.view = m_view, .eye = m_eye, .fov_y = fov, .aspect = aspect};
+        if(shown)
+        {
+            effects.build(quads, scene, bitmaps, textures, viewer, false);
+            quads.flush({
+                .view  = &m_view,
+                .lens  = m_world_lens,
+                .depth = true,
+                .fog   = [this](quads_t::kind_t kind) { fog_effects(kind); },
+            });
+        }
         set_fog(nullptr);
 
         if(!cam->cinematic && !cam->scoped)
@@ -189,7 +216,30 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             gexxo::detail::depth_range(0.f, fp_depth);
             for(i32 pass = Pass_FP_Opaque; pass <= Pass_LastFP; pass++)
                 draw_pass(p, static_cast<Passes>(pass), m_fp_lens);
+            if(shown)
+            {
+                effects.build(quads, scene, bitmaps, textures, viewer, true);
+                quads.flush({.view = &m_view, .lens = m_fp_lens, .depth = true});
+            }
             gexxo::detail::depth_range(0.f, 1.f);
+        }
+        if(shown)
+        {
+            Matf4 const in_place(1.f);
+            effects.build_flares(quads, scene, bitmaps, textures, viewer);
+            quads.flush({.view = &in_place, .lens = m_world_lens});
+        }
+        if(auto const& overlay = p.subsystem<HudScene>(); overlay.generation == files.load_generation)
+            hud.draw(quads, overlay, files, bitmaps, textures);
+        textures.read_more();
+        /* A new map stays covered while what it starts with is read */
+        if(m_covered && m_covered++ > 2 && (!textures.waiting() || m_covered > cover_frames))
+            m_covered = 0;
+        if(m_covered)
+        {
+            quads.use(quads_t::solid, nullptr);
+            quads.add_rect({-1.f, 1.f, 1.f, -1.f}, {0, 0, 38, 255});
+            quads.flush({});
         }
 
         if(m_frame++ % 300 == 0)
@@ -208,10 +258,41 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     void forget_map()
     {
         api.drop_display_lists();
+        m_covered = 1;
         m_items.clear();
+        effects.clear();
+        hud.clear();
         geometry.clear();
         materials.clear();
         textures.clear();
+    }
+
+    /* An object whose parts are drawn; no model when it isn't seen */
+    struct object_t
+    {
+        Model const* model{nullptr};
+        u32          lod_bit{0};
+    };
+
+    object_t view_object(Proxy& p, u64 id)
+    {
+        auto const* mod = p.get<Model>(id);
+        if(!mod)
+            return {};
+        auto const& vis = p.ref<Proxy>(id).get<Visibility>();
+        /* A chase camera sees its own biped and weapon, as the death camera does */
+        auto dead = [&p](u64 entity) {
+            auto const* status = p.get<BipedStatus>(entity);
+            return status && status->dead;
+        };
+        auto const* held         = p.get<HeldObject>(id);
+        u64 const   owner        = held ? held->holder : id;
+        auto const* rider        = p.get<PlayerInfo>(owner);
+        bool const  third_person = rider && (watches_from_behind(*rider) || (dead(owner) && clear_of_body(p, owner)));
+        auto const* attached     = p.get<Attachment>(id);
+        if((attached && dead(attached->parent)) || (held && !held->shown) || !vis.visible_for(0, false, third_person))
+            return {};
+        return {mod, 1u << mod->lod_resolve(vis.lod_for(0))};
     }
 
     /* What the first player sees, as LegacyMeshRenderer chooses it */
@@ -234,29 +315,18 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             });
         }
 
-        auto& models = p.subsystem<ModelCache<halo_version>>();
+        auto&    models = p.subsystem<ModelCache<halo_version>>();
+        object_t object;
+        u64      last = ~0ull;
         for(auto ent : p.select<SubModel, DrawState>())
         {
             auto const& [sm, draw] = ent.components();
             if(pass_is_postprocess(draw.current_pass) || draw.draw.data.empty() || !sm.shader.valid())
                 continue;
-            auto const* mod = p.get<Model>(sm.parent);
-            if(!mod)
-                continue;
-            auto const& vis = p.ref<Proxy>(sm.parent).get<Visibility>();
-            /* A chase camera sees its own biped and weapon, as the death camera does */
-            auto dead = [&p](u64 entity) {
-                auto const* status = p.get<BipedStatus>(entity);
-                return status && status->dead;
-            };
-            auto const* held         = p.get<HeldObject>(sm.parent);
-            u64 const   owner        = held ? held->holder : sm.parent;
-            auto const* rider        = p.get<PlayerInfo>(owner);
-            bool const  third_person = rider && (watches_from_behind(*rider) || (dead(owner) && clear_of_body(p, owner)));
-            auto const* attached     = p.get<Attachment>(sm.parent);
-            if((attached && dead(attached->parent)) || (held && !held->shown) ||
-               !vis.visible_for(0, false, third_person) || !sm.shown(*mod) ||
-               !((sm.lod_mask >> mod->lod_resolve(vis.lod_for(0))) & 1))
+            if(std::exchange(last, sm.parent) != sm.parent)
+                object = view_object(p, sm.parent);
+            auto const* mod = object.model;
+            if(!mod || !sm.shown(*mod) || !(sm.lod_mask & object.lod_bit))
                 continue;
             auto const item = models.find(sm.model.valid() ? sm.model : mod->model);
             u32 const  part = draw.draw.data.front().elements.offset;
@@ -268,6 +338,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
                 .distance = glm::distance(mod->position, m_eye),
                 .draw     = &draw,
                 .model    = mod,
+                .sub      = &sm,
                 .part     = item->second.mesh.sub[part].header,
                 .pose     = pose(p, models, sm.parent, *mod),
             });
@@ -347,6 +418,23 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             GX_SetFog(GX_FOG_NONE, 0.f, 1.f, world_near, world_far, GXColor{0, 0, 0, 255});
     }
 
+    /* Toward the colour that leaves what is behind as it is */
+    void fog_effects(quads_t::kind_t kind)
+    {
+        if(!m_fog.on)
+            return;
+        switch(kind)
+        {
+        case quads_t::multiply:
+        case quads_t::double_multiply:
+            return apply_fog(Vecf3{1.f});
+        case quads_t::add:
+            return apply_fog(Vecf3{0.f});
+        default:
+            return apply_fog(m_fog.color);
+        }
+    }
+
     void draw_pass(Proxy& p, Passes pass, lens_t const& lens)
     {
         auto const begin = std::lower_bound(
@@ -360,6 +448,23 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             draw_item(p, *it, lens, blend);
         if(m_fog.on && blend.additive)
             apply_fog(m_fog.color);
+    }
+
+    /* Of the parts sharing a counter's shader, the later ones show the lower
+     * digits */
+    static u32 numeric_place(Proxy& p, item_t const& item)
+    {
+        u32  place = 0;
+        bool after = false;
+        for(auto const& part : item.model->parts)
+        {
+            auto const* other = p.get<SubModel>(part.id());
+            if(other == item.sub)
+                after = true;
+            else if(other && after && other->shader == item.sub->shader)
+                place++;
+        }
+        return place;
     }
 
     /* Fills in the program and textures; false when there is nothing to show */
@@ -412,7 +517,12 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         case material_t::combiners: {
             for(u32 i = 0; i < mat.maps.size(); i++)
             {
-                texture_ptr const map = textures.get(bitmaps, mat.maps[i].map);
+                auto id = mat.maps[i].map;
+                if(i == 0 && mat.counter.digits && item.model && item.model->object_function[0] >= 0.f)
+                    id = bitmaps.resolve(
+                        *mat.counter.digits,
+                        mat.counter.digit(item.model->object_function[0], numeric_place(p, item)));
+                texture_ptr const map = textures.get(bitmaps, id);
                 if(!map)
                     return false;
                 bind(map, i, i, 0);
@@ -532,6 +642,9 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     geometry_store                         geometry;
     material_store                         materials;
     programs_t                             programs;
+    quads_t                                quads;
+    effects_t                              effects;
+    hud_t                                  hud;
 
     std::vector<item_t>                               m_items;
     std::vector<std::vector<Matf4>>                   m_poses;
@@ -545,6 +658,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     fog_t                                             m_fog;
     f32                                               m_secs{0.f};
     u32                                               m_generation{0};
+    u32                                               m_covered{1}; /*!< Frames so far, 0 when it is over */
     u32                                               m_frame{0};
 };
 

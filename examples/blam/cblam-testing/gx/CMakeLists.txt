@@ -12,7 +12,10 @@ coffee_application(
     main.cpp
     map_window.cpp
     geometry.cpp
+    effects.cpp
+    hud.cpp
     materials.cpp
+    quads.cpp
     renderer.cpp
     textures.cpp
     resources.cpp

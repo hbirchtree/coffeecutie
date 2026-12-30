@@ -49,11 +49,23 @@ struct material_t
         blam::shader::animation_src      source{};
     };
 
+    /* A gun's rounds: its first map's frames are digits */
+    struct counter_t
+    {
+        blam::tagref_t const* digits{nullptr};
+        u32                   limit{1};
+        bool                  down{false};
+
+        /* place: 0 for the ones */
+        i16 digit(f32 function, u32 place) const;
+    };
+
     kind_t                               kind{none};
     std::shared_ptr<gexxo::program_t>    program; /*!< layers and combiners */
     std::vector<layer_t>                 maps;    /*!< environment: base, detail; model: base */
     std::vector<constants_t>             constants;
     std::vector<gx_sotr::konst_recipe_t> recipes;
+    counter_t                            counter;
 
     /* The TEV's constants at a time; functions are the object's, as sources name them */
     std::array<std::optional<Vecf4>, 4> konst(f32 secs, std::array<f32, 4> const& functions) const;
