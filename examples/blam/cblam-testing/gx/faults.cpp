@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <malloc.h>
 
+#include <ogc/lwp.h>
 #include <ogc/system.h>
 #include <tuxedo/ppc/context.h>
 #include <tuxedo/ppc/exception.h>
@@ -42,13 +43,15 @@ extern "C" {
 static PPCExcptPanicFn g_panic;
 
 constexpr unsigned cushion = 192 * 1024;
-static std::atomic<void*> g_cushion;
+static std::atomic<void*>    g_cushion;
+static std::function<bool()> g_give_up;
+static lwp_t                 g_main;
 
 /* What operator new calls when it finds no room, before it tries again */
 static void give_cushion()
 {
     auto* block = g_cushion.exchange(nullptr);
-    if(!block)
+    if(!block && !(g_give_up && LWP_GetSelf() == g_main && g_give_up()))
         throw std::bad_alloc();
     free(block);
     fmt::print("memory: {} KiB free and none that fits, for", gx::free_memory() / 1024);
@@ -76,6 +79,12 @@ bool hold_cushion()
     if(!g_cushion)
         g_cushion = malloc(cushion);
     return g_cushion;
+}
+
+void on_no_room(std::function<bool()> give_up)
+{
+    g_main    = LWP_GetSelf();
+    g_give_up = std::move(give_up);
 }
 
 static unsigned largest_piece()

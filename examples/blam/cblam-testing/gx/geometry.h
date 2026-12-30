@@ -66,10 +66,10 @@ struct skinned_mesh_t
 /* A block for vertices and indices; what it has no room for goes elsewhere */
 struct geometry_memory final : std::pmr::memory_resource
 {
-    void hold(u32 size)
+    void hold(u32 size);
+    bool held() const
     {
-        if(!m_pool)
-            m_pool.emplace(size);
+        return m_pool.has_value();
     }
     /* Once nothing is in it */
     void release()
@@ -104,6 +104,10 @@ struct geometry_store
     void hold(u32 size)
     {
         m_memory.hold(size);
+    }
+    bool held() const
+    {
+        return m_memory.held();
     }
     void begin_frame()
     {

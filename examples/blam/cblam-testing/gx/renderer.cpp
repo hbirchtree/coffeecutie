@@ -123,6 +123,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         target = api.default_rendertarget();
         gx_sotr::load_swap_table();
         quads_t::load_swap_tables();
+        on_no_room([this] { return give_up_geometry(); });
     }
 
     bool main_thread_only() const override
@@ -184,7 +185,12 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         m_sky_lens   = {.fov_y = fov, .aspect = aspect, .z_near = sky_near, .z_far = sky_far};
         m_fp_lens    = {.fov_y = fov, .aspect = aspect, .z_near = fp_near, .z_far = fp_far};
 
-        geometry.hold(geometry_block);
+        if(!geometry.held())
+        {
+            hold_cushion();
+            geometry.hold(m_block);
+        }
+        m_drawing = true;
         textures.hold(free_memory(), map_needs);
         if(textures.short_of_room())
         {
@@ -302,16 +308,32 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
                 "gx: {} items, geometry {} KiB, {} textures {} KiB", m_items.size(), geometry.bytes() / 1024,
                 textures.count(), textures.bytes() / 1024);
         }
+        m_drawing = false;
     }
 
     void end_restricted(Proxy&, time_point const&)
     {
     }
 
+    /* Between frames: the game has no room, and what is drawn can be copied
+     * again. Less of it is kept from then on */
+    bool give_up_geometry()
+    {
+        if(m_drawing || !geometry.held())
+            return false;
+        GX_DrawDone();
+        api.drop_display_lists();
+        geometry.clear();
+        m_block = std::max(m_block - geometry_block / 4, geometry_block / 4);
+        cDebug("gx: geometry given up, {} KiB free", free_memory() / 1024);
+        return true;
+    }
+
     void forget_map()
     {
         api.drop_display_lists();
         m_covered = 1;
+        m_block   = geometry_block;
         m_items.clear();
         effects.clear();
         hud.clear();
@@ -724,6 +746,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     bool                                              m_slow{false};
     u32 m_card_errors = 0;
     u32                                               m_frame{0};
+    u32                                               m_block{geometry_block};
+    bool                                              m_drawing{false};
 };
 
 void alloc_renderer(compo::EntityContainer& e)

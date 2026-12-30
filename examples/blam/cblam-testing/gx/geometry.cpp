@@ -71,6 +71,15 @@ void describe(gexxo::vertex_array_t& out, skinned_vertex const*)
 
 /* What the game may ask for between two frames */
 constexpr u32 play_needs = 1024 * 1024;
+constexpr u32 least_block = 256 * 1024;
+
+void geometry_memory::hold(u32 size)
+{
+    /* As much of it as there is a piece for */
+    for(; !m_pool && size >= least_block; size -= least_block)
+        if(!m_pool.emplace(size).size())
+            m_pool.reset();
+}
 
 void* geometry_memory::do_allocate(size_t bytes, size_t align)
 {
