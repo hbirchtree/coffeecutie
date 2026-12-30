@@ -19,7 +19,7 @@
  *
  */
 
-#if defined(COFFEE_EMSCRIPTEN)
+#if defined(COFFEE_EMSCRIPTEN) || defined(COFFEE_GEKKO)
 #define COFFEE_NO_TLS
 #endif
 
@@ -29,7 +29,8 @@
  * #define COFFEE_XCODE_NO_TLS
  */
 
-#if defined(COFFEE_EMSCRIPTEN) || defined(COFFEE_RASPBERRYPI)
+#if defined(COFFEE_EMSCRIPTEN) || defined(COFFEE_RASPBERRYPI) || \
+    defined(COFFEE_GEKKO)
 /* In this case, it doesn't exist at all, with no fallback */
 #define thread_local
 #elif (defined(COFFEE_APPLE) && defined(COFFEE_XCODE_NO_TLS))
