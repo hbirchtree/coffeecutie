@@ -2,6 +2,7 @@
 
 #include <peripherals/libc/types.h>
 
+#include <list>
 #include <map>
 
 namespace gx {
@@ -37,6 +38,23 @@ struct block_pool_t
     u8*                m_base;
     u32                m_size;
     std::map<u32, u32> m_holes; /*!< Size by offset */
+};
+
+/* `size` bytes, in several blocks when no hole in memory is that large */
+struct block_pools_t
+{
+    block_pools_t(u32 size, u32 least_block);
+
+    u8*  alloc(u32 bytes);
+    void free(u8* block, u32 bytes);
+    u32  size() const
+    {
+        return m_size;
+    }
+
+  private:
+    std::list<block_pool_t> m_blocks;
+    u32                     m_size{0};
 };
 
 } // namespace gx

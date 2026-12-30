@@ -37,7 +37,7 @@ struct texture_store
     {
         return m_job || !m_queue.empty();
     }
-    /* Takes a map's block, once: of the `have` free all but what the `game` needs */
+    /* Takes a map's share, once: of the `have` free all but what the `game` needs */
     void hold(u32 have, u32 game);
     /* When some found no room though all are in use: drops every one, to be
      * read a size smaller. After the GP is done with them */
@@ -105,7 +105,7 @@ struct texture_store
     bool next_job();
     void finish_job(bool ok);
 
-    std::shared_ptr<block_pool_t>         m_pool; /*!< Kept by each texture too */
+    std::shared_ptr<block_pools_t>        m_pool; /*!< Kept by each texture too */
     std::map<key_t, entry_t>              m_entries;
     std::multimap<u8 const*, job_t>       m_queue; /*!< By place on the disc */
     std::optional<job_t>                  m_job;

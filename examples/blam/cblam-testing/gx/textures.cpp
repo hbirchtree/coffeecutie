@@ -15,6 +15,7 @@ using blam::bitm::format_t;
 
 constexpr u32 most        = 5 * 1024 * 1024; /*!< Held at once */
 constexpr u32 least       = 5 * 1024 * 1024 / 4;
+constexpr u32 least_block = 256 * 1024;
 constexpr u32 max_side    = 256; /*!< Larger levels are left in the map */
 constexpr u32 max_raw     = 128; /*!< The same, when they weren't compressed */
 constexpr u32 most_smaller = 3; /*!< Halvings of the largest level that is read */
@@ -129,7 +130,7 @@ bool texture_store::make_room(u32 bytes)
 void texture_store::hold(u32 have, u32 game)
 {
     if(!m_pool)
-        m_pool = std::make_shared<block_pool_t>(std::clamp(have > game ? have - game : 0, least, most));
+        m_pool = std::make_shared<block_pools_t>(std::clamp(have > game ? have - game : 0, least, most), least_block);
 }
 
 /* The longest unused make way; none are left to if this fails */

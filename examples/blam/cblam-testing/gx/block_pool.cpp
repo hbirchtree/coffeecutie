@@ -1,5 +1,6 @@
 #include "gx/block_pool.h"
 
+#include <algorithm>
 #include <iterator>
 
 #include <malloc.h>
@@ -51,6 +52,36 @@ void block_pool_t::free(u8* block, u32 bytes)
             last->second += it->second;
             m_holes.erase(it);
         }
+}
+
+block_pools_t::block_pools_t(u32 size, u32 least_block)
+{
+    for(u32 want = size; want >= least_block && m_size + least_block <= size;)
+    {
+        want = std::min(want, size - m_size);
+        if(u32 const got = m_blocks.emplace_back(want).size())
+        {
+            m_size += got;
+            continue;
+        }
+        m_blocks.pop_back();
+        want -= least_block;
+    }
+}
+
+u8* block_pools_t::alloc(u32 bytes)
+{
+    for(auto& block : m_blocks)
+        if(auto* out = block.alloc(bytes))
+            return out;
+    return nullptr;
+}
+
+void block_pools_t::free(u8* block, u32 bytes)
+{
+    for(auto& from : m_blocks)
+        if(from.holds(block))
+            return from.free(block, bytes);
 }
 
 } // namespace gx
