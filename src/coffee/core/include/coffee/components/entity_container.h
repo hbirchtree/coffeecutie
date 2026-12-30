@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <unordered_map>
 
 #include <coffee/components/scheduling.h>
@@ -233,6 +234,7 @@ struct EntityContainer : stl_types::non_copy
         entities.clear();
         subsystems.clear();
         components.clear();
+        component_slots = {};
     }
 
     /*!
@@ -406,6 +408,10 @@ struct EntityContainer : stl_types::non_copy
         using container_t = ComponentContainer<ComponentType>;
 
         const type_hash type_id = type_hash_v<ComponentType>();
+
+        auto const& near = component_slot(type_id);
+        if(near.container && near.type == type_id)
+            return *convenience::registered_cast<container_t>(near.container);
 
         auto it = components.find(type_id);
 
@@ -599,6 +605,20 @@ struct EntityContainer : stl_types::non_copy
         std::string_view  hook_name);
 
   private:
+    /*! Containers by a few bits of their type's hash, as every component
+     * read asks for one; where two share a slot the first has it */
+    struct component_slot_t
+    {
+        type_hash               type{0};
+        ComponentContainerBase* container{nullptr};
+    };
+    std::array<component_slot_t, 256> component_slots{};
+
+    component_slot_t& component_slot(type_hash type)
+    {
+        return component_slots[(type ^ (type >> 8)) % component_slots.size()];
+    }
+
     u64                 entity_counter; /*!< For enumerating entities */
     std::vector<Entity> entities;
 
