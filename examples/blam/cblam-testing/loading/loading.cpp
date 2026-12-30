@@ -729,6 +729,9 @@ struct ResourceLoader
         compo::EntityRecipe trigger_obj = shared_recipes::trigger_volume;
 
         debug_markers.map(debug_axes_verts, debug_axes_colors);
+        /* Nothing draws them there, and they are half a MiB of entities */
+        if constexpr(compile_info::platform::is_gekko)
+            return;
 
         auto trigger_vols = scenario->trigger_volumes.data(magic).value();
         for(blam::scn::trigger_volume const& trigger : trigger_vols)
