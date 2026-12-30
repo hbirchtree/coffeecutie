@@ -2698,7 +2698,7 @@ struct EffectSystem
                                  ? flashlight_flare_scale
                                  : 1.f,
                 });
-        structure_flares(p, viewers.front().eye, sources);
+        structure_flares(p, viewers, sources);
         scope_glints(p, sources);
 
         auto& physics = p.template subsystem<PhysicsBus>();
@@ -2893,9 +2893,23 @@ struct EffectSystem
         return out;
     }
 
-    /* The section's flare markers, and the sun of the sky above the eye */
-    void structure_flares(Proxy& p, Vecf3 const& eye, std::vector<flare_source_t>& out)
+    /* A flare off screen or too far to see matters only while it fades out */
+    bool flare_shows(std::vector<viewer_t> const& viewers, flare_source_t const& src) const
     {
+        for(auto const& v : viewers)
+            if(on_screen(v.view, src) &&
+               (src.tag->far_fade_distance <= src.tag->near_fade_distance ||
+                glm::distance(v.eye, src.position) < src.tag->far_fade_distance))
+                return true;
+        auto const it = m_flare_seen.find(src.key);
+        return it != m_flare_seen.end() &&
+               std::ranges::any_of(it->second.visibility, [](f32 v) { return v > .002f; });
+    }
+
+    /* The section's flare markers, and the sun of the sky above the eye */
+    void structure_flares(Proxy& p, std::vector<viewer_t> const& viewers, std::vector<flare_source_t>& out)
+    {
+        Vecf3 const& eye = viewers.front().eye;
         auto const& cache = p.template subsystem<BSPCache<halo_version>>();
         BSPItem const* bsp = nullptr;
         for(auto const& [id, candidate] : cache.m_cache)
@@ -2922,12 +2936,14 @@ struct EffectSystem
                 auto const* lens = lenses[m.lens_flare];
                 if(!lens)
                     continue;
-                out.push_back({
+                flare_source_t const source{
                     .tag       = lens,
                     .position  = m.position,
                     .direction = Vecf3(m.direction[0], m.direction[1], m.direction[2]) / 127.f,
                     .key       = (1ull << 62) | (u64(bsp->section_idx) << 20) | i,
-                });
+                };
+                if(flare_shows(viewers, source))
+                    out.push_back(source);
             }
 
         auto cluster = bsp->find_cluster_tree(eye);
