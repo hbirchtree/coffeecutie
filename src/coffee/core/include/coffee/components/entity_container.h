@@ -20,7 +20,19 @@ using hash_type = declmemtype(&std::type_info::hash_code);
 template<typename T>
 FORCEDINLINE hash_type type_hash_v()
 {
-    return typeid(T).hash_code();
+    /* Hashes the type's name, on some platforms on every call */
+    static hash_type const hash = typeid(T).hash_code();
+    return hash;
+}
+
+/*! For what was registered as a T, so there is nothing to check */
+template<typename T, typename Base>
+FORCEDINLINE T* registered_cast(Base* base)
+{
+    if constexpr(requires { static_cast<T*>(base); })
+        return static_cast<T*>(base);
+    else
+        return dynamic_cast<T*>(base);
 }
 
 } // namespace convenience
@@ -261,7 +273,7 @@ struct EntityContainer : stl_types::non_copy
     template<typename OutputType>
     void register_subsystem(std::unique_ptr<typename OutputType::type>&& sys)
     {
-        static const type_hash type_id = typeid(OutputType).hash_code();
+        const type_hash type_id = type_hash_v<OutputType>();
 
         if(subsystems.find(type_id) != subsystems.end())
             throw implementation_error(
@@ -307,7 +319,7 @@ struct EntityContainer : stl_types::non_copy
     template<typename T>
     inline void add_component(u64 entity_id)
     {
-        add_component(entity_id, typeid(T).hash_code());
+        add_component(entity_id, type_hash_v<T>());
     }
 
     /*
@@ -373,7 +385,7 @@ struct EntityContainer : stl_types::non_copy
     template<is_component_tag ComponentType>
     typename ComponentType::type& container_cast()
     {
-        const type_hash type_id = typeid(ComponentType).hash_code();
+        const type_hash type_id = type_hash_v<ComponentType>();
 
         auto it = components.find(type_id);
 
@@ -393,27 +405,28 @@ struct EntityContainer : stl_types::non_copy
     {
         using container_t = ComponentContainer<ComponentType>;
 
-        const type_hash type_id = typeid(ComponentType).hash_code();
+        const type_hash type_id = type_hash_v<ComponentType>();
 
         auto it = components.find(type_id);
 
         if(it == components.end())
             ThrowNotFound<ComponentType>("component not found: ");
 
-        return *C_DCAST<container_t>(it->second.get());
+        return *convenience::registered_cast<container_t>(it->second.get());
     }
 
     template<is_subsystem SubsystemType>
     typename SubsystemType::type& subsystem_cast()
     {
-        const type_hash type_id = typeid(SubsystemType).hash_code();
+        const type_hash type_id = type_hash_v<SubsystemType>();
 
         auto it = subsystems.find(type_id);
 
         if(it == subsystems.end())
             ThrowNotFound<SubsystemType>("subsystem not found: ");
 
-        auto ptr = C_DCAST<typename SubsystemType::type>(it->second.get());
+        auto ptr = convenience::registered_cast<typename SubsystemType::type>(
+            it->second.get());
 
         if(ptr)
             return *ptr;
@@ -424,7 +437,7 @@ struct EntityContainer : stl_types::non_copy
     template<is_tag_type TagType>
     SubsystemBase& subsystem()
     {
-        const type_hash type_id = typeid(TagType).hash_code();
+        const type_hash type_id = type_hash_v<TagType>();
 
         auto it = subsystems.find(type_id);
 
@@ -437,7 +450,7 @@ struct EntityContainer : stl_types::non_copy
     template<is_tag_type Service>
     typename Service::type* service()
     {
-        const type_hash type_id = typeid(Service).hash_code();
+        const type_hash type_id = type_hash_v<Service>();
         auto            it      = services.find(type_id);
 
         if(it == services.end())
@@ -453,7 +466,7 @@ struct EntityContainer : stl_types::non_copy
     template<is_tag_type Service>
     typename Service::type* replace_service(SubsystemBase* subsystem)
     {
-        auto& slot     = services[typeid(Service).hash_code()];
+        auto& slot     = services[type_hash_v<Service>()];
         auto* previous = slot ? C_DCAST<typename Service::type>(slot) : nullptr;
         slot           = subsystem;
         return previous;
