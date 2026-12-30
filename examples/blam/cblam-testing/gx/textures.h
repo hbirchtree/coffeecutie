@@ -81,6 +81,8 @@ struct texture_store
         u8                   format{0}, levels{0};
         blam::bitm::format_t raw{};
         bool                 tiled{true}, swizzled{false};
+        /* With no smaller level to read, made less of once it is read */
+        bool                 packed{false}, halved{false};
     };
 
     struct job_t

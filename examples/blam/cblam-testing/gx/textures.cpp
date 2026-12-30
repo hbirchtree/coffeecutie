@@ -1,5 +1,7 @@
 #include "gx/textures.h"
 
+#include "gx/pack.h"
+
 #include <coffee/core/CDebug>
 #include <malloc.h>
 #include <ogc/cache.h>
@@ -16,7 +18,7 @@ constexpr u32 least       = 5 * 1024 * 1024 / 4;
 constexpr u32 max_side    = 256; /*!< Larger levels are left in the map */
 constexpr u32 max_raw     = 128; /*!< The same, when they weren't compressed */
 constexpr u32 most_smaller = 3; /*!< Halvings of the largest level that is read */
-constexpr u32 retry_after = 120; /*!< Frames */
+constexpr u32 retry_after = 20;  /*!< Frames */
 constexpr u32 spare       = 96;  /*!< Bytes past an image, as its read starts and ends on whole lines */
 constexpr u32 card_bytes  = 16 * 1024; /*!< At a time off a card, which is waited for */
 
@@ -199,6 +201,20 @@ std::optional<texture_store::plan_t> texture_store::plan(blam::bitm::image_t con
     out.levels = static_cast<u8>(lod);
     out.size   = total - out.skip;
     out.bytes  = (out.size + spare + 31) & ~31u;
+    if(smaller && !lod && !(w % 16) && !(h % 16) && out.size == level_bytes(*fmt, w, h))
+    {
+        out.packed = fmt->format == GX_TF_RGB565;
+        out.halved = fmt->format == GX_TF_CMPR && std::max(w, h) > max_side;
+        if(out.packed || out.halved)
+            out.bytes = out.size / 4;
+        if(out.packed)
+            out.format = GX_TF_CMPR;
+        if(out.halved)
+        {
+            out.w /= 2;
+            out.h /= 2;
+        }
+    }
     return out;
 }
 
@@ -329,6 +345,15 @@ void texture_store::finish_job(bool ok)
         if(job.pad)
             std::memmove(job.into, job.into + job.pad, plan.size);
         tiled = std::exchange(job.into, nullptr);
+        if(plan.packed)
+            pack_lightmap(tiled, plan.w, plan.h);
+        if(plan.halved)
+            halve_cmpr(tiled, plan.w * 2, plan.h * 2);
+        if(plan.packed || plan.halved)
+        {
+            m_pool->free(tiled + plan.bytes, read - plan.bytes);
+            held = plan.bytes;
+        }
     } else if(ok)
     {
         u8 const*       source = job.into + job.pad;
@@ -352,7 +377,7 @@ void texture_store::finish_job(bool ok)
         out.retry_at = m_frame + retry_after;
         return;
     }
-    DCFlushRange(tiled, plan.tiled ? plan.size : plan.bytes);
+    DCFlushRange(tiled, std::min(held, std::max(plan.size, plan.bytes)));
     out.texture = texture_ptr(
         new gexxo::texture_t(gexxo::textures::type::d2, typing::pixels::PixDesc{}, 1),
         [pool = m_pool, tiled, held](gexxo::texture_t* texture) {

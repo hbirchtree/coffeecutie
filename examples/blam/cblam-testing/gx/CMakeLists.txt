@@ -19,6 +19,7 @@ coffee_application(
     identity.cpp
     menu.cpp
     materials.cpp
+    pack.cpp
     quads.cpp
     renderer.cpp
     textures.cpp
