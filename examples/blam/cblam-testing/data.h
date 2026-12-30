@@ -54,7 +54,8 @@ struct BlamData
 };
 
 namespace const_config {
-const bool supports_splitscreen = !compile_info::platform::is_emscripten;
+const bool supports_splitscreen =
+    !compile_info::platform::is_emscripten && !compile_info::platform::is_gekko;
 }
 
 struct BlamResources : compo::SubsystemBase
