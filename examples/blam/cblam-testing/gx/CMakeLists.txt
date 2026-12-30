@@ -21,6 +21,7 @@ coffee_application(
     textures.cpp
     resources.cpp
     faults.cpp
+    sqrt.cpp
     ${GAME}/ai/actors.cpp
     ${GAME}/ai/nav_mesh.cpp
     ${GAME}/ai/takeover.cpp
@@ -77,3 +78,6 @@ target_compile_options(BlamGraphicsGX PRIVATE -Os -ffunction-sections -fdata-sec
 target_include_directories(BlamGraphicsGX SYSTEM PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(BlamGraphicsGX PRIVATE Gexxo libogc::bba GekkoAudio GCDolBoot ${BULLET_LIBRARIES})
 target_link_options(BlamGraphicsGX PRIVATE -Wl,--gc-sections -Wl,--wrap=__cxa_throw -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/BlamGraphicsGX.ld.txt)
+# Linked at a fixed address, so what's global needs no table to be found through
+set_target_properties(BlamGraphicsGX PROPERTIES POSITION_INDEPENDENT_CODE OFF)
+set_source_files_properties(sqrt.cpp PROPERTIES COMPILE_OPTIONS "-O2")
