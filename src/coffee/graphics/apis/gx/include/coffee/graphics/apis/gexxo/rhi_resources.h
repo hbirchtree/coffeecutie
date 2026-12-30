@@ -1058,6 +1058,7 @@ using typing::vector_types::Veci4;
 struct cull_state
 {
     bool front_face{true};
+    bool none{false}; // both sides are drawn
 };
 
 struct blend_state
@@ -1066,6 +1067,7 @@ struct blend_state
     bool multiply{false};
     bool maximum{false};
     bool opaque{false}; // no blending, alpha is ignored
+    bool premultiplied{false};
 };
 
 struct depth_state

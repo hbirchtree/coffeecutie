@@ -259,7 +259,10 @@ inline void iterate_arrays(
 
 inline void apply_state(cull_state const& state)
 {
-    GX_SetCullMode(state.front_face ? GX_CULL_FRONT : GX_CULL_BACK);
+    GX_SetCullMode(
+        state.none         ? GX_CULL_NONE
+        : state.front_face ? GX_CULL_FRONT
+                           : GX_CULL_BACK);
 }
 
 inline void apply_state(blend_state const& state)
@@ -270,6 +273,8 @@ inline void apply_state(blend_state const& state)
         GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_NONE);
     else if(state.multiply)
         GX_SetBlendMode(GX_BM_BLEND, GX_BL_DSTCLR, GX_BL_INVSRCALPHA, GX_NONE);
+    else if(state.premultiplied)
+        GX_SetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_INVSRCALPHA, GX_NONE);
     else
         GX_SetBlendMode(
             GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_NONE);
