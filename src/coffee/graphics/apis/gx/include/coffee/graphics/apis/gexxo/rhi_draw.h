@@ -619,24 +619,23 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
         u32 cap = count * per_vert + 64;
         cap     = (cap + 31u) & ~31u;
 
-        void* buf = memalign(32, cap);
-        if(!buf)
-            return std::make_tuple(
-                error::failed, std::string_view{"display list alloc failed"});
+        if(void* buf = memalign(32, cap))
+        {
+            // The list is written past the cache; stale lines would land on it
+            // later
+            DCInvalidateRange(buf, cap);
+            GX_BeginDispList(buf, cap);
+            GX_Begin(detail::prim_to_gx(cmd.call.mode), GX_VTXFMT0, count);
+            if(cmd.call.indexed)
+                detail::iterate_indices(data, vao);
+            else
+                detail::iterate_arrays(data, vao);
+            GX_End();
+            u32 const used = GX_EndDispList();
 
-        // The list is written past the cache; stale lines would land on it later
-        DCInvalidateRange(buf, cap);
-        GX_BeginDispList(buf, cap);
-        GX_Begin(detail::prim_to_gx(cmd.call.mode), GX_VTXFMT0, count);
-        if(cmd.call.indexed)
-            detail::iterate_indices(data, vao);
-        else
-            detail::iterate_arrays(data, vao);
-        GX_End();
-        u32 const used = GX_EndDispList();
-
-        dl_it =
-            m_display_lists.emplace(dl_key, display_list_t{buf, used}).first;
+            dl_it = m_display_lists.emplace(dl_key, display_list_t{buf, used})
+                        .first;
+        }
     }
     // None: streamed, or there's no memory to spare for recording it
     display_list_t const* dl =

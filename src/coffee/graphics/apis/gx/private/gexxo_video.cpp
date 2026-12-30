@@ -119,7 +119,7 @@ void showConsole(bool show)
 
 void gxInitialize()
 {
-    static constexpr libc_types::u32 default_fifo_size = 256 * 1024;
+    static constexpr libc_types::u32 default_fifo_size = 128 * 1024;
 
     if(!g_context)
         initialize();
