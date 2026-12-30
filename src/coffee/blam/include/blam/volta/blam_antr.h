@@ -92,10 +92,10 @@ struct compressed_quat_t
     {
         constexpr f32 scale = 1.0f / 32767.0f;
         return glm::normalize(Quatf(
-            from_le(w) * scale,
-            from_le(x) * scale,
-            from_le(y) * scale,
-            from_le(z) * scale));
+            from_le_stream(w) * scale,
+            from_le_stream(x) * scale,
+            from_le_stream(y) * scale,
+            from_le_stream(z) * scale));
     }
 };
 

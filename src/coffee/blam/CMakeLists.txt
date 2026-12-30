@@ -1,18 +1,17 @@
-# blam_bitm.cpp converts bitmaps to GL texture formats (glw) and CoreZ/Image are
-# for compression + PNG/JPG -- none needed on bare consoles, where we only parse
-# uncompressed PC maps + read raw (e.g. RGB565) pixels. Drop them there.
+# CoreZ/Image are for compression + PNG/JPG, not needed on bare consoles where
+# we only parse uncompressed maps + read raw (e.g. RGB565) pixels.
 set(BLAM_SOURCES
   private/common/dds.cpp
   private/common/texels.cpp
   private/gx/tiling.cpp
   private/volta/blam_antr_sample.cpp
+  private/volta/blam_bitm.cpp
   private/volta/blam_map.cpp
   private/volta/blam_bytecode.cpp
   private/dimeter/script_opcodes.cpp
 )
 set(BLAM_LIBS Core) # result/semantic/task_queue (got via Image transitively before)
 if(NOT (GAMECUBE OR WII))
-  list(APPEND BLAM_SOURCES private/volta/blam_bitm.cpp)
   list(APPEND BLAM_LIBS Image CoreZ GLTextureFormats)
   if(BUILD_BLAM_ELEGY)
     list(APPEND BLAM_SOURCES
@@ -45,6 +44,12 @@ if(NOT (GAMECUBE OR WII))
   if(BUILD_BLAM_ELEGY)
     target_compile_definitions(Blam PUBLIC BLAM_ELEGY=1)
   endif()
+endif()
+
+# The maps went through examples/blam/map-big-endian
+option(BLAM_NATIVE_ENDIAN_MAPS "Read tag data in the host's byte order" OFF)
+if(BLAM_NATIVE_ENDIAN_MAPS)
+  target_compile_definitions(Blam PUBLIC BLAM_NATIVE_ENDIAN_MAPS=1)
 endif()
 
 target_compile_options(Blam PUBLIC
