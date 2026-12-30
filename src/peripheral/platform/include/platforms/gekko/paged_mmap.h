@@ -191,6 +191,15 @@ inline bool g_failed      = false;
 inline u32  g_last_page   = 0; // the page of the last fault
 inline u32  g_repeats     = 0; // times in a row it was that one
 
+/* How a read() is getting on, for one that isn't waited for with poll() */
+enum class read_state_t : u8
+{
+    idle,
+    reading,
+    done,
+    failed,
+};
+
 // One read off the disc in the background, see request()
 constexpr u32        kStreamBytes    = 0x4000;
 inline dvdcmdblk     g_stream_cmd    = {};
@@ -198,6 +207,7 @@ inline u8*           g_stream_buf    = nullptr;
 inline u32           g_stream_va     = 0;
 inline u32           g_stream_len    = 0;
 inline u8*           g_stream_into   = nullptr; // a caller's buffer, not pages
+inline volatile read_state_t* g_stream_state = nullptr;
 inline volatile bool g_stream_busy   = false;
 inline volatile bool g_stream_done   = false;
 inline volatile s32  g_stream_result = 0;
@@ -730,6 +740,20 @@ inline bool page_mapped(u32 va)
     return false;
 }
 
+/* More than one thread asks for reads. False while one is already out */
+inline bool claim_drive()
+{
+    PPCIrqState const irqs = PPCIrqLockByMsr();
+    bool const        free = !g_stream_busy;
+    if(free)
+    {
+        g_stream_done = false;
+        g_stream_busy = true;
+    }
+    PPCIrqUnlockByMsr(irqs);
+    return free;
+}
+
 inline void stream_done(s32 result, dvdcmdblk*)
 {
     g_stream_result = result;
@@ -771,6 +795,14 @@ inline std::optional<u32> first_missing(mapping const& m, u32 off, u32 size)
     return std::nullopt;
 }
 
+/* Whether reads happen behind the caller's back: a card's are over by the time
+ * read() returns */
+inline bool reads_in_background(mapping const& m)
+{
+    auto const* r = detail::region_of(m);
+    return r && r->fd < 0;
+}
+
 /* Whether a request() or read() is out */
 inline bool reading()
 {
@@ -781,12 +813,12 @@ inline bool reading()
 inline bool request(mapping const& m, u32 off)
 {
     auto const* r = detail::region_of(m);
-    if(!r || detail::g_stream_busy)
+    if(!r)
         return false;
     if(!detail::g_stream_buf)
         detail::g_stream_buf =
             static_cast<u8*>(memalign(32, detail::kStreamBytes));
-    if(!detail::g_stream_buf)
+    if(!detail::g_stream_buf || !detail::claim_drive())
         return false;
     u32 const page = off & ~(detail::kPageSize - 1);
     u32 const len =
@@ -794,8 +826,6 @@ inline bool request(mapping const& m, u32 off)
     DCInvalidateRange(detail::g_stream_buf, len);
     detail::g_stream_va   = r->base + page;
     detail::g_stream_len  = len;
-    detail::g_stream_done = false;
-    detail::g_stream_busy = true;
     // A card barely seeks: read it now, picked up by poll() all the same
     if(r->fd >= 0)
     {
@@ -819,22 +849,29 @@ inline bool request(mapping const& m, u32 off)
     return true;
 }
 
+using read_state_t = detail::read_state_t;
+
 /* Read straight into `into` (32-byte aligned, len + 64 bytes), leaving the
- * page cache be. The data starts `skip` bytes in. Same one-at-a-time rule */
-inline bool read(mapping const& m, u32 off, u32 len, u8* into, u32& skip)
+ * page cache be. The data starts `skip` bytes in. Same one-at-a-time rule.
+ * With `state` it is set by whoever calls poll() next, in place of poll()
+ * handing the read back */
+inline bool read(
+    mapping const& m, u32 off, u32 len, u8* into, u32& skip,
+    volatile read_state_t* state = nullptr)
 {
     auto const* r = detail::region_of(m);
-    if(!r || !into || detail::g_stream_busy)
+    if(!r || !into || !detail::claim_drive())
         return false;
+    if(state)
+        *state = read_state_t::reading;
     u32 const at   = (r->fd >= 0 ? 0 : r->disc_off) + off;
     u32 const from = at & ~31u;
     skip           = at - from;
     u32 const size = (skip + len + 31) & ~31u;
     DCInvalidateRange(into, size);
-    detail::g_stream_into = into;
-    detail::g_stream_len  = size;
-    detail::g_stream_done = false;
-    detail::g_stream_busy = true;
+    detail::g_stream_into  = into;
+    detail::g_stream_len   = size;
+    detail::g_stream_state = state;
     if(r->fd >= 0)
     {
         bool const ok = detail::file_read(*r, into + skip, len, off);
@@ -872,8 +909,13 @@ inline finished_t poll()
     if(u8* into = std::exchange(g_stream_into, nullptr))
     {
         DCInvalidateRange(into, g_stream_len);
-        g_stream_busy = false;
-        return {into, g_stream_result >= 0};
+        bool const ok    = g_stream_result >= 0;
+        auto*      state = std::exchange(g_stream_state, nullptr);
+        g_stream_busy    = false;
+        if(!state)
+            return {into, ok};
+        *state = ok ? read_state_t::done : read_state_t::failed;
+        return {};
     }
     if(g_stream_result >= 0)
     {
