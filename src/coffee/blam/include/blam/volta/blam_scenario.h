@@ -1531,14 +1531,26 @@ static_assert(offsetof(skybox, indoor_ambient) == 56);
 static_assert(offsetof(skybox, lights) == 196);
 static_assert(offsetof(skybox::light, radiosity) == 76);
 
+/* What a multiplayer player starts with, by game type */
 struct starting_equip
 {
-    u32                     unknown1; /*!< Sometimes 1? */
-    u32                     index;
-    u8                  padding2[51];
-    std::array<tagref_t, 6> items;
-    u8                  padding3[45];
+    enum class grenades_t : u32
+    {
+        none            = 0x0,
+        no_grenades     = 0x1,
+        plasma_grenades = 0x2, /*!< Instead of frags */
+    };
+
+    grenades_t              flags;
+    gamemode_t              types[4];
+    u32                     padding2[12];
+    std::array<tagref_t, 6> items; /*!< itmc */
+    u32                     padding3[12];
 };
+
+C_FLAGS(starting_equip::grenades_t, u32);
+static_assert(offsetof(starting_equip, items) == 60);
+static_assert(sizeof(starting_equip) == 204);
 
 struct cutscene_flag
 {
