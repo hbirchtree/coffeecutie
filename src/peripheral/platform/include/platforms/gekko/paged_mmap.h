@@ -212,6 +212,7 @@ inline u8*           g_stream_into   = nullptr; // a caller's buffer, not pages
 inline volatile read_state_t* g_stream_state = nullptr;
 inline volatile bool g_stream_busy   = false;
 inline volatile bool g_stream_done   = false;
+inline volatile bool g_stream_wanted = false; // see want_drive()
 inline volatile s32  g_stream_result = 0;
 
 inline u32 align_up(u32 v)
@@ -328,10 +329,70 @@ inline u32 alloc_frame()
     return idx;
 }
 
+/* ARAM as a second page cache for one region: what was read off the disc once
+ * is a DMA away until something else needs its place. Sets of four pages */
+constexpr u32 kCacheWays  = 4;
+constexpr u32 kCacheRead  = 0x4000;     // read together, as the seek is the cost
+constexpr u32 kCacheUsed  = 0x00000001; // in an entry: hit since last passed over
+struct cache_t
+{
+    u32* pages    = nullptr; // the window page each holds, by way, then by set
+    u8*  buf      = nullptr;
+    u32  sets     = 0;
+    u32  aram_off = 0;
+    u32  size     = 0;
+    u32  base     = 0; // the region's
+    u32  span     = 0;
+    u32  next_way = 0;
+};
+inline cache_t g_cache;
+
+inline u32* cached(u32 va)
+{
+    if(!g_cache.sets)
+        return nullptr;
+    va &= ~(kPageSize - 1);
+    u32 const set = (va / kPageSize) % g_cache.sets;
+    for(u32 way = 0; way < kCacheWays; way++)
+        if((g_cache.pages[way * g_cache.sets + set] & ~kCacheUsed) == va)
+            return &g_cache.pages[way * g_cache.sets + set];
+    return nullptr;
+}
+
+inline void cache_dma(u32 direction, void* at, u32 const* entry)
+{
+    u32 const aram = g_cache.aram_off + (entry - g_cache.pages) * kPageSize;
+    AR_StartDMA(direction, virt_to_phys(at), aram, kPageSize);
+    while(AR_GetDMAStatus())
+        ;
+}
+
+/* A page the cache lacks; `page` flushed. With `evict` in another's place */
+inline bool cache_put(u32 va, void* page, bool evict)
+{
+    u32 const set   = (va / kPageSize) % g_cache.sets;
+    u32*      entry = nullptr;
+    for(u32 n = 0; n < kCacheWays && !entry; n++)
+        if(u32& at = g_cache.pages[n * g_cache.sets + set]; !at)
+            entry = &at;
+    if(!entry && !evict)
+        return false;
+    for(u32 n = 0; n <= kCacheWays && !entry; n++)
+    {
+        u32& at = g_cache.pages[(g_cache.next_way++ % kCacheWays) * g_cache.sets + set];
+        if(!(at & kCacheUsed))
+            entry = &at;
+        at &= ~kCacheUsed;
+    }
+    cache_dma(AR_MRAMTOARAM, page, entry);
+    *entry = va;
+    return true;
+}
+
 /* Does this page of the region only exist on the disc? */
 inline bool on_disc(region_t const& r, u32 off)
 {
-    if(r.aram || (!r.dvd && r.fd < 0))
+    if(r.aram || (!r.dvd && r.fd < 0) || cached(r.base + off))
         return false;
     for(u32 i = 0; i < r.span_count; i++)
         if(off - r.spans[i].off < r.spans[i].size)
@@ -382,7 +443,31 @@ inline void fill_and_map(region_t const& r, u32 va)
             g_frame_va[idx]  = va;
             return;
         }
-        if(r.fd >= 0)
+        if(u32* entry = cached(va))
+        {
+            cache_dma(AR_ARAMTOMRAM, frame, entry);
+            DCInvalidateRange(frame, kPageSize);
+            *entry |= kCacheUsed;
+        } else if(g_cache.sets && g_cache.base == r.base)
+        {
+            u32 const from = off & ~(kCacheRead - 1);
+            u32 const len  = std::min(kCacheRead, r.size - from);
+            if(r.fd >= 0)
+            {
+                file_read(r, g_cache.buf, len, from);
+                DCFlushRange(g_cache.buf, kCacheRead);
+            } else
+            {
+                di_read(virt_to_phys(g_cache.buf), (len + 31) & ~31u, r.disc_off + from);
+                PPCSyncInner();
+                DCInvalidateRange(g_cache.buf, kCacheRead);
+            }
+            for(u32 at = 0; at < len; at += kPageSize)
+                if(!cached(r.base + from + at))
+                    cache_put(r.base + from + at, g_cache.buf + at, true);
+            memcpy(frame, g_cache.buf + (off - from), kPageSize);
+            DCFlushRange(frame, kPageSize);
+        } else if(r.fd >= 0)
         {
             file_read(r, frame, std::min(kPageSize, r.size - off), off);
             DCFlushRange(frame, kPageSize);
@@ -753,8 +838,9 @@ inline bool claim_drive()
     bool const        free = !g_stream_busy;
     if(free)
     {
-        g_stream_done = false;
-        g_stream_busy = true;
+        g_stream_done   = false;
+        g_stream_busy   = true;
+        g_stream_wanted = false;
     }
     PPCIrqUnlockByMsr(irqs);
     return free;
@@ -813,6 +899,18 @@ inline bool reads_in_background(mapping const& m)
 inline bool reading()
 {
     return detail::g_stream_busy;
+}
+
+/* For who was refused a read: the next is theirs, if those who only read ahead
+ * look at drive_wanted() first */
+inline void want_drive()
+{
+    detail::g_stream_wanted = true;
+}
+
+inline bool drive_wanted()
+{
+    return detail::g_stream_wanted;
 }
 
 /* Start reading the pages from `off` on; false while one is already out */
@@ -929,6 +1027,12 @@ inline finished_t poll()
         for(u32 at = 0; at < g_stream_len; at += kPageSize)
         {
             u32 const va = g_stream_va + at;
+            {
+                PPCIrqState const irqs = PPCIrqLockByMsr();
+                if(g_cache.sets && va - g_cache.base < g_cache.span && !cached(va))
+                    cache_put(va, g_stream_buf + at, true);
+                PPCIrqUnlockByMsr(irqs);
+            }
             if(page_mapped(va))
                 continue;
             u32 const idx   = alloc_frame();
@@ -957,6 +1061,13 @@ inline void unmap(mapping const& m)
         detail::g_va.free(r.base, rounded);
         if(r.aram)
             detail::g_aram.free(r.aram_off, rounded);
+        if(detail::g_cache.sets && detail::g_cache.base == r.base)
+        {
+            auto const gone = std::exchange(detail::g_cache, {});
+            detail::g_aram.free(gone.aram_off, gone.size);
+            ::free(gone.pages);
+            ::free(gone.buf);
+        }
         for(u32 s = 0; s < r.span_count; s++)
             detail::g_aram.free(r.spans[s].aram_off, r.spans[s].size);
         if(r.fd >= 0)
@@ -1006,6 +1117,75 @@ inline bool stage(mapping const& m, u32 off, u32 size)
         return true;
     }
     return false;
+}
+
+/* The rest of ARAM as a cache for a mapping's pages, until it is unmapped */
+inline bool cache(mapping const& m)
+{
+    using namespace detail;
+    auto const* r = region_of(m);
+    if(!r || r->aram || g_cache.sets)
+        return false;
+    u32 largest = 0;
+    for(u32 i = 0; i < g_aram.n; i++)
+        largest = std::max(largest, g_aram.h[i].size);
+    cache_t   out;
+    u32 const sets = largest / kPageSize / kCacheWays;
+    if(!sets)
+        return false;
+    out.size  = sets * kCacheWays * kPageSize;
+    out.base  = r->base;
+    out.span  = align_up(r->size);
+    out.pages = static_cast<u32*>(calloc(sets * kCacheWays, sizeof(u32)));
+    out.buf   = static_cast<u8*>(memalign(32, kCacheRead));
+    if(!out.pages || !out.buf)
+    {
+        ::free(out.pages);
+        ::free(out.buf);
+        return false;
+    }
+    out.aram_off = g_aram.alloc(out.size);
+    out.sets     = sets;
+    PPCIrqState const irqs = PPCIrqLockByMsr();
+    g_cache                = out;
+    PPCIrqUnlockByMsr(irqs);
+    return true;
+}
+
+/* Read a part ahead into cache(), as far as there is room; the bytes that went
+ * in */
+inline u32 warm(mapping const& m, u32 off, u32 size)
+{
+    using namespace detail;
+    auto const* r = region_of(m);
+    if(!r || g_cache.base != r->base || !g_cache.sets)
+        return 0;
+    constexpr u32 kChunk = 0x8000;
+    u8* const     buf    = static_cast<u8*>(memalign(32, kChunk));
+    if(!buf)
+        return 0;
+    u32 const start = off & ~(kPageSize - 1), end = std::min(off + size, r->size);
+    u32       kept  = 0;
+    for(u32 at = start; at < end; at += kChunk)
+    {
+        u32 const len = std::min(kChunk, r->size - at);
+        if(r->fd >= 0)
+            file_read(*r, buf, len, at);
+        else
+            dvd::detail::read_at(buf, (len + 31) & ~31u, r->disc_off + at);
+        DCFlushRange(buf, kChunk);
+        for(u32 page = 0; page < len && at + page < end; page += kPageSize)
+        {
+            PPCIrqState const irqs = PPCIrqLockByMsr();
+            if(!cached(r->base + at + page) && cache_put(r->base + at + page, buf + page, false))
+                kept += kPageSize;
+            PPCIrqUnlockByMsr(irqs);
+        }
+        if(g_stage_progress)
+            g_stage_progress(std::min(at + kChunk, end) - start, end - start);
+    }
+    ::free(buf);
+    return kept;
 }
 
 /* ARAM bytes still free for stage()/map() */
