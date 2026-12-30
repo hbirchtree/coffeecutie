@@ -1,5 +1,6 @@
 #pragma once
 
+#include <coffee/components/chunked_vector.h>
 #include <peripherals/libc/types.h>
 
 #include <atomic>
@@ -39,7 +40,9 @@ struct event_queue
 
         if(m_pending.size() >= m_capacity)
         {
-            m_pending.erase(m_pending.begin());
+            for(libc_types::szptr i = 1; i < m_pending.size(); i++)
+                m_pending[i - 1] = std::move(m_pending[i]);
+            m_pending.pop_back();
             m_dropped++;
         }
 
@@ -57,14 +60,14 @@ struct event_queue
      */
     libc_types::szptr poll()
     {
-        std::vector<entry> batch;
+        compo::alloc::chunked_vector<entry> batch;
         {
             std::lock_guard _(m_lock);
-            batch.swap(m_pending);
+            batch = std::move(m_pending);
         }
 
-        for(auto& queued : batch)
-            m_handler(queued.event, &queued.data);
+        for(libc_types::szptr i = 0; i < batch.size(); i++)
+            m_handler(batch[i].event, &batch[i].data);
 
         return batch.size();
     }
@@ -89,7 +92,8 @@ struct event_queue
     };
 
     mutable std::mutex             m_lock;
-    std::vector<entry>             m_pending;
+    /* Events are large, and a slow frame has many */
+    compo::alloc::chunked_vector<entry> m_pending;
     handler_type                   m_handler;
     libc_types::szptr              m_capacity;
     std::atomic<libc_types::szptr> m_dropped{0};
