@@ -115,21 +115,6 @@ using draw_data_t = gfx::draw_command::data_t;
  * the smallest GL_MAX_UNIFORM_BLOCK_SIZE ES3 or WebGL2 may report. */
 static constexpr u32 kBonesPerBucket = 256;
 
-/* A rider sees its own body only from a chase camera's seat */
-static bool watches_from_behind(PlayerInfo const& rider)
-{
-    return rider.riding.vehicle != 0 && rider.riding.chase;
-}
-
-/* A dead player's camera has backed out of its body: inside it, the head
- * would fill the view */
-template<class Proxy>
-static bool clear_of_body(Proxy& p, u64 entity)
-{
-    auto const* cam = p.template get<PlayerCamera>(entity);
-    return !cam || cam->spectating || glm::length(cam->view_offset) >= .5f;
-}
-
 /* Instances a bucket may hold: what one uniform block window holds, less
  * the instances a window can start ahead of the bucket when it is moved to
  * an aligned offset */

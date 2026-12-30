@@ -1802,6 +1802,21 @@ struct Attachment
     Matf4 offset{1};
 };
 
+/* A rider sees its own body only from a chase camera's seat */
+inline bool watches_from_behind(PlayerInfo const& rider)
+{
+    return rider.riding.vehicle != 0 && rider.riding.chase;
+}
+
+/* A dead player's camera has backed out of its body: inside it, the head
+ * would fill the view */
+template<class Proxy>
+inline bool clear_of_body(Proxy& p, u64 entity)
+{
+    auto const* cam = p.template get<PlayerCamera>(entity);
+    return !cam || cam->spectating || glm::length(cam->view_offset) >= .5f;
+}
+
 /*! The rotation a seat is seen through: a film's free camera, else its own */
 inline Matf4 const& view_rotation(PlayerCamera const& cam)
 {

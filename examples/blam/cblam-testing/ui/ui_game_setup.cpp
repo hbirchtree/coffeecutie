@@ -28,7 +28,7 @@
 #include <map>
 #include <span>
 
-#if !defined(COFFEE_WASM) && !defined(_WIN32)
+#if !defined(COFFEE_WASM) && !defined(COFFEE_GEKKO) && !defined(_WIN32)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -48,7 +48,7 @@ constexpr std::string_view host_port     = "2302";
  * aimed outward picks it, without sending anything */
 std::optional<std::string> lan_address()
 {
-#if !defined(COFFEE_WASM) && !defined(_WIN32)
+#if !defined(COFFEE_WASM) && !defined(COFFEE_GEKKO) && !defined(_WIN32)
     int const fd = ::socket(AF_INET, SOCK_DGRAM, 0);
     if(fd < 0)
         return std::nullopt;

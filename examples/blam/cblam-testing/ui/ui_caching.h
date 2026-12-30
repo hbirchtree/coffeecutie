@@ -147,6 +147,12 @@ return out;
                                  : Span<const blam::font::character_t>{};
     }
 
+#if defined(COFFEE_GEKKO)
+    /* Glyphs are drawn from the map, see gx/hud.cpp */
+    void allocate_font_texture()
+    {
+    }
+#else
     void allocate_font_texture()
     {
         /* Every layer of the array is the same size, so the atlas has to be
@@ -277,6 +283,7 @@ return out;
             layer++;
         }
     }
+#endif
 };
 
 template<typename V>

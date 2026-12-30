@@ -4,7 +4,6 @@
 #include "blam/volta/blam_tag_ref.h"
 #include "caching/caching.h"
 #include "caching/caching_item.h"
-#include "coffee/net/curl_context.h"
 #include "components.h"
 #include "data.h"
 #include "caching/data_cache.h"
@@ -21,21 +20,20 @@
 #include <glm/matrix.hpp>
 #include <magic_enum/magic_enum.hpp>
 
-#include <coffee/net/net_resource.h>
-#include <peripherals/stl/string/url_encode.h>
-
 #if defined(FEATURE_ENABLE_OAF)
-
 #if defined(FEATURE_ENABLE_ImGui)
 #include "debug_ui/debug_windows.h"
+#include <coffee/net/curl_context.h>
+#include <coffee/net/net_resource.h>
 #include <imgui.h>
+#include <oaf/wav/wav_decode.h>
+#include <peripherals/stl/string/url_encode.h>
 #endif
 
 #include <deque>
 #include <mutex>
 #include <oaf/api_system.h>
 #include <oaf/ogg/ogg_decode.h>
-#include <oaf/wav/wav_decode.h>
 #include <peripherals/stl/enumerate.h>
 #include <queue>
 #include <ranges>

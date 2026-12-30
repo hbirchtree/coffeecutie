@@ -78,6 +78,7 @@ coffee_application(
         network/webrtc_signaling.cpp
         physics.cpp
         player/camera_control.cpp
+        player/camera_setup.cpp
         player/gameplay.cpp
         player/player_controller.cpp
         player/view_kick.cpp

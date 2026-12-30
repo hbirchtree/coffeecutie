@@ -646,11 +646,13 @@ struct ResourceLoader
 
                     // Annotate DrawState with the shader info
                     auto shader_name = index.name_of(*shader_.shader_tag);
+#if !defined(COFFEE_GEKKO)
                     for(auto& draw : sub_draw.draw.data)
                         draw.debug_identifier = fmt::format(
                             "{} {}",
                             shader_.shader_tag->tagclass[0].str(),
                             shader_name);
+#endif
                 }
             }
         }
@@ -1032,10 +1034,12 @@ struct ResourceLoader
                 shader_.shader_id           = mesh.shader;
 
                 bsp_draw.current_pass = shader_.get_render_pass(shader_cache);
+#if !defined(COFFEE_GEKKO)
                 bsp_draw.draw.data.back().debug_identifier = fmt::format(
                     "{} {}",
                     shader_it.tag->tagclass.front().str(),
                     shader_it.tag->to_name().to_string(shader_cache.magic));
+#endif
             }
     }
 
@@ -1628,11 +1632,13 @@ struct ResourceLoader
 
             // Annotate DrawState with the shader info
             auto shader_name = index.name_of(*shader_.shader_tag);
+#if !defined(COFFEE_GEKKO)
             for(auto& draw : sub_draw.draw.data)
                 draw.debug_identifier = fmt::format(
                     "{} {}",
                     shader_.shader_tag->tagclass[0].str(),
                     shader_name);
+#endif
         }
         /* The object's modifier shader (a shield hit) is a second coat over
          * every part, lit by the function its intensity names */
@@ -2902,11 +2908,18 @@ struct ResourceLoader
         Vecf3 lo(std::numeric_limits<f32>::max()), hi(-std::numeric_limits<f32>::max());
         for(auto const* part : data.value().parts)
             if(auto verts = model_cache.vertex_data(*part); verts.has_value())
-                for(auto const& v : verts.value())
+            {
+                auto const   bytes  = reinterpret_cast<u8 const*>(verts.value().data());
+                size_t const stride = part->template vertex_stride<
+                    typename std::decay_t<decltype(verts.value())>::value_type>();
+                for(size_t i = 0; i < verts.value().size(); i++)
                 {
-                    lo = glm::min(lo, Vecf3(v.position));
-                    hi = glm::max(hi, Vecf3(v.position));
+                    Vecf3 at;
+                    std::memcpy(&at, bytes + i * stride, sizeof(at));
+                    lo = glm::min(lo, at);
+                    hi = glm::max(hi, at);
                 }
+            }
         if(lo.x <= hi.x)
             out = std::pair{lo, hi};
         return out;
