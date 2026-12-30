@@ -9,10 +9,10 @@
 inline blam::globals::difficulty const* difficulty_block(BlamFiles<halo_version> const& files)
 {
     blam::tag_index_view<halo_version> index(files.container);
-    auto globals_tag = index.tag_of("globals\\globals");
-    if(!globals_tag.has_value())
+    auto globals_tag = index.find("globals\\globals", blam::tag_class_t::matg);
+    if(globals_tag == index.end())
         return nullptr;
-    auto globals = (*globals_tag)->template data<blam::globals::globals>(files.container.magic);
+    auto globals = (*globals_tag).template data<blam::globals::globals>(files.container.magic);
     if(!globals.has_value())
         return nullptr;
     auto levels = globals.value()->difficulty_levels.data(files.container.magic);
@@ -23,10 +23,10 @@ inline blam::globals::difficulty const* difficulty_block(BlamFiles<halo_version>
 inline blam::globals::falling_damage const* falling_block(BlamFiles<halo_version> const& files)
 {
     blam::tag_index_view<halo_version> index(files.container);
-    auto globals_tag = index.tag_of("globals\\globals");
-    if(!globals_tag.has_value())
+    auto globals_tag = index.find("globals\\globals", blam::tag_class_t::matg);
+    if(globals_tag == index.end())
         return nullptr;
-    auto globals = (*globals_tag)->template data<blam::globals::globals>(files.container.magic);
+    auto globals = (*globals_tag).template data<blam::globals::globals>(files.container.magic);
     if(!globals.has_value())
         return nullptr;
     auto falling = globals.value()->falling.data(files.container.magic);
