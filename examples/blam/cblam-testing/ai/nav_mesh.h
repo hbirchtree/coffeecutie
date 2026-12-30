@@ -4,6 +4,7 @@
 
 #include <peripherals/typing/vectors/vector_types.h>
 
+#include <limits>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -153,6 +154,15 @@ struct NavMesh
         Vecf2 lo, hi; /* in cells */
     };
     std::vector<wide_t>                            m_wide;
+    /* route()'s, by node: how far it is, and over which link from where.
+     * Kept, as a console's memory has no such piece free for long */
+    struct way_t
+    {
+        f32 cost{std::numeric_limits<f32>::max()};
+        u32 link{0};
+        u32 from{0};
+    };
+    mutable std::vector<way_t>                     m_way;
     std::unordered_map<u32, std::vector<sphere_t>> m_standing; /* by node */
     std::vector<hop_t>                             m_hops;
 };

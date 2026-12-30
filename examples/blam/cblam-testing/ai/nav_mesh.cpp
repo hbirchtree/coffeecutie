@@ -108,6 +108,7 @@ void NavMesh::clear()
     m_cells.clear();
     m_cell_nodes.clear();
     m_wide.clear();
+    m_way.clear();
     m_standing.clear();
 }
 
@@ -332,6 +333,7 @@ void NavMesh::build(BSPItem const& item)
         m_cell_nodes.push_back(n);
     }
     m_cells.shrink_to_fit();
+    m_way.reserve(nodes.size());
 }
 
 void NavMesh::add_leaps(BSPItem const& item, std::vector<hop_t> const& hops)
@@ -700,11 +702,15 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
         }
     };
     std::priority_queue<open_t, std::vector<open_t>, std::greater<>> open;
-    std::vector<f32>   cost(nodes.size(), std::numeric_limits<f32>::max());
-    std::vector<Vecf3> at(nodes.size());
-    std::vector<std::pair<u32, u32>> came(nodes.size()); /* node: link into it, from */
-    cost[*start] = 0.f;
-    at[*start]   = from;
+    m_way.assign(nodes.size(), way_t{});
+    /* Where a node was entered */
+    auto const at = [&](u32 node) {
+        if(node == *start)
+            return from;
+        auto const& link = links[m_way[node].link];
+        return link.leap() ? leaps[link.left].points.back() : (vertices[link.left] + vertices[link.right]) * .5f;
+    };
+    m_way[*start].cost = 0.f;
     open.push({ahead(from), *start});
     bool found = false;
     while(!open.empty())
@@ -717,7 +723,8 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
             break;
         }
         /* Reached more cheaply since it was queued */
-        if(f > cost[node] + ahead(at[node]) + 1e-3f)
+        Vecf3 const here = at(node);
+        if(f > m_way[node].cost + ahead(here) + 1e-3f)
             continue;
         auto const& n = nodes[node];
         for(u32 l = n.first_link; l < n.first_link + n.link_count; l++)
@@ -726,16 +733,14 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
             if(link.leap() && !leaping)
                 continue;
             Vecf3 const mid  = link.leap() ? leaps[link.left].points.front() : (vertices[link.left] + vertices[link.right]) * .5f;
-            f32 const   past = cost[node] + glm::distance(at[node], mid);
+            f32 const   past = m_way[node].cost + glm::distance(here, mid);
             /* Through something standing there only for want of a way round */
-            f32 const   g = past + (clear_walk(node, at[node], mid, from, to) ? 0.f : through_cost) +
+            f32 const   g = past + (clear_walk(node, here, mid, from, to) ? 0.f : through_cost) +
                               (link.leap() ? leaps[link.left].cost : 0.f);
-            if(cost[link.to] <= g)
+            if(m_way[link.to].cost <= g)
                 continue;
-            cost[link.to] = g;
-            at[link.to]   = link.leap() ? leaps[link.left].points.back() : mid;
-            came[link.to] = {l, node};
-            open.push({g + ahead(at[link.to]), link.to});
+            m_way[link.to] = {.cost = g, .link = l, .from = node};
+            open.push({g + ahead(at(link.to)), link.to});
         }
     }
     if(!found)
@@ -746,7 +751,7 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
     std::vector<std::pair<Vecf3, Vecf3>> portals;
     for(u32 node = *goal; node != *start;)
     {
-        auto const& [l, previous] = came[node];
+        auto const& [_, l, previous] = m_way[node];
         auto const& link          = links[l];
         if(link.leap())
         {
