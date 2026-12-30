@@ -819,6 +819,18 @@ void source_t::unqueue(buffer_t const& buf)
         s.plan_index--;
 }
 
+void source_t::unqueue_processed(u32 count)
+{
+    detail::mixer::lock_t _(m_mixer);
+    auto&                 s = *m_data;
+    // One that has played through has played them all
+    u32 const played = s.playing ? s.current : static_cast<u32>(s.queue.size());
+    count            = std::min(count, played);
+    s.queue.erase(s.queue.begin(), s.queue.begin() + count);
+    s.current -= std::min(s.current, count);
+    s.plan_index -= std::min(s.plan_index, count);
+}
+
 std::pair<u32, u32> source_t::buffer_queue()
 {
     detail::mixer::lock_t _(m_mixer);
