@@ -32,6 +32,17 @@ inline Vecf3 unpack_11_11_10(u32 v)
         snorm_bits((v >> 22) & 0x3FF, 10)};
 }
 
+/*! What unpack_11_11_10 takes apart */
+inline u32 pack_11_11_10(Vecf3 const& v)
+{
+    auto const bits = [](f32 x, u32 width) {
+        f32 const top = static_cast<f32>((1 << (width - 1)) - 1);
+        f32 const at  = x < -1.f ? -top : x > 1.f ? top : x * top;
+        return static_cast<u32>(static_cast<i32>(at + (at < 0.f ? -.5f : .5f))) & ((1u << width) - 1);
+    };
+    return bits(v.x, 11) | bits(v.y, 11) << 11 | bits(v.z, 10) << 22;
+}
+
 /*! 10:11:11 (D3DDECLTYPE_DHEN3N) */
 inline Vecf3 unpack_10_11_11(u32 v)
 {

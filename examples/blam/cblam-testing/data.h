@@ -321,6 +321,8 @@ struct RenderingParameters : compo::SubsystemBase
     /* What TexturePack adds, where it has it */
     bool parallax{true};      /*!< Depth on the ground and walls */
     bool model_normals{true}; /*!< Normal maps on models */
+    bool lush_plants{true};   /*!< Trees and bushes with more leaves than the map gives them */
+    f32  wind{1.f};           /*!< How far plants sway, 0 for none */
     /* Models up close, on GPUs that tessellate */
     bool tessellation{true};        /*!< Rounded */
     bool model_relief{true};        /*!< and moved by the pack's height maps */

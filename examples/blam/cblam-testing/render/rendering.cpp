@@ -97,10 +97,12 @@ struct alignas(16) PerInstanceData
     u32 cut_bones[2]{};
     /* Pushed out along the normals, wu: a shield's shell */
     f32 inflate{0.f};
-    u32 padding{0};
+    /* A plant's sway, see wind.glsl */
+    u32 wind{0};
     /* The object's own change colours A..D, see Model::change_colors */
     std::array<u32, 4> change_colors{};
-    /* Height map of a tessellated model: layer or -1, wu to its peaks, uv scale */
+    /* Height map of a tessellated model: layer or -1, or -2 for a plant's
+     * leaves; wu to its peaks, uv scale */
     Vecf4 relief{-1.f, 0.f, 1.f, 1.f};
 };
 
@@ -823,6 +825,9 @@ struct DrawListBuilder
                 {.seat = 0, .position = mirror->eye, .mirror = true});
 
         last_update = time;
+        m_wind_phase = static_cast<u32>(
+            std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count() % 64'000'000 *
+            65536 / 64'000'000);
 
         /* One viewport at a time: the per-entity instance offsets in DrawState
          * and MeshTrackingData are scratch, reused by each pass over the
@@ -929,6 +934,7 @@ struct DrawListBuilder
     /* Active local viewports, sorted by seat -- MeshRenderer sorts its own
      * copy the same way, so index i means the same viewport in both. */
     std::vector<view_t> m_views;
+    u32                 m_wind_phase{0}; /* of 65536, a turn every 64 s */
     std::optional<u32>  m_cutscene;
     u32                 m_vp{0};         /* viewport currently being built */
     u32                 m_seat{0};       /* its seat, for visibility queries */
@@ -1116,6 +1122,17 @@ struct DrawListBuilder
         }
     }
 
+    /* PerInstanceData::wind: tops bend a fortieth of the plant's height, leaves flutter */
+    u32 sway(f32 height, SubModel const& part)
+    {
+        auto const it      = shader_cache.find(part.shader);
+        bool const leaves  = it != shader_cache.end() && it->second.two_sided();
+        f32 const  bend    = .025f / height * m_render_params.wind / .05f;
+        f32 const  flutter = leaves ? std::min(height * .006f, .03f) * m_render_params.wind / .05f : 0.f;
+        auto const byte    = [](f32 v) { return static_cast<u32>(std::clamp(v, 0.f, 1.f) * 255.f + .5f); };
+        return m_wind_phase | (std::max(byte(bend), 1u) << 16) | (byte(flutter) << 24);
+    }
+
     /* Opaque parts large enough on screen to be worth cutting finer */
     bool tessellated(SubModel const& part, Model const& model, Passes pass) const
     {
@@ -1248,6 +1265,8 @@ struct DrawListBuilder
                 bool const skinned = bones > 0;
 
                 auto draw = model_draw.draw.data.front();
+                if(m_render_params.lush_plants)
+                    draw.elements.count += model.lush_count;
 
                 if(pass_is_sorted(model_draw.current_pass))
                 {
@@ -1375,6 +1394,10 @@ struct DrawListBuilder
                     static_cast<f32>(shader->second.soso.relief),
                     smodel.texture_width * TexturePack::relief_max,
                     cache_item.header->uvscale);
+            if(smodel.lush_count > 0 && m_render_params.lush_plants)
+                pid.relief.x = -2.f;
+            pid.wind          = m_render_params.wind > 0.f && cache_item.plant_height > 0.f
+                                    ? sway(cache_item.plant_height, smodel) : 0;
             pid.light_uv      = light.uv;
             pid.light_dir     = light.dir;
             u64 const cut     = self ? legs_cut(cache_item) : 0;

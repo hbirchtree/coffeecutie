@@ -12,9 +12,9 @@ struct InstanceData {
     uint light_dir;
     uvec2 cut_bones; /* clipped away: a player's own body above its legs */
     float inflate; /* out along the normals, wu */
-    uint  padding;
+    uint  wind; /* phase:16, bend:8, flutter:8, see wind.glsl */
     uvec4 change_colors; /* the object's own A..D, rgb8 with bit 24 set */
-    vec4  relief; /* height map layer or -1, wu from surface to peak, uv scale */
+    vec4  relief; /* height map layer or -1, or -2 for leaves; wu from surface to peak, uv scale */
 };
 
 layout(binding = 0, std140) uniform MatrixStore

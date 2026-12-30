@@ -4,6 +4,7 @@
 
 #extension GL_GOOGLE_include_directive : enable
 #include "model_instances.glsl"
+#include "wind.glsl"
 
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec2 tex;
@@ -128,6 +129,7 @@ void main()
 #endif
 
     vec4 world_pos = transform * local_pos;
+    world_pos.xyz += wind_sway(matrices.data[gl_InstanceID].wind, transform[3].xyz, world_pos.xyz);
     frag.tex        = tex;
     frag.instanceId = gl_InstanceID;
     frag.tangent    = (transform * local_tan).xyz;

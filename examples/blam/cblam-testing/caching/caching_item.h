@@ -290,6 +290,8 @@ struct ModelItem
         generation_idx_t          shader;
         /*! World units a width of its texture spans, for relief */
         f32 texture_width{0.f};
+        /*! Indices after the draw's own that fill out a plant's leaves */
+        u32 lush_count{0};
     };
 
     struct LOD
@@ -301,6 +303,9 @@ struct ModelItem
     blam::mod2::header<V> const* header{nullptr};
     blam::tag_t const*           tag{nullptr};
     LOD                          mesh;
+
+    /*! Of a tree, bush or the like, which the wind sways; else 0 */
+    f32 plant_height{0.f};
 
     /* Inverse bind-world matrices from the mod2 bone axes. The only bone
      * data a model keeps; posed matrices are per-instance. */

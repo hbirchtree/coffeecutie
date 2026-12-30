@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <unordered_map>
 #include <glm/ext/quaternion_common.hpp>
 
 #include <magic_enum/magic_enum.hpp>
@@ -45,6 +47,124 @@ bool is_uneven(blam::shader::radiosity_properties::physics_material material)
         return true;
     default:
         return false;
+    }
+}
+
+/* What stands and gives in the wind, by its model's name */
+bool is_plant(std::string_view name)
+{
+    using namespace std::string_view_literals;
+    auto const has = [name](std::string_view word) { return name.find(word) != std::string_view::npos; };
+    if(has("stump"sv) || has("fallen"sv) || has("streetlight"sv))
+        return false;
+    for(auto word : {"tree"sv, "plant"sv, "shrub"sv, "bush"sv, "fern"sv, "palm"sv, "foliage"sv})
+        if(has(word))
+            return true;
+    return false;
+}
+
+/* Copies of a plant's leaves, each turned and a little smaller, after the
+ * vertices and triangles they are made from. Boughs that touch turn as one:
+ * about the trunk where they reach it, else about their own middle */
+constexpr u32 leaf_copies = 2;
+
+/* Which clump each vertex belongs to: triangles whose bounds touch */
+template<typename Vertex, typename Index>
+std::vector<u32> leaf_clumps(std::vector<Vertex> const& vertices, std::vector<Index> const& triangles)
+{
+    std::vector<u32> parent(vertices.size());
+    for(u32 i = 0; i < parent.size(); i++)
+        parent[i] = i;
+    auto const root = [&parent](u32 i) {
+        while(parent[i] != i)
+            i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    for(size_t i = 0; i + 2 < triangles.size(); i += 3)
+        for(size_t c = 1; c < 3; c++)
+            parent[root(triangles[i + c])] = root(triangles[i]);
+    struct box_t
+    {
+        u32   clump;
+        Vecf3 lo, hi;
+    };
+    std::vector<box_t> boxes;
+    std::vector<i32>   box_of(vertices.size(), -1);
+    for(u32 i = 0; i < vertices.size(); i++)
+    {
+        u32 const r = root(i);
+        if(box_of[r] < 0)
+        {
+            box_of[r] = static_cast<i32>(boxes.size());
+            boxes.push_back({r, vertices[i].position, vertices[i].position});
+        }
+        auto& box = boxes[static_cast<size_t>(box_of[r])];
+        box.lo    = glm::min(box.lo, vertices[i].position);
+        box.hi    = glm::max(box.hi, vertices[i].position);
+    }
+    for(size_t a = 0; a < boxes.size(); a++)
+        for(size_t b = a + 1; b < boxes.size(); b++)
+            if(glm::all(glm::lessThanEqual(boxes[a].lo, boxes[b].hi)) &&
+               glm::all(glm::lessThanEqual(boxes[b].lo, boxes[a].hi)))
+                parent[root(boxes[b].clump)] = root(boxes[a].clump);
+    std::vector<u32> out(vertices.size());
+    for(u32 i = 0; i < out.size(); i++)
+        out[i] = root(i);
+    return out;
+}
+
+template<typename Vertex, typename Index>
+void add_leaves(std::vector<Vertex>& vertices, std::vector<Index>& triangles)
+{
+    size_t const count = vertices.size(), corners = triangles.size();
+    if(count == 0 || count * (leaf_copies + 1) > 0xFFFF)
+        return;
+    struct clump_t
+    {
+        Vecf3 sum{0.f};
+        f32   count{0.f}, nearest{std::numeric_limits<f32>::max()};
+    };
+    auto const                       clump_of = leaf_clumps(vertices, triangles);
+    std::unordered_map<u32, clump_t> clumps;
+    Vecf3                            middle{0.f};
+    f32                              reach = 0.f;
+    for(auto const& v : vertices)
+        middle += v.position / static_cast<f32>(count);
+    for(size_t i = 0; i < count; i++)
+    {
+        auto&     clump = clumps[clump_of[i]];
+        f32 const away  = glm::length(Vecf2(vertices[i].position) - Vecf2(middle));
+        clump.sum += vertices[i].position;
+        clump.count += 1.f;
+        clump.nearest = std::min(clump.nearest, away);
+        reach         = std::max(reach, away);
+    }
+    for(u32 copy = 1; copy <= leaf_copies; copy++)
+    {
+        /* The golden angle: no copy lands on another whatever the plant's symmetry */
+        f32 const   angle  = 2.39996f * static_cast<f32>(copy);
+        f32 const   scale  = 1.f - .07f * static_cast<f32>(copy);
+        Quatf const turn   = glm::angleAxis(angle, Vecf3{0.f, 0.f, 1.f});
+        auto const  turned = [&turn](auto& n) {
+            if constexpr(std::is_same_v<std::decay_t<decltype(n)>, u32>)
+                n = blam::vertex_pack::pack_11_11_10(turn * blam::vertex_pack::unpack_11_11_10(n));
+            else
+                n = turn * n;
+        };
+        for(size_t i = 0; i < count; i++)
+        {
+            Vertex      v     = vertices[i];
+            auto const& clump = clumps[clump_of[i]];
+            Vecf3 const about = clump.nearest < reach * .2f ? Vecf3(middle.x, middle.y, 0.f)
+                                                            : clump.sum / clump.count;
+            v.position        = about + turn * ((v.position - about) * scale);
+            turned(v.normal);
+            turned(v.binorm);
+            turned(v.tangent);
+            vertices.push_back(v);
+        }
+        for(size_t i = 0; i < corners; i++)
+            triangles.push_back(static_cast<Index>(triangles[i] + copy * count));
     }
 }
 
@@ -868,6 +988,7 @@ ModelItem<V> ModelCache<V>::predict_impl(
         //            out.mesh.header = &geom;
 
         //            for(auto const& model : geom.meshes(magic))
+        bool const plant = is_plant(mod2.to_name().to_string(magic));
         std::vector<model_weld::source_t> welds;
         std::vector<u32>                  weld_triangles;
         u32 weld_first = 0; /* Vertex the model starts at */
@@ -884,9 +1005,9 @@ ModelItem<V> ModelCache<V>::predict_impl(
                 continue;
             }
             auto elements = elements_.value();
-            auto vertices = vertices_.value();
+            auto source   = vertices_.value();
 
-            if(elements.empty() || vertices.empty())
+            if(elements.empty() || source.empty())
             {
                 cWarning(
                     "Failed to get element/vertex data for model: {0}",
@@ -897,12 +1018,13 @@ ModelItem<V> ModelCache<V>::predict_impl(
             using element_type = typename std::remove_const<
                 typename decltype(elements)::value_type>::type;
             using vertex_type = typename std::remove_const<
-                typename decltype(vertices)::value_type>::type;
+                typename decltype(source)::value_type>::type;
+            std::vector<vertex_type> vertices(source.begin(), source.end());
 
             out.mesh.sub.emplace_back();
             auto& draw_data         = out.mesh.sub.back();
             draw_data.header        = part;
-            auto const triangles = model_weld::strip_to_list(elements.data(), elements.size());
+            auto triangles = model_weld::strip_to_list(elements.data(), elements.size());
             draw_data.draw.elements = {
                 .count         = static_cast<u32>(triangles.size()),
                 .offset        = element_ptr,
@@ -912,6 +1034,15 @@ ModelItem<V> ModelCache<V>::predict_impl(
             draw_data.draw.instances.count = 1;
             draw_data.shader =
                 shader_cache.predict(shaders[part->shader_idx].ref);
+
+            if(plant)
+                if(auto leaves = shader_cache.find(draw_data.shader);
+                   leaves != shader_cache.end() && leaves->second.two_sided())
+                {
+                    size_t const own = triangles.size();
+                    add_leaves(vertices, triangles);
+                    draw_data.lush_count = static_cast<u32>(triangles.size() - own);
+                }
 
             auto vert_dest =
                 (*vert_buffer.at(vert_ptr)).template as<vertex_type>();
@@ -924,6 +1055,10 @@ ModelItem<V> ModelCache<V>::predict_impl(
                     for(auto i : range<size_t>(vertices.size()))
                         repack_normals_snorm8(vert_dest[i]);
             std::copy(triangles.begin(), triangles.end(), element_dest.begin());
+
+            if(plant)
+                for(auto const& v : vertices)
+                    out.plant_height = std::max(out.plant_height, v.position.z);
 
             if(!weld_buffer.empty())
             {
@@ -975,7 +1110,7 @@ ModelItem<V> ModelCache<V>::predict_impl(
                 }
             }
 
-            vert_ptr += vertices.size_bytes();
+            vert_ptr += vertices.size() * sizeof(vertex_type);
             element_ptr += triangles.size() * sizeof(element_type);
         }
         if(!welds.empty())

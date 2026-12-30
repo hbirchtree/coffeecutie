@@ -762,6 +762,22 @@ vec3 object_lighting_n(in Material mat, in vec3 normal)
         ? world.fog.indoor_ambient.rgb * world.fog.indoor_ambient.a
         : world.fog.outdoor_ambient.rgb * world.fog.outdoor_ambient.a;
     vec3 under;
+#if USE_MODEL_SHADERS == 1
+    if(matrices.data[frag.instanceId].relief.x < -1.5 && !interior)
+    {
+        /* Leaves: the lightmap under a plant holds its own baked shadow, so
+         * the sky's lights instead, some of it through from behind */
+        for(int li = 0; li < MAX_WORLD_LIGHTS; li++)
+        {
+            vec4 light_dir = world.lighting[li].light_direction;
+            if(dot(light_dir.xyz, light_dir.xyz) < 1e-6 || (uint(light_dir.w) & light_mask) == 0u)
+                continue;
+            float facing = dot(normal, normalize(light_dir.xyz));
+            lit += world.lighting[li].light_color.rgb * world.lighting[li].light_color.a *
+                   (0.15 + 0.65 * max(facing, -0.6 * facing));
+        }
+    } else
+#endif
     if(object_lightmap(under))
     {
         /* The lightmap has no direction: a mapped normal shades it against

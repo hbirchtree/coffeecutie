@@ -660,6 +660,8 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("bump_maps", rp.bump_maps);
                      set_val("parallax", rp.parallax);
                      set_val("model_normals", rp.model_normals);
+                     set_val("wind", rp.wind);
+                     set_val("lush_plants", rp.lush_plants);
                      set_val("tessellation", rp.tessellation);
                      set_val("model_relief", rp.model_relief);
                      set_val("tessellation_edge", rp.tessellation_edge);

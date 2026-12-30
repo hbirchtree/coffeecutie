@@ -235,6 +235,8 @@ struct SubModel
     u8 lod_mask{0x1F};
     /*! ModelItem's texture_width */
     f32 texture_width{0.f};
+    /*! ModelItem's lush_count */
+    u32 lush_count{0};
     /* An overlay drawn only while this object function output is on */
     libc_types::i8 gate{-1};
 
@@ -261,6 +263,7 @@ struct SubModel
         model         = model_idx;
         shader        = model_.shader;
         texture_width = model_.texture_width;
+        lush_count    = model_.lush_count;
     }
 };
 
