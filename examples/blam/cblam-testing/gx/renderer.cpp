@@ -55,7 +55,9 @@ using RendererManifest = compo::SubsystemManifest<
 constexpr f32 world_near = .0625f, world_far = 400.f;
 constexpr f32 sky_near = 1.f, sky_far = 20000.f;
 constexpr f32 fp_near = .01f, fp_far = 10.f;
-constexpr u32 cover_frames = 150;
+constexpr u32 cover_millis = 6000;
+constexpr u32 keep_free    = 3 * 1024 * 1024 / 2; /* for the game to work with */
+constexpr u32 map_needs    = 25 * 1024 * 1024 / 4; /* past the first frame, but for textures */
 constexpr f32 fp_depth = .05f; /*!< The nearest slice of depth, which first person draws in */
 
 GXColor to_gx(Vecf3 const& c)
@@ -113,7 +115,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     {
         this->priority = 3072;
         api.load({});
-        api.reserve_memory(256 * 1024);
+        api.reserve_memory(keep_free);
         target = api.default_rendertarget();
         gx_sotr::load_swap_table();
         quads_t::load_swap_tables();
@@ -178,7 +180,18 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         m_sky_lens   = {.fov_y = fov, .aspect = aspect, .z_near = sky_near, .z_far = sky_far};
         m_fp_lens    = {.fov_y = fov, .aspect = aspect, .z_near = fp_near, .z_far = fp_far};
 
+        textures.hold(free_memory(), map_needs);
+        if(textures.short_of_room())
+        {
+            GX_DrawDone();
+            materials.clear();
+            effects.clear();
+            hud.clear();
+            menu.clear();
+            textures.shrink();
+        }
         textures.begin_frame();
+        geometry.begin_frame();
         textures.read_more();
         collect(p);
         load_lights(world);
@@ -246,7 +259,10 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             cWarning("gx: {} card reads failed so far, {} MHz", m_card_errors, platform::file::gekko::card::g_mhz);
         }
         /* A new map stays covered while what it starts with is read */
-        if(m_covered && m_covered++ > 2 && (!textures.waiting() || m_covered > cover_frames))
+        if(m_covered == 1)
+            m_cover_start = SYS_Time();
+        if(m_covered && m_covered++ > 2 &&
+           (!textures.waiting() || ticks_to_millisecs(SYS_Time() - m_cover_start) > cover_millis))
         {
             cDebug("gx: map shown after {} frames, {} textures {} KiB", m_covered, textures.count(), textures.bytes() / 1024);
             namespace card = platform::file::gekko::card;
@@ -262,8 +278,18 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             quads.flush({});
         }
 
-        if(m_frame++ % 300 == 0)
+        if(m_frame++ % 2 == 0)
         {
+            u32 const have = free_memory();
+            if(have < keep_free)
+            {
+                api.drop_display_lists();
+                geometry.drop_unused();
+            }
+        }
+        if(ticks_to_secs(SYS_Time() - m_reported) >= 6)
+        {
+            m_reported = SYS_Time();
             report_memory("drawing");
             cDebug(
                 "gx: {} items, geometry {} KiB, {} textures {} KiB", m_items.size(), geometry.bytes() / 1024,
@@ -285,7 +311,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         menu.clear();
         geometry.clear();
         materials.clear();
-        textures.clear();
+        textures.start_map();
     }
 
     /* An object whose parts are drawn; no model when it isn't seen */
@@ -681,6 +707,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     f32                                               m_secs{0.f};
     u32                                               m_generation{0};
     u32                                               m_covered{1}; /*!< Frames so far, 0 when it is over */
+    u64                                               m_cover_start{0};
+    u64                                               m_reported{0};
     u32 m_card_errors = 0;
     u32                                               m_frame{0};
 };

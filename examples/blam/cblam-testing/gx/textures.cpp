@@ -11,10 +11,13 @@ namespace vmem = platform::file::gekko::vmem;
 
 using blam::bitm::format_t;
 
-constexpr u32 budget      = 5 * 1024 * 1024;
+constexpr u32 most        = 5 * 1024 * 1024; /*!< Held at once */
+constexpr u32 least       = 5 * 1024 * 1024 / 4;
 constexpr u32 max_side    = 256; /*!< Larger levels are left in the map */
 constexpr u32 max_raw     = 128; /*!< The same, when they weren't compressed */
+constexpr u32 most_smaller = 3; /*!< Halvings of the largest level that is read */
 constexpr u32 retry_after = 120; /*!< Frames */
+constexpr u32 spare       = 96;  /*!< Bytes past an image, as its read starts and ends on whole lines */
 constexpr u32 card_bytes  = 16 * 1024; /*!< At a time off a card, which is waited for */
 
 struct gx_format_t
@@ -98,25 +101,108 @@ void tile_raw(u8 const* texels, format_t format, u32 w, u32 h, u8* out)
 
 } // namespace
 
-bool texture_store::make_room(u32 bytes)
+bool texture_store::evict()
 {
-    while(m_bytes + bytes > budget)
-    {
-        /* The GP may still be reading what the last frame drew with */
-        auto oldest = m_entries.end();
-        for(auto it = m_entries.begin(); it != m_entries.end(); ++it)
-            if(it->second.texture && it->second.used + 2 < m_frame &&
-               (oldest == m_entries.end() || it->second.used < oldest->second.used))
-                oldest = it;
-        if(oldest == m_entries.end())
-            return false;
-        m_bytes -= oldest->second.bytes;
-        m_entries.erase(oldest);
-    }
+    /* The GP may still be reading what the last frame drew with */
+    auto oldest = m_entries.end();
+    for(auto it = m_entries.begin(); it != m_entries.end(); ++it)
+        if(it->second.texture && it->second.used + 2 < m_frame &&
+           (oldest == m_entries.end() || it->second.used < oldest->second.used))
+            oldest = it;
+    if(oldest == m_entries.end())
+        return false;
+    m_bytes -= oldest->second.bytes;
+    m_entries.erase(oldest);
     return true;
 }
 
-std::optional<texture_store::plan_t> texture_store::plan(blam::bitm::image_t const& img)
+bool texture_store::make_room(u32 bytes)
+{
+    while(m_bytes + bytes > m_pool->size())
+        if(!evict())
+            return false;
+    return true;
+}
+
+texel_pool_t::texel_pool_t(u32 size)
+    : m_base(static_cast<u8*>(memalign(32, size)))
+    , m_size(m_base ? size : 0)
+{
+    if(m_size)
+        m_holes[0] = m_size;
+}
+
+texel_pool_t::~texel_pool_t()
+{
+    ::free(m_base);
+}
+
+u8* texel_pool_t::alloc(u32 bytes)
+{
+    bytes = round(bytes);
+    for(auto it = m_holes.begin(); it != m_holes.end(); ++it)
+    {
+        auto const [at, size] = *it;
+        if(size < bytes)
+            continue;
+        m_holes.erase(it);
+        if(size > bytes)
+            m_holes[at + bytes] = size - bytes;
+        return m_base + at;
+    }
+    return nullptr;
+}
+
+void texel_pool_t::free(u8* block, u32 bytes)
+{
+    if(!block)
+        return;
+    auto it = m_holes.emplace(static_cast<u32>(block - m_base), round(bytes)).first;
+    if(auto next = std::next(it); next != m_holes.end() && it->first + it->second == next->first)
+    {
+        it->second += next->second;
+        m_holes.erase(next);
+    }
+    if(it != m_holes.begin())
+        if(auto last = std::prev(it); last->first + last->second == it->first)
+        {
+            last->second += it->second;
+            m_holes.erase(it);
+        }
+}
+
+void texture_store::hold(u32 have, u32 game)
+{
+    if(!m_pool)
+        m_pool = std::make_shared<texel_pool_t>(std::clamp(have > game ? have - game : 0, least, most));
+}
+
+/* The longest unused make way; none are left to if this fails */
+u8* texture_store::alloc(u32 bytes)
+{
+    for(;;)
+    {
+        if(auto* block = m_pool->alloc(bytes))
+            return block;
+        if(!evict())
+            return nullptr;
+    }
+}
+
+bool texture_store::short_of_room() const
+{
+    return m_short && m_smaller < most_smaller;
+}
+
+void texture_store::shrink()
+{
+    clear();
+    m_short = false;
+    m_smaller++;
+    cDebug("gx: textures at 1/{} size from here, within {} KiB", 1 << m_smaller, m_pool->size() / 1024);
+}
+
+std::optional<texture_store::plan_t> texture_store::plan(blam::bitm::image_t const& img, u32 smaller)
 {
     if(img.isize.x <= 0 || img.isize.y <= 0)
         return std::nullopt;
@@ -131,7 +217,7 @@ std::optional<texture_store::plan_t> texture_store::plan(blam::bitm::image_t con
     u32       h      = std::max<u32>(img.isize.y >> halved, 1);
     u32       lod    = blam::from_le(img.mipmaps);
     plan_t    out;
-    for(; lod && std::max(w, h) > (fmt ? max_side : max_raw); lod--)
+    for(; lod && std::max(w, h) > (fmt ? max_side : max_raw) >> smaller; lod--)
     {
         out.skip += fmt ? level_bytes(*fmt, w, h) : w * h * deep;
         w = std::max(w / 2, 1u);
@@ -159,15 +245,21 @@ std::optional<texture_store::plan_t> texture_store::plan(blam::bitm::image_t con
     out.format = fmt->format;
     out.levels = static_cast<u8>(lod);
     out.size   = total - out.skip;
-    out.bytes  = (out.size + 31) & ~31u;
+    out.bytes  = (out.size + spare + 31) & ~31u;
     return out;
+}
+
+/* What its read takes */
+u32 texture_store::plan_bytes(plan_t const& plan)
+{
+    return plan.size + spare;
 }
 
 void texture_store::enqueue(bitmaps_t& bitmaps, BitmapItem const& item, key_t const& key, entry_t& out)
 {
     auto const& img = *item.image.mip;
     out.retry_at    = ~0u;
-    auto const wanted = plan(img);
+    auto const wanted = plan(img, m_smaller);
     if(!wanted)
     {
         cWarning("gx: no GX texels in {}, format {}", item.tag->to_name().to_string(bitmaps.magic),
@@ -179,6 +271,7 @@ void texture_store::enqueue(bitmaps_t& bitmaps, BitmapItem const& item, key_t co
         return;
     if(!make_room(wanted->bytes))
     {
+        m_short      = true;
         out.retry_at = m_frame + retry_after;
         return;
     }
@@ -199,8 +292,7 @@ bool texture_store::next_job()
     m_job  = std::move(it->second);
     m_last = m_job->from;
     m_queue.erase(it);
-    /* Room to start and end where the disc can */
-    m_job->into = static_cast<u8*>(memalign(32, m_job->plan.size + 96));
+    m_job->into = alloc(m_job->plan.size + spare);
     return true;
 }
 
@@ -246,7 +338,10 @@ void texture_store::read_more(u32 micros)
         u32       pad  = 0;
         job.asked      = part;
         if(!vmem::read(at->first, at->second + job.got, part, job.into + job.pad + job.got, pad, &m_state))
-            return; /* The sound has the drive */
+        {
+            vmem::want_drive(); /* The sound has it */
+            return;
+        }
         if(!job.got)
             job.pad = pad;
     }
@@ -257,14 +352,16 @@ void texture_store::finish_job(bool ok)
     job_t job = *m_job;
     m_job.reset();
     auto const it = m_entries.find(job.key);
+    u32 const read = plan_bytes(job.plan);
     if(it == m_entries.end())
     {
-        free(job.into);
+        m_pool->free(job.into, read);
         return;
     }
     entry_t&      out  = it->second;
     plan_t const& plan = job.plan;
-    void*         tiled{nullptr};
+    u8*           tiled{nullptr};
+    u32           held{plan.tiled ? read : plan.bytes};
     if(ok && plan.tiled)
     {
         if(job.pad)
@@ -282,26 +379,31 @@ void texture_store::finish_job(bool ok)
                    raw_texel_bytes(plan.raw)))
                 source = linear.data();
         }
-        if((tiled = memalign(32, plan.bytes)))
-            tile_raw(source, plan.raw, plan.w, plan.h, static_cast<u8*>(tiled));
+        if((tiled = alloc(plan.bytes)))
+            tile_raw(source, plan.raw, plan.w, plan.h, tiled);
     }
-    free(job.into);
+    m_pool->free(job.into, read);
     if(!tiled)
     {
+        m_short |= !job.into || ok;
         m_bytes -= std::exchange(out.bytes, 0);
         out.retry_at = m_frame + retry_after;
         return;
     }
-    DCFlushRange(tiled, plan.bytes);
-    out.texture = std::make_shared<gexxo::texture_t>(gexxo::textures::type::d2, typing::pixels::PixDesc{}, 1);
-    out.texture->m_storage = tiled;
+    DCFlushRange(tiled, plan.tiled ? plan.size : plan.bytes);
+    out.texture = texture_ptr(
+        new gexxo::texture_t(gexxo::textures::type::d2, typing::pixels::PixDesc{}, 1),
+        [pool = m_pool, tiled, held](gexxo::texture_t* texture) {
+            delete texture;
+            pool->free(tiled, held);
+        });
     out.texture->init_raw(tiled, plan.w, plan.h, plan.format, job.key.second, job.key.second, plan.levels);
 }
 
 texture_ptr const& texture_store::get(bitmaps_t& bitmaps, BitmapItem const& item, u8 wrap)
 {
     static texture_ptr const none;
-    if(!item.image.mip)
+    if(!item.image.mip || !m_pool)
         return none;
     auto const key = std::make_pair(item.image.mip, wrap);
     auto       it  = m_entries.find(key);
@@ -329,7 +431,7 @@ void texture_store::clear()
         vmem::poll();
     m_state = {};
     if(m_job)
-        free(m_job->into);
+        m_pool->free(m_job->into, plan_bytes(m_job->plan));
     m_job.reset();
     m_queue.clear();
     m_entries.clear();

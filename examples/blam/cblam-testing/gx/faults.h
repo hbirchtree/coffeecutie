@@ -6,4 +6,7 @@ namespace gx {
 void log_faults();
 void report_memory(char const* what);
 
+/* Bytes nothing holds, in the heap and above it */
+unsigned free_memory();
+
 } // namespace gx

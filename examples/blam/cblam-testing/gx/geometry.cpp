@@ -80,13 +80,15 @@ mesh_t geometry_store::upload(semantic::Span<Vertex const> vertices, semantic::S
     describe(*out.array, static_cast<Vertex const*>(nullptr));
     out.array->set_buffer(gexxo::buffers::vertex, vbo, 0);
     out.array->set_buffer(gexxo::buffers::element, ebo);
-    m_bytes += vertices.size_bytes() + indices.size_bytes();
+    out.bytes = vertices.size_bytes() + indices.size_bytes();
+    m_bytes += out.bytes;
     return out;
 }
 
 mesh_t const& geometry_store::structure(BSPItem const& bsp, blam::bsp::material const& material)
 {
     auto [it, added] = m_structure.try_emplace(&material);
+    it->second.used  = m_frame;
     if(!added)
         return it->second;
     auto const vertices = material.vertices().data(bsp.bsp_magic);
@@ -102,6 +104,7 @@ mesh_t const& geometry_store::structure(BSPItem const& bsp, blam::bsp::material 
         {reinterpret_cast<bsp_vertex const*>(vertices.value().data()),
          vertices.value().size_bytes() / sizeof(bsp_vertex)},
         {reinterpret_cast<u16 const*>(faces.value().data()), faces.value().size() * 3});
+    it->second.used = m_frame;
     return it->second;
 }
 
@@ -128,12 +131,14 @@ mesh_t const& geometry_store::model(ModelCache<halo_version>& cache, blam::mod2:
     if(added)
         if(auto const from = source(cache, part))
             it->second = upload<model_vertex>(from->vertices, from->strip);
+    it->second.used = m_frame;
     return it->second;
 }
 
 skinned_mesh_t const& geometry_store::skinned(ModelCache<halo_version>& cache, blam::mod2::part const& part)
 {
     auto [it, added] = m_skinned.try_emplace(&part);
+    it->second.used  = m_frame;
     if(!added)
         return it->second;
     auto const from = source(cache, part);
@@ -148,6 +153,26 @@ skinned_mesh_t const& geometry_store::skinned(ModelCache<halo_version>& cache, b
             .keys = std::move(batch.keys),
         });
     return it->second;
+}
+
+void geometry_store::drop_unused()
+{
+    constexpr u32 idle = 8; /* frames */
+
+    auto const unused = [this](auto const& entry) { return entry.second.used + idle < m_frame; };
+    auto const drop   = [&](auto const& entry) {
+        if(unused(entry))
+            m_bytes -= entry.second.bytes;
+        return unused(entry);
+    };
+    std::erase_if(m_structure, drop);
+    std::erase_if(m_models, drop);
+    std::erase_if(m_skinned, [&](auto const& entry) {
+        if(unused(entry))
+            for(auto const& batch : entry.second.batches)
+                m_bytes -= batch.mesh.bytes;
+        return unused(entry);
+    });
 }
 
 void geometry_store::clear()

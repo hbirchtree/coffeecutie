@@ -43,6 +43,8 @@ struct mesh_t
     std::shared_ptr<gexxo::vertex_array_t> array;
     u32                                    indices{0};
     u32                                    vertices{0};
+    u32                                    bytes{0};
+    u32                                    used{0}; /*!< Frame it was last drawn in */
 };
 
 /* A model part's triangles, by the ten matrices or fewer they need */
@@ -55,6 +57,7 @@ struct skinned_mesh_t
     };
 
     std::vector<batch_t> batches;
+    u32                  used{0};
 };
 
 /* What has been drawn of the map so far, copied when it is first seen */
@@ -69,6 +72,12 @@ struct geometry_store
     mesh_t const& model(ModelCache<halo_version>& cache, blam::mod2::part const& part);
     skinned_mesh_t const& skinned(ModelCache<halo_version>& cache, blam::mod2::part const& part);
 
+    void begin_frame()
+    {
+        m_frame++;
+    }
+    /* What wasn't drawn for a while, once the GP is done */
+    void drop_unused();
     void clear();
 
     u32 bytes() const
@@ -92,6 +101,7 @@ struct geometry_store
     std::map<void const*, mesh_t>         m_structure, m_models;
     std::map<void const*, skinned_mesh_t> m_skinned;
     u32                                   m_bytes{0};
+    u32                                   m_frame{0};
 };
 
 } // namespace gx

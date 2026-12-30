@@ -30,7 +30,7 @@ extern "C" {
 
 [[noreturn]] void __wrap___cxa_throw(void* object, std::type_info* type, void (*destroy)(void*))
 {
-    SYS_Report("throw %s from", type->name());
+    SYS_Report("throw %s, %u KiB free, from", type->name(), gx::free_memory() / 1024);
     log_callers(reinterpret_cast<unsigned>(__builtin_frame_address(0)));
     __real___cxa_throw(object, type, destroy);
 }
@@ -49,12 +49,14 @@ static void log_fault(unsigned id, PPCContext* ctx)
 
 namespace gx {
 
+unsigned free_memory()
+{
+    return SYS_GetArena1Size() + mallinfo().fordblks;
+}
+
 void report_memory(char const* what)
 {
-    auto const arena = reinterpret_cast<uintptr_t>(SYS_GetArena1Hi()) - reinterpret_cast<uintptr_t>(SYS_GetArena1Lo());
-    auto const heap  = mallinfo();
-    fmt::print(
-        "memory after {}: {} KiB used, {} KiB free\n", what, heap.uordblks / 1024, (arena + heap.fordblks) / 1024);
+    fmt::print("memory after {}: {} KiB used, {} KiB free\n", what, mallinfo().uordblks / 1024, free_memory() / 1024);
 }
 
 void log_faults()
