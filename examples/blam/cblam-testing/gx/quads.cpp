@@ -56,9 +56,10 @@ std::shared_ptr<gexxo::program_t> const& quads_t::program(kind_t kind, gexxo::te
     if(texture && kind != meter && kind != text && kind != coverage)
     {
         bool const no_alpha = texture->m_gxfmt == GX_TF_CMPR || texture->m_gxfmt == GX_TF_RGB565;
+        bool const mask     = kind == darken || kind == clear_of; /* By its brightness */
         if(texture->m_gxfmt == GX_TF_IA8)
-            swap = intensity_alpha;
-        else if((no_alpha && kind == alpha) || kind == darken || kind == clear_of)
+            swap = mask ? as_is : intensity_alpha;
+        else if((no_alpha && kind == alpha) || mask)
             swap = green_alpha;
     }
     auto& out = m_programs[kind][swap];
