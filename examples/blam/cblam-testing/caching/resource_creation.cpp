@@ -661,6 +661,10 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("parallax", rp.parallax);
                      set_val("model_normals", rp.model_normals);
                      set_val("wind", rp.wind);
+                     set_val("grass", rp.grass);
+                     set_val("grass_distance", rp.grass_distance);
+                     set_val("grass_density", rp.grass_density);
+                     set_val("grass_height", rp.grass_height);
                      set_val("lush_plants", rp.lush_plants);
                      set_val("tessellation", rp.tessellation);
                      set_val("model_relief", rp.model_relief);

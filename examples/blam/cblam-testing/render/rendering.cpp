@@ -19,6 +19,7 @@
 #include "render/ssao.h"
 #include "render/ssr.h"
 #include "render/detail_objects.h"
+#include "render/grass.h"
 #include "render/legacy_materials.h"
 #include "selected_version.h"
 #include "caching/resource_creation.h"
@@ -2331,6 +2332,10 @@ struct MeshRenderer
 
 
     DetailObjects<Version>                                 m_detail_objects;
+    GrassField<Version>                                    m_grass;
+    std::shared_ptr<gfx::program_t>                        grass_program;
+    std::shared_ptr<gfx::vertex_array_t>                   grass_vao;
+    std::shared_ptr<gfx::buffer_t>                         grass_vbo;
     std::shared_ptr<gfx::buffer_t>                         detail_vbo;
     std::shared_ptr<gfx::vertex_array_t>                   detail_vao;
     std::shared_ptr<gfx::program_t>                        detail_program;
@@ -3675,6 +3680,134 @@ struct MeshRenderer
         }
     }
 
+    /* Blades by the cell, those far off with fewer rows */
+    template<typename... Args>
+    void render_grass(f32 wind_phase, Args&&... extra)
+    {
+        using grass_t = GrassField<Version>;
+        using blade_t = typename grass_t::blade_t;
+        using stage_t = typing::graphics::ShaderStage;
+
+        if(m_grass.cells.empty())
+            return;
+
+        auto        _ = m_api->debug().scope("Grass");
+        ProfContext __;
+
+        if(!grass_program)
+        {
+            create_shaders(
+                *m_api,
+                std::array<shader_pair_t, 1>{{{
+                    .vertex_file   = "grass"sv,
+                    .fragment_file = "grass"sv,
+                    .shader        = grass_program,
+                }}});
+            grass_vbo = m_api->alloc_buffer(gfx::buffers::vertex, RSCA::WriteOnly | RSCA::Streaming);
+            grass_vbo->alloc();
+            grass_vbo->commit(size_t{grass_t::slot_count} * grass_t::slot_blades * sizeof(blade_t));
+            grass_vao = m_api->alloc_vertex_array();
+            grass_vao->alloc();
+            constexpr auto instanced = gfx::vertex_attribute::attribute_flags::instanced;
+            for(auto attribute :
+                {gfx::vertex_attribute::from_member(&blade_t::root).at(0),
+                 gfx::vertex_attribute::from_member(&blade_t::chance, gfx::vertex_float_type).at(1),
+                 gfx::vertex_attribute::from_member(&blade_t::maps, gfx::vertex_float_type).at(2),
+                 gfx::vertex_attribute::from_member(&blade_t::light, gfx::vertex_float_type).at(3),
+                 gfx::vertex_attribute::from_member(&blade_t::layers, gfx::vertex_float_type).at(4)})
+                grass_vao->add(attribute.with_flags(instanced));
+            grass_vao->set_buffer(gfx::buffers::vertex, grass_vbo, 0);
+        }
+
+        auto const sampler = [this](std::string_view name, i32 unit, generation_idx_t bitmap) {
+            auto const& image = bitm_cache.find(bitmap)->second.image;
+            return gfx::sampler_definition_t{
+                stage_t::Vertex,
+                {name, unit},
+                bitm_cache.template get_bucket<gfx::compat::texture_2da_t>(image.fmt, image.mip->type).sampler};
+        };
+        /* Four texels across the detail map: its average, no other's */
+        f32 const average =
+            std::max(std::log2(bitm_cache.find(m_grass.detail_bitm)->second.texel_count().x) - 2.f, 0.f);
+
+        std::vector<gfx::sampler_definition_t> samplers{
+            sampler("base_map"sv, 0, m_grass.base_bitm),
+            sampler("detail_map"sv, 1, m_grass.detail_bitm),
+            sampler("light_map"sv, 2, m_grass.light_bitm)};
+        if(m_shadows.valid() && m_render_params.shadows)
+        {
+            samplers.push_back({stage_t::Fragment, {"csm_atlas"sv, 9}, m_shadows.sampler()});
+            if(m_shadows.occluder_sampler())
+                samplers.push_back({stage_t::Fragment, {"csm_occluder_atlas"sv, 10}, m_shadows.occluder_sampler()});
+            if(m_shadows.occluder_tiles_sampler())
+                samplers.push_back(
+                    {stage_t::Fragment, {"csm_occluder_tiles"sv, 11}, m_shadows.occluder_tiles_sampler()});
+        }
+        Vecf4 const sun(glm::normalize(sun_direction()), 0.f);
+
+        for(auto view : stl_types::range<u32>(m_players.size()))
+        {
+            auto const& player = m_players[view];
+            f32 const   reach  = std::clamp(m_render_params.grass_distance, 1.f, 16.f);
+            auto const  near   = m_grass.visible(player.position, player.matrix, reach, [this](u32 first, auto const& blades) {
+                grass_vbo->update(first * sizeof(blade_t), semantic::Bytes::ofContainer(blades).view);
+            });
+            Vecf4 const eye(player.position, reach);
+            Vecf4 const wind(wind_phase * glm::two_pi<f32>(), m_render_params.wind, 0.f, 0.f);
+            for(u32 const rows : {3u, 1u})
+            {
+                std::vector<gfx::draw_command::data_t> draws;
+                for(auto const& [away, cell] : near)
+                    if((away < reach * .4f) == (rows > 1))
+                    {
+                        /* As grass.vert thins them */
+                        f32 const share = m_render_params.grass_density *
+                                          glm::mix(1.f, .2f, glm::smoothstep(.15f, .9f, away / reach));
+                        draws.push_back({
+                            .arrays    = {.count = rows * 2 + 1},
+                            .instances = {
+                                .count  = std::max(static_cast<u32>(static_cast<f32>(cell->count) * std::min(share, 1.f)), 1u),
+                                .offset = static_cast<u32>(cell->slot) * grass_t::slot_blades}});
+                    }
+                if(draws.empty())
+                    continue;
+                Vecf4 const blade(
+                    static_cast<f32>(rows), m_render_params.grass_height, m_render_params.grass_density, average);
+                auto res = m_api->submit(
+                    {
+                        .program       = grass_program,
+                        .vertices      = grass_vao,
+                        .render_target = m_resources.offscreen,
+                        .call          = {.instanced = true, .mode = gfx::drawing::primitive::triangle_strip},
+                        .data          = std::move(draws),
+                    },
+                    gfx::make_uniform_list(
+                        stage_t::Vertex,
+                        gfx::uniform_pair{{"camera"sv, 0}, semantic::SpanOne(player.matrix)},
+                        gfx::uniform_pair{{"eye"sv, 1}, semantic::SpanOne(eye)},
+                        gfx::uniform_pair{{"blade"sv, 2}, semantic::SpanOne(blade)},
+                        gfx::uniform_pair{{"wind"sv, 3}, semantic::SpanOne(wind)}),
+                    std::tuple_cat(
+                        gfx::make_uniform_list(
+                            stage_t::Fragment,
+                            gfx::uniform_pair{{"seen_from"sv, 4}, semantic::SpanOne(eye)},
+                            gfx::uniform_pair{{"sun"sv, 5}, semantic::SpanOne(sun)}),
+                        shadow_sampling(view).uniforms()),
+                    samplers,
+                    get_view_state(view),
+                    extra...);
+                if(res)
+                {
+                    auto [err, msg] = *res;
+                    cWarning("Failed to draw grass: {}: {}", gleam::detail::draw_error_to_string(err), msg);
+                    return;
+                }
+            }
+        }
+    }
+
+    /* Every viewport's sprites go into one upload, then one draw per
+     * viewport and sprite plate */
     template<typename... Args>
     void render_detail_objects(Args&&... extra)
     {
@@ -4022,6 +4155,11 @@ struct MeshRenderer
                                              : nullptr);
         m_write_normals = false;
         render_detail_objects(opaque_stencil);
+        if(m_render_params.grass && m_api->feature_info().draw.base_instance)
+        {
+            m_grass.update(bsp_cache, bitm_cache, p.template subsystem<ShaderCache<Version>>());
+            render_grass(static_cast<f32>(builder.m_wind_phase) / 65536.f, opaque_stencil);
+        }
         run_hooks(p, RenderHook::AfterOpaque, opaque_stencil);
         /* Halo 2/3 run their own over the normals they fill */
         if(container.map)

@@ -250,6 +250,7 @@ void add_light_probe(
     BSPItem&                   out,
     blam::bsp::material const& mat,
     generation_idx_t           light_bitm,
+    generation_idx_t           shader,
     Bytes const&               vertices,
     LightBytes const&          light_vertices,
     Faces const&               faces)
@@ -268,6 +269,7 @@ void add_light_probe(
 
     auto& probe      = out.light_probes.emplace_back();
     probe.light_bitm = light_bitm;
+    probe.shader     = shader;
     for(auto const& face : faces.value())
     {
         BSPItem::LightProbe::triangle_t tri;
@@ -282,6 +284,9 @@ void add_light_probe(
             }
             std::memcpy(
                 &tri.position[k], vertices.data() + i * vsize, sizeof(Vecf3));
+            /* Last of a vertex, whichever its encoding */
+            std::memcpy(
+                &tri.base_uv[k], vertices.data() + (i + 1) * vsize - sizeof(Vecf2), sizeof(Vecf2));
             u8 const* lv = light_vertices.data() + i * lsize;
             if(packed)
             {
@@ -807,6 +812,7 @@ BSPItem BSPCache<V>::predict_impl(const blam::bsp::info& bsp)
                 out,
                 mat,
                 light_bitm,
+                shader,
                 vertices,
                 light_vertices,
                 faces_r);

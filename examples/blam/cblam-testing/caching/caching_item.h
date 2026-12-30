@@ -139,9 +139,11 @@ struct BSPItem
             std::array<Vecf3, 3> position;
             std::array<Vecf2, 3> uv;
             std::array<Vecf3, 3> direction; /*!< length = how directional */
+            std::array<Vecf2, 3> base_uv;
         };
 
         generation_idx_t        light_bitm;
+        generation_idx_t        shader;
         Vecf3                   bmin{std::numeric_limits<f32>::max()};
         Vecf3                   bmax{std::numeric_limits<f32>::lowest()};
         std::vector<triangle_t> triangles;

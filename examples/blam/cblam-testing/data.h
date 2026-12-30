@@ -322,6 +322,10 @@ struct RenderingParameters : compo::SubsystemBase
     bool parallax{true};      /*!< Depth on the ground and walls */
     bool model_normals{true}; /*!< Normal maps on models */
     bool lush_plants{true};   /*!< Trees and bushes with more leaves than the map gives them */
+    bool grass{true};         /*!< Blades where the ground is grass */
+    f32  grass_distance{14.f}; /*!< wu */
+    f32  grass_density{1.f};
+    f32  grass_height{.15f};   /*!< wu */
     f32  wind{1.f};           /*!< How far plants sway, 0 for none */
     /* Models up close, on GPUs that tessellate */
     bool tessellation{true};        /*!< Rounded */
