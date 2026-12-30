@@ -21,7 +21,8 @@ namespace vmem = platform::file::gekko::vmem;
 namespace detail {
 
 constexpr u32 kVoices   = 24; // of the DSP's 32, for time to low-pass and page
-constexpr u32 kSlots    = 64; // in ARAM, a piece of a sound each
+constexpr u32 kSlots    = 64;  // in ARAM, a piece of a sound each
+constexpr u32 kLentMax  = 208; // more of them, where a map leaves room
 constexpr u32 kAhead    = 2;  // pieces to have ready past the one that plays
 constexpr u32 kPieces   = 8;  // a voice's list of them
 constexpr f32 kHeadroom = .375f; // game sounds tend to peak at full scale
@@ -51,6 +52,7 @@ struct buffer_data
 /* A piece of a sound in ARAM */
 struct slot_t
 {
+    u32                                index{0};
     u32                                buffer{0}, at{0}; // which, 0 is none
     u32                                used{0};
     u32                                pins{0};
@@ -136,6 +138,8 @@ class mixer
            ansnd_initialize_samplerate(ANSND_OUTPUT_SAMPLERATE_32KHZ) != ANSND_ERROR_OK)
             return;
         s_self = this;
+        for(u32 i = 0; i < kSlots; i++)
+            m_slots[i].index = i;
         for(auto& id : m_ids)
             id = ansnd_allocate_voice();
         m_free_ids = kVoices;
@@ -182,6 +186,41 @@ class mixer
                 auto& p = v->pieces[i % kPieces];
                 p.index -= std::min(p.index, count);
             }
+    }
+
+    void lend_aram(u32 bytes)
+    {
+        u32 const count = std::min(bytes / dsp::piece_bytes, kLentMax);
+        if(!m_aram)
+            return;
+        for(;; LWP_YieldThread())
+        {
+            lock_t _(*this);
+            // Nothing may play from it, or be on its way there
+            if(m_loading && m_loading->index >= kSlots)
+            {
+                vmem::poll();
+                if(m_state == vmem::read_state_t::reading)
+                    continue;
+                empty(*std::exchange(m_loading, nullptr));
+            }
+            for(auto& s : m_sources)
+                if(s->voice)
+                {
+                    release(*s->voice);
+                    s->seek(s->current, s->time);
+                }
+            if(!m_lent.empty())
+                vmem::aram_give_back(m_lent_aram, m_lent.size() * dsp::piece_bytes);
+            m_lent.clear();
+            m_lent.shrink_to_fit();
+            if(count == 0 || !(m_lent_aram = vmem::aram_take(count * dsp::piece_bytes)))
+                return;
+            m_lent.resize(count);
+            for(u32 i = 0; i < count; i++)
+                m_lent[i].index = kSlots + i;
+            return;
+        }
     }
 
     // Listener, guarded like the sources
@@ -261,7 +300,8 @@ class mixer
         if(!asked) // the drive is busy
         {
             lock_t _(*this);
-            *std::exchange(m_loading, nullptr) = {};
+            if(auto* slot = std::exchange(m_loading, nullptr))
+                empty(*slot);
         }
     }
 
@@ -269,13 +309,26 @@ class mixer
 
     u32 aram_of(slot_t const& slot) const
     {
-        return m_aram + static_cast<u32>(&slot - m_slots.data()) * dsp::piece_bytes;
+        return slot.index < kSlots
+                   ? m_aram + slot.index * dsp::piece_bytes
+                   : m_lent_aram + (slot.index - kSlots) * dsp::piece_bytes;
+    }
+
+    slot_t& slot_at(u32 index)
+    {
+        return index < kSlots ? m_slots[index] : m_lent[index - kSlots];
+    }
+
+    /* What it holds goes, its place stays */
+    static void empty(slot_t& slot)
+    {
+        slot = {.index = slot.index};
     }
 
     slot_t* find_slot(buffer_data const& buf, u32 at)
     {
-        for(auto& s : m_slots)
-            if(s.buffer == buf.id && s.at == at)
+        for(u32 i = 0; i < kSlots + m_lent.size(); i++)
+            if(auto& s = slot_at(i); s.buffer == buf.id && s.at == at)
                 return &s;
         return nullptr;
     }
@@ -284,11 +337,11 @@ class mixer
     slot_t* take_slot()
     {
         slot_t* best = nullptr;
-        for(auto& s : m_slots)
-            if(!s.pins && (!best || s.used < best->used))
+        for(u32 i = 0; i < kSlots + m_lent.size(); i++)
+            if(auto& s = slot_at(i); !s.pins && (!best || s.used < best->used))
                 best = &s;
         if(best)
-            *best = {};
+            empty(*best);
         return best;
     }
 
@@ -300,7 +353,7 @@ class mixer
         auto& slot = *std::exchange(m_loading, nullptr);
         if(m_state != vmem::read_state_t::done)
         {
-            slot = {};
+            empty(slot);
             return;
         }
         if(m_skip)
@@ -345,7 +398,7 @@ class mixer
         u32 const n = v.given[Channel];
         if(n >= v.pushed)
             return;
-        auto const& slot      = s_self->m_slots[v.pieces[n % kPieces].slot];
+        auto const& slot      = s_self->slot_at(v.pieces[n % kPieces].slot);
         auto const& header    = slot.header[Channel];
         out->data_ptr         = s_self->aram_of(slot) + data_of(slot, Channel);
         out->sample_count     = header.samples;
@@ -392,7 +445,7 @@ class mixer
     void unpin(voice_t& v, u32 until)
     {
         for(; v.unpinned < until; v.unpinned++)
-            m_slots[v.pieces[v.unpinned % kPieces].slot].pins--;
+            slot_at(v.pieces[v.unpinned % kPieces].slot).pins--;
     }
 
     void release(voice_t& v)
@@ -413,7 +466,7 @@ class mixer
     {
         u32 const   n     = v.given[0];
         auto const& piece = v.pieces[n % kPieces];
-        auto const& slot  = m_slots[piece.slot];
+        auto const& slot  = slot_at(piece.slot);
 
         std::array<ansnd_adpcm_voice_config_t, 2> configs{};
         for(u32 c = 0; c < v.channels; c++)
@@ -567,7 +620,7 @@ class mixer
             if(header.samples > 0 && frame * dsp::frame_samples < header.samples)
             {
                 v.pieces[v.pushed % kPieces] = {
-                    .slot   = static_cast<u32>(slot - m_slots.data()),
+                    .slot   = slot->index,
                     .index  = s.next,
                     .before = s.next_time,
                     .length = length,
@@ -642,7 +695,7 @@ class mixer
                 ansnd_set_voice_lowpass(v.id[c], s.lowpass);
                 if(v.pitch != s.pitch)
                     ansnd_set_voice_pitch(
-                        v.id[c], pitch_of(s, m_slots[v.pieces[v.playing % kPieces].slot].header[c].rate));
+                        v.id[c], pitch_of(s, slot_at(v.pieces[v.playing % kPieces].slot).header[c].rate));
             }
         v.pitch = s.pitch;
         if(!waits)
@@ -714,7 +767,8 @@ class mixer
     u64                                       m_last{0};
 
     std::array<slot_t, kSlots> m_slots;
-    u32                        m_aram{0};
+    std::vector<slot_t>        m_lent;
+    u32                        m_aram{0}, m_lent_aram{0};
     u32                        m_clock{0};
 
     // The one read at a time
@@ -918,6 +972,11 @@ std::optional<std::string> api::load(DeviceHandle&&)
 {
     m_mixer->start();
     return std::nullopt;
+}
+
+void api::lend_aram(u32 bytes)
+{
+    m_mixer->lend_aram(bytes);
 }
 
 void api::set_distance_model(distance_model_t, bool clamped)
