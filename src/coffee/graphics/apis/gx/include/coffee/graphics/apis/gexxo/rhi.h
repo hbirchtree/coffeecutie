@@ -117,6 +117,14 @@ struct api
         m_list_reserve = bytes;
     }
 
+    /* The recorded draws, whose keys name vertex arrays by address: before
+     * those are freed */
+    void drop_display_lists()
+    {
+        GX_DrawDone();
+        m_display_lists.clear();
+    }
+
     template<typename... StateList>
     inline std::optional<std::tuple<error, std::string_view>> submit(
         draw_command const& command, StateList&&... state_changes);
