@@ -63,17 +63,17 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     struct skill_t
     {
         f32 reaction;  /*!< s an enemy is in sight before it is taken on */
-        f32 turn_rate; /*!< rad/s the view comes round */
         f32 spread;    /*!< rad of aim error, rerolled now and then */
         f32 burst_on;  /*!< s the trigger is held */
         f32 burst_off; /*!< s between bursts */
         f32 sight;     /*!< wu it notices enemies within */
+        f32 melee_gap; /*!< s a gunner leaves between blows, at least */
     };
     static constexpr std::array<skill_t, 4> skills{{
-        {.reaction = .9f, .turn_rate = 2.f, .spread = .12f, .burst_on = .4f, .burst_off = .9f, .sight = 30.f},
-        {.reaction = .6f, .turn_rate = 3.f, .spread = .07f, .burst_on = .6f, .burst_off = .6f, .sight = 45.f},
-        {.reaction = .4f, .turn_rate = 4.5f, .spread = .04f, .burst_on = .8f, .burst_off = .4f, .sight = 60.f},
-        {.reaction = .25f, .turn_rate = 6.f, .spread = .02f, .burst_on = 1.f, .burst_off = .25f, .sight = 80.f},
+        {.reaction = .9f, .spread = .18f, .burst_on = .4f, .burst_off = .9f, .sight = 30.f, .melee_gap = 6.f},
+        {.reaction = .6f, .spread = .12f, .burst_on = .6f, .burst_off = .6f, .sight = 45.f, .melee_gap = 4.f},
+        {.reaction = .4f, .spread = .06f, .burst_on = .8f, .burst_off = .4f, .sight = 60.f, .melee_gap = 2.5f},
+        {.reaction = .25f, .spread = .02f, .burst_on = 1.f, .burst_off = .25f, .sight = 80.f, .melee_gap = 1.5f},
     }};
 
     struct brain_t
@@ -101,6 +101,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         f32                  reroll_in{0.f};
         f32                  grenade_in{4.f};
         f32                  melee_in{0.f};    /*!< s before a gunner swings again */
+        f32                  close_for{0.f};   /*!< s its target has been at arm's length */
         f32                  swap_wait{0.f};   /*!< s before it swaps again */
         f32                  search_in{0.f};   /*!< s to the next look for a gun */
         std::optional<Vecf3> pickup;           /*!< A gun on the ground, while both of its own are dry */
@@ -320,7 +321,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             }
             look_dir = aim_at - eye;
         }
-        f32 aim_off = turn_toward(input, forward, look_dir, engaged ? brain.aim_error : Vecf2{}, skill.turn_rate, dt);
+        f32 aim_off = turn_toward(input, forward, look_dir, engaged ? brain.aim_error : Vecf2{}, turn_rate, dt);
 
         /* Move: toward the waypoint, strafing while it fights */
         Vecf3 const flat_fwd   = glm::length(Vecf2(forward)) > 1e-3f ? glm::normalize(Vecf3(forward.x, forward.y, 0.f)) : Vecf3{1, 0, 0};
@@ -347,10 +348,11 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             /* A blow at arm's length; a gunner only now and then, shooting
              * between, or scrums never break up */
             brain.melee_in -= dt;
-            if(range < melee_range && (brawler || brain.melee_in <= 0.f))
+            brain.close_for = range < melee_range ? brain.close_for + dt : 0.f;
+            if(range < melee_range && (brawler || (brain.melee_in <= 0.f && brain.close_for >= skill.reaction && aim_off < melee_cone)))
             {
                 intent.melee   = true;
-                brain.melee_in = uniform(1.5f, 3.f);
+                brain.melee_in = uniform(1.f, 2.f) * skill.melee_gap;
             }
             /* A grenade at middle range, not often */
             if((brain.grenade_in -= dt) <= 0.f && range > 6.f && range < 20.f)
@@ -621,7 +623,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             if(brain.alone_for > alone_time || near)
                 return get_out(p, id, brain);
             Vecf3 const look = aim_at ? *aim_at - eye : vehicle->rotation * Vecf3{1.f, 0.f, 0.f};
-            f32 const   off  = turn_toward(input, forward, look, {}, skill.turn_rate, dt);
+            f32 const   off  = turn_toward(input, forward, look, {}, turn_rate, dt);
             intent.fire      = aim_at && brain.seen_for >= skill.reaction && off < fire_cone;
             return;
         }
@@ -680,7 +682,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         Vecf3      look   = fights ? *aim_at - eye : brain.path.front() - at;
         if(!fights)
             look.z = 0.f;
-        f32 const off = turn_toward(input, forward, look, {}, std::max(skill.turn_rate, drive_turn), dt);
+        f32 const off = turn_toward(input, forward, look, {}, turn_rate, dt);
         f32 const ahead = glm::distance(Vecf2(at), Vecf2(brain.path.front()));
         /* Behind it and close, it backs round; else slower the sharper the turn */
         Vecf3 const nose = vehicle->rotation * Vecf3{1.f, 0.f, 0.f};
@@ -1285,7 +1287,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr f32   turn_circle     = 5.f;  /* wu */
     static constexpr f32   drive_stall     = .8f;  /* wu in 1.5 s it calls stuck */
     static constexpr int   max_bumps       = 3;
-    static constexpr f32   drive_turn      = 3.f;  /* rad/s a driver looks round, at least */
+    static constexpr f32   turn_rate       = 1.5708f; /* rad/s the view comes round, at any skill: 90 degrees */
     static constexpr f32   guard_reach     = 12.f; /* wu a guard keeps to */
     static constexpr f32   rush_reach      = 15.f; /* wu from a flag, nothing else matters */
     static constexpr f32   hill_reach      = 8.f;  /* wu a spot is still in the same hill */
@@ -1352,3 +1354,4 @@ void ensure_bots(compo::EntityContainer& e, bool multiplayer)
         info.spawned = false;
     }
 }
+    static constexpr f32   melee_cone  = .5f; /* rad off its aim a gunner swings within */
