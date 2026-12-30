@@ -249,15 +249,21 @@ bool texture_store::next_job()
     return true;
 }
 
-void texture_store::read_more(u32 micros)
+void texture_store::read_more(u32 micros, bool wait)
 {
     using state_t    = vmem::read_state_t;
     auto const start = SYS_Time();
+    auto const late  = [&] { return ticks_to_microsecs(SYS_Time() - start) > micros; };
     for(;;)
     {
         vmem::poll();
         if(m_state == state_t::reading)
-            return;
+        {
+            if(!wait || late())
+                return;
+            LWP_YieldThread();
+            continue;
+        }
         auto const last = m_state;
         m_state         = state_t::idle;
         if(m_job && last == state_t::failed)
@@ -266,7 +272,7 @@ void texture_store::read_more(u32 micros)
             m_job->got += m_job->asked;
         if(m_job && m_job->got >= m_job->plan.size)
             finish_job(true);
-        if(ticks_to_microsecs(SYS_Time() - start) > micros)
+        if(late())
             return;
         if(!m_job && !next_job())
             return;
@@ -293,7 +299,10 @@ void texture_store::read_more(u32 micros)
         if(!vmem::read(at->first, at->second + job.got, part, job.into + job.pad + job.got, pad, &m_state))
         {
             vmem::want_drive(); /* The sound has it */
-            return;
+            if(!wait)
+                return;
+            LWP_YieldThread();
+            continue;
         }
         if(!job.got)
             job.pad = pad;

@@ -31,8 +31,8 @@ struct texture_store
         m_frame++;
     }
     /* Takes in what was read and starts on the next; a few times a frame
-     * keeps the drive going */
-    void read_more(u32 micros = 6000);
+     * keeps the drive going. `wait`: for the drive too, all that time */
+    void read_more(u32 micros = 6000, bool wait = false);
     bool waiting() const
     {
         return m_job || !m_queue.empty();

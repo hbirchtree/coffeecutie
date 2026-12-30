@@ -55,7 +55,8 @@ using RendererManifest = compo::SubsystemManifest<
 constexpr f32 world_near = .0625f, world_far = 400.f;
 constexpr f32 sky_near = 1.f, sky_far = 20000.f;
 constexpr f32 fp_near = .01f, fp_far = 10.f;
-constexpr u32 cover_millis = 6000;
+constexpr u32 cover_millis = 10000;
+constexpr u32 cover_reads  = 500'000; /*!< Microseconds of each frame under it */
 constexpr u32 keep_free    = 3 * 1024 * 1024 / 4; /* for the game to work with */
 constexpr u32 list_room    = 3 * 1024 * 1024 / 2; /* display lists are only for what is over this */
 constexpr u32 geometry_block = 3 * 1024 * 1024 / 2;
@@ -275,7 +276,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         }
         if(m_covered)
         {
-            textures.read_more(100'000);
+            textures.read_more(cover_reads, true);
             quads.use(quads_t::solid, nullptr);
             quads.add_rect({-1.f, 1.f, 1.f, -1.f}, {0, 0, 38, 255});
             quads.flush({});
