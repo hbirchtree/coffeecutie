@@ -256,6 +256,8 @@ struct SubsystemBase
     u32                   priority;
     bool                  no_start_hook{false};
     bool                  no_end_hook{false};
+    std::string           start_label; /*!< For the profiler, made on first use */
+    std::string           end_label;
 
   protected:
     static EntityContainer& get_container(ContainerProxy& proxy);

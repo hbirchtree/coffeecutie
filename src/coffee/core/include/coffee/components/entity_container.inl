@@ -185,8 +185,10 @@ FORCEDINLINE void EntityContainer::exec_batched(
         if(reverse ? subsys.no_end_hook : subsys.no_start_hook)
             return;
 
-        auto frame_name = ENT_TYPE_NAME(subsys) + std::string(hook_name);
-        DProfContext _(frame_name);
+        auto& label = reverse ? subsys.end_label : subsys.start_label;
+        if(label.empty())
+            label = ENT_TYPE_NAME(subsys) + std::string(hook_name);
+        DProfContext _(label);
 
         if(!measure)
         {
@@ -335,9 +337,10 @@ void EntityContainer::exec()
 
             if constexpr(wrap_exceptions)
                 ENT_DBG_TYPE(Verbose_Subsystems, "subsystem:start:", subsys)
-            auto frame_name =
-                ENT_TYPE_NAME(subsys) + std::string("::start_frame");
-            DProfContext _(frame_name);
+            if(subsys.start_label.empty())
+                subsys.start_label =
+                    ENT_TYPE_NAME(subsys) + std::string("::start_frame");
+            DProfContext _(subsys.start_label);
 
             if constexpr(wrap_exceptions)
                 wrap_exception<std::exception>(
@@ -396,8 +399,10 @@ void EntityContainer::exec()
 
             if constexpr(wrap_exceptions)
                 ENT_DBG_TYPE(Verbose_Subsystems, "subsystem:end:", subsys)
-            auto frame_name = ENT_TYPE_NAME(subsys) + std::string("::end_frame");
-            DProfContext _(frame_name);
+            if(subsys.end_label.empty())
+                subsys.end_label =
+                    ENT_TYPE_NAME(subsys) + std::string("::end_frame");
+            DProfContext _(subsys.end_label);
 
             if constexpr(wrap_exceptions)
                 wrap_exception<std::exception>(
