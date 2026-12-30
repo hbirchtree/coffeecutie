@@ -2225,7 +2225,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
             y += report_row;
         }
         /* A joined player waits for the host's pick */
-        bool const joined = p.template subsystem<NetworkState>().client_state != NetworkState::ClientState::None;
+        bool const joined = p.template subsystem<NetworkState>().joined();
         for(auto const& [x, button, what] : {std::tuple{382.f, 1, "=quit"}, std::tuple{467.f, 0, "=pick game"}})
         {
             if(button == 0 && joined)

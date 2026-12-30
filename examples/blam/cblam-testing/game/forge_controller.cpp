@@ -478,8 +478,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
     void spawn(Proxy& p, entry_t const& entry, PlayerCamera const& camera, bool respawns = false)
     {
         auto const& net    = p.subsystem<NetworkState>();
-        bool const  client = !net.clock_authority &&
-                            net.client_state != NetworkState::ClientState::None;
+        bool const  client = !net.clock_authority && net.joined();
         Vecf3 const forward =
             glm::transpose(Matf3(camera.rotation)) * Vecf3{0.f, 0.f, -1.f};
         Quatf rotation = glm::angleAxis(
@@ -827,7 +826,7 @@ struct ForgeController : compo::RestrictedSubsystem<ForgeController, ForgeContro
             if(tag.valid() && tag.matches(blam::tag_class_t::obje))
                 by_name[{index.name_of(tag), static_cast<u32>(tag.tag_class())}] = &tag;
         auto const& net    = p.subsystem<NetworkState>();
-        bool const  client = !net.clock_authority && net.client_state != NetworkState::ClientState::None;
+        bool const  client = !net.clock_authority && net.joined();
         u32         placed = 0;
         for(auto const& entry : doc.value("objects", nlohmann::json::array()))
         {

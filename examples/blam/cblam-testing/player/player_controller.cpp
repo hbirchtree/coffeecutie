@@ -854,7 +854,7 @@ struct PlayerController
     void pause_for_menus(Proxy& p)
     {
         auto const& net = p.subsystem<NetworkState>();
-        if(net.client_state != NetworkState::ClientState::None)
+        if(net.joined())
             return;
         if(net.server_state != NetworkState::ServerState::None &&
            p.subsystem<GameState>().kind != GameState::kind_t::campaign)

@@ -886,7 +886,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
      * opens, a joined one's waits for the host to start. The split screen
      * one shares its functions */
     auto const joined_lobby = [&e] {
-        return e.subsystem_cast<NetworkState>().client_state != NetworkState::ClientState::None;
+        return e.subsystem_cast<NetworkState>().joined();
     };
     auto const enter_lobby = [&e, &setup, mp_maps, campaign_map, listen, joined_lobby](UIFunctionCall const&) {
         setup.in_lobby = true;
@@ -1200,7 +1200,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
      * first, where F7 and --checkpoint last find it */
     auto leave_game = [&e, &setup](UIFunctionCall const&) {
         if(e.subsystem_cast<GameState>().kind == GameState::kind_t::campaign &&
-           e.subsystem_cast<NetworkState>().client_state == NetworkState::ClientState::None)
+           !e.subsystem_cast<NetworkState>().joined())
             e.subsystem_cast<SaveState>().save_file(SaveState::checkpoint_path());
         GameEvent             ev{GameEvent::ServerDisconnect};
         ServerDisconnectEvent disconnect{};
@@ -1216,7 +1216,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         0, [&e, &setup](GameEvent&, PostgameChoiceEvent* choice) {
             auto const& net     = e.subsystem_cast<NetworkState>();
             bool const  hosting = net.server_state == NetworkState::ServerState::Listening;
-            if(choice->pick_game && net.client_state != NetworkState::ClientState::None)
+            if(choice->pick_game && net.joined())
                 return;
             if(!choice->pick_game || !hosting)
             {

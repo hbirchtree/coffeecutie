@@ -323,8 +323,7 @@ struct BlamMapBrowser
             return;
         }
 
-        bool const client = !net->clock_authority &&
-                            net->client_state != NetworkState::ClientState::None;
+        bool const client = !net->clock_authority && net->joined();
 
         auto const kind = m_spawn_class == tag_class_t::none
                               ? std::string("All")

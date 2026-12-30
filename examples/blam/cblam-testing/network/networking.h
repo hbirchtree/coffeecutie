@@ -23,6 +23,11 @@ struct NetworkState : compo::SubsystemBase
         Error,
         Disconnecting,
     } client_state;
+    /*! In a server's game, or on the way in or out of it */
+    bool joined() const
+    {
+        return client_state != ClientState::None && client_state != ClientState::Error;
+    }
     enum class ServerState
     {
         None,
