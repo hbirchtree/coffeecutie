@@ -5,6 +5,7 @@
 #include <peripherals/typing/vectors/vector_types.h>
 
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -21,13 +22,19 @@ struct NavMesh
     using i32   = libc_types::i32;
     using i64   = libc_types::i64;
 
-    /* The edge crossed into `to`, its ends as seen walking there */
+    /* The edge crossed into `to`, its ends as seen walking there: in vertices */
     struct link_t
     {
-        u32   to;
-        Vecf3 left;
-        Vecf3 right;
-        i32   leap{-1}; /* into leaps, where it is not simply walked */
+        u32 to;
+        u32 left;
+        u32 right;
+
+        /* `left` is one of the leaps then, where it is not simply walked */
+        static constexpr u32 leap_mark = ~0u;
+        bool                 leap() const
+        {
+            return right == leap_mark;
+        }
     };
 
     /* A way between floors that do not meet: a ladder, a ledge, a gap or a
@@ -106,6 +113,7 @@ struct NavMesh
     static constexpr f32 through_cost = 50.f; /* wu a route goes round to miss an obstacle */
     static constexpr f32 stride       = .5f;  /* wu between the spots a straight walk is tested at */
     static constexpr f32 cell_size    = 4.f;  /* wu, the lookup grid */
+    static constexpr u32 wide_cells   = 128;  /* a floor over more of them is kept out of the grid */
     static constexpr f32 feet_below   = .25f; /* wu a floor may lie over the feet and still be theirs */
     static constexpr f32 feet_above   = 1.f;  /* wu a floor may lie under the feet */
     static constexpr f32 jump_height  = .5f;  /* wu, short of what a player jumps */
@@ -119,7 +127,9 @@ struct NavMesh
 
   private:
     static i64 cell_of(f32 x, f32 y);
-    std::vector<u32> const* cell(i64 key) const;
+    /* Every node whose bounds reach the cell at a spot */
+    template<typename Visit>
+    void near(f32 x, f32 y, Visit&& visit) const;
     bool contains(node_t const& node, Vecf2 const& at) const;
     f32  height_at(node_t const& node, Vecf2 const& at) const;
     /* The floors over a spot between two heights, highest first */
@@ -127,7 +137,22 @@ struct NavMesh
 
     bool clear_walk(u32 node, Vecf3 const& a, Vecf3 const& b, Vecf3 const& from, Vecf3 const& to) const;
 
-    std::unordered_map<i64, std::vector<u32>>      m_grid;
+    /* The lookup grid, sorted by key, and the nodes in its cells */
+    struct cell_t
+    {
+        i64 key;
+        u32 first;
+        u32 count;
+    };
+    std::vector<cell_t>                            m_cells;
+    std::vector<u32>                               m_cell_nodes;
+    /* Floors as wide as a level: a few, but each in every cell */
+    struct wide_t
+    {
+        u32   node;
+        Vecf2 lo, hi; /* in cells */
+    };
+    std::vector<wide_t>                            m_wide;
     std::unordered_map<u32, std::vector<sphere_t>> m_standing; /* by node */
     std::vector<hop_t>                             m_hops;
 };

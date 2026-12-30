@@ -3,11 +3,13 @@
 #include <blam/volta/blam_bsp_structures.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <map>
 #include <queue>
+#include <utility>
 
 using namespace typing::vector_types;
 using libc_types::f32;
@@ -16,6 +18,8 @@ using libc_types::i64;
 using libc_types::u32;
 
 namespace {
+
+constexpr u32 max_edges = 32; /* round a surface */
 
 /* The edges round a surface, in walking order; false if the data loops */
 template<typename Visit>
@@ -27,7 +31,7 @@ bool walk_edges(
 {
     i32 const first = surfaces[si].first_edge;
     i32       e     = first;
-    for(u32 n = 0; n < 32; n++)
+    for(u32 n = 0; n < max_edges; n++)
     {
         if(e < 0 || static_cast<size_t>(e) >= edges.size())
             return false;
@@ -79,6 +83,21 @@ f32 cross2(Vecf3 const& a, Vecf3 const& b, Vecf3 const& c)
 
 } // namespace
 
+template<typename Visit>
+void NavMesh::near(f32 x, f32 y, Visit&& visit) const
+{
+    auto const key = cell_of(x, y);
+    auto const it  = std::lower_bound(
+        m_cells.begin(), m_cells.end(), key, [](cell_t const& c, i64 k) { return c.key < k; });
+    if(it != m_cells.end() && it->key == key)
+        for(u32 i = 0; i < it->count; i++)
+            visit(m_cell_nodes[it->first + i]);
+    Vecf2 const at{std::floor(x / cell_size), std::floor(y / cell_size)};
+    for(auto const& wide : m_wide)
+        if(glm::all(glm::lessThanEqual(wide.lo, at)) && glm::all(glm::lessThanEqual(at, wide.hi)))
+            visit(wide.node);
+}
+
 void NavMesh::clear()
 {
     nodes.clear();
@@ -86,7 +105,9 @@ void NavMesh::clear()
     links.clear();
     leaps.clear();
     m_hops.clear();
-    m_grid.clear();
+    m_cells.clear();
+    m_cell_nodes.clear();
+    m_wide.clear();
     m_standing.clear();
 }
 
@@ -97,15 +118,14 @@ void NavMesh::obstruct(std::vector<sphere_t> const& spheres)
         for(f32 y = std::floor((s.center.y - s.radius) / cell_size); y <= std::floor((s.center.y + s.radius) / cell_size); y++)
             for(f32 x = std::floor((s.center.x - s.radius) / cell_size); x <= std::floor((s.center.x + s.radius) / cell_size);
                 x++)
-                if(auto const* here = cell(cell_of(x * cell_size, y * cell_size)))
-                    for(u32 n : *here)
-                        if(std::abs(height_at(nodes[n], Vecf2(s.center)) - s.center.z) < s.radius + 1.f)
-                        {
-                            auto& on = m_standing[n];
-                            /* Once for a floor over several cells */
-                            if(on.empty() || on.back().center != s.center)
-                                on.push_back(s);
-                        }
+                near(x * cell_size, y * cell_size, [&](u32 n) {
+                    if(std::abs(height_at(nodes[n], Vecf2(s.center)) - s.center.z) >= s.radius + 1.f)
+                        return;
+                    auto& on = m_standing[n];
+                    /* Once for a floor over several cells */
+                    if(on.empty() || on.back().center != s.center)
+                        on.push_back(s);
+                });
 }
 
 /* A walk across a node past what stands there, save what it starts or ends in */
@@ -138,37 +158,31 @@ void NavMesh::build(BSPItem const& item)
     if(surfaces.empty() || edges.empty() || verts.empty())
         return;
 
-    /* Every surface's polygon, and which are floors */
+    /* A surface's polygon, one at a time: together they are more than a
+     * GameCube holds */
     struct polygon_t
     {
-        std::vector<i32> vertex;
-        std::vector<i32> edge;
-        Vecf3            normal{};
-        Vecf3            center{};
-        f32              z_min{0.f}, z_max{0.f};
+        std::array<i32, max_edges> vertex, edge;
+        u32                        count{0};
+        Vecf3                      normal{}, center{};
+        f32                        z_min{0.f}, z_max{0.f};
     };
-    std::vector<polygon_t> polygons(surfaces.size());
-    std::vector<i32>       node_of(surfaces.size(), -1);
-    for(u32 si = 0; si < surfaces.size(); si++)
-    {
-        auto& poly = polygons[si];
-        bool  ok   = walk_edges(surfaces, edges, static_cast<i32>(si), [&](i32 e, blam::collision::edge const& edge) {
-            poly.edge.push_back(e);
-            poly.vertex.push_back(edge.left_surface == static_cast<i32>(si) ? edge.start_vertex : edge.end_vertex);
+    auto const polygon_of = [&](i32 si, polygon_t& poly) {
+        poly.count    = 0;
+        bool const ok = walk_edges(surfaces, edges, si, [&](i32 e, blam::collision::edge const& edge) {
+            poly.edge[poly.count]     = e;
+            poly.vertex[poly.count++] = edge.left_surface == si ? edge.start_vertex : edge.end_vertex;
         });
-        if(!ok || poly.vertex.size() < 3)
-        {
-            poly.vertex.clear();
-            continue;
-        }
+        if(!ok || poly.count < 3)
+            return false;
         Vecf3 normal{};
         Vecf3 center{};
         poly.z_min = std::numeric_limits<f32>::max();
         poly.z_max = std::numeric_limits<f32>::lowest();
-        for(size_t i = 0; i < poly.vertex.size(); i++)
+        for(u32 i = 0; i < poly.count; i++)
         {
             Vecf3 const a = vertex_of(verts, poly.vertex[i]);
-            Vecf3 const b = vertex_of(verts, poly.vertex[(i + 1) % poly.vertex.size()]);
+            Vecf3 const b = vertex_of(verts, poly.vertex[(i + 1) % poly.count]);
             normal.x += (a.y - b.y) * (a.z + b.z);
             normal.y += (a.z - b.z) * (a.x + b.x);
             normal.z += (a.x - b.x) * (a.y + b.y);
@@ -178,95 +192,146 @@ void NavMesh::build(BSPItem const& item)
         }
         f32 const len = glm::length(normal);
         if(len < 1e-8f)
+            return false;
+        poly.normal = normal / len;
+        poly.center = center / static_cast<f32>(poly.count);
+        return true;
+    };
+
+    std::vector<i32> node_of(surfaces.size(), -1);
+    std::vector<u32> risers; /* low enough to step over */
+    polygon_t        poly;
+    /* Counted first: grown, the lists would take twice their size */
+    u32 floors = 0, corners = 0;
+    for(u32 si = 0; si < surfaces.size(); si++)
+        if(polygon_of(static_cast<i32>(si), poly) && poly.normal.z >= min_normal_z)
         {
-            poly.vertex.clear();
+            floors++;
+            corners += poly.count;
+        }
+    nodes.reserve(floors);
+    vertices.reserve(corners);
+    for(u32 si = 0; si < surfaces.size(); si++)
+    {
+        if(!polygon_of(static_cast<i32>(si), poly))
+            continue;
+        if(poly.normal.z < min_normal_z)
+        {
+            if(std::abs(poly.normal.z) <= .5f && poly.z_max - poly.z_min <= step_height)
+                risers.push_back(si);
             continue;
         }
-        poly.normal = normal / len;
-        poly.center = center / static_cast<f32>(poly.vertex.size());
-        if(poly.normal.z < min_normal_z)
-            continue;
         node_of[si] = static_cast<i32>(nodes.size());
         nodes.push_back(node_t{
             .center       = poly.center,
             .normal       = poly.normal,
             .d            = glm::dot(poly.normal, poly.center),
             .first_vertex = static_cast<u32>(vertices.size()),
-            .vertex_count = static_cast<u32>(poly.vertex.size()),
+            .vertex_count = poly.count,
         });
-        for(i32 v : poly.vertex)
-            vertices.push_back(vertex_of(verts, v));
+        for(u32 i = 0; i < poly.count; i++)
+            vertices.push_back(vertex_of(verts, poly.vertex[i]));
     }
 
-    /* Links, gathered per node then laid out flat */
-    std::vector<std::vector<link_t>> per_node(nodes.size());
-    auto const link = [&](i32 from_surface, i32 to_surface, Vecf3 const& a, Vecf3 const& b) {
-        i32 const from = node_of[from_surface], to = node_of[to_surface];
-        if(from < 0 || to < 0 || from == to)
-            return;
-        auto& out = per_node[from];
-        if(std::any_of(out.begin(), out.end(), [to](link_t const& l) { return l.to == static_cast<u32>(to); }))
-            return;
-        bool const a_left = left_of(nodes[from].center, nodes[to].center, a);
-        out.push_back(link_t{.to = static_cast<u32>(to), .left = a_left ? a : b, .right = a_left ? b : a});
-    };
-    for(auto const& edge : edges)
-    {
-        if(edge.left_surface < 0 || edge.right_surface < 0 ||
-           static_cast<size_t>(edge.left_surface) >= surfaces.size() ||
-           static_cast<size_t>(edge.right_surface) >= surfaces.size())
-            continue;
-        Vecf3 const a = vertex_of(verts, edge.start_vertex), b = vertex_of(verts, edge.end_vertex);
-        link(edge.left_surface, edge.right_surface, a, b);
-        link(edge.right_surface, edge.left_surface, a, b);
-    }
-    /* A low riser joins the floors on either side of it */
-    for(u32 si = 0; si < surfaces.size(); si++)
-    {
-        auto const& poly = polygons[si];
-        if(node_of[si] >= 0 || poly.vertex.empty() || std::abs(poly.normal.z) > .5f ||
-           poly.z_max - poly.z_min > step_height)
-            continue;
-        struct side_t
-        {
-            i32   surface;
-            Vecf3 a, b;
+    /* Every way from a floor to the next, over the edge a to b of `side` */
+    auto const each_link = [&](auto&& visit) {
+        auto const floor_at = [&](i32 surface) {
+            return surface >= 0 && static_cast<size_t>(surface) < surfaces.size() ? node_of[surface] : -1;
         };
-        std::vector<side_t> floors;
-        for(i32 e : poly.edge)
+        auto const link = [&](i32 from, i32 to, i32 side, blam::collision::edge const& edge) {
+            if(from >= 0 && to >= 0 && from != to)
+                visit(from, to, side, vertex_of(verts, edge.start_vertex), vertex_of(verts, edge.end_vertex));
+        };
+        for(auto const& edge : edges)
         {
-            auto const& edge  = edges[e];
-            i32 const   other = edge.left_surface == static_cast<i32>(si) ? edge.right_surface : edge.left_surface;
-            if(other >= 0 && static_cast<size_t>(other) < surfaces.size() && node_of[other] >= 0)
-                floors.push_back({other, vertex_of(verts, edge.start_vertex), vertex_of(verts, edge.end_vertex)});
+            i32 const left = floor_at(edge.left_surface), right = floor_at(edge.right_surface);
+            link(left, right, left, edge);
+            link(right, left, right, edge);
         }
-        for(auto const& from : floors)
-            for(auto const& to : floors)
-                if(from.surface != to.surface)
-                    link(from.surface, to.surface, to.a, to.b);
-    }
-    for(u32 n = 0; n < nodes.size(); n++)
+        /* A low riser joins the floors on either side of it */
+        for(u32 si : risers)
+        {
+            polygon_of(static_cast<i32>(si), poly);
+            auto const across = [&](u32 i) {
+                auto const& edge = edges[poly.edge[i]];
+                return floor_at(edge.left_surface == static_cast<i32>(si) ? edge.right_surface : edge.left_surface);
+            };
+            for(u32 i = 0; i < poly.count; i++)
+                for(u32 j = 0; j < poly.count; j++)
+                    link(across(i), across(j), across(j), edges[poly.edge[j]]);
+        }
+    };
+    /* Room for each node's, then those of them that lead somewhere new */
+    each_link([&](i32 from, i32, i32, Vecf3 const&, Vecf3 const&) { nodes[from].link_count++; });
+    u32 room = 0;
+    for(auto& node : nodes)
     {
-        nodes[n].first_link = static_cast<u32>(links.size());
-        nodes[n].link_count = static_cast<u32>(per_node[n].size());
-        links.insert(links.end(), per_node[n].begin(), per_node[n].end());
+        node.first_link = room;
+        room += std::exchange(node.link_count, 0);
     }
+    links.resize(room);
+    each_link([&](i32 from, i32 to, i32 side, Vecf3 const& a, Vecf3 const& b) {
+        auto&      node  = nodes[from];
+        auto const begin = links.begin() + node.first_link, end = begin + node.link_count;
+        if(std::any_of(begin, end, [to](link_t const& l) { return l.to == static_cast<u32>(to); }))
+            return;
+        auto const corner = [&](Vecf3 const& at) {
+            auto const first = vertices.begin() + nodes[side].first_vertex;
+            return static_cast<u32>(std::find(first, first + nodes[side].vertex_count, at) - vertices.begin());
+        };
+        bool const a_left = left_of(node.center, nodes[to].center, a);
+        *end              = {.to = static_cast<u32>(to), .left = corner(a_left ? a : b), .right = corner(a_left ? b : a)};
+        node.link_count++;
+    });
+    room = 0;
+    for(auto& node : nodes)
+    {
+        std::copy_n(links.begin() + node.first_link, node.link_count, links.begin() + room);
+        node.first_link = room;
+        room += node.link_count;
+    }
+    links.resize(room);
+    links.shrink_to_fit();
 
     /* The grid, by each node's footprint */
-    for(u32 n = 0; n < nodes.size(); n++)
-    {
-        auto const& node = nodes[n];
-        Vecf2       lo{std::numeric_limits<f32>::max()}, hi{std::numeric_limits<f32>::lowest()};
-        for(u32 i = 0; i < node.vertex_count; i++)
+    auto const each_cell = [this](auto&& visit, auto&& visit_wide) {
+        for(u32 n = 0; n < nodes.size(); n++)
         {
-            auto const& v = vertices[node.first_vertex + i];
-            lo            = glm::min(lo, Vecf2{v.x, v.y});
-            hi            = glm::max(hi, Vecf2{v.x, v.y});
+            auto const& node = nodes[n];
+            Vecf2       lo{std::numeric_limits<f32>::max()}, hi{std::numeric_limits<f32>::lowest()};
+            for(u32 i = 0; i < node.vertex_count; i++)
+            {
+                auto const& v = vertices[node.first_vertex + i];
+                lo            = glm::min(lo, Vecf2{v.x, v.y});
+                hi            = glm::max(hi, Vecf2{v.x, v.y});
+            }
+            lo = glm::floor(lo / cell_size);
+            hi = glm::floor(hi / cell_size);
+            if((hi.x - lo.x + 1.f) * (hi.y - lo.y + 1.f) > wide_cells)
+            {
+                visit_wide(wide_t{.node = n, .lo = lo, .hi = hi});
+                continue;
+            }
+            for(f32 y = lo.y; y <= hi.y; y++)
+                for(f32 x = lo.x; x <= hi.x; x++)
+                    visit(cell_of(x * cell_size, y * cell_size), n);
         }
-        for(f32 y = std::floor(lo.y / cell_size); y <= std::floor(hi.y / cell_size); y++)
-            for(f32 x = std::floor(lo.x / cell_size); x <= std::floor(hi.x / cell_size); x++)
-                m_grid[cell_of(x * cell_size, y * cell_size)].push_back(n);
+    };
+    size_t placed = 0;
+    each_cell([&placed](i64, u32) { placed++; }, [this](wide_t const& wide) { m_wide.push_back(wide); });
+    std::vector<std::pair<i64, u32>> by_cell;
+    by_cell.reserve(placed);
+    each_cell([&by_cell](i64 key, u32 n) { by_cell.emplace_back(key, n); }, [](wide_t const&) {});
+    std::sort(by_cell.begin(), by_cell.end());
+    m_cell_nodes.reserve(placed);
+    for(auto const& [key, n] : by_cell)
+    {
+        if(m_cells.empty() || m_cells.back().key != key)
+            m_cells.push_back({.key = key, .first = static_cast<u32>(m_cell_nodes.size()), .count = 0});
+        m_cells.back().count++;
+        m_cell_nodes.push_back(n);
     }
+    m_cells.shrink_to_fit();
 }
 
 void NavMesh::add_leaps(BSPItem const& item, std::vector<hop_t> const& hops)
@@ -278,12 +343,12 @@ void NavMesh::add_leaps(BSPItem const& item, std::vector<hop_t> const& hops)
         if(from == to)
             return;
         auto it = std::ranges::find(per_node[from], to, &link_t::to);
-        if(it != per_node[from].end() && (it->leap < 0 || leaps[it->leap].cost <= cost))
+        if(it != per_node[from].end() && (!it->leap() || leaps[it->left].cost <= cost))
             return;
         if(it == per_node[from].end())
             it = per_node[from].insert(it, link_t{.to = to});
-        it->left = it->right = points.front();
-        it->leap             = static_cast<i32>(leaps.size());
+        it->left  = static_cast<u32>(leaps.size());
+        it->right = link_t::leap_mark;
         leaps.push_back({std::move(points), cost});
     };
     auto const corners_of = [&item](u32 si) {
@@ -511,11 +576,11 @@ std::vector<bool> NavMesh::joined(std::vector<Vecf3> const& starts) const
 std::vector<std::pair<f32, u32>> NavMesh::floors_at(Vecf2 const& at, f32 low, f32 high) const
 {
     std::vector<std::pair<f32, u32>> out;
-    if(auto const* here = cell(cell_of(at.x, at.y)))
-        for(u32 n : *here)
-            if(contains(nodes[n], at))
-                if(f32 const z = height_at(nodes[n], at); z >= low && z <= high)
-                    out.push_back({z, n});
+    near(at.x, at.y, [&](u32 n) {
+        if(contains(nodes[n], at))
+            if(f32 const z = height_at(nodes[n], at); z >= low && z <= high)
+                out.push_back({z, n});
+    });
     std::ranges::sort(out, std::greater{});
     return out;
 }
@@ -546,12 +611,6 @@ i64 NavMesh::cell_of(f32 x, f32 y)
     return (cx << 32) ^ (cy & 0xffffffff);
 }
 
-std::vector<u32> const* NavMesh::cell(i64 key) const
-{
-    auto it = m_grid.find(key);
-    return it != m_grid.end() ? &it->second : nullptr;
-}
-
 bool NavMesh::contains(node_t const& node, Vecf2 const& at) const
 {
     bool inside = false;
@@ -572,26 +631,22 @@ f32 NavMesh::height_at(node_t const& node, Vecf2 const& at) const
 
 std::optional<u32> NavMesh::locate(Vecf3 const& feet) const
 {
-    auto const*        here = cell(cell_of(feet.x, feet.y));
-    if(!here)
-        return std::nullopt;
     Vecf2 const        at{feet.x, feet.y};
     std::optional<u32> best;
     f32                nearest = std::numeric_limits<f32>::max();
-    for(u32 n : *here)
-    {
+    near(feet.x, feet.y, [&](u32 n) {
         auto const& node = nodes[n];
         if(!contains(node, at))
-            continue;
+            return;
         f32 const dz = feet.z - height_at(node, at);
         if(dz < -feet_below || dz > feet_above)
-            continue;
+            return;
         if(std::abs(dz) < nearest)
         {
             nearest = std::abs(dz);
             best    = n;
         }
-    }
+    });
     return best;
 }
 
@@ -668,17 +723,17 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
         for(u32 l = n.first_link; l < n.first_link + n.link_count; l++)
         {
             auto const& link = links[l];
-            if(link.leap >= 0 && !leaping)
+            if(link.leap() && !leaping)
                 continue;
-            Vecf3 const mid  = (link.left + link.right) * .5f;
+            Vecf3 const mid  = link.leap() ? leaps[link.left].points.front() : (vertices[link.left] + vertices[link.right]) * .5f;
             f32 const   past = cost[node] + glm::distance(at[node], mid);
             /* Through something standing there only for want of a way round */
             f32 const   g = past + (clear_walk(node, at[node], mid, from, to) ? 0.f : through_cost) +
-                              (link.leap >= 0 ? leaps[link.leap].cost : 0.f);
+                              (link.leap() ? leaps[link.left].cost : 0.f);
             if(cost[link.to] <= g)
                 continue;
             cost[link.to] = g;
-            at[link.to]   = link.leap >= 0 ? leaps[link.leap].points.back() : mid;
+            at[link.to]   = link.leap() ? leaps[link.left].points.back() : mid;
             came[link.to] = {l, node};
             open.push({g + ahead(at[link.to]), link.to});
         }
@@ -693,15 +748,15 @@ std::vector<Vecf3> NavMesh::route(Vecf3 const& from, Vecf3 const& to, bool tight
     {
         auto const& [l, previous] = came[node];
         auto const& link          = links[l];
-        if(link.leap >= 0)
+        if(link.leap())
         {
-            auto const& points = leaps[link.leap].points;
+            auto const& points = leaps[link.left].points;
             for(auto it = points.rbegin(); it != points.rend(); ++it)
                 portals.emplace_back(*it, *it);
             node = previous;
             continue;
         }
-        Vecf3 left = link.left, right = link.right;
+        Vecf3 left = vertices[link.left], right = vertices[link.right];
         f32 const   width = glm::distance(left, right);
         /* Past what stands there as it was found, not pulled tight */
         if(width > body_radius * 2.f && !m_standing.contains(node) && !m_standing.contains(previous))
