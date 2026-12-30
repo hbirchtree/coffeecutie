@@ -11,7 +11,7 @@
 #include <glm/gtx/transform.hpp>
 
 #include <algorithm>
-#include <map>
+#include <type_traits>
 #include <vector>
 
 namespace gx_skin {
@@ -20,6 +20,7 @@ using libc_types::f32;
 using libc_types::i16;
 using libc_types::u16;
 using libc_types::u32;
+using libc_types::u64;
 using libc_types::u8;
 
 constexpr u32 palette_size = 10; // GX_PNMTX0..9
@@ -63,77 +64,118 @@ struct batch_t
 
 /* A triangle strip's triangles, in batches of palette_size matrices.
  * Sorted by the matrices they need, so triangles sharing them land together;
- * each batch then takes every one that still fits, in one pass */
-template<typename Vertex>
-inline std::vector<batch_t<Vertex>> split(
-    std::vector<Vertex> const& verts, std::vector<u16> const& strip)
+ * each batch then takes every one that still fits, in one pass, and is given
+ * to emit() before the next is made */
+template<typename Vertices, typename Strip, typename Emit>
+inline void split_each(Vertices const& verts, Strip const& strip, Emit&& emit)
 {
+    using Vertex = std::remove_cvref_t<decltype(verts[0])>;
+
     struct tri_t
     {
         u16   index[3];
         key_t key[3];
-        key_t sorted[3];
     };
-
-    std::vector<tri_t> tris;
-    for(size_t i = 0; i + 2 < strip.size(); i++)
-    {
-        tri_t t{{strip[i], strip[i + 1], strip[i + 2]}, {}, {}};
-        if(t.index[0] == t.index[1] || t.index[1] == t.index[2] ||
-           t.index[0] == t.index[2])
-            continue;
-        if(t.index[0] >= verts.size() || t.index[1] >= verts.size() ||
-           t.index[2] >= verts.size())
-            continue;
+    auto const corners = [&](size_t i) {
+        tri_t t{{strip[i], strip[i + 1], strip[i + 2]}, {}};
         if(i & 1)
             std::swap(t.index[0], t.index[1]); // strips alternate winding
+        return t;
+    };
+    auto const tri_at = [&](size_t i) {
+        auto t = corners(i);
         for(u32 k = 0; k < 3; k++)
-            t.sorted[k] = t.key[k] = key_of(verts[t.index[k]]);
-        std::sort(t.sorted, t.sorted + 3);
-        tris.push_back(t);
-    }
-    std::stable_sort(
-        tris.begin(), tris.end(), [](tri_t const& x, tri_t const& y) {
-            return std::lexicographical_compare(
-                x.sorted, x.sorted + 3, y.sorted, y.sorted + 3);
-        });
+            t.key[k] = key_of(verts[t.index[k]]);
+        return t;
+    };
 
-    std::vector<batch_t<Vertex>> out;
-    std::vector<bool>            done(tris.size(), false);
-    size_t                       left = tris.size();
+    /* A triangle in 64 bits: its three matrices in order, 15 bits each (nodes
+     * are under 64), then where in the strip it is */
+    constexpr u32    place_bits = 19;
+    std::vector<u64> tris;
+    auto const       each_tri = [&](auto&& visit) {
+        for(size_t i = 0; i + 2 < std::min<size_t>(strip.size(), 1u << place_bits); i++)
+        {
+            auto const [index, key] = corners(i);
+            if(index[0] != index[1] && index[1] != index[2] && index[0] != index[2] &&
+               std::max({index[0], index[1], index[2]}) < verts.size())
+                visit(i);
+        }
+    };
+    size_t count = 0;
+    each_tri([&](size_t) { count++; });
+    tris.reserve(count);
+    each_tri([&](size_t i) {
+        auto t = tri_at(i);
+        std::sort(t.key, t.key + 3);
+        u64 packed = 0;
+        for(auto const& k : t.key)
+            packed = packed << 15 | u64(k.a & 63) << 9 | u64(k.b & 63) << 3 | k.quarters;
+        tris.push_back(packed << place_bits | i);
+    });
+    std::sort(tris.begin(), tris.end());
+
+    constexpr u16      unseen = 0xFFFF;
+    std::vector<bool>  done(tris.size(), false);
+    std::vector<u16>   place(verts.size());
+    std::vector<u16>   picked, triangles;
+    std::vector<key_t> keys;
+    size_t             left = tris.size();
     while(left)
     {
-        auto&              b = out.emplace_back();
-        std::map<u16, u16> remap;
+        std::fill(place.begin(), place.end(), unseen);
+        picked.clear();
+        triangles.clear();
+        keys.clear();
         for(size_t i = 0; i < tris.size(); i++)
         {
             if(done[i])
                 continue;
-            auto const& t     = tris[i];
-            u32         fresh = 0;
+            auto const t     = tri_at(tris[i] & ((1u << place_bits) - 1));
+            u32        fresh = 0;
             for(u32 k = 0; k < 3; k++)
-                fresh += std::find(b.keys.begin(), b.keys.end(), t.key[k]) ==
-                             b.keys.end() &&
+                fresh += std::find(keys.begin(), keys.end(), t.key[k]) == keys.end() &&
                          std::find(t.key, t.key + k, t.key[k]) == t.key + k;
-            if(b.keys.size() + fresh > palette_size)
+            if(keys.size() + fresh > palette_size)
                 continue;
             for(u32 k = 0; k < 3; k++)
             {
-                auto it = std::find(b.keys.begin(), b.keys.end(), t.key[k]);
-                if(it == b.keys.end())
-                    it = b.keys.insert(b.keys.end(), t.key[k]);
-                u8 const slot    = static_cast<u8>(it - b.keys.begin());
-                auto [at, added] = remap.try_emplace(
-                    t.index[k], static_cast<u16>(b.verts.size()));
-                if(added)
-                    b.verts.push_back(
-                        {static_cast<u8>(slot * 3), {}, verts[t.index[k]]});
-                b.triangles.push_back(at->second);
+                if(std::find(keys.begin(), keys.end(), t.key[k]) == keys.end())
+                    keys.push_back(t.key[k]);
+                u16& at = place[t.index[k]];
+                if(at == unseen)
+                {
+                    at = static_cast<u16>(picked.size());
+                    picked.push_back(t.index[k]);
+                }
+                triangles.push_back(at);
             }
             done[i] = true;
             left--;
         }
+        /* Writes the batch's vertices, picked.size() of them */
+        auto const fill = [&](batch_vertex<Vertex>* out) {
+            for(u16 index : picked)
+            {
+                auto const slot = std::find(keys.begin(), keys.end(), key_of(verts[index])) - keys.begin();
+                *out++          = {static_cast<u8>(slot * 3), {}, verts[index]};
+            }
+        };
+        emit(picked.size(), fill, triangles, keys);
     }
+}
+
+template<typename Vertices, typename Strip>
+inline auto split(Vertices const& verts, Strip const& strip)
+{
+    std::vector<batch_t<std::remove_cvref_t<decltype(verts[0])>>> out;
+    split_each(verts, strip, [&](size_t count, auto const& fill, auto const& triangles, auto const& keys) {
+        auto& b = out.emplace_back();
+        b.verts.resize(count);
+        fill(b.verts.data());
+        b.triangles = triangles;
+        b.keys      = keys;
+    });
     return out;
 }
 
