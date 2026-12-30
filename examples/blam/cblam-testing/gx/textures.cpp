@@ -16,7 +16,6 @@ constexpr u32 max_side    = 256; /*!< Larger levels are left in the map */
 constexpr u32 max_raw     = 128; /*!< The same, when they weren't compressed */
 constexpr u32 retry_after = 120; /*!< Frames */
 constexpr u32 card_bytes  = 16 * 1024; /*!< At a time off a card, which is waited for */
-constexpr u32 card_micros = 6000;
 
 struct gx_format_t
 {
@@ -205,7 +204,7 @@ bool texture_store::next_job()
     return true;
 }
 
-void texture_store::read_more()
+void texture_store::read_more(u32 micros)
 {
     using state_t    = vmem::read_state_t;
     auto const start = SYS_Time();
@@ -222,7 +221,7 @@ void texture_store::read_more()
             m_job->got += m_job->asked;
         if(m_job && m_job->got >= m_job->plan.size)
             finish_job(true);
-        if(ticks_to_microsecs(SYS_Time() - start) > card_micros)
+        if(ticks_to_microsecs(SYS_Time() - start) > micros)
             return;
         if(!m_job && !next_job())
             return;

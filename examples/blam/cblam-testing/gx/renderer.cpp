@@ -14,6 +14,7 @@
 #include <coffee/components/subsystem.h>
 #include <coffee/core/CDebug>
 #include <coffee/graphics/apis/gexxo/rhi.h>
+#include <platforms/gekko/card.h>
 
 namespace gx {
 namespace {
@@ -112,8 +113,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         api.reserve_memory(256 * 1024);
         target = api.default_rendertarget();
         gx_sotr::load_swap_table();
-    }
         quads_t::load_swap_tables();
+    }
 
     bool main_thread_only() const override
     {
@@ -234,9 +235,16 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         textures.read_more();
         /* A new map stays covered while what it starts with is read */
         if(m_covered && m_covered++ > 2 && (!textures.waiting() || m_covered > cover_frames))
+        {
+            cDebug("gx: map shown after {} frames, {} textures {} KiB", m_covered, textures.count(), textures.bytes() / 1024);
+            namespace card = platform::file::gekko::card;
+            if(auto const ms = ticks_to_millisecs(card::g_read_ticks); ms)
+                cDebug("gx: card read {} KiB in {} ms at {} MHz", card::g_sectors_read / 2, ms, card::g_mhz);
             m_covered = 0;
+        }
         if(m_covered)
         {
+            textures.read_more(100'000);
             quads.use(quads_t::solid, nullptr);
             quads.add_rect({-1.f, 1.f, 1.f, -1.f}, {0, 0, 38, 255});
             quads.flush({});
