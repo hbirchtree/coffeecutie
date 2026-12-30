@@ -1,11 +1,11 @@
 #pragma once
 
 /* gaf: audio for the GameCube/Wii, shaped like OAF (oaf/api.h) so code can be
- * written against either. A CPU mixer on its own thread feeds the audio DMA.
+ * written against either. The DSP mixes, out of ARAM.
  *
  * Unlike OpenAL, uploading a span that lies in a vmem mapping keeps a
- * reference instead of a copy: the samples stream off the disc or SD card as
- * they play. The mapping has to stay mapped while the buffer is in use. */
+ * reference instead of a copy: the samples go from the disc or SD card to ARAM
+ * as they play. The mapping has to stay mapped while the buffer is in use. */
 
 #include <peripherals/concepts/sound_api.h>
 
@@ -30,8 +30,8 @@ class mixer;
 
 struct formats_t
 {
-    bool float32{true};    // converted to 16-bit on upload
-    bool ima4_adpcm{true}; // Xbox ADPCM: 36 bytes a channel, 65 samples
+    bool float32{false};
+    bool ima4_adpcm{true}; // as dsp_sound.h has it, in the place of Xbox ADPCM
     bool ms_adpcm{false};
 };
 
@@ -220,7 +220,7 @@ struct api
     api();
     ~api();
 
-    /* Starts the audio DMA and the mixer thread */
+    /* Starts the DSP and the thread that keeps it in sounds */
     std::optional<std::string> load(DeviceHandle&& device = {});
 
     std::string device()
