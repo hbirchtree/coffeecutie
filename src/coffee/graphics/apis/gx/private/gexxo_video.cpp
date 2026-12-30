@@ -175,9 +175,7 @@ void swapBuffers()
             GX_GetGPStatus(&ov_hi, &ov_lo, &rd_idle, &cmd_idle, &brkpt);
         } while(!(cmd_idle && rd_idle) && gettime() < deadline);
 
-        if(cmd_idle && rd_idle)
-            GX_DrawDone();
-        else
+        if(!cmd_idle || !rd_idle)
         {
             printf(
                 "gexxo: GP stall at swap -- FIFO not drained in 2s. Likely a "
@@ -186,6 +184,7 @@ void swapBuffers()
             GX_AbortFrame();
         }
         GX_CopyDisp(g_context->framebuffer[g_context->currentFb], GX_TRUE);
+        GX_DrawDone(); // the copy too, or it lands in what is on screen
     }
 
     if(g_context->console)
