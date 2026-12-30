@@ -27,6 +27,7 @@ struct Context
     GXRModeObj*          rmode   = nullptr;
     void*                gxFifo  = nullptr;
     bool                 gxReady = false;
+    void*                shown   = nullptr; // given to the video last
     bool                 console = false; // framebuffer[0] held for the log
 };
 
@@ -183,6 +184,11 @@ void swapBuffers()
                 "vertices. Aborting frame.\n");
             GX_AbortFrame();
         }
+        /* What was given last must be on screen before the other framebuffer
+         * is free; a slow frame finds it there and goes on */
+        while(!g_context->console && g_context->shown &&
+              VIDEO_GetCurrentFramebuffer() != g_context->shown)
+            VIDEO_WaitVSync();
         GX_CopyDisp(g_context->framebuffer[g_context->currentFb], GX_TRUE);
         GX_DrawDone(); // the copy too, or it lands in what is on screen
     }
@@ -194,9 +200,9 @@ void swapBuffers()
         g_context->currentFb = 1;
         return;
     }
-    VIDEO_SetNextFramebuffer(g_context->framebuffer[g_context->currentFb]);
+    g_context->shown = g_context->framebuffer[g_context->currentFb];
+    VIDEO_SetNextFramebuffer(g_context->shown);
     VIDEO_Flush();
-    VIDEO_WaitVSync();
 
     (++g_context->currentFb) %= 2;
 }
