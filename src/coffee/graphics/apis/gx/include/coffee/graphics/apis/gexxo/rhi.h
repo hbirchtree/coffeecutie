@@ -42,9 +42,10 @@ struct api
     /* --- Resource allocation (mirrors gleam::api) ------------------------- */
 
     template<typename T>
-    inline auto alloc_buffer(T, semantic::RSCA access)
+    inline auto alloc_buffer(
+        T, semantic::RSCA access, buffer_options_t const& options = {})
     {
-        return std::make_shared<buffer_t>(T::value, access);
+        return std::make_shared<buffer_t>(T::value, access, options);
     }
 
     template<typename T>

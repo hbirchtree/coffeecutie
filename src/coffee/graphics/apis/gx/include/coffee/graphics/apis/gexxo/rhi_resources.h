@@ -3,6 +3,7 @@
 #include <array>
 #include <malloc.h>
 #include <memory>
+#include <memory_resource>
 #include <ogc/cache.h>
 #include <ogc/gx.h>
 #include <ogc/tpl.h>
@@ -83,10 +84,20 @@ struct buffer_slice_t
     buffer_slice_t      slice(size_t offset, size_t size = 0) const;
 };
 
+struct buffer_options_t
+{
+    /* Where its contents are kept; has to outlive the buffer */
+    std::pmr::memory_resource* memory{std::pmr::new_delete_resource()};
+};
+
 struct buffer_t : std::enable_shared_from_this<buffer_t>
 {
-    buffer_t(buffers::type type, semantic::RSCA access)
-        : m_type(type)
+    buffer_t(
+        buffers::type           type,
+        semantic::RSCA          access,
+        buffer_options_t const& options = {})
+        : m_data(options.memory)
+        , m_type(type)
         , m_access(access)
     {
     }
@@ -159,9 +170,9 @@ struct buffer_t : std::enable_shared_from_this<buffer_t>
         return {this, offset, size};
     }
 
-    std::vector<libc_types::u8> m_data;
-    buffers::type               m_type;
-    semantic::RSCA              m_access;
+    std::pmr::vector<libc_types::u8> m_data;
+    buffers::type                    m_type;
+    semantic::RSCA                   m_access;
 };
 
 template<typename T>
