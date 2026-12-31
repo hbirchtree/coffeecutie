@@ -49,6 +49,25 @@ constexpr f32 hard_edge = .8f;
 /* World units across, from where heights are whole */
 constexpr f32 whole_piece = .06f;
 
+/* How far off a surface the labels and lights on it are, and most triangles they have */
+constexpr f32 sheet_gap  = .006f;
+constexpr u32 sheet_size = 64;
+
+/*! Whether `point` lies over the triangle, close by */
+inline bool lies_on(Vecf3 const& point, Vecf3 const& a, Vecf3 const& b, Vecf3 const& c)
+{
+    Vecf3 const cross = glm::cross(b - a, c - a);
+    f32 const   area  = glm::length(cross);
+    if(area < 1e-10f)
+        return false;
+    Vecf3 const normal = cross / area;
+    if(std::abs(glm::dot(point - a, normal)) > sheet_gap)
+        return false;
+    f32 const u = glm::dot(glm::cross(c - b, point - b), normal) / area;
+    f32 const v = glm::dot(glm::cross(a - c, point - c), normal) / area;
+    return u > .01f && v > .01f && u + v < .99f;
+}
+
 /*! `triangles` index `vertices`, of the whole model */
 inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::vector<u32> const& triangles)
 {
@@ -150,6 +169,71 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
         it->second       = {glm::min(it->second.first, position), glm::max(it->second.second, position)};
     }
 
+    /* Rounding a surface would bury the sheets that lie on it */
+    struct face_t
+    {
+        std::array<u32, 3>   spots;
+        std::array<Vecf3, 3> at;
+        Vecf3                normal, low, high;
+        u32                  piece;
+    };
+    std::vector<face_t>                       faces;
+    std::unordered_map<u32, std::vector<u32>> open; /* Faces of pieces with a border */
+    for(auto const& [key, edge] : edges)
+        if(edge.count == 1)
+            open.try_emplace(piece_of(spot_of[edge.a]));
+    for(size_t i = 0; i + 2 < triangles.size(); i += 3)
+    {
+        face_t face;
+        for(size_t c = 0; c < 3; c++)
+        {
+            face.spots[c] = spot_of[triangles[i + c]];
+            face.at[c]    = vertices[face.spots[c]].position;
+        }
+        Vecf3 const cross = glm::cross(face.at[1] - face.at[0], face.at[2] - face.at[0]);
+        if(glm::length(cross) < 1e-10f)
+            continue;
+        face.normal = glm::normalize(cross);
+        face.low    = glm::min(face.at[0], glm::min(face.at[1], face.at[2])) - Vecf3(sheet_gap);
+        face.high   = glm::max(face.at[0], glm::max(face.at[1], face.at[2])) + Vecf3(sheet_gap);
+        face.piece  = piece_of(face.spots[0]);
+        if(auto it = open.find(face.piece); it != open.end())
+            it->second.push_back(static_cast<u32>(faces.size()));
+        faces.push_back(face);
+    }
+    auto const overlap = [](face_t const& a, face_t const& b) {
+        auto const any_on = [](face_t const& on, face_t const& of) {
+            Vecf3 const middle = (of.at[0] + of.at[1] + of.at[2]) / 3.f;
+            return lies_on(middle, on.at[0], on.at[1], on.at[2]) ||
+                   std::any_of(of.at.begin(), of.at.end(), [&on](Vecf3 const& point) {
+                       return lies_on(point, on.at[0], on.at[1], on.at[2]);
+                   });
+        };
+        return any_on(a, b) || any_on(b, a);
+    };
+    std::vector<bool> covered(vertices.size(), false);
+    for(auto const& [sheet, members] : open)
+    {
+        if(members.size() > sheet_size)
+            continue;
+        for(auto const& face : faces)
+        {
+            if(face.piece == sheet)
+                continue;
+            for(u32 i : members)
+            {
+                auto const& own = faces[i];
+                if(glm::any(glm::lessThan(own.high, face.low)) || glm::any(glm::greaterThan(own.low, face.high)) ||
+                   glm::dot(own.normal, face.normal) < .9f || !overlap(own, face))
+                    continue;
+                for(u32 spot : own.spots)
+                    covered[spot] = true;
+                for(u32 spot : face.spots)
+                    covered[spot] = true;
+            }
+        }
+    }
+
     std::vector<vertex_t> out(vertices.size());
     for(auto const& [position, at] : spots)
     {
@@ -158,7 +242,7 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
         for(u32 i : at)
             sum += vertices[i].normal;
         Vecf3 const normal = glm::length(sum) > 1e-4f ? glm::normalize(sum) : first.normal;
-        bool        round = true, moves = bits[at.front()] == 0;
+        bool        round = !covered[at.front()], moves = bits[at.front()] == 0;
         for(u32 i : at)
         {
             auto const& v = vertices[i];
@@ -200,9 +284,8 @@ std::vector<Index> strip_to_list(Index const* strip, size_t count)
     return out;
 }
 
-/*! World units a width of the texture spans, half the triangles' area more and half less */
-template<typename Index>
-f32 texture_width(source_t const* vertices, std::vector<Index> const& list)
+/*! World units a width of the shader's texture spans, half the triangles' area more and half less */
+inline f32 texture_width(std::vector<source_t> const& vertices, std::vector<u32> const& list, u32 shader)
 {
     struct sample_t
     {
@@ -213,6 +296,8 @@ f32 texture_width(source_t const* vertices, std::vector<Index> const& list)
     for(size_t i = 0; i + 2 < list.size(); i += 3)
     {
         auto const &a = vertices[list[i]], &b = vertices[list[i + 1]], &c = vertices[list[i + 2]];
+        if(a.shader != shader)
+            continue;
         f32 const   area = glm::length(glm::cross(b.position - a.position, c.position - a.position));
         Vecf2 const s = b.uv - a.uv, t = c.uv - a.uv;
         f32 const   flat = std::abs(s.x * t.y - s.y * t.x);

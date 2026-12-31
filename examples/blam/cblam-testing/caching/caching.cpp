@@ -1059,7 +1059,6 @@ ModelItem<V> ModelCache<V>::predict_impl(
                         welds.push_back({v.position, v.normal, v.texcoord * scale, part->shader_idx});
                 for(auto i : triangles)
                     weld_triangles.push_back(static_cast<u32>(first + i));
-                draw_data.texture_width = model_weld::texture_width(welds.data() + first, triangles);
             }
 
             /* Remap local node indices to global bone indices (PC only) */
@@ -1100,6 +1099,9 @@ ModelItem<V> ModelCache<V>::predict_impl(
             auto       dest = (*weld_buffer.at(weld_first * sizeof(model_weld::vertex_t)))
                             .template as<model_weld::vertex_t>();
             std::copy(made.begin(), made.end(), dest.begin());
+            /* Parts that share an edge and a texture have to move alike there */
+            for(auto& part : out.mesh.sub)
+                part.texture_width = model_weld::texture_width(welds, weld_triangles, part.header->shader_idx);
         }
     }
 
