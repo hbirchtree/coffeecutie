@@ -20,7 +20,7 @@ enum class grass_look_t : libc_types::u8
 C_FLAGS(grass_look_t, libc_types::u8);
 
 /* Where blades of grass stand: terrain that blends its base map between two
- * detail maps, one of them named grass. Scattered in square cells as they come
+ * detail maps, one of them named grass or moss. Scattered in square cells as they come
  * near a viewer, each into its slot of one vertex buffer; the vertex shader
  * leaves out the blades the blend has no grass under */
 template<typename V>
@@ -225,8 +225,10 @@ struct GrassField
             return std::nullopt;
         auto const is_grass = [&](auto const& map) {
             auto tag = shader_cache.index.find(map.map);
-            return map.map.valid() && tag != shader_cache.index.end() &&
-                   (*tag).to_name().to_string(shader_cache.magic).find("grass") != std::string_view::npos;
+            if(!map.map.valid() || tag == shader_cache.index.end())
+                return false;
+            auto const name = (*tag).to_name().to_string(shader_cache.magic);
+            return name.find("grass") != std::string_view::npos || name.find("moss") != std::string_view::npos;
         };
         bool const primary = is_grass(senv.diffuse.primary);
         if(primary == is_grass(senv.diffuse.secondary))
