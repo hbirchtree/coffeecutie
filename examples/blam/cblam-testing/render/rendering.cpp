@@ -3792,8 +3792,11 @@ struct MeshRenderer
                         gfx::make_uniform_list(
                             stage_t::Fragment,
                             gfx::uniform_pair{{"seen_from"sv, 4}, semantic::SpanOne(eye)},
-                            gfx::uniform_pair{{"sun"sv, 5}, semantic::SpanOne(sun)}),
+                            gfx::uniform_pair{{"sun"sv, 5}, semantic::SpanOne(sun)},
+                            get_renderflag_uniform()),
                         shadow_sampling(view).uniforms()),
+                    gfx::make_buffer_list(gfx::buffer_definition_t{
+                        stage_t::Fragment, {"WorldProperties"sv, 2}, m_resources.world_store->slice(0), 0}),
                     samplers,
                     get_view_state(view),
                     extra...);
