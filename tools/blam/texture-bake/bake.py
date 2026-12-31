@@ -682,7 +682,7 @@ def carved(rgba, cfg, size):
     u0, v0, u1, v1. "folds" add to that: they follow the shading, what is lit
     out of the surface and what is dark into it, as deep as "depth" where it
     differs by "contrast". A "dome" is an area raised by "depth" in its middle.
-    "creases" are lines drawn by hand, "width" to either side. Radii are in 256ths"""
+    A "band" is an area raised by "depth". "creases" are lines drawn by hand, "width" to either side. Radii are in 256ths"""
     deep = np.zeros((size, size), np.float32)
     scale = size / 256
     lum = resized(rgba[..., :3].mean(-1), (size, size))
@@ -705,7 +705,11 @@ def carved(rgba, cfg, size):
             on = 1 - step(*cut["tops"], apart)
         if "hue" in cut:
             on = on * hue_mask(rgba, size, cut)[..., 0] / 255.0
-        if "creases" in cut:
+        if "band" in cut:
+            # Rounded across: its edges blurred as far as "edge" says
+            band = blur(covers(cut["band"], size), cut.get("edge", 0.0) * scale)
+            on = -band / max(band.max(), 1e-3)
+        elif "creases" in cut:
             on = creased(cut["creases"], cut["width"] / 256, size)
         elif "dome" in cut:
             u0, v0, u1, v1 = cut["dome"]
