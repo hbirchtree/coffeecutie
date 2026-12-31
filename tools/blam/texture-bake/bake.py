@@ -613,7 +613,10 @@ def seam_mask(rgba, cfg):
         # One way only, so that a line counts up to its end
         ahead = sum(sampled(dip, v + np.sin(angle) * t, u + np.cos(angle) * t) for t in range(run + 1))
         line = np.maximum(line, ahead / (run + 1))
-    return blur(step(*cfg.get("contrast", [0.08, 0.25]), 1.3 * np.minimum(line, dip)), 0.7)
+    seam = blur(step(*cfg.get("contrast", [0.08, 0.25]), 1.3 * np.minimum(line, dip)), 0.7)
+    if "outside" in cfg:
+        seam = seam * (1 - resized(covers(cfg["outside"], 512), seam.shape))
+    return seam
 
 
 def seam_normals(rgba, cfg, size):
@@ -632,41 +635,83 @@ def ridges(rgba, cfg, size):
     return on * step(cfg["rim"], cfg["rim"] + 0.04, np.minimum(v, 1 - v)) * cfg["height"]
 
 
-def shaped(rgba, rg, cfg, size):
-    """Height for tessellation, in widths of the texture: "raised" parts stand
-    out with flat tops, "ridges" run along u, "seams" are sunk, and "soft" follows the normals"""
-    h = np.zeros((size, size), np.float32)
-    scale = rgba.shape[0] / size
-    lum = rgba[..., :3].mean(-1)
-    for part in cfg.get("raised", []):
-        smooth = blur(lum, part.get("smooth", 1.0) * scale)
-        if "above" in part:
-            on = step(*part["above"], smooth)
-        else:
-            # Brighter than what is around it, however dark the paint
-            around = blur(lum, part.get("reach", 12) * scale)
-            on = step(*part.get("contrast", [-0.05, 0.1]), (smooth - around) / (around + 0.03))
-        if "grey" in part:
-            # Bare plates, told from coloured cloth or skin
-            rgb = np.stack([blur(rgba[..., c], scale) for c in range(3)], -1)
-            on = on * (1 - step(*part["grey"], (rgb.max(-1) - rgb.min(-1)) / (rgb.max(-1) + 0.05)))
-        if cfg.get("islands", True):
-            # The blank between pieces takes the height beside it, so rims are no cliffs
-            blank = background(rgba, cfg).astype(np.float32)
-            for radius in (2, 4, 8, 16):
-                near = blur(1 - blank, radius)
-                fill = blur(on * (1 - blank), radius) / np.maximum(near, 1e-3)
-                on = np.where((blank > 0.5) & (near > 0.02), fill, on)
-                blank = np.where(near > 0.02, 0, blank)
-        on = resized(blur(on, 0.5 * scale), (size, size))
-        if "within" in part:
+def covers(areas, size):
+    """1 inside of any of the areas, each u0, v0, u1, v1 or an outline of u, v pairs"""
+    img = Image.new("L", (size, size))
+    for area in areas:
+        if np.ndim(area) == 1:
+            u0, v0, u1, v1 = area
+            area = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        ImageDraw.Draw(img).polygon([(u * size, v * size) for u, v in area], fill=255)
+    return np.asarray(img, np.float32) / 255
+
+
+def wide_blur(img, radius):
+    """blur() at a lower resolution, where nobody can tell"""
+    by = max(int(radius // 3), 1)
+    small = np.asarray(Image.fromarray(img.astype(np.float32)).resize((img.shape[1] // by, img.shape[0] // by), Image.BOX))
+    return resized(blur(small, radius / by), img.shape)
+
+
+def carved(rgba, cfg, size):
+    """How deep each spot is cut into the surface, in widths of the texture.
+    Each of "cuts" takes what is darker ("dark") or lighter ("light") than its
+    surroundings, all but the light tops ("tops"), what is darker than a set
+    level ("below"), or all of the areas it is "within", but for those it is
+    "outside" of. "ramp" is from where to where it gets as deep as that, as
+    u0, v0, u1, v1. Radii are in 256ths"""
+    deep = np.zeros((size, size), np.float32)
+    scale = size / 256
+    lum = resized(rgba[..., :3].mean(-1), (size, size))
+    # The blank between pieces is no surrounding of theirs
+    blank = background(rgba, cfg) if cfg.get("islands", True) else np.zeros(rgba.shape[:2], bool)
+    solid = 1 - resized(blank.astype(np.float32), (size, size))
+    for cut in cfg.get("cuts", []):
+        smooth = blur(lum, cut.get("smooth", 0.5) * scale)
+        reach = cut.get("reach", 10) * scale
+        around = wide_blur(lum * solid, reach) / np.maximum(wide_blur(solid, reach), 1e-3)
+        apart = (smooth - around) / (around + 0.03)
+        on = np.ones_like(deep)
+        if "dark" in cut:
+            on = step(*cut["dark"], -apart)
+        if "light" in cut:
+            on = step(*cut["light"], apart)
+        if "tops" in cut:
+            on = 1 - step(*cut["tops"], apart)
+        if "below" in cut:
+            on = on * (1 - step(*cut["below"], smooth))
+        if "within" in cut:
+            on = on * covers(cut["within"], size)
+        if "outside" in cut:
+            on = on * (1 - covers(cut["outside"], size))
+        if "ramp" in cut:
+            u0, v0, u1, v1 = cut["ramp"]
             v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
-            on = on * np.any([(u >= a) & (u < c) & (v >= b) & (v < d) for a, b, c, d in part["within"]], 0)
-        h += on * part["height"]
+            on = on * np.clip(((u - u0) * (u1 - u0) + (v - v0) * (v1 - v0)) / np.hypot(u1 - u0, v1 - v0) ** 2, 0, 1)
+        # Up to the rim of the piece, whose blank side must not pull it back up
+        near = blur(solid, scale)
+        on = np.where(solid > 0.5, on, blur(on * solid, scale) / np.maximum(near, 1e-3) * (near > 0.02))
+        deep = np.maximum(deep, blur(on, 0.4 * scale) * cut["depth"])
+    if cfg.get("seams"):
+        deep = np.maximum(deep, resized(seam_mask(rgba, cfg), (size, size)) * cfg["seams"])
+    if "flat" in cfg:
+        deep = deep * (1 - covers(cfg["flat"], size))
+    return deep
+
+
+def carved_normals(deep, lit):
+    """The slopes of what is cut in, no steeper than light can show"""
+    xy = np.stack([np.gradient(deep, axis=a) for a in (1, 0)], -1) * deep.shape[0] * lit
+    return xy / np.sqrt(1 + (xy ** 2).sum(-1, keepdims=True))
+
+
+def shaped(rgba, rg, deep, cfg, size):
+    """Height for tessellation, in widths of the texture. The surface is the
+    highest there is of made things: parts are cut `deep` into it, see carved(),
+    and "ridges" run along u. "soft" follows the normals, more in than out"""
+    h = -resized(deep, (size, size))
     if "ridges" in cfg:
         h += ridges(rgba, cfg["ridges"], size)
-    if cfg.get("seams"):
-        h -= resized(seam_mask(rgba, cfg), (size, size)) * cfg["seams"]
     if cfg.get("soft"):
         n = np.concatenate([rg.astype(np.float32) / 255, np.ones(rg.shape[:2] + (1,), np.float32)], -1)
         xy = n[..., :2] * 2 - 1
@@ -675,7 +720,7 @@ def shaped(rgba, rg, cfg, size):
         # Broad swells are the model's own shape, or drift between texture islands
         soft = (soft - blur(soft, soft.shape[0] / 48)) / soft.shape[0]
         soft = np.clip(blur(soft, soft.shape[0] / size / 2), -0.02, 0.02)
-        h += resized(soft, (size, size)) * cfg["soft"]
+        h += resized(np.where(soft > 0, soft * 0.25, soft), (size, size)) * cfg["soft"]
     out = np.empty((size, size, 2), np.uint8)
     out[..., 0] = np.clip(np.round(h / RELIEF_MAX * 127), -127, 127) + 128
     out[..., 1] = round(cfg.get("round", 0.5) * 255)
@@ -866,6 +911,7 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
                 ImageDraw.Draw(pieces_on).polygon([(u0 * w, v0 * h) for u0, v0 in outline], fill=255)
             on = on * np.asarray(pieces_on, np.float32) / 255
         xy = xy + hexagons(cfg["hull"]["hex"], h, cfg["hull"]["hex"].get("surface")) * on[..., None]
+    near = np.zeros(rgba.shape[:2], np.float32)
     if cfg.get("islands", True):
         # The rim of each piece is where the paint stops, not an edge of the model
         near = blur(background(rgba, cfg).astype(np.float32), rgba.shape[0] / 128)
@@ -878,11 +924,14 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         # Their own colours, where the surface's mask covers more than the cords
         skin = hue_mask(rgba, 256, cfg["strands"].get("mask", cfg["surface"]))[..., 0] / 255.0
         xy = strand_normals(xy, rgba, cfg["strands"], resized(skin, (h, w)))
+    if h < size and ("carve" in cfg or "scuffs" in cfg):
+        xy = np.stack([resized(xy[..., i], (size, size)) for i in (0, 1)], -1)
+        h, w = size, size
+        v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
+    if "carve" in cfg:
+        carve = np.stack([resized(cfg["carve"][..., i], (h, w)) for i in (0, 1)], -1)
+        xy = xy + carve * (1 - step(0.02, 0.2, resized(near, (h, w))))[..., None]
     if "scuffs" in cfg:
-        if h < size:
-            xy = np.stack([resized(xy[..., i], (size, size)) for i in (0, 1)], -1)
-            h, w = size, size
-            v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
         xy = xy + scuffs(rgba, cfg["scuffs"], size)
     for u0, v0, u1, v1 in cfg.get("flat", []):
         # A painted edge that is no shape at all
@@ -1036,6 +1085,12 @@ def main():
         if rgba is None:
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
             continue
+        # Cut-outs are flat cards
+        solid = not cfg.get("cutout") and not cfg.get("detail_map")
+        if solid:
+            deep = carved(rgba, shape, args.normal_size)
+            if "cuts" in shape:
+                cfg["carve"] = carved_normals(deep, shape.get("lit", 0.5))
         pixels = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi and "mirror" in cfg else None
         reflect = None if pixels is None else pixels[..., REFLECT_CHANNEL.get(args.halo_version, 2)]
         hexes = cfg.get("hull", {}).get("hex", {})
@@ -1053,9 +1108,8 @@ def main():
         entries.setdefault(tag, []).append((KIND_NORMAL, rg))
         print(f"  normal  {'deepbump' if deepbump else 'brightness':10} {tag}")
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
-        # Cut-outs are flat cards
-        if not args.no_relief and not cfg.get("cutout") and not cfg.get("detail_map"):
-            entries[tag].append((KIND_RELIEF, shaped(rgba, rg, shape, args.relief_size)))
+        if solid and not args.no_relief:
+            entries[tag].append((KIND_RELIEF, shaped(rgba, rg, deep, shape, args.relief_size)))
             preview(tag, "_relief", entries[tag][-1][1][..., 0])
         if "surface" in cfg:
             entries[tag].append((KIND_SURFACE, surface_params(cfg["surface"])))
