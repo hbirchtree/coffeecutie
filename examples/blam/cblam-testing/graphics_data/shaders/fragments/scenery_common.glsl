@@ -27,9 +27,9 @@ layout(location = 6) in vec2  i_node_weights; /* blend weights */
 
 #ifdef TESSELLATED
 /* ModelCache's weld stream: the one normal of all vertices at this spot, how
- * much it rounds the surface, and how much height maps move it */
+ * much it rounds the surface, and where height maps may move it */
 layout(location = 7) in vec4  i_weld;
-layout(location = 8) in float i_relief;
+layout(location = 8) in vec4 i_relief;
 #endif
 
 layout(location = 1) uniform mat4 camera;
@@ -56,7 +56,7 @@ layout(location = 0) out FragData {
 } frag;
 #ifdef TESSELLATED
 layout(location = 7) out vec4 weld;
-layout(location = 8) out float relief_weight;
+layout(location = 8) out vec4 relief_seams;
 #endif
 
 out gl_PerVertex {
@@ -139,7 +139,7 @@ void main()
     gl_Position     = camera * world_pos;
 #ifdef TESSELLATED
     weld          = vec4(normalize((transform * local_weld).xyz), i_weld.w);
-    relief_weight = i_relief;
+    relief_seams  = i_relief;
 #endif
     if(matrices.data[gl_InstanceID].light_layer == LIGHT_LAYER_SHADOW_ONLY &&
        (render_flags & RENDER_FLAG_SHADOW_PASS) == 0)

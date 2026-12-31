@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
@@ -30,7 +31,7 @@ using typing::vector_types::Vecf3;
 struct vertex_t
 {
     std::array<i8, 4> normal{};  /*!< Shared by all at the spot; w = how much it rounds the surface */
-    std::array<u8, 4> relief{};  /*!< x = how much height maps move it */
+    std::array<u8, 4> relief{};  /*!< x = how far height maps move it, | 128 where not at all, yzw = its seams: the ends of one share a bit */
 };
 
 static_assert(sizeof(vertex_t) == 8);
@@ -44,6 +45,9 @@ struct source_t
 
 /* Past about 37 degrees apart an edge is meant to be hard */
 constexpr f32 hard_edge = .8f;
+
+/* World units across, from where heights are whole */
+constexpr f32 whole_piece = .06f;
 
 /*! `triangles` index `vertices`, of the whole model */
 inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::vector<u32> const& triangles)
@@ -64,22 +68,87 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
     for(u32 i = 0; i < vertices.size(); i++)
         spots[vertices[i].position + Vecf3(0.f)].push_back(i);
 
-    /* An edge with one triangle is a border, which may lie on another piece */
     std::vector<u32> spot_of(vertices.size());
     for(auto const& [position, at] : spots)
         for(u32 i : at)
             spot_of[i] = at.front();
-    std::unordered_map<libc_types::u64, u32> edges;
+
+    /* Whole repeats of the texture read the same height */
+    auto const same_height = [&vertices](u32 a, u32 b) {
+        Vecf2 const apart = vertices[a].uv - vertices[b].uv;
+        return vertices[a].shader == vertices[b].shader && std::abs(apart.x - std::round(apart.x)) < 2e-3f &&
+               std::abs(apart.y - std::round(apart.y)) < 2e-3f;
+    };
+
+    /* Heights stay off the edges whose two sides read different ones, and off
+     * those with one triangle, which may lie on another piece */
+    struct edge_t
+    {
+        u32  a, b; /*!< Vertices of the first triangle on it */
+        u32  count;
+        bool seam;
+    };
+    std::unordered_map<libc_types::u64, edge_t> edges;
     for(size_t i = 0; i + 2 < triangles.size(); i += 3)
         for(size_t c = 0; c < 3; c++)
         {
-            auto const [a, b] = std::minmax(spot_of[triangles[i + c]], spot_of[triangles[i + (c + 1) % 3]]);
-            edges[libc_types::u64{a} << 32 | b]++;
+            u32 a = triangles[i + c], b = triangles[i + (c + 1) % 3];
+            if(spot_of[a] > spot_of[b])
+                std::swap(a, b);
+            auto [it, fresh] = edges.try_emplace(libc_types::u64{spot_of[a]} << 32 | spot_of[b], edge_t{a, b, 0, false});
+            auto& edge = it->second;
+            if(!fresh)
+                edge.seam = edge.seam || !same_height(a, edge.a) || !same_height(b, edge.b);
+            edge.count++;
         }
-    std::vector<bool> border(vertices.size(), false);
-    for(auto const& [edge, count] : edges)
-        if(count == 1)
-            border[edge >> 32] = border[edge & 0xFFFFFFFF] = true;
+    std::unordered_map<u32, std::vector<u32>> inner; /* Spots across an edge that is no seam */
+    std::vector<edge_t const*>                seams;
+    for(auto const& [key, edge] : edges)
+    {
+        u32 const a = spot_of[edge.a], b = spot_of[edge.b];
+        if(edge.seam || edge.count != 2)
+            seams.push_back(&edge);
+        else
+        {
+            inner[a].push_back(b);
+            inner[b].push_back(a);
+        }
+    }
+    /* A bit for each, which no other edge gets at both of its ends */
+    std::vector<u32> bits(vertices.size(), 0);
+    for(auto const* edge : seams)
+    {
+        u32 const a = spot_of[edge->a], b = spot_of[edge->b];
+        if(bits[a] & bits[b])
+            continue;
+        u32 taken = 0;
+        for(u32 other : inner[a])
+            taken |= bits[other];
+        for(u32 other : inner[b])
+            taken |= bits[other];
+        /* Out of bits: another edge stays put as well, on both of its sides */
+        u32 const bit = 1u << std::min(std::countr_one(taken), 23);
+        bits[a] |= bit;
+        bits[b] |= bit;
+    }
+
+    /* Thin pieces, such as handles, move less */
+    std::vector<u32> piece(vertices.size());
+    for(u32 i = 0; i < piece.size(); i++)
+        piece[i] = i;
+    auto const piece_of = [&piece](u32 i) {
+        while(piece[i] != i)
+            i = piece[i] = piece[piece[i]];
+        return i;
+    };
+    for(auto const& [key, edge] : edges)
+        piece[piece_of(spot_of[edge.a])] = piece_of(spot_of[edge.b]);
+    std::unordered_map<u32, std::pair<Vecf3, Vecf3>> bounds;
+    for(auto const& [position, at] : spots)
+    {
+        auto [it, fresh] = bounds.try_emplace(piece_of(at.front()), position, position);
+        it->second       = {glm::min(it->second.first, position), glm::max(it->second.second, position)};
+    }
 
     std::vector<vertex_t> out(vertices.size());
     for(auto const& [position, at] : spots)
@@ -89,22 +158,23 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
         for(u32 i : at)
             sum += vertices[i].normal;
         Vecf3 const normal = glm::length(sum) > 1e-4f ? glm::normalize(sum) : first.normal;
-        bool        round = true, moves = !border[at.front()];
+        bool        round = true, moves = bits[at.front()] == 0;
         for(u32 i : at)
         {
             auto const& v = vertices[i];
-            /* Whole repeats of the texture read the same height */
-            Vecf2 const apart = v.uv - first.uv;
-            bool const  same  = std::abs(apart.x - std::round(apart.x)) < 2e-3f &&
-                              std::abs(apart.y - std::round(apart.y)) < 2e-3f;
             round = round && v.shader == first.shader && glm::dot(v.normal, normal) > hard_edge;
-            moves = moves && v.shader == first.shader && same;
+            moves = moves && same_height(i, at.front());
         }
         vertex_t made{};
         for(int c = 0; c < 3; c++)
             made.normal[c] = static_cast<i8>(std::lround(std::clamp(normal[c], -1.f, 1.f) * 127.f));
         made.normal[3] = round ? 127 : 0;
-        made.relief[0] = moves ? 255 : 0;
+        auto const& [low, high] = bounds.at(piece_of(at.front()));
+        Vecf3 const size        = high - low;
+        f32 const   thin        = std::min({size.x, size.y, size.z, whole_piece}) / whole_piece;
+        made.relief[0]          = static_cast<u8>(std::lround(thin * 127.f) + (moves ? 0 : 128));
+        for(u32 c = 0; c < 3; c++)
+            made.relief[c + 1] = static_cast<u8>(bits[at.front()] >> (c * 8));
         for(u32 i : at)
             out[i] = made;
     }

@@ -103,7 +103,7 @@ struct alignas(16) PerInstanceData
     /* The object's own change colours A..D, see Model::change_colors */
     std::array<u32, 4> change_colors{};
     /* Height map of a tessellated model: layer or -1, or -2 for a plant's
-     * leaves; wu to its peaks, uv scale */
+     * leaves, plus half of how much it rounds; wu to its peaks, uv scale */
     Vecf4 relief{-1.f, 0.f, 1.f, 1.f};
 };
 
@@ -1392,7 +1392,8 @@ struct DrawListBuilder
             if(auto shader = shader_cache.find(smodel.shader);
                shader != shader_cache.end() && shader->second.tag_class == blam::tag_class_t::soso)
                 pid.relief = Vecf4(
-                    static_cast<f32>(shader->second.soso.relief),
+                    /* Below 1, to keep the layer whole */
+                    static_cast<f32>(shader->second.soso.relief) + shader->second.soso.rounding * .499f,
                     smodel.texture_width * TexturePack::relief_max,
                     cache_item.header->uvscale);
             if(smodel.lush_count > 0 && m_render_params.lush_plants)
@@ -3109,7 +3110,7 @@ struct MeshRenderer
             std::max(m_render_params.tessellation_edge, 1.f),
             32.f,
             0.f};
-        Vecf4 const relief{1.f, m_reliefs_sampler && m_render_params.model_relief ? 1.f : 0.f, 0.f, 0.f};
+        Vecf4 const relief{1.f, m_reliefs_sampler && m_render_params.model_relief ? 1.f : 0.f, TexturePack::relief_max, 0.f};
         auto tess_control_u = gfx::make_uniform_list(
             typing::graphics::ShaderStage::TessControl,
             gfx::uniform_pair{{"tessellation"sv, 60}, semantic::SpanOne(cuts)});

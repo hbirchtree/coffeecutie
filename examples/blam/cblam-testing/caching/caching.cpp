@@ -25,31 +25,6 @@ using Profiler = Coffee::Profiler;
 
 namespace {
 
-/* Skin and nature, which height maps may shape; they only dent metal and armor */
-bool is_uneven(blam::shader::radiosity_properties::physics_material material)
-{
-    using material_t = blam::shader::radiosity_properties::physics_material;
-    switch(material)
-    {
-    case material_t::dirt:
-    case material_t::sand:
-    case material_t::stone:
-    case material_t::snow:
-    case material_t::wood:
-    case material_t::ice:
-    case material_t::grunt:
-    case material_t::hunter_skin:
-    case material_t::jackal:
-    case material_t::engineer_skin:
-    case material_t::flood_combat_form:
-    case material_t::flood_carrier_form:
-    case material_t::human_skin:
-        return true;
-    default:
-        return false;
-    }
-}
-
 /* What stands and gives in the wind, by its model's name */
 bool is_plant(std::string_view name)
 {
@@ -1724,9 +1699,11 @@ ShaderItem ShaderCache<V>::predict_impl(const blam::tagref_t& shader)
         out.soso.surface = textures && shader_model.maps.base.valid()
             ? (*textures)[TexturePack::surface].layer_of(shader_model.maps.base.to_name().to_string(magic))
             : -1;
-        out.soso.relief = textures && shader_model.maps.base.valid() && is_uneven(shader_model.physics)
+        out.soso.relief = textures && shader_model.maps.base.valid()
             ? (*textures)[TexturePack::relief].layer_of(shader_model.maps.base.to_name().to_string(magic))
             : -1;
+        if(textures)
+            out.soso.rounding = textures->rounding_at(out.soso.relief);
         out.soso.normal_bitm = bitm_cache.pack_image(shader_model.maps.base, TexturePack::normal);
         if(textures && !out.soso.normal_bitm.valid())
         {

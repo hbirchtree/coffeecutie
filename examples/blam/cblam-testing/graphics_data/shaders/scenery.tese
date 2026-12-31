@@ -8,7 +8,7 @@ layout(triangles, fractional_odd_spacing, ccw) in;
 #include "fragments/model_instances.glsl"
 
 layout(location = 1) uniform mat4 camera;
-layout(location = 61) uniform vec4 relief_params; /* x = 1 rounds, y = scale of the heights */
+layout(location = 61) uniform vec4 relief_params; /* x = 1 rounds, y = scale of the heights, z = widths of the texture to a peak */
 layout(location = 62, binding = 23) uniform highp sampler2DArray relief_maps;
 
 layout(location = 0) in FragData {
@@ -22,6 +22,7 @@ layout(location = 0) in FragData {
 } ctrl[];
 layout(location = 7) in vec4  ctrl_weld[];
 layout(location = 8) in vec3 ctrl_relief[];
+layout(location = 9) patch in vec4 seams;
 
 layout(location = 0) out FragData {
     vec3 position;
@@ -41,15 +42,43 @@ out gl_PerVertex {
 };
 
 /* The edge's control point near `a`: off the straight line to `b` as far as
- * the normal at `a` leans. Hard corners (weight 0) stay straight, and so does
- * an edge whose normal leans so far that it was only smoothed over a corner */
+ * the edge arcs. An arc leans the normals at its ends apart, as far at either;
+ * what only one end leans is a corner that was smoothed over, and rounding it
+ * would bend a barrel. Hard corners (weight 0) stay straight as well */
 vec3 edge_point(in int a, in int b)
 {
-    vec3  edge = ctrl[b].position - ctrl[a].position;
-    float rise = dot(edge, ctrl_weld[a].xyz);
-    float lean = abs(rise) / max(length(edge), 1e-6);
-    float keep = min(ctrl_weld[a].w, ctrl_weld[b].w) * (1.0 - smoothstep(0.4, 0.7, lean)) * relief_params.x;
-    return ctrl[a].position + (edge - ctrl_weld[a].xyz * rise * keep) / 3.0;
+    vec3  edge   = ctrl[b].position - ctrl[a].position;
+    float rise   = dot(edge, ctrl_weld[a].xyz);
+    float other  = -dot(edge, ctrl_weld[b].xyz);
+    float arc    = rise * other > 0.0 ? sign(rise) * min(abs(rise), abs(other)) : 0.0;
+    float lean   = abs(arc) / max(length(edge), 1e-6);
+    float keep   = min(ctrl_weld[a].w, ctrl_weld[b].w) * (1.0 - smoothstep(0.4, 0.7, lean)) * relief_params.x *
+                 fract(matrices.data[ctrl[0].instanceId].relief.x) * 2.0;
+    return ctrl[a].position + (edge - ctrl_weld[a].xyz * arc * keep) / 3.0;
+}
+
+/* 0 at seams and at corners that stay put, 1 from `reach` off them. Along an
+ * edge it comes from that edge alone, so the triangles on both sides agree */
+float off_seams(in vec3 w, in float reach)
+{
+    precise vec3 k = clamp(
+        reach / max(vec3(
+                        distance(ctrl[1].position, ctrl[2].position),
+                        distance(ctrl[2].position, ctrl[0].position),
+                        distance(ctrl[0].position, ctrl[1].position)),
+                    vec3(1e-6)),
+        0.02, 0.5);
+    precise float free = 1.0;
+    for(int i = 0; i < 3; i++)
+    {
+        int j = (i + 1) % 3, l = (i + 2) % 3;
+        precise float near = max((k[l] * w[j] + k[j] * w[l]) / max(w[j] + w[l], 1e-6), 0.02);
+        if(ctrl_relief[i].x > 0.5)
+            free = min(free, (1.0 - w[i]) / near);
+        if(seams[i] > 0.5)
+            free = min(free, w[i] / near);
+    }
+    return smoothstep(0.0, 1.0, free);
 }
 
 #define MIX(field) (ctrl[0].field * w.x + ctrl[1].field * w.y + ctrl[2].field * w.z)
@@ -78,19 +107,15 @@ void main()
 
     vec4  relief = matrices.data[ctrl[0].instanceId].relief;
     precise vec3 bent = ctrl_relief[0] * w.x + ctrl_relief[1] * w.y + ctrl_relief[2] * w.z;
-    float weight = bent.x * relief.y * relief_params.y;
-    if(relief.x >= 0.0 && weight > 0.0)
+    float peak = relief.y * relief_params.y;
+    if(relief.x >= 0.0 && peak > 0.0)
     {
-        /* The mip whose texels are as far apart as the vertices; heights reach
-         * a fiftieth of the texture's width (TexturePack::relief_max) */
-        float span = bent.z / (relief.y * 50.0) * float(textureSize(relief_maps, 0).x);
-        float lod = log2(max(span, 1.0));
-        /* Less the coarse shape, which the mesh has already: it only swells or sinks whole parts */
-        const float COARSE = 4.0;
-        vec3  at  = vec3(tex * relief.zw, relief.x);
-        precise float h = lod < COARSE ? textureLod(relief_maps, at, lod).r - textureLod(relief_maps, at, COARSE).r : 0.0;
+        /* The mip whose texels are as far apart as the vertices */
+        float span = bent.z / relief.y * relief_params.z * float(textureSize(relief_maps, 0).x);
+        float lod  = log2(max(span, 1.0));
+        precise float h = textureLod(relief_maps, vec3(tex * relief.zw, floor(relief.x)), lod).r - 128.0 / 255.0;
         precise vec3 out_dir = normalize(ctrl_weld[0].xyz * w.x + ctrl_weld[1].xyz * w.y + ctrl_weld[2].xyz * w.z);
-        position += out_dir * (h * 2.0) * weight;
+        position += out_dir * (h * 2.0 * peak * seams.w * off_seams(w, relief.y));
     }
 
     frag.position  = position;

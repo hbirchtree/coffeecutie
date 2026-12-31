@@ -29,7 +29,8 @@ struct TexturePack : compo::SubsystemBase
         normal  = 2, /*!< RG = x, y; +y along +v */
         surface = 3, /*!< 2x2 skin parameters, read on the CPU, see surface_t */
         mask    = 4, /*!< R = flesh, G = thin flesh that lets light through */
-        relief = 5, /*!< R = a model's height, .5 at the surface, relief_max widths of the texture at 0 and 1 */
+        relief = 5, /*!< R = a model's height, 128 at the surface, relief_max widths of the texture at 0 and 255;
+                     *   G = how much tessellation rounds the model, the same all over */
         kind_count,
     };
 
@@ -37,7 +38,7 @@ struct TexturePack : compo::SubsystemBase
      *  densely, and few texels to a repeat are what stays visible from afar */
     static constexpr libc_types::f32 detail_repeats = 2.f;
 
-    static constexpr libc_types::f32 relief_max = .02f;
+    static constexpr libc_types::f32 relief_max = .04f;
 
     /*! An image for the bitmap atlas, posing as one of the map's own */
     struct atlas_image_t
@@ -58,6 +59,17 @@ struct TexturePack : compo::SubsystemBase
             return it == layers.end() ? -1 : it->second;
         }
     };
+
+    /*! For models without one: most have corners that are meant */
+    static constexpr libc_types::f32 default_rounding = .5f;
+
+    libc_types::f32 rounding_at(libc_types::i32 layer) const
+    {
+        auto const& set = kinds[relief];
+        if(layer < 0 || static_cast<size_t>(layer) >= set.images.size())
+            return default_rounding;
+        return set.images[static_cast<size_t>(layer)][1] / 255.f;
+    }
 
     /*! Scatter tint and wet sheen for a model's base map */
     struct surface_t

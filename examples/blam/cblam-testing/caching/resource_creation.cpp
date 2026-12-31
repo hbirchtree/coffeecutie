@@ -1831,7 +1831,7 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
             weld.value = {
                 .offset = i == 0 ? offsetof(weld_t, normal) : offsetof(weld_t, relief),
                 .stride = sizeof(weld_t),
-                .count  = i == 0 ? 4u : 1u,
+                .count  = 4u,
                 .type   = i == 0 ? semantic::type_t::i8 : semantic::type_t::u8,
                 .flags  = gfx::vertex_attribute::attribute_flags::packed |
                          gfx::vertex_attribute::attribute_flags::normalized,

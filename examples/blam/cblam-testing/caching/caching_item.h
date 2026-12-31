@@ -410,8 +410,9 @@ struct ShaderItem
         generation_idx_t mask_bitm;
         /* normal_bitm is the detail map's, for want of one for the base */
         bool normal_is_detail{false};
-        /* TexturePack relief layer of the base map; -1 for none */
+        /* TexturePack relief layer of the base map; -1 for none. Its rounding */
         libc_types::i32 relief;
+        libc_types::f32 rounding{TexturePack::default_rounding};
         /* TexturePack surface entry (scatter, sheen) of the base map; -1 for none */
         libc_types::i32 surface;
     };
