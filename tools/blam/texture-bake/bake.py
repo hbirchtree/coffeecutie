@@ -657,16 +657,22 @@ def carved(rgba, cfg, size):
     """How deep each spot is cut into the surface, in widths of the texture.
     Each of "cuts" takes what is darker ("dark") or lighter ("light") than its
     surroundings, all but the light tops ("tops"), what is darker than a set
-    level ("below"), or all of the areas it is "within", but for those it is
-    "outside" of. "ramp" is from where to where it gets as deep as that, as
-    u0, v0, u1, v1. Radii are in 256ths"""
+    level ("below"), what has a "hue", or all of the areas it is "within", but for
+    those it is "outside" of. "edge" is how soft its edges are. "ramp" is from
+    where to where it gets as deep as that, as
+    u0, v0, u1, v1. "folds" add to that: they follow the shading, what is lit
+    out of the surface and what is dark into it, as deep as "depth" where it
+    differs by "contrast". A "dome" is an area raised by "depth" in its middle.
+    Radii are in 256ths"""
     deep = np.zeros((size, size), np.float32)
     scale = size / 256
     lum = resized(rgba[..., :3].mean(-1), (size, size))
     # The blank between pieces is no surrounding of theirs
     blank = background(rgba, cfg) if cfg.get("islands", True) else np.zeros(rgba.shape[:2], bool)
     solid = 1 - resized(blank.astype(np.float32), (size, size))
-    for cut in cfg.get("cuts", []):
+    folds = np.zeros_like(deep)
+    cuts = [(cut, False) for cut in cfg.get("cuts", [])]
+    for cut, fold in cuts + [(cut, True) for cut in cfg.get("folds", [])]:
         smooth = blur(lum, cut.get("smooth", 0.5) * scale)
         reach = cut.get("reach", 10) * scale
         around = wide_blur(lum * solid, reach) / np.maximum(wide_blur(solid, reach), 1e-3)
@@ -678,10 +684,20 @@ def carved(rgba, cfg, size):
             on = step(*cut["light"], apart)
         if "tops" in cut:
             on = 1 - step(*cut["tops"], apart)
+        if "hue" in cut:
+            on = on * hue_mask(rgba, size, cut)[..., 0] / 255.0
+        if "dome" in cut:
+            u0, v0, u1, v1 = cut["dome"]
+            v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
+            on = -np.clip(1 - ((2 * u - u0 - u1) / (u1 - u0)) ** 2, 0, 1) * np.clip(1 - ((2 * v - v0 - v1) / (v1 - v0)) ** 2, 0, 1)
+        elif fold:
+            # What is near black is no deeper for its noise
+            on = np.tanh((around - smooth) / (around + 0.1) / cut["contrast"])
         if "below" in cut:
             on = on * (1 - step(*cut["below"], smooth))
         if "within" in cut:
-            on = on * covers(cut["within"], size)
+            inside = covers(cut["within"], size)
+            on = on * (blur(inside, 2 * scale) if fold else inside)
         if "outside" in cut:
             on = on * (1 - covers(cut["outside"], size))
         if "ramp" in cut:
@@ -691,9 +707,13 @@ def carved(rgba, cfg, size):
         # Up to the rim of the piece, whose blank side must not pull it back up
         near = blur(solid, scale)
         on = np.where(solid > 0.5, on, blur(on * solid, scale) / np.maximum(near, 1e-3) * (near > 0.02))
-        deep = np.maximum(deep, blur(on, 0.4 * scale) * cut["depth"])
+        if fold:
+            folds += blur(on, 0.4 * scale) * cut["depth"]
+        else:
+            deep = np.maximum(deep, blur(on, cut.get("edge", 0.4) * scale) * cut["depth"])
     if cfg.get("seams"):
         deep = np.maximum(deep, resized(seam_mask(rgba, cfg), (size, size)) * cfg["seams"])
+    deep = deep + folds
     if "flat" in cfg:
         deep = deep * (1 - covers(cfg["flat"], size))
     return deep
@@ -703,6 +723,17 @@ def carved_normals(deep, lit):
     """The slopes of what is cut in, no steeper than light can show"""
     xy = np.stack([np.gradient(deep, axis=a) for a in (1, 0)], -1) * deep.shape[0] * lit
     return xy / np.sqrt(1 + (xy ** 2).sum(-1, keepdims=True))
+
+
+def with_eyes(h, eyes):
+    """Balls in place of whatever the paint of an eye made: a pupil is no hole.
+    One of strength 0 is left as its model has it"""
+    v, u = (np.mgrid[0:h.shape[0], 0:h.shape[1]] + 0.5) / h.shape[0]
+    for cu, cv, ru, rv, *strength in eyes:
+        d = np.hypot((u - cu) / ru, (v - cv) / rv)
+        ball = 0.35 * min(ru, rv, 0.03) * (strength or [1])[0] * np.maximum(1 - d ** 2, 0)
+        h = h + (ball - h) * step(1.6, 1.1, d)
+    return h
 
 
 def shaped(rgba, rg, deep, cfg, size):
@@ -721,6 +752,7 @@ def shaped(rgba, rg, deep, cfg, size):
         soft = (soft - blur(soft, soft.shape[0] / 48)) / soft.shape[0]
         soft = np.clip(blur(soft, soft.shape[0] / size / 2), -0.02, 0.02)
         h += resized(np.where(soft > 0, soft * 0.25, soft), (size, size)) * cfg["soft"]
+    h = with_eyes(h, cfg.get("eyes", []))
     out = np.empty((size, size, 2), np.uint8)
     out[..., 0] = np.clip(np.round(h / RELIEF_MAX * 127), -127, 127) + 128
     out[..., 1] = round(cfg.get("round", 0.5) * 255)
@@ -937,13 +969,13 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         # A painted edge that is no shape at all
         away = np.hypot(np.maximum(np.maximum(u0 - u, u - u1), 0), np.maximum(np.maximum(v0 - v, v - v1), 0))
         xy *= step(0.0, 0.03, away)[..., None]
-    for cu, cv, ru, rv in cfg.get("eyes", []):
+    for cu, cv, ru, rv, *strength in cfg.get("eyes", []):
         # A ball in its socket: rounded out to the rim, then sloping back up to the face
         du, dv = (u - cu) / ru, (v - cv) / rv
         d = np.maximum(np.hypot(du, dv), 1e-3)
         slope = np.where(d < 1, 0.9 * d, -0.6 * np.clip((1.6 - d) / 0.6, 0, 1)) / d
         inside = step(1.9, 1.5, d)[..., None]
-        xy = xy * (1 - inside) + np.stack([du, dv], -1) * slope[..., None] * inside
+        xy = xy * (1 - inside) + np.stack([du, dv], -1) * slope[..., None] * inside * (strength or [1])[0]
     xy *= cfg.get("strength", 1.0)
     if "border" in cfg:
         # A map whose edges meet elsewhere on the model: flat there, so no seam shows
@@ -1089,8 +1121,10 @@ def main():
         solid = not cfg.get("cutout") and not cfg.get("detail_map")
         if solid:
             deep = carved(rgba, shape, args.normal_size)
-            if "cuts" in shape:
+            if "cuts" in shape or "folds" in shape:
                 cfg["carve"] = carved_normals(deep, shape.get("lit", 0.5))
+            if "eyes" in shape:
+                cfg["eyes"] = shape["eyes"]
         pixels = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi and "mirror" in cfg else None
         reflect = None if pixels is None else pixels[..., REFLECT_CHANNEL.get(args.halo_version, 2)]
         hexes = cfg.get("hull", {}).get("hex", {})
