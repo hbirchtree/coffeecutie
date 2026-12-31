@@ -608,6 +608,27 @@ def scuffs(rgba, cfg, size):
     return -np.stack([np.gradient(h, axis=1), np.gradient(h, axis=0)], -1) * size * paint
 
 
+def seam_normals(rgba, cfg, size):
+    """Panels are flat: slopes only into thin dark lines that run on for a
+    while, not into grime or painted shading"""
+    lum = blur(rgba[..., :3].mean(-1), 0.5)
+    reach = cfg.get("reach", 2)
+    img = Image.fromarray((np.clip(lum, 0, 1) * 255 + 0.5).astype(np.uint8))
+    around = img.filter(ImageFilter.MaxFilter(2 * reach + 1)).filter(ImageFilter.MinFilter(2 * reach + 1))
+    around = np.asarray(around, np.float32) / 255
+    dip = np.maximum(around - lum, 0) / (around + 0.05)
+    v, u = np.mgrid[0:dip.shape[0], 0:dip.shape[1]]
+    run = cfg.get("run", 10)
+    line = np.zeros_like(dip)
+    for angle in np.arange(24) * np.pi / 12:
+        # One way only, so that a line counts up to its end
+        ahead = sum(sampled(dip, v + np.sin(angle) * t, u + np.cos(angle) * t) for t in range(run + 1))
+        line = np.maximum(line, ahead / (run + 1))
+    seam = blur(step(*cfg.get("contrast", [0.08, 0.25]), 1.3 * np.minimum(line, dip)), 0.7)
+    slope = cfg.get("slope", 0.8)
+    return np.stack([resized(np.gradient(seam, axis=a) * slope, (size, size)) for a in (1, 0)], -1)
+
+
 def model_triangles(text, base, soso):
     """Triangles of the model's most detailed parts drawn with a base map:
     their corners' positions, and texture coordinates"""
@@ -797,6 +818,10 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         # Their own colours, where the surface's mask covers more than the cords
         skin = hue_mask(rgba, 256, cfg["strands"].get("mask", cfg["surface"]))[..., 0] / 255.0
         xy = strand_normals(xy, rgba, cfg["strands"], resized(skin, (h, w)))
+    if "seams" in cfg:
+        h, w = size, size
+        v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
+        xy = seam_normals(rgba, cfg["seams"], size)
     if "scuffs" in cfg:
         if h < size:
             xy = np.stack([resized(xy[..., i], (size, size)) for i in (0, 1)], -1)
