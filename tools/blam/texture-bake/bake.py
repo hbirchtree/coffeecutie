@@ -14,8 +14,10 @@ Reads the maps through VoltaInfo. Kinds of image, each optional per bitmap:
           (sheen, log2 sheen power / 7), (wrap, unused)
   mask    model shaders whose "surface" asks for one: R = flesh, G = thin
           flesh that lets light through
-  relief  model shaders: the height those normals describe, for displacing
-          tessellated models. R = height over relief_max, .5 at the surface
+  relief  model shaders: heights for tessellated models, made as "shapes" in
+          materials.json says for the first pattern that fits.
+          R = height over relief_max, 128 at the surface, G = how much the
+          model is rounded, the same all over
 
 Per-bitmap overrides come from a JSON file (see materials.json), keyed by tag
 path or a * wildcard. All images of one kind are the same size, base level only:
@@ -46,7 +48,7 @@ KIND_NORMAL = 2
 KIND_SURFACE = 3
 KIND_MASK = 4
 KIND_RELIEF = 5
-RELIEF_MAX = 0.02  # height at either end, in widths of the texture: TexturePack::relief_max
+RELIEF_MAX = 0.04  # height at either end, in widths of the texture: TexturePack::relief_max
 # Self-illumination in the multipurpose map, the same on every version
 GLOW_CHANNEL = 1
 REFLECT_CHANNEL = {"xbox": 0}  # blue elsewhere
@@ -189,19 +191,6 @@ def height_from_normals(rgba, flip_green):
     z = (-1j * u * np.fft.fft2(p) - 1j * v * np.fft.fft2(q)) / denom
     z[0, 0] = 0
     return np.real(np.fft.ifft2(z))
-
-
-def relief(rg, size):
-    """Height of a model's normals, in widths of the texture. Broad swells go:
-    they are the shape of the model itself, or drift between texture islands"""
-    n = np.concatenate([rg.astype(np.float32) / 255, np.ones(rg.shape[:2] + (1,), np.float32)], -1)
-    xy = n[..., :2] * 2 - 1
-    n[..., 2] = np.sqrt(np.maximum(1 - (xy ** 2).sum(-1), 0.04)) / 2 + 0.5
-    h = height_from_normals(n, False)
-    h = (h - blur(h, h.shape[0] / 24)) / h.shape[0]
-    h = np.clip(blur(h, h.shape[0] / size / 2) / RELIEF_MAX, -1, 1) / 2 + 0.5
-    h = resample(h, size)
-    return (np.stack([h, h], -1) * 255 + 0.5).astype(np.uint8)
 
 
 def blur(img, radius):
@@ -608,9 +597,9 @@ def scuffs(rgba, cfg, size):
     return -np.stack([np.gradient(h, axis=1), np.gradient(h, axis=0)], -1) * size * paint
 
 
-def seam_normals(rgba, cfg, size):
-    """Panels are flat: slopes only into thin dark lines that run on for a
-    while, not into grime or painted shading"""
+def seam_mask(rgba, cfg):
+    """1 in thin dark lines that run on for a while, not in grime or painted
+    shading"""
     lum = blur(rgba[..., :3].mean(-1), 0.5)
     reach = cfg.get("reach", 2)
     img = Image.fromarray((np.clip(lum, 0, 1) * 255 + 0.5).astype(np.uint8))
@@ -624,9 +613,73 @@ def seam_normals(rgba, cfg, size):
         # One way only, so that a line counts up to its end
         ahead = sum(sampled(dip, v + np.sin(angle) * t, u + np.cos(angle) * t) for t in range(run + 1))
         line = np.maximum(line, ahead / (run + 1))
-    seam = blur(step(*cfg.get("contrast", [0.08, 0.25]), 1.3 * np.minimum(line, dip)), 0.7)
+    return blur(step(*cfg.get("contrast", [0.08, 0.25]), 1.3 * np.minimum(line, dip)), 0.7)
+
+
+def seam_normals(rgba, cfg, size):
+    """Panels are flat: slopes only into their seams"""
+    seam = seam_mask(rgba, cfg)
     slope = cfg.get("slope", 0.8)
     return np.stack([resized(np.gradient(seam, axis=a) * slope, (size, size)) for a in (1, 0)], -1)
+
+
+def ridges(rgba, cfg, size):
+    """Straight along u, where rows are brighter than those around them"""
+    rows = resized(rgba[..., :3].mean(-1), (size, size)).mean(1, keepdims=True).repeat(size, 1)
+    smooth, around = (blur(rows, cfg[k] * size) for k in ("smooth", "reach"))
+    v = (np.arange(size)[:, None] + 0.5) / size
+    on = step(*cfg["contrast"], (smooth - around) / (around + 0.03))
+    return on * step(cfg["rim"], cfg["rim"] + 0.04, np.minimum(v, 1 - v)) * cfg["height"]
+
+
+def shaped(rgba, rg, cfg, size):
+    """Height for tessellation, in widths of the texture: "raised" parts stand
+    out with flat tops, "ridges" run along u, "seams" are sunk, and "soft" follows the normals"""
+    h = np.zeros((size, size), np.float32)
+    scale = rgba.shape[0] / size
+    lum = rgba[..., :3].mean(-1)
+    for part in cfg.get("raised", []):
+        smooth = blur(lum, part.get("smooth", 1.0) * scale)
+        if "above" in part:
+            on = step(*part["above"], smooth)
+        else:
+            # Brighter than what is around it, however dark the paint
+            around = blur(lum, part.get("reach", 12) * scale)
+            on = step(*part.get("contrast", [-0.05, 0.1]), (smooth - around) / (around + 0.03))
+        if "grey" in part:
+            # Bare plates, told from coloured cloth or skin
+            rgb = np.stack([blur(rgba[..., c], scale) for c in range(3)], -1)
+            on = on * (1 - step(*part["grey"], (rgb.max(-1) - rgb.min(-1)) / (rgb.max(-1) + 0.05)))
+        if cfg.get("islands", True):
+            # The blank between pieces takes the height beside it, so rims are no cliffs
+            blank = background(rgba, cfg).astype(np.float32)
+            for radius in (2, 4, 8, 16):
+                near = blur(1 - blank, radius)
+                fill = blur(on * (1 - blank), radius) / np.maximum(near, 1e-3)
+                on = np.where((blank > 0.5) & (near > 0.02), fill, on)
+                blank = np.where(near > 0.02, 0, blank)
+        on = resized(blur(on, 0.5 * scale), (size, size))
+        if "within" in part:
+            v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
+            on = on * np.any([(u >= a) & (u < c) & (v >= b) & (v < d) for a, b, c, d in part["within"]], 0)
+        h += on * part["height"]
+    if "ridges" in cfg:
+        h += ridges(rgba, cfg["ridges"], size)
+    if cfg.get("seams"):
+        h -= resized(seam_mask(rgba, cfg), (size, size)) * cfg["seams"]
+    if cfg.get("soft"):
+        n = np.concatenate([rg.astype(np.float32) / 255, np.ones(rg.shape[:2] + (1,), np.float32)], -1)
+        xy = n[..., :2] * 2 - 1
+        n[..., 2] = np.sqrt(np.maximum(1 - (xy ** 2).sum(-1), 0.04)) / 2 + 0.5
+        soft = height_from_normals(n, False)
+        # Broad swells are the model's own shape, or drift between texture islands
+        soft = (soft - blur(soft, soft.shape[0] / 48)) / soft.shape[0]
+        soft = np.clip(blur(soft, soft.shape[0] / size / 2), -0.02, 0.02)
+        h += resized(soft, (size, size)) * cfg["soft"]
+    out = np.empty((size, size, 2), np.uint8)
+    out[..., 0] = np.clip(np.round(h / RELIEF_MAX * 127), -127, 127) + 128
+    out[..., 1] = round(cfg.get("round", 0.5) * 255)
+    return out
 
 
 def model_triangles(text, base, soso):
@@ -795,6 +848,13 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         local = np.sqrt(blur((lum - soft) ** 2, rgba.shape[0] // 40)) / np.maximum(soft, 0.1)
         lo, hi = cfg["contrast"]
         xy *= (0.15 + 0.85 * step(lo, hi, resized(local, (h, w))))[..., None]
+    if "seams" in cfg:
+        h, w = size, size
+        v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
+        xy = seam_normals(rgba, cfg["seams"], size)
+    if "ridges" in cfg:
+        slope = -np.gradient(ridges(rgba, cfg["ridges"], h), axis=0) * h * cfg["ridges"]["lit"]
+        xy = xy + np.stack([np.zeros((h, w), np.float32), resized(slope, (h, w))], -1)
     if "hex" in cfg.get("hull", {}):
         # On the paint alone, not what glows in the same colours
         glow = step(0.6, 0.75, resized(blur(rgba[..., :3].max(-1), rgba.shape[0] // 128), (h, w)))
@@ -818,10 +878,6 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         # Their own colours, where the surface's mask covers more than the cords
         skin = hue_mask(rgba, 256, cfg["strands"].get("mask", cfg["surface"]))[..., 0] / 255.0
         xy = strand_normals(xy, rgba, cfg["strands"], resized(skin, (h, w)))
-    if "seams" in cfg:
-        h, w = size, size
-        v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
-        xy = seam_normals(rgba, cfg["seams"], size)
     if "scuffs" in cfg:
         if h < size:
             xy = np.stack([resized(xy[..., i], (size, size)) for i in (0, 1)], -1)
@@ -872,6 +928,7 @@ def main():
 
     overrides = json.load(open(args.materials)) if args.materials else {}
     defaults = overrides.pop("defaults", {})
+    shapes = list(overrides.pop("shapes", {}).items())
     cone_max = CONE_RADIUS / args.height_size
     deepbump = DeepBump(args.deepbump) if args.deepbump and not args.no_normals else None
 
@@ -972,6 +1029,9 @@ def main():
         cfg = {**defaults.get("model", {}), **override(tag)}
         if cfg.get("skip"):
             continue
+        shape = next((c for pattern, c in shapes if fnmatch.fnmatchcase(tag, pattern)), {})
+        if "ridges" in shape:
+            cfg["ridges"] = shape["ridges"]
         rgba = dump_bitmap(args.volta, map_path, args.halo_version, tag)
         if rgba is None:
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
@@ -995,7 +1055,7 @@ def main():
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
         # Cut-outs are flat cards
         if not args.no_relief and not cfg.get("cutout") and not cfg.get("detail_map"):
-            entries[tag].append((KIND_RELIEF, relief(rg, args.relief_size)))
+            entries[tag].append((KIND_RELIEF, shaped(rgba, rg, shape, args.relief_size)))
             preview(tag, "_relief", entries[tag][-1][1][..., 0])
         if "surface" in cfg:
             entries[tag].append((KIND_SURFACE, surface_params(cfg["surface"])))
