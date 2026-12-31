@@ -764,8 +764,13 @@ def with_eyes(h, eyes):
 def shaped(rgba, rg, deep, cfg, size):
     """Height for tessellation, in widths of the texture. The surface is the
     highest there is of made things: parts are cut `deep` into it, see carved(),
-    and "ridges" run along u. "soft" follows the normals, more in than out"""
+    and "ridges" run along u. "soft" follows the normals, more in than out.
+    "sharpen" gives back what shrinking to `size` blurs away, by "amount" in
+    the areas it is within"""
     h = -resized(deep, (size, size))
+    for area in cfg.get("sharpen", []):
+        inside = blur(covers(area["within"], size), 1.0)
+        h += area["amount"] * (h - blur(h, 1.0)) * inside
     if "ridges" in cfg:
         h += ridges(rgba, cfg["ridges"], size)
     if cfg.get("soft"):
