@@ -789,6 +789,9 @@ def shaped(rgba, rg, deep, cfg, size):
         soft = np.clip(blur(soft, soft.shape[0] / size / 2), -0.02, 0.02)
         h += resized(np.where(soft > 0, soft * 0.25, soft), (size, size)) * cfg["soft"]
     h = with_eyes(h, cfg.get("eyes", []))
+    if "flat" in cfg:
+        # Nothing at all there, the heights taken from the normals included
+        h = h * (1 - blur(covers(cfg["flat"], size), 1.0))
     out = np.empty((size, size, 2), np.uint8)
     out[..., 0] = np.clip(np.round(h / RELIEF_MAX * 127), -127, 127) + 128
     out[..., 1] = round(cfg.get("round", 0.5) * 255)
