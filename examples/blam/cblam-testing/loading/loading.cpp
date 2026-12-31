@@ -1849,6 +1849,8 @@ struct ResourceLoader
             model_.model = model;
             build_submodels(p, set, model_, model, submodel);
         }
+        if(!models.models.empty())
+            init_lods(p, model_, item);
     }
 
     /* A scenario-placed object addressed by its scenario net id */
