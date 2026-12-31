@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -30,7 +31,7 @@ using typing::vector_types::Vecf3;
 /*! One per vertex, in a buffer of its own beside the model's */
 struct vertex_t
 {
-    std::array<i8, 4> normal{};  /*!< Shared by all at the spot; w = how much it rounds the surface */
+    std::array<i8, 4> normal{};  /*!< Shared by all of its shader at the spot; w = how much it rounds the surface */
     std::array<u8, 4> relief{};  /*!< x = how far height maps move it, | 128 where not at all, yzw = its seams: the ends of one share a bit */
 };
 
@@ -107,18 +108,21 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
         u32  count;
         bool seam;
     };
-    std::unordered_map<libc_types::u64, edge_t> edges;
+    /* Each shader has its own: a sheet over a surface is not its other side */
+    std::map<std::array<u32, 3>, edge_t>     edges;
+    std::unordered_map<libc_types::u64, u32> sides; /* Triangles of any shader */
     for(size_t i = 0; i + 2 < triangles.size(); i += 3)
         for(size_t c = 0; c < 3; c++)
         {
             u32 a = triangles[i + c], b = triangles[i + (c + 1) % 3];
             if(spot_of[a] > spot_of[b])
                 std::swap(a, b);
-            auto [it, fresh] = edges.try_emplace(libc_types::u64{spot_of[a]} << 32 | spot_of[b], edge_t{a, b, 0, false});
+            auto [it, fresh] = edges.try_emplace({spot_of[a], spot_of[b], vertices[a].shader}, edge_t{a, b, 0, false});
             auto& edge = it->second;
             if(!fresh)
                 edge.seam = edge.seam || !same_height(a, edge.a) || !same_height(b, edge.b);
             edge.count++;
+            sides[libc_types::u64{spot_of[a]} << 32 | spot_of[b]]++;
         }
     std::unordered_map<u32, std::vector<u32>> inner; /* Spots across an edge that is no seam */
     std::vector<edge_t const*>                seams;
@@ -180,7 +184,7 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
     std::vector<face_t>                       faces;
     std::unordered_map<u32, std::vector<u32>> open; /* Faces of pieces with a border */
     for(auto const& [key, edge] : edges)
-        if(edge.count == 1)
+        if(sides.at(libc_types::u64{spot_of[edge.a]} << 32 | spot_of[edge.b]) == 1)
             open.try_emplace(piece_of(spot_of[edge.a]));
     for(size_t i = 0; i + 2 < triangles.size(); i += 3)
     {
@@ -238,10 +242,15 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
     for(auto const& [position, at] : spots)
     {
         auto const& first = vertices[at.front()];
-        Vecf3       sum{0.f};
-        for(u32 i : at)
-            sum += vertices[i].normal;
-        Vecf3 const normal = glm::length(sum) > 1e-4f ? glm::normalize(sum) : first.normal;
+        /* Another shader's surface only meets it at a seam, and may face the other way */
+        auto const  normal_of = [&vertices, &at = at](source_t const& own) {
+            Vecf3 sum{0.f};
+            for(u32 i : at)
+                if(vertices[i].shader == own.shader)
+                    sum += vertices[i].normal;
+            return glm::length(sum) > 1e-4f ? glm::normalize(sum) : own.normal;
+        };
+        Vecf3 const normal = normal_of(first);
         bool        round = !covered[at.front()], moves = bits[at.front()] == 0;
         for(u32 i : at)
         {
@@ -250,8 +259,6 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
             moves = moves && same_height(i, at.front());
         }
         vertex_t made{};
-        for(int c = 0; c < 3; c++)
-            made.normal[c] = static_cast<i8>(std::lround(std::clamp(normal[c], -1.f, 1.f) * 127.f));
         made.normal[3] = round ? 127 : 0;
         auto const& [low, high] = bounds.at(piece_of(at.front()));
         Vecf3 const size        = high - low;
@@ -260,7 +267,12 @@ inline std::vector<vertex_t> weld(std::vector<source_t> const& vertices, std::ve
         for(u32 c = 0; c < 3; c++)
             made.relief[c + 1] = static_cast<u8>(bits[at.front()] >> (c * 8));
         for(u32 i : at)
+        {
+            Vecf3 const own = normal_of(vertices[i]);
+            for(int c = 0; c < 3; c++)
+                made.normal[c] = static_cast<i8>(std::lround(std::clamp(own[c], -1.f, 1.f) * 127.f));
             out[i] = made;
+        }
     }
     return out;
 }

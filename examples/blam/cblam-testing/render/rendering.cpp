@@ -3117,7 +3117,8 @@ struct MeshRenderer
         auto tess_eval_u = gfx::make_uniform_list(
             typing::graphics::ShaderStage::TessEval,
             gfx::uniform_pair{{"camera"sv, 1}, semantic::SpanOne<const Matf4>(player.matrix)},
-            gfx::uniform_pair{{"relief_params"sv, 61}, semantic::SpanOne(relief)});
+            gfx::uniform_pair{{"relief_params"sv, 61}, semantic::SpanOne(relief)},
+            gfx::uniform_pair{{"eye"sv, 63}, semantic::SpanOne(player.position)});
         std::vector<gfx::sampler_definition_t> relief_samplers;
         if(m_reliefs_sampler)
             relief_samplers.push_back(gfx::sampler_definition_t{

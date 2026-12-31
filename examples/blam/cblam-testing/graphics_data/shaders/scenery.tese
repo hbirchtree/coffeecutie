@@ -9,6 +9,7 @@ layout(triangles, fractional_odd_spacing, ccw) in;
 
 layout(location = 1) uniform mat4 camera;
 layout(location = 61) uniform vec4 relief_params; /* x = 1 rounds, y = scale of the heights, z = widths of the texture to a peak */
+layout(location = 63) uniform vec3 eye;
 layout(location = 62, binding = 23) uniform highp sampler2DArray relief_maps;
 
 layout(location = 0) in FragData {
@@ -117,6 +118,10 @@ void main()
         precise vec3 out_dir = normalize(ctrl_weld[0].xyz * w.x + ctrl_weld[1].xyz * w.y + ctrl_weld[2].xyz * w.z);
         position += out_dir * (h * 2.0 * peak * seams.w * off_seams(w, relief.y));
     }
+
+    /* A hair further away: sheets on the same corners are not cut finer, and
+     * would flicker with this */
+    position += (position - eye) * 2e-4;
 
     frag.position  = position;
     frag.tangent   = MIX(tangent);
