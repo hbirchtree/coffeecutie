@@ -653,6 +653,25 @@ def wide_blur(img, radius):
     return resized(blur(small, radius / by), img.shape)
 
 
+def creased(lines, width, size):
+    """1 along lines through the given points, fading towards their ends and
+    `width` to either side"""
+    v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
+    out = np.zeros((size, size), np.float32)
+    for line in lines:
+        # Smooth between the points
+        path = np.array(line, float)
+        for _ in range(2):
+            path = np.stack([np.interp(np.linspace(0, len(path) - 1, 2 * len(path)), np.arange(len(path)), path[:, i]) for i in (0, 1)], -1)
+            path[1:-1] = (path[:-2] + 2 * path[1:-1] + path[2:]) / 4
+        steps = np.linspace(0, len(path) - 1, 160)
+        x, y = (np.interp(steps, np.arange(len(path)), path[:, i]) for i in (0, 1))
+        for px, py, t in zip(x, y, np.linspace(0, 1, 160)):
+            fade = min(1, 5 * min(t, 1 - t) + 0.1)
+            out = np.maximum(out, fade * np.exp(-((u - px) ** 2 + (v - py) ** 2) / width ** 2))
+    return out
+
+
 def carved(rgba, cfg, size):
     """How deep each spot is cut into the surface, in widths of the texture.
     Each of "cuts" takes what is darker ("dark") or lighter ("light") than its
@@ -663,7 +682,7 @@ def carved(rgba, cfg, size):
     u0, v0, u1, v1. "folds" add to that: they follow the shading, what is lit
     out of the surface and what is dark into it, as deep as "depth" where it
     differs by "contrast". A "dome" is an area raised by "depth" in its middle.
-    Radii are in 256ths"""
+    "creases" are lines drawn by hand, "width" to either side. Radii are in 256ths"""
     deep = np.zeros((size, size), np.float32)
     scale = size / 256
     lum = resized(rgba[..., :3].mean(-1), (size, size))
@@ -686,7 +705,9 @@ def carved(rgba, cfg, size):
             on = 1 - step(*cut["tops"], apart)
         if "hue" in cut:
             on = on * hue_mask(rgba, size, cut)[..., 0] / 255.0
-        if "dome" in cut:
+        if "creases" in cut:
+            on = creased(cut["creases"], cut["width"] / 256, size)
+        elif "dome" in cut:
             u0, v0, u1, v1 = cut["dome"]
             v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
             on = -np.clip(1 - ((2 * u - u0 - u1) / (u1 - u0)) ** 2, 0, 1) * np.clip(1 - ((2 * v - v0 - v1) / (v1 - v0)) ** 2, 0, 1)
