@@ -373,7 +373,7 @@ struct EntityContainer : stl_types::non_copy
     template<is_component_tag ComponentType>
     typename ComponentType::type& container_cast()
     {
-        const type_hash type_id = typeid(ComponentType).hash_code();
+        static const type_hash type_id = typeid(ComponentType).hash_code();
 
         auto it = components.find(type_id);
 
@@ -393,38 +393,35 @@ struct EntityContainer : stl_types::non_copy
     {
         using container_t = ComponentContainer<ComponentType>;
 
-        const type_hash type_id = typeid(ComponentType).hash_code();
+        static const type_hash type_id = typeid(ComponentType).hash_code();
 
         auto it = components.find(type_id);
 
         if(it == components.end())
             ThrowNotFound<ComponentType>("component not found: ");
 
-        return *C_DCAST<container_t>(it->second.get());
+        /* register_component() only takes this type; asked for every get() */
+        return *static_cast<container_t*>(it->second.get());
     }
 
     template<is_subsystem SubsystemType>
     typename SubsystemType::type& subsystem_cast()
     {
-        const type_hash type_id = typeid(SubsystemType).hash_code();
+        static const type_hash type_id = typeid(SubsystemType).hash_code();
 
         auto it = subsystems.find(type_id);
 
         if(it == subsystems.end())
             ThrowNotFound<SubsystemType>("subsystem not found: ");
 
-        auto ptr = C_DCAST<typename SubsystemType::type>(it->second.get());
-
-        if(ptr)
-            return *ptr;
-        else
-            ThrowNotFound<SubsystemType>("subsystem not found: ");
+        /* register_subsystem() only takes this type */
+        return *static_cast<typename SubsystemType::type*>(it->second.get());
     }
 
     template<is_tag_type TagType>
     SubsystemBase& subsystem()
     {
-        const type_hash type_id = typeid(TagType).hash_code();
+        static const type_hash type_id = typeid(TagType).hash_code();
 
         auto it = subsystems.find(type_id);
 
@@ -437,7 +434,7 @@ struct EntityContainer : stl_types::non_copy
     template<is_tag_type Service>
     typename Service::type* service()
     {
-        const type_hash type_id = typeid(Service).hash_code();
+        static const type_hash type_id = typeid(Service).hash_code();
         auto            it      = services.find(type_id);
 
         if(it == services.end())
