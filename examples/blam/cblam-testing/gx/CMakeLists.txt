@@ -88,3 +88,8 @@ target_link_options(BlamGraphicsGX PRIVATE -Wl,--gc-sections -Wl,--no-eh-frame-h
 # Linked at a fixed address, so what's global needs no table to be found through
 set_target_properties(BlamGraphicsGX PROPERTIES POSITION_INDEPENDENT_CODE OFF)
 set_source_files_properties(sqrt.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+# Where the frame goes, for a fifth more code in each. The rest is better off small
+set_source_files_properties(
+  geometry.cpp quads.cpp renderer.cpp textures.cpp
+  ${GAME}/ai/nav_mesh.cpp ${GAME}/animation/animation_controller.cpp ${GAME}/physics.cpp ${GAME}/render/occluder.cpp
+  PROPERTIES COMPILE_OPTIONS "-O2;-finline-limit=20;--param=max-inline-insns-auto=10")
