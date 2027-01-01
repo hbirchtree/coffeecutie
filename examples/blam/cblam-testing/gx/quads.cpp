@@ -1,5 +1,7 @@
 #include "gx/quads.h"
 
+#include "gx/impostors.h"
+
 #include <coffee/graphics/apis/gexxo/rhi_draw.h>
 
 namespace gx {
@@ -189,6 +191,9 @@ void quads_t::flush(target_t const& target)
         gexxo::blend_state blend{};
         switch(run.kind)
         {
+        case cutout:
+            blend.opaque = true;
+            break;
         case alpha:
         case text:
         case coverage:
@@ -205,6 +210,8 @@ void quads_t::flush(target_t const& target)
             blend.premultiplied = true;
             break;
         }
+        if(run.kind == cutout)
+            cut_out(true);
         for(u32 at = run.offset; at < end;)
         {
             u32 const in_block = at % block_size;
@@ -212,9 +219,12 @@ void quads_t::flush(target_t const& target)
             m_array->set_buffer(gexxo::buffers::vertex, m_blocks[at / block_size], 0);
             cmd.data.arrays = {.count = count, .offset = in_block};
             m_api.submit(
-                cmd, gexxo::cull_state{.none = true}, blend, gexxo::depth_state{.test = target.depth, .write = false});
+                cmd, gexxo::cull_state{.none = true}, blend,
+                gexxo::depth_state{.test = target.depth, .write = run.kind == cutout});
             at += count;
         }
+        if(run.kind == cutout)
+            cut_out(false);
     }
     m_count = 0;
     m_runs.clear();

@@ -101,7 +101,19 @@ struct geometry_store
     mesh_t const& structure(BSPItem const& bsp, blam::bsp::material const& material);
     mesh_t const& model(ModelCache<halo_version>& cache, blam::mod2::part const& part);
     skinned_mesh_t const& skinned(ModelCache<halo_version>& cache, blam::mod2::part const& part);
+    /* Where a part's vertices are; empty without any */
+    static semantic::Span<model_vertex const> vertices(
+        ModelCache<halo_version>& cache, blam::mod2::part const& part)
+    {
+        auto const from = source(cache, part);
+        return from ? from->vertices : semantic::Span<model_vertex const>{};
+    }
 
+    /* For what else takes the place of geometry. Empty before clear() */
+    std::pmr::memory_resource& memory()
+    {
+        return m_memory;
+    }
     /* Takes a map's block, once */
     void hold(u32 size)
     {

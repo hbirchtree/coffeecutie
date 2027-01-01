@@ -7,6 +7,7 @@
 #include "gx/faults.h"
 #include "gx/geometry.h"
 #include "gx/hud.h"
+#include "gx/impostors.h"
 #include "gx/materials.h"
 #include "gx/menu.h"
 #include "gx/textures.h"
@@ -61,8 +62,13 @@ constexpr u32 cover_millis = 10000;
 constexpr u32 cover_reads  = 500'000; /*!< Microseconds of each frame under it */
 constexpr u32 keep_free    = 3 * 1024 * 1024 / 4; /* for the game to work with */
 constexpr u32 list_room    = 3 * 1024 * 1024 / 2; /* display lists are only for what is over this */
+constexpr std::array<u8, 4> white{255, 255, 255, 255};
 constexpr u32 geometry_block = 3 * 1024 * 1024 / 2;
 constexpr u32 map_needs    = 41 * 1024 * 1024 / 8; /* past the first frame, but for these two */
+constexpr f32 least_pixels  = 2.f;   /*!< An object smaller than this isn't drawn */
+constexpr f32 picture_scale  = 1.3f; /*!< And one no larger than its picture times this, by that */
+constexpr u32 picture_least  = 300;   /*!< Vertices that are worth one */
+constexpr u32 picture_retry  = 30;    /*!< Frames until what it lacked may be there */
 constexpr f32 fp_depth = .05f; /*!< The nearest slice of depth, which first person draws in */
 
 GXColor to_gx(Vecf3 const& c)
@@ -209,8 +215,11 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         textures.begin_frame();
         geometry.begin_frame();
         textures.read_more();
+        m_facing = facing();
+        m_pixels = 240.f / std::tan(glm::radians(fov) * .5f);
         collect(p);
         load_lights(world);
+        take_picture(p, world);
 
         textures.read_more();
 
@@ -224,6 +233,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         set_fog(foggy ? &world : nullptr);
         for(i32 pass = Pass_Opaque; pass <= Pass_LastOpaque; pass++)
             draw_pass(p, static_cast<Passes>(pass), m_world_lens);
+        draw_pictures();
         for(i32 pass = Pass_LastOpaque + 1; pass <= Pass_Max; pass++)
             draw_pass(p, static_cast<Passes>(pass), m_world_lens);
 
@@ -327,6 +337,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         gexxo::finishFrame();
         GX_DrawDone();
         api.drop_display_lists();
+        impostors.clear();
         geometry.clear();
         m_block = std::max(m_block - geometry_block / 4, geometry_block / 4);
         cDebug("gx: geometry given up, {} KiB free", free_memory() / 1024);
@@ -342,6 +353,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         effects.clear();
         hud.clear();
         menu.clear();
+        impostors.clear();
         geometry.clear();
         materials.clear();
         textures.start_map();
@@ -352,6 +364,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     {
         Model const* model{nullptr};
         u32          lod_bit{0};
+        bool         posing{false}; /*!< For its picture, */
+        bool         shown{true};   /*!< and in the world too */
     };
 
     object_t view_object(Proxy& p, u64 id)
@@ -375,12 +389,133 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         return {mod, 1u << mod->lod_resolve(vis.lod_for(0))};
     }
 
+    /* The way the camera looks, along the ground */
+    Vecf3 facing() const
+    {
+        Matf3 const back = glm::transpose(Matf3(m_view));
+        Vecf3       out  = -back[2];
+        if(std::abs(out.z) > .99f)
+            out = back[1];
+        return glm::normalize(Vecf3(out.x, out.y, 0.f));
+    }
+
+    /* Nothing is left of an object too small to see, and one far off becomes
+     * a card with its picture */
+    void simplify(Proxy& p, u64 id, object_t& object)
+    {
+        Model const* const mod = object.model;
+        if(!mod || mod->render_radius <= 0.f)
+            return;
+        Vecf3 const to     = mod->position - m_eye;
+        f32 const   far    = std::max(glm::length(to), .01f);
+        f32 const   pixels = 2.f * mod->render_radius * mod->scale * m_pixels / far;
+        if(pixels < least_pixels)
+        {
+            object = {};
+            return;
+        }
+        if(mod->has_lods() || !(p.ref<Proxy>(id).tags() & ObjectScenery) ||
+           std::abs(to.z) > far * .7f || glm::normalize(Vecf3(mod->transform[2])).z < .95f)
+            return;
+        auto& entry = impostors.of(*mod);
+        if(entry.never || pixels > entry.height() * picture_scale)
+            return;
+        object.shown = !entry.texture;
+        if(!object.shown)
+            m_cards.push_back({&entry, mod});
+        if(!m_posing && entry.stale(m_facing) && m_frame >= entry.retry_at)
+        {
+            m_posing      = {&entry, mod};
+            object.posing = true;
+        }
+    }
+
+    /* Of one model a frame: one not seen before, or not from here */
+    void take_picture(Proxy& p, materials::world_data const& world)
+    {
+        if(!m_posing)
+            return;
+        auto& [entry, model] = m_posing;
+        entry->retry_at      = m_frame + picture_retry;
+        auto& models         = p.subsystem<ModelCache<halo_version>>();
+        if(!entry->measured)
+        {
+            u32 count     = 0;
+            entry->bottom = 1e6f, entry->top = -1e6f;
+            for(auto const& item : m_pose_items)
+                for(auto const& v : geometry_store::vertices(models, *item.part))
+                {
+                    entry->bottom = std::min(entry->bottom, v.pos[2]);
+                    entry->top    = std::max(entry->top, v.pos[2]);
+                    entry->reach  = std::max(entry->reach, std::hypot(v.pos[0], v.pos[1]));
+                    count++;
+                }
+            entry->measured = true;
+            entry->never    = count < picture_least || entry->top <= entry->bottom;
+        }
+        for(auto const& item : m_pose_items)
+        {
+            gexxo::draw_command cmd{};
+            entry->never |= !pass_is_opaque(item.pass);
+            if(entry->never || !dress(p, item, cmd) || cmd.textures.empty() ||
+               !geometry.model(models, *item.part).array)
+                return;
+        }
+        auto const shot = impostors.begin(*entry, *model, m_facing, geometry.memory());
+        if(!shot)
+            return;
+        Matf4 const view = std::exchange(m_view, shot->view);
+        load_lights(world);
+        set_fog(nullptr);
+        for(auto const& item : m_pose_items)
+        {
+            cut_out(item.pass == Pass_Alphatest);
+            draw_item(p, item, shot->lens, {.opaque = true});
+        }
+        cut_out(false);
+        m_view = view;
+        load_lights(world);
+        impostors.end(*entry, m_facing, to_gx(Vecf3(world.fog.outdoor_color)));
+        entry->retry_at = 0;
+    }
+
+    void draw_pictures()
+    {
+        if(m_cards.empty())
+            return;
+        std::sort(m_cards.begin(), m_cards.end(), [](auto const& a, auto const& b) { return a.entry < b.entry; });
+        for(auto const& [entry, model] : m_cards)
+        {
+            f32 const   scale  = glm::length(Vecf3(model->transform[2])) * impostors_t::margin;
+            f32 const   half   = (entry->top - entry->bottom) * .5f;
+            Vecf3 const base   = Vecf3(model->transform[3]);
+            Vecf3 const to     = base - m_eye;
+            Vecf3 const right  = glm::normalize(Vecf3(to.y, -to.x, 0.f)) * (entry->reach * scale);
+            Vecf3 const up     = Vecf3(0.f, 0.f, half * scale);
+            Vecf3 const middle = base + Vecf3(0.f, 0.f, (entry->bottom + half) * scale / impostors_t::margin);
+            quads.use(quads_t::cutout, entry->texture);
+            quads_t::vertex_t const tl{middle - right + up, white, {0.f, 0.f}}, tr{middle + right + up, white, {1.f, 0.f}},
+                br{middle + right - up, white, {1.f, 1.f}}, bl{middle - right - up, white, {0.f, 1.f}};
+            for(auto const& v : {tl, tr, br, tl, br, bl})
+                quads.add_vertex(v.position, v.color, v.tex);
+        }
+        quads.flush({
+            .view  = &m_view,
+            .lens  = m_world_lens,
+            .depth = true,
+            .fog   = [this](quads_t::kind_t kind) { fog_effects(kind); },
+        });
+    }
+
     /* What the first player sees, as LegacyMeshRenderer chooses it */
     void collect(Proxy& p)
     {
         m_items.clear();
         m_poses.clear();
         m_posed.clear();
+        m_cards.clear();
+        m_pose_items.clear();
+        m_posing = {};
         for(auto const& ent : p.select<BspReference, DrawState, Visibility>())
         {
             auto const& [bsp, draw, vis] = ent.components();
@@ -404,7 +539,10 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             if(pass_is_postprocess(draw.current_pass) || draw.draw.data.empty() || !sm.shader.valid())
                 continue;
             if(std::exchange(last, sm.parent) != sm.parent)
+            {
                 object = view_object(p, sm.parent);
+                simplify(p, sm.parent, object);
+            }
             auto const* mod = object.model;
             if(!mod || !sm.shown(*mod) || !(sm.lod_mask & object.lod_bit))
                 continue;
@@ -412,7 +550,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             u32 const  part = draw.draw.data.front().elements.offset;
             if(item == models.end() || part >= item->second.mesh.sub.size())
                 continue;
-            m_items.push_back({
+            item_t out{
                 .pass     = draw.current_pass,
                 .shader   = sm.shader,
                 .distance = glm::distance(mod->position, m_eye),
@@ -420,8 +558,13 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
                 .model    = mod,
                 .sub      = &sm,
                 .part     = item->second.mesh.sub[part].header,
-                .pose     = pose(p, models, sm.parent, *mod),
-            });
+            };
+            if(object.posing)
+                m_pose_items.push_back(out);
+            if(!object.shown)
+                continue;
+            out.pose = pose(p, models, sm.parent, *mod);
+            m_items.push_back(out);
         }
         /* Near to far where depth is written, so less is drawn over; far to
          * near where it blends */
@@ -528,8 +671,10 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         auto const blend = blend_of(pass);
         if(m_fog.on && blend.additive)
             apply_fog(Vecf3{0.f});
+        cut_out(pass == Pass_Alphatest);
         for(auto it = begin; it != m_items.end() && it->pass == pass; ++it)
             draw_item(p, *it, lens, blend);
+        cut_out(false);
         if(m_fog.on && blend.additive)
             apply_fog(m_fog.color);
     }
@@ -715,6 +860,16 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         return it == bsps.m_cache.end() ? nullptr : &it->second;
     }
 
+    struct card_t
+    {
+        impostors_t::entry_t* entry{nullptr};
+        Model const*          model{nullptr};
+        explicit operator bool() const
+        {
+            return entry;
+        }
+    };
+
     struct fog_t
     {
         bool  on{false};
@@ -726,6 +881,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     std::shared_ptr<gexxo::rendertarget_t> target;
     texture_store                          textures;
     geometry_store                         geometry;
+    impostors_t                            impostors;
     material_store                         materials;
     programs_t                             programs;
     quads_t                                quads;
@@ -734,6 +890,9 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     menu_t                                 menu;
 
     std::vector<item_t>                               m_items;
+    std::vector<card_t>                               m_cards;      /*!< Drawn by their pictures */
+    card_t                                            m_posing;     /*!< Whose picture is next, */
+    std::vector<item_t>                               m_pose_items; /*!< and its parts */
     std::vector<std::vector<Matf4>>                   m_poses;
     std::map<u64, u32>                                m_posed; /*!< By object, into m_poses */
     std::vector<Matf4>                                m_palettes;
@@ -741,6 +900,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     std::array<Matf4, 4>                              m_uv;
     Matf4                                             m_view{1.f};
     Vecf3                                             m_eye{};
+    Vecf3                                             m_facing{};
+    f32                                               m_pixels{0.f}; /*!< A unit's size on screen, a unit away */
     lens_t                                            m_world_lens, m_sky_lens, m_fp_lens;
     fog_t                                             m_fog;
     f32                                               m_secs{0.f};

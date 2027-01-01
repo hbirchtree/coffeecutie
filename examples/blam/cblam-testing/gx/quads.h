@@ -28,6 +28,7 @@ struct quads_t
         darken,          /*!< The brighter the texel, the darker what is behind */
         clear_of,        /*!< The colour where the texel is dark */
         solid,           /*!< The colour alone, premultiplied */
+        cutout,          /*!< As it is where the texel isn't clear, with depth */
         kinds,
     };
 
