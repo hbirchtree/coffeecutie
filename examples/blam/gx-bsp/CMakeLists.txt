@@ -2,7 +2,7 @@ coffee_application(
   TARGET BlamGX
   TITLE "BlamGX"
   SOURCES main.cpp
-  LIBRARIES Core EntComp ComponentBundleSetup Blam
+  LIBRARIES Core EntComp ComponentBundleSetup BlamLittleEndian
   RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources
 )
 

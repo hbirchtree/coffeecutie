@@ -66,12 +66,12 @@ constexpr T to_be(T value) noexcept
     return detail::byteswap<T, std::endian::big>(value);
 }
 
-/* The order Halo 1 and 2 tag data is in: little-endian, unless
- * examples/blam/map-big-endian rewrote the maps in the host's */
-#if defined(BLAM_NATIVE_ENDIAN_MAPS)
-constexpr std::endian tag_endian = std::endian::native;
-#else
+/* The order Halo 1 and 2 tag data is in: the host's, which on a big-endian one
+ * takes maps that went through examples/blam/map-big-endian */
+#if defined(BLAM_LITTLE_ENDIAN_MAPS)
 constexpr std::endian tag_endian = std::endian::little;
+#else
+constexpr std::endian tag_endian = std::endian::native;
 #endif
 
 template<typename T>

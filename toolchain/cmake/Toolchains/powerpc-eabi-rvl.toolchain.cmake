@@ -1,6 +1,9 @@
 set(CMAKE_SYSTEM_NAME Baremetal)
 set(CMAKE_SYSTEM_VERSION 1)
 set(CMAKE_SYSTEM_PROCESSOR powerpc)
+# CMake finds it out by linking a program, which takes more than it knows of here
+set(CMAKE_C_BYTE_ORDER BIG_ENDIAN)
+set(CMAKE_CXX_BYTE_ORDER BIG_ENDIAN)
 set(CMAKE_CROSSCOMPILING 1)
 set(CMAKE_EXECUTABLE_SUFFIX "elf")
 
