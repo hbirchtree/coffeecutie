@@ -3605,8 +3605,11 @@ struct BlamScript
 
     struct action_tests_t
     {
-        std::optional<Vecf2> from; /* yaw, pitch at the reset */
-        f32  left{0.f}, right{0.f}, up{0.f}, down{0.f}; /* furthest turned */
+        std::optional<Vecf2> last; /* yaw, pitch a frame ago */
+        Vecf2                turned{0.f}, least{0.f}, most{0.f}; /* since the reset, and its bounds */
+        /* Furthest turned each way from any point, not from the reset: a
+         * view held at its limit then could turn no further */
+        f32 left{0.f}, right{0.f}, up{0.f}, down{0.f};
         bool action{false}, accept{false}, back{false}, primary{false}, grenade{false}, zoom{false}, jump{false};
     };
     /* Kept across resets, so a button already down does not answer a test */
@@ -3737,14 +3740,15 @@ struct BlamScript
                 continue;
             Vecf3 const f     = glm::transpose(Matf3(cam.rotation)) * Vecf3{0.f, 0.f, -1.f};
             Vecf2 const angle = {std::atan2(f.y, f.x), std::asin(glm::clamp(f.z, -1.f, 1.f))};
-            if(!m_tests.from)
-                m_tests.from = angle;
-            f32 const yaw   = std::remainder(angle.x - m_tests.from->x, glm::two_pi<f32>());
-            f32 const pitch = angle.y - m_tests.from->y;
-            m_tests.left    = std::max(m_tests.left, yaw);
-            m_tests.right   = std::max(m_tests.right, -yaw);
-            m_tests.up      = std::max(m_tests.up, pitch);
-            m_tests.down    = std::max(m_tests.down, -pitch);
+            Vecf2 const last = m_tests.last.value_or(angle);
+            m_tests.last     = angle;
+            m_tests.turned += Vecf2{std::remainder(angle.x - last.x, glm::two_pi<f32>()), angle.y - last.y};
+            m_tests.least = glm::min(m_tests.least, m_tests.turned);
+            m_tests.most  = glm::max(m_tests.most, m_tests.turned);
+            m_tests.left  = std::max(m_tests.left, m_tests.turned.x - m_tests.least.x);
+            m_tests.right = std::max(m_tests.right, m_tests.most.x - m_tests.turned.x);
+            m_tests.up    = std::max(m_tests.up, m_tests.turned.y - m_tests.least.y);
+            m_tests.down  = std::max(m_tests.down, m_tests.most.y - m_tests.turned.y);
             m_tests.action |= input.intent.use;
             /* Presses; the controller has ended its frame, leaving what was
              * held in `previous` */
