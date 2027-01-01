@@ -976,8 +976,8 @@ struct PhysicsSystem
         u32 revision{0};
     };
 
-    /* A body's hulls, and for an actor the pill other actors meet, as in
-     * Halo: in a crowd, hull against hull is most of the step */
+    /* A body's hulls, and for an actor the pill other actors and the level
+     * meet, as in Halo: in a crowd, those hulls are most of the step */
     struct hulls_t : btCompoundShape
     {
         static constexpr int tag = 0x70696c6c;
@@ -999,6 +999,7 @@ struct PhysicsSystem
 
         f32       radius{0.f};
         btVector3 low{0, 0, 0}, high{0, 0, 0}; /* the middles of its ends */
+        std::unique_ptr<btCapsuleShapeZ> pill; /* the same, for the level */
         bool      lying{false};
     };
 
@@ -1083,6 +1084,81 @@ struct PhysicsSystem
         }
     };
 
+    /* A pill on the level's triangles */
+    struct pill_ground_t : btCollisionAlgorithm
+    {
+        pill_ground_t(
+            btCollisionAlgorithmConstructionInfo const& ci,
+            btCollisionObjectWrapper const*             a,
+            btCollisionObjectWrapper const*             b,
+            ebtDispatcherQueryType                      query) :
+            btCollisionAlgorithm(ci)
+        {
+            bool const  first  = hulls_t::pill_of(a) != nullptr;
+            auto const* walker = first ? a : b;
+            btTransform const              at = placed(*walker);
+            btCollisionObjectWrapper const pill(walker, hulls_t::pill_of(walker)->pill.get(), walker->getCollisionObject(), at, -1, 0);
+            touching = m_dispatcher->findAlgorithm(first ? &pill : a, first ? b : &pill, ci.m_manifold, query);
+        }
+        ~pill_ground_t() override
+        {
+            touching->~btCollisionAlgorithm();
+            m_dispatcher->freeCollisionAlgorithm(touching);
+        }
+
+        static btTransform placed(btCollisionObjectWrapper const& walker)
+        {
+            auto const* hulls = hulls_t::pill_of(&walker);
+            return walker.getWorldTransform() * btTransform(btQuaternion::getIdentity(), (hulls->low + hulls->high) * .5f);
+        }
+
+        void processCollision(
+            btCollisionObjectWrapper const* a,
+            btCollisionObjectWrapper const* b,
+            btDispatcherInfo const&         info,
+            btManifoldResult*               out) override
+        {
+            bool const  first  = hulls_t::pill_of(a) != nullptr;
+            auto const* walker = first ? a : b;
+            if(!hulls_t::pill_of(walker))
+                return;
+            btTransform const              at = placed(*walker);
+            btCollisionObjectWrapper const pill(walker, hulls_t::pill_of(walker)->pill.get(), walker->getCollisionObject(), at, -1, 0);
+            bool const  lead = out->getBody0Internal() == walker->getCollisionObject();
+            auto const* was  = lead ? out->getBody0Wrap() : out->getBody1Wrap();
+            lead ? out->setBody0Wrap(&pill) : out->setBody1Wrap(&pill);
+            touching->processCollision(first ? &pill : a, first ? b : &pill, info, out);
+            lead ? out->setBody0Wrap(was) : out->setBody1Wrap(was);
+        }
+        btScalar calculateTimeOfImpact(
+            btCollisionObject*, btCollisionObject*, btDispatcherInfo const&, btManifoldResult*) override
+        {
+            return 1.f;
+        }
+        void getAllContactManifolds(btManifoldArray& manifolds) override
+        {
+            touching->getAllContactManifolds(manifolds);
+        }
+
+        btCollisionAlgorithm* touching{nullptr};
+    };
+
+    struct pill_grounds_t : btCollisionAlgorithmCreateFunc
+    {
+        btCollisionAlgorithmCreateFunc* otherwise{nullptr};
+        ebtDispatcherQueryType          query{BT_CONTACT_POINT_ALGORITHMS};
+
+        btCollisionAlgorithm* CreateCollisionAlgorithm(
+            btCollisionAlgorithmConstructionInfo& ci,
+            btCollisionObjectWrapper const*       a,
+            btCollisionObjectWrapper const*       b) override
+        {
+            if(!hulls_t::pill_of(a) && !hulls_t::pill_of(b))
+                return otherwise->CreateCollisionAlgorithm(ci, a, b);
+            return new(ci.m_dispatcher1->allocateCollisionAlgorithm(sizeof(pill_ground_t))) pill_ground_t(ci, a, b, query);
+        }
+    };
+
     PhysicsSystem()
     {
         /* After everything that moves bodies or asks the world questions;
@@ -1095,6 +1171,16 @@ struct PhysicsSystem
         m_pills_near.otherwise = m_config->getClosestPointsAlgorithmCreateFunc(compound, compound);
         m_dispatcher->registerCollisionCreateFunc(compound, compound, &m_pills);
         m_dispatcher->registerClosestPointsCreateFunc(compound, compound, &m_pills_near);
+        constexpr int level = TRIANGLE_MESH_SHAPE_PROXYTYPE;
+        for(size_t i = 0; i < 2; i++)
+        {
+            int const a = i ? level : compound, b = i ? compound : level;
+            m_grounds[i].otherwise      = m_config->getCollisionAlgorithmCreateFunc(a, b);
+            m_grounds_near[i].otherwise = m_config->getClosestPointsAlgorithmCreateFunc(a, b);
+            m_grounds_near[i].query     = BT_CLOSEST_POINT_ALGORITHMS;
+            m_dispatcher->registerCollisionCreateFunc(a, b, &m_grounds[i]);
+            m_dispatcher->registerClosestPointsCreateFunc(a, b, &m_grounds_near[i]);
+        }
         m_broadphase = std::make_unique<btDbvtBroadphase>();
         m_solver     = std::make_unique<btSequentialImpulseConstraintSolver>();
         m_world      = std::make_unique<btDiscreteDynamicsWorld>(
@@ -2870,6 +2956,7 @@ struct PhysicsSystem
                 compound->radius = r;
                 compound->low    = btVector3(body_create.offset.x, body_create.offset.y, middle - half);
                 compound->high   = btVector3(body_create.offset.x, body_create.offset.y, middle + half);
+                compound->pill   = std::make_unique<btCapsuleShapeZ>(r, half * 2.f);
             }
             for(auto const& node : body_create.hulls->nodes)
             {
@@ -4315,6 +4402,7 @@ struct PhysicsSystem
         }
     } m_pair_filter;
     pill_pairs_t                                         m_pills, m_pills_near; /* outlive the dispatcher */
+    std::array<pill_grounds_t, 2>                        m_grounds, m_grounds_near;
     std::unique_ptr<dispatcher_t>                        m_dispatcher;
     mutable std::unordered_map<btCollisionObject const*, contact_list_t> m_contacts;
     mutable u32                                          m_contacts_revision{0};
