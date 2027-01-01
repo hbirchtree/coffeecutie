@@ -1653,6 +1653,8 @@ struct PhysicsSystem
                     .yaw       = camera_yaw(camera),
                     .posed     = hulls,
                     .max_slope = shape.max_slope,
+                    /* A crowd of bots by their hulls is most of the step */
+                    .pill      = info.bot ? Vecf2{shape.radius, shape.height} : Vecf2{},
                 });
                 /* Out of a seat inside the hull: it passes through what it
                  * overlaps until clear, instead of being shot out */
