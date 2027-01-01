@@ -2098,6 +2098,7 @@ struct ResourceLoader
              * stays where it is made (the lag rifle's buffer) */
             auto& flight = ent.template get<Projectile>();
             flight.tag                = proj;
+            flight.id                 = GameTag<blam::tag_class_t::proj>::of(MapGameEvent::halo1, object_tag.tag_id);
             flight.owner              = spawn.owner;
             flight.shooter            = spawn.shooter;
             flight.power              = spawn.power;

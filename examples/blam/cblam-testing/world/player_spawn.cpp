@@ -79,8 +79,19 @@ void place_local_cameras(
     update_camera_aspect(container);
 }
 
-void arm_local_players(
-    compo::EntityContainer& container, std::array<BipedEquipment::weapon_t, 2> const& loadout)
+void loadout_t::carry(
+    MapGameEvent::game_t game, std::span<blam::grenade_kind_t const> kinds, std::span<u16 const> counts)
+{
+    grenades.clear();
+    for(size_t i = 0; i < kinds.size(); i++)
+        grenades.push_back({
+            .id   = {game, kinds[i].equipment},
+            .most = kinds[i].most,
+            .left = std::min(i < counts.size() ? counts[i] : u16(0), kinds[i].most),
+        });
+}
+
+void arm_local_players(compo::EntityContainer& container, loadout_t const& loadout)
 {
     u32 const generation = container.subsystem_cast<BlamFiles<halo_version>>().load_generation;
     for(auto entity : container.select<PlayerInfo, BipedEquipment>())
@@ -91,7 +102,8 @@ void arm_local_players(
         if(equip.load_generation == generation)
             continue;
         equip                 = {};
-        equip.weapons         = loadout;
+        equip.weapons         = loadout.weapons;
+        equip.equipment       = loadout.grenades;
         equip.load_generation = generation;
     }
 }

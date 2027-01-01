@@ -71,6 +71,12 @@ static const auto held_recipe = compo::EntityRecipe{
     .tags       = ObjectGC,
 };
 
+/* A grenade in the air: ProjectileSystem moves its Model */
+static const auto flying_recipe = compo::EntityRecipe{
+    .components = {compo::type_hash_v<Model>(), compo::type_hash_v<Projectile>()},
+    .tags       = ObjectGC,
+};
+
 /* A placed object that moves: drawn where its Model is, simulated by physics */
 static const auto object_recipe = compo::EntityRecipe{
     .components = {compo::type_hash_v<Model>(), compo::type_hash_v<ObjectPhysics>()},
@@ -532,13 +538,39 @@ struct H3MapLoader : compo::SubsystemBase
                 {
                     for(auto const* sound : firing_sounds(mode, *m_map))
                         count += ensure_sound(*sound) != 0;
-                    for(auto const* sound : impact_sounds(mode, *m_map))
+                    auto const* proj = projectile_of(mode, *m_map);
+                    if(!proj)
+                        continue;
+                    for(auto const* sound : impact_sounds(*proj, *m_map, blam::landing_effect_t::detonate))
                         impacts += ensure_sound(*sound) != 0;
-                    for(auto const* effect : impact_effects(mode, *m_map))
+                    for(auto const* effect : impact_effects(*proj, *m_map, blam::landing_effect_t::detonate))
                         load_effect_particles(*effect);
-                    for(auto const* effect : projectile_effects(mode, *m_map))
+                    for(auto const* effect : projectile_effects(*proj, *m_map))
                         load_effect_particles(*effect);
                 }
+        /* Grenades leaving the hand, landing and going off */
+        for(auto const& grenade : grenades_of(*m_map))
+        {
+            auto const proj = m_map->get<el::projectile_t>(grenade.projectile);
+            if(!proj)
+                continue;
+            std::vector<el::tag_reference<> const*> effects;
+            for(auto const slot : blam::landing_effects)
+            {
+                for(auto const* sound : impact_sounds(*proj, *m_map, slot))
+                    impacts += ensure_sound(*sound) != 0;
+                std::ranges::copy(impact_effects(*proj, *m_map, slot), std::back_inserter(effects));
+            }
+            for(bool const grounded : {false, true})
+                std::ranges::copy(detonation_effects(*proj, *m_map, grounded), std::back_inserter(effects));
+            effects.push_back(&grenade.throwing_effect);
+            for(auto const* effect : effects)
+            {
+                for(auto const* sound : effect_sounds(*m_map, *effect))
+                    impacts += ensure_sound(*sound) != 0;
+                load_effect_particles(*effect);
+            }
+        }
         cDebug("H3: {} weapon firing sounds, {} impact sounds", count, impacts);
         cDebug("H3: {} impact particle systems, {} decals, {} looks", m_scene.particles.systems.size(), m_scene.particles.decals.size(), m_scene.particles.looks.size());
     }
@@ -1398,7 +1430,10 @@ struct H3MapLoader : compo::SubsystemBase
         if(m_scene.loaded)
             pose_units(now);
         if(m_scene.loaded)
+        {
             spawn_drops();
+            spawn_launches();
+        }
         if(m_scene.loaded)
             arm_players();
         if(m_scene.loaded && !std::exchange(m_allied, true))
@@ -2039,6 +2074,7 @@ struct H3MapLoader : compo::SubsystemBase
             shape.height     = height;
             shape.eye_height = eye;
         }
+        shape.throw_speed = std::max(biped->grenade_velocity.value(), 0.f);
         if(f32 const crouch = biped->crouching_camera_height.value(); crouch > 0.f)
             shape.crouch_eye_height = crouch;
         if(f32 const time = biped->crouch_transition_time.value(); time > 0.f)
@@ -2154,9 +2190,10 @@ struct H3MapLoader : compo::SubsystemBase
                 auto const* found = graph->find(map, name);
                 return found ? el::decode_animation(map, *m_loader, *graph, *found, at) : std::nullopt;
             };
-            fp.fire         = clip("first_person:fire_1:var1");
-            fp.reload_full  = clip("first_person:reload_full");
-            fp.reload_empty = clip("first_person:reload_empty");
+            fp.fire          = clip("first_person:fire_1:var1");
+            fp.reload_full   = clip("first_person:reload_full");
+            fp.reload_empty  = clip("first_person:reload_empty");
+            fp.throw_grenade = clip("first_person:throw_grenade");
             for(auto const& node : map.span(graph->nodes))
                 fp.names.push_back(node.name);
         }
@@ -2331,10 +2368,11 @@ struct H3MapLoader : compo::SubsystemBase
                 continue;
             using kind_t      = world::view_actions_t::kind_t;
             auto const  kind  = fp.actions.observe(e.get<BipedEquipment>());
-            auto const* begun = kind == kind_t::fire           ? &fp.fire
-                                : kind == kind_t::reload_full  ? &fp.reload_full
-                                : kind == kind_t::reload_empty ? &fp.reload_empty
-                                                               : nullptr;
+            auto const* begun = kind == kind_t::fire            ? &fp.fire
+                                : kind == kind_t::reload_full   ? &fp.reload_full
+                                : kind == kind_t::reload_empty  ? &fp.reload_empty
+                                : kind == kind_t::throw_grenade ? &fp.throw_grenade
+                                                                : nullptr;
             if(begun && *begun)
             {
                 fp.action       = &**begun;
@@ -2865,6 +2903,9 @@ struct H3MapLoader : compo::SubsystemBase
         auto const& map = *m_map;
         for(auto const* ref : holdable_weapons(scnr))
             spawn_template(*ref);
+        for(auto const& grenade : grenades_of(map))
+            spawn_template(grenade.projectile);
+        m_flown.clear();
         cDebug("H3: {} weapons can be dropped", m_templates.size());
     }
 
@@ -3035,6 +3076,33 @@ struct H3MapLoader : compo::SubsystemBase
             model->rotation   = glm::quat_cast(glm::mat3(frame));
             model->update_matrix();
             return false;
+        });
+    }
+
+    /* Grenades thrown fly as their projectiles, drawn with their template's
+     * geometry; a spent one's draws go with it */
+    void spawn_launches()
+    {
+        std::erase_if(m_flown, [&](u64 entity) {
+            if(m_container.get<Model>(entity))
+                return false;
+            for(auto& mat : m_scene.materials)
+                std::erase_if(mat.object_draws, [entity](auto const& draw) { return draw.entity == entity; });
+            m_scene.spawned_lights.erase(entity);
+            return true;
+        });
+        auto& items = m_container.subsystem_cast<world::GameItems>();
+        std::erase_if(items.launches, [&](world::GameItems::launch_t const& launch) {
+            if(launch.projectile.game != MapGameEvent::halo3)
+                return false;
+            auto ref = m_container.create_entity(flying_recipe);
+            world::launch(*m_container.get<Model>(ref.id()), *m_container.get<Projectile>(ref.id()), launch);
+            if(auto const it = m_templates.find(launch.projectile.tag); it != m_templates.end())
+            {
+                clone_draws(it->second.entity, ref.id(), launch.at);
+                m_flown.push_back(ref.id());
+            }
+            return true;
         });
     }
 
@@ -4287,7 +4355,7 @@ struct H3MapLoader : compo::SubsystemBase
     }
 
     /* The scenario's first starting profile: what is in hand and slung */
-    std::array<BipedEquipment::weapon_t, 2> loadout() const
+    world::loadout_t loadout() const
     {
         auto const scnr = m_map->find<el::scenario_t>();
         if(!scnr)
@@ -4296,7 +4364,8 @@ struct H3MapLoader : compo::SubsystemBase
         if(profiles.empty())
             return {};
         auto const& profile = profiles[0];
-        std::array<BipedEquipment::weapon_t, 2> out{
+        world::loadout_t out;
+        out.weapons = {
             armed(profile.primary_weapon, profile.primary_rounds_loaded.value(), profile.primary_rounds_total.value()),
             armed(
                 profile.secondary_weapon,
@@ -4305,7 +4374,11 @@ struct H3MapLoader : compo::SubsystemBase
         };
         /* The view model is the primary's */
         if(auto const& reload = m_first_person.reload_full)
-            out[0].reload_length = static_cast<f32>(reload->frames) / 30.f;
+            out.weapons[0].reload_length = static_cast<f32>(reload->frames) / 30.f;
+        std::array<u16, 4> counts{};
+        for(size_t i = 0; i < counts.size(); i++)
+            counts[i] = static_cast<u16>(profile.grenade_counts[i]);
+        out.carry(MapGameEvent::halo3, grenade_kinds(*m_map), counts);
         return out;
     }
 
@@ -4427,7 +4500,7 @@ struct H3MapLoader : compo::SubsystemBase
     {
         el::animation_graph_t const*           graph{nullptr};
         std::optional<el::decoded_animation_t> idle;
-        std::optional<el::decoded_animation_t> fire, reload_full, reload_empty;
+        std::optional<el::decoded_animation_t> fire, reload_full, reload_empty, throw_grenade;
         world::view_actions_t                  actions;
         el::decoded_animation_t const*         action{nullptr}; /*!< Playing over the idle */
         time_point                             action_start{};
@@ -4463,7 +4536,8 @@ struct H3MapLoader : compo::SubsystemBase
         u64                          entity{0};
         std::optional<ObjectPhysics> physics;
     };
-    std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon tag to its template */
+    std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon or projectile tag to its template */
+    std::vector<u64>                          m_flown;     /*!< Thrown grenades with draws of their own */
     struct held_t
     {
         u64   unit{0};

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../common/projectile.h"
 #include "effect.h"
 #include "map.h"
 #include "objects.h"
@@ -118,22 +119,16 @@ inline std::vector<tag_reference<> const*> firing_sounds(firing_t const& f, map_
     return effects.empty() ? std::vector<tag_reference<> const*>{} : effect_sounds(map, effects[0].firing_effect);
 }
 
-/*! The material effect a projectile makes landing (impact_bullet_medium and
- * the like); the same slot in Halo 2 and 3 */
-inline constexpr size_t impact_effect_index = 15;
-
-/*! What the barrel's projectile makes landing, by material */
+/*! What a projectile makes answering so, by material */
 template<typename V>
-inline material_effect_t const* impact_effect_of(firing_t const& f, map_container<V> const& map)
+inline material_effect_t const* impact_effect_of(projectile_t const& p, map_container<V> const& map, landing_effect_t slot)
 {
-    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
-    if(!projectile)
-        return nullptr;
-    auto const foot = map.template get<material_effects_t>(projectile->material_effects.tag_id);
+    auto const foot = map.template get<material_effects_t>(p.material_effects.tag_id);
     if(!foot)
         return nullptr;
     auto const effects = map.span(foot->effects);
-    return effects.size() > impact_effect_index ? &effects[impact_effect_index] : nullptr;
+    auto const index = static_cast<size_t>(slot);
+    return index < effects.size() ? &effects[index] : nullptr;
 }
 
 /*! A response's sounds: a sound itself, or an effect's */
@@ -150,10 +145,10 @@ inline void response_sounds(
 
 /*! Every sound the barrel's shots can make landing, to load up front */
 template<typename V>
-inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_container<V> const& map)
+inline std::vector<tag_reference<> const*> impact_sounds(projectile_t const& p, map_container<V> const& map, landing_effect_t slot)
 {
     std::vector<tag_reference<> const*> out;
-    if(auto const* effect = impact_effect_of(f, map))
+    if(auto const* effect = impact_effect_of(p, map, slot))
         for(auto const* block : {&effect->sounds, &effect->effects})
             for(auto const& r : map.span(*block))
                 response_sounds(map, r, out);
@@ -164,10 +159,10 @@ inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_
  * material's responses, else its nearest parent's */
 template<typename V>
 inline std::vector<material_response_t const*> impact_responses(
-    firing_t const& f, map_container<V> const& map, i16 material)
+    projectile_t const& p, map_container<V> const& map, i16 material, landing_effect_t slot = landing_effect_t::detonate)
 {
     std::vector<material_response_t const*> out;
-    auto const* effect  = impact_effect_of(f, map);
+    auto const* effect  = impact_effect_of(p, map, slot);
     auto const  globals = map.template find<matg::globals_t>();
     if(!effect || !globals)
         return out;
@@ -192,20 +187,20 @@ inline std::vector<material_response_t const*> impact_responses(
 
 /*! What a shot sounds like landing on global material `material` */
 template<typename V>
-inline std::vector<tag_reference<> const*> impact_sounds(firing_t const& f, map_container<V> const& map, i16 material)
+inline std::vector<tag_reference<> const*> impact_sounds(projectile_t const& p, map_container<V> const& map, i16 material, landing_effect_t slot = landing_effect_t::detonate)
 {
     std::vector<tag_reference<> const*> out;
-    for(auto const* r : impact_responses(f, map, material))
+    for(auto const* r : impact_responses(p, map, material, slot))
         response_sounds(map, *r, out);
     return out;
 }
 
 /*! The effects a shot plays landing on global material `material` */
 template<typename V>
-inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map_container<V> const& map, i16 material)
+inline std::vector<tag_reference<> const*> impact_effects(projectile_t const& p, map_container<V> const& map, i16 material, landing_effect_t slot = landing_effect_t::detonate)
 {
     std::vector<tag_reference<> const*> out;
-    for(auto const* r : impact_responses(f, map, material))
+    for(auto const* r : impact_responses(p, map, material, slot))
         if(r->tag.matches(tag_class_t::effe))
             out.push_back(&r->tag);
     return out;
@@ -213,10 +208,10 @@ inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map
 
 /*! Every effect the barrel's shots can play landing, to load up front */
 template<typename V>
-inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map_container<V> const& map)
+inline std::vector<tag_reference<> const*> impact_effects(projectile_t const& p, map_container<V> const& map, landing_effect_t slot)
 {
     std::vector<tag_reference<> const*> out;
-    if(auto const* effect = impact_effect_of(f, map))
+    if(auto const* effect = impact_effect_of(p, map, slot))
         for(auto const& r : map.span(effect->effects))
             if(r.tag.matches(tag_class_t::effe))
                 out.push_back(&r.tag);
@@ -231,10 +226,9 @@ struct shot_damage_t
 };
 
 template<typename V>
-inline shot_damage_t shot_damage(firing_t const& f, map_container<V> const& map)
+inline shot_damage_t shot_damage(projectile_t const& p, map_container<V> const& map)
 {
-    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
-    auto const jpt = projectile ? map.template get<damage_effect_t>(projectile->impact_damage.tag_id) : decltype(map.template get<damage_effect_t>(datum_index{})){};
+    auto const jpt = map.template get<damage_effect_t>(p.impact_damage.tag_id);
     if(!jpt)
         return {};
     return {jpt->damage_upper_bound, damage_kind_of(*jpt.data)};
@@ -279,10 +273,9 @@ struct detonation_t
 
 /*! The barrel's projectile's detonation damage, none when it only hurts what it strikes */
 template<typename V>
-inline std::optional<detonation_t> detonation(firing_t const& f, map_container<V> const& map)
+inline std::optional<detonation_t> detonation(projectile_t const& p, map_container<V> const& map)
 {
-    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
-    auto const jpt = projectile ? map.template get<damage_effect_t>(projectile->detonation_damage.tag_id) : decltype(map.template get<damage_effect_t>(datum_index{})){};
+    auto const jpt = map.template get<damage_effect_t>(p.detonation_damage.tag_id);
     if(!jpt || jpt->radius.y <= 0.f)
         return std::nullopt;
     return detonation_t{jpt->radius, jpt->damage_upper_bound, jpt->instantaneous_acceleration, damage_kind_of(*jpt.data)};
@@ -302,19 +295,17 @@ inline std::optional<Vecf2> vitality(object_t const& object, map_container<V> co
 /*! How fast the barrel's projectile flies, world units a second; 0 when it
  * has none */
 template<typename V>
-inline f32 projectile_speed(firing_t const& f, map_container<V> const& map)
+inline f32 projectile_speed(projectile_t const& p, map_container<V> const& map)
 {
-    auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id);
-    return projectile ? std::max(projectile->initial_velocity, 0.f) : 0.f;
+    return std::max(p.initial_velocity, 0.f);
 }
 
 /*! The effects, contrails and light volumes riding on the barrel's projectile */
 template<typename V>
-inline std::vector<tag_reference<> const*> projectile_effects(firing_t const& f, map_container<V> const& map)
+inline std::vector<tag_reference<> const*> projectile_effects(projectile_t const& p, map_container<V> const& map)
 {
     std::vector<tag_reference<> const*> out;
-    if(auto const projectile = map.template get<projectile_t>(f.barrel->projectile.tag_id))
-        for(auto const& attachment : map.span(projectile->attachments))
+    for(auto const& attachment : map.span(p.attachments))
             if(attachment.type.matches(tag_class_t::effe) || attachment.type.matches(tag_class_t::cont) ||
                attachment.type.matches(tag_class_t::MGS2))
                 out.push_back(reinterpret_cast<tag_reference<> const*>(&attachment.type));
@@ -382,4 +373,152 @@ inline bool stops_at_maximum_age(weapon_t const&)
     return false;
 }
 
+/*! What a barrel fires, null without one */
+template<typename V>
+inline projectile_t const* projectile_of(firing_t const& f, map_container<V> const& map)
+{
+    return map.template get<projectile_t>(f.barrel->projectile.tag_id).data;
+}
+
+/*! How a projectile flies and lands */
+template<typename V>
+inline projectile_flight_t flight_of(projectile_t const& p, map_container<V> const& map)
+{
+    using to   = projectile_flight_t::response_t;
+    using from = projectile_response_t;
+    auto const response = [](from r) {
+        switch(r)
+        {
+        case from::impact_detonate:
+            return to::detonate;
+        case from::overpenetrate:
+            return to::overpenetrate;
+        case from::attach:
+            return to::attach;
+        case from::bounce:
+        case from::bounce_dud:
+        case from::turn_physical:
+            return to::reflect;
+        default:
+            return to::disappear;
+        }
+    };
+    projectile_flight_t out{
+        .gravity          = from_le(p.air_gravity_scale),
+        .initial_velocity = from_le(p.initial_velocity),
+        .final_velocity   = from_le(p.final_velocity),
+        .maximum_range    = from_le(p.maximum_range),
+        .guided_velocity  = p.guided_angular_velocity.x,
+        .timer            = p.timer,
+        .oriented         = (p.projectile_flags & projectile_flags_t::oriented_along_velocity) != projectile_flags_t::none,
+    };
+    using starts_t = projectile_flight_t::timer_starts_t;
+    switch(p.detonation_timer_starts)
+    {
+    case detonation_timer_t::immediately:
+        out.timer_starts = starts_t::immediately;
+        break;
+    case detonation_timer_t::after_first_bounce_off_floor:
+        out.timer_starts = starts_t::after_first_bounce_off_floor;
+        break;
+    case detonation_timer_t::after_first_bounce_off_any_surface:
+        out.timer_starts = starts_t::after_first_bounce;
+        break;
+    default:
+        out.timer_starts = starts_t::when_at_rest;
+        break;
+    }
+    for(auto const& r : map.span(p.material_responses))
+    {
+        i16 const index = from_le(r.material_index);
+        if(index < 0)
+            continue;
+        /* Unlike Halo 1's, how often it does apply */
+        f32 const chance = from_le(r.chance_fraction);
+        out.list(static_cast<size_t>(index), {
+            .response               = response(r.default_response),
+            .potential              = response(r.potential_response),
+            .conditional            = r.response_flags != response_flags_t::none || r.and_velocity.y > 0.f ||
+                           r.between_angle.y > 0.f || chance > 0.f,
+            .only_units             = stl_types::any_flag_of(r.response_flags, response_flags_t::only_against_units),
+            .never_units            = stl_types::any_flag_of(r.response_flags, response_flags_t::never_against_units),
+            .skip_fraction          = chance > 0.f ? 1.f - chance : 0.f,
+            .angle                  = r.between_angle,
+            .velocity               = r.and_velocity,
+            .parallel_friction      = from_le(r.parallel_friction),
+            .perpendicular_friction = from_le(r.perpendicular_friction),
+        });
+    }
+    if(auto const globals = map.template find<matg::globals_t>())
+    {
+        auto const       materials = map.span(globals->materials);
+        std::vector<i32> parents(materials.size(), -1);
+        for(size_t i = 0; i < materials.size(); i++)
+            for(size_t j = 0; j < materials.size() && materials[i].parent_name.value(); j++)
+                if(materials[j].name.value() == materials[i].parent_name.value())
+                    parents[i] = static_cast<i32>(j);
+        out.inherit(parents);
+    }
+    return out;
+}
+
+/*! What a projectile plays going off, on the ground or in the air */
+template<typename V>
+inline std::vector<tag_reference<> const*> detonation_effects(projectile_t const& p, map_container<V> const& map, bool grounded)
+{
+    auto const* own   = &(grounded ? p.ground_detonation_effect : p.airborne_detonation_effect).untyped();
+    auto const* other = &(grounded ? p.airborne_detonation_effect : p.ground_detonation_effect).untyped();
+    if(own->matches(tag_class_t::effe))
+        return {own};
+    if(other->matches(tag_class_t::effe))
+        return {other};
+    return {};
+}
+
+/*! What a projectile stuck in something does to it as it goes off */
+template<typename V>
+inline shot_damage_t attached_damage(projectile_t const& p, map_container<V> const& map)
+{
+    auto const jpt = map.template get<damage_effect_t>(p.attached_detonation_damage.tag_id);
+    if(!jpt)
+        return {};
+    return {jpt->damage_upper_bound, damage_kind_of(*jpt.data)};
+}
+
+/*! The globals' grenades as tagged */
+template<typename V>
+inline auto grenades_of(map_container<V> const& map)
+{
+    auto const globals = map.template find<matg::globals_t>();
+    return globals ? map.span(globals->grenades) : decltype(map.span(globals->grenades)){};
+}
+
+/*! The globals' grenades, in the order they are carried */
+template<typename V>
+inline std::vector<grenade_kind_t> grenade_kinds(map_container<V> const& map)
+{
+    std::vector<grenade_kind_t> out;
+    for(auto const& grenade : grenades_of(map))
+        out.push_back({
+            .equipment       = grenade.equipment.tag_id.value(),
+            .projectile      = grenade.projectile.tag_id.value(),
+            .throwing_effect = grenade.throwing_effect.tag_id.value(),
+            .most            = static_cast<u16>(std::max<i16>(from_le(grenade.maximum_count_raw), 0)),
+        });
+    return out;
+}
+
+/*! What is held forbids throwing grenades */
+inline bool prevents_grenades(weapon_t const& w)
+{
+    return stl_types::any_flag_of(w.weapon_flags, weapon_flags_t::prevents_grenade_throwing);
+}
+
 } // namespace blam::dimeter::obj
+
+/* Found by the map's own namespace */
+namespace blam::dimeter {
+using obj::effect_sounds;
+using obj::grenade_kinds;
+using obj::grenades_of;
+} // namespace blam::dimeter

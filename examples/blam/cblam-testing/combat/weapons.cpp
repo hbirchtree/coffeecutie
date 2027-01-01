@@ -10,6 +10,7 @@
 #include "network/networking.h"
 #include "physics.h"
 #include "combat/projectiles.h"
+#include "combat/landing.h"
 #include "ai/allegiance.h"
 #include "game/game_mode.h"
 #include "selected_version.h"
@@ -22,12 +23,6 @@
 #include <blam/volta/blam_globals.h>
 #include <blam/volta/blam_unit.h>
 #include <blam/volta/blam_weapon_firing.h>
-#if defined(BLAM_DIMETER)
-#include <blam/dimeter/firing.h>
-#endif
-#if defined(BLAM_ELEGY)
-#include <blam/elegy/firing.h>
-#endif
 
 #include <coffee/components/proxy.h>
 #include <coffee/components/restricted_subsystem.h>
@@ -258,15 +253,9 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         u64 const vehicle = mounted ? riding : 0;
 
         /* Grenades are thrown on foot, unless what is held forbids it */
-        bool throwing = false;
-        if constexpr(halo1)
-        {
-            using weapon_flags_t = blam::scn::weapon::weapon_flags_t;
-            bool const no_grenades =
-                (weapon->weapon_flags & weapon_flags_t::prevents_grenade_throwing) != weapon_flags_t::none;
-            throwing = !riding &&
-                       grenade(p, id, info, cam, *equip, ticks, intent.toss && !no_grenades, intent.cycle);
-        }
+        bool const throwing =
+            !riding && equip &&
+            grenade(p, id, info, cam, *equip, map, ticks, intent.toss && !prevents_grenades(*weapon), intent.cycle);
         /* A strike on foot stops the gun until it is done; a press during
          * one waits for it */
         for(auto const& tick : ticks)
@@ -906,8 +895,13 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         /* Another game's shot lands through its own tags */
         if(shot.id.valid() && shot.id.game != MapGameEvent::halo1)
         {
-            if(!shot.thrown && !shot.windup && !shot.melee)
-                world::with_map(p, shot.id.game, [&](auto const& map) { land(p, shot, map); });
+            if(!shot.windup && !shot.melee)
+                world::with_map(p, shot.id.game, [&](auto const& map) {
+                    if(shot.thrown)
+                        launch(p, shot, map);
+                    else
+                        land(p, shot, map);
+                });
             return;
         }
         if(shot.thrown)
@@ -1454,21 +1448,14 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 return;
             auto const&      mode  = modes[shot.trigger];
             bool const own = at_ear(p, shot.shooter);
-            if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
-                for(auto const* sound : firing_sounds(mode, map))
-                {
-                    SoundEvent     ev{.type = SoundEvent::play_sound};
-                    PlaySoundEvent play{
-                        .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
-                        .position = own ? PlaySoundEvent::in_hand : shot.position,
-                        .relative = own,
-                    };
-                    sounds->inject(ev, &play);
-                }
+            auto const* proj = projectile_of(mode, map);
+            landing::play_sounds(p, map, firing_sounds(mode, map), shot.position, own);
+            if(!proj)
+                return;
             i32 const        count = std::max<i32>(projectiles_per_shot(mode), 1);
             f32 const        error = error_angle(mode, shot.error);
             f32 const        push  = impact_acceleration(mode, map);
-            f32 const        speed = projectile_speed(mode, map);
+            f32 const        speed = projectile_speed(*proj, map);
             std::minstd_rand rng(shot.seed);
             bool             heard = false;
             for(i32 i = 0; i < count; i++)
@@ -1484,7 +1471,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 p.template subsystem<PhysicsBus>().process(ev, &ray);
                 /* What rides on the projectile flies to where it lands */
                 Vecf3 const end = ray.hit ? ray.point : ray.to;
-                for(auto const* effect : projectile_effects(mode, map))
+                for(auto const* effect : projectile_effects(*proj, map))
                 {
                     GameEvent             fly_ev{.type = GameEvent::ProjectileFlight};
                     ProjectileFlightEvent fly{
@@ -1506,8 +1493,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 if(level && std::exchange(heard, true))
                     continue;
                 f32 const after = speed > 0.f ? glm::distance(shot.position, ray.point) / speed : 0.f;
-                m_landings.push_back({after, [this, &map, mode, ray, dir, shot, push, level](Proxy& p) {
-                    strike(p, map, mode, ray, dir, shot, push, level);
+                m_landings.push_back({after, [this, &map, proj, ray, dir, shot, push, level](Proxy& p) {
+                    strike(p, map, *proj, ray, dir, shot, push, level);
                 }});
             }
         }
@@ -1515,11 +1502,11 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
 
     /* A shot arriving: the level sounds and shows its impact, an object is
      * hit and pushed */
-    template<typename Map, typename Firing>
+    template<typename Map, typename Shot>
     void strike(
         Proxy&                  p,
         Map const&              map,
-        Firing const&           mode,
+        Shot const&             proj,
         Physics::Raycast const& ray,
         Vecf3 const&            dir,
         WeaponFireEvent const&  shot,
@@ -1527,50 +1514,17 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         bool                    level)
     {
         /* Explosives hurt what is near, wherever they land */
-        if(auto const blast = detonation(mode, map))
-        {
-            f32 const roll = static_cast<f32>(std::minstd_rand(shot.seed)() % 1024) / 1023.f;
-            AreaDamageEvent area{
-                .position = ray.point,
-                .shooter  = shot.shooter,
-                .amount   = glm::mix(blast->damage.x, blast->damage.y, roll),
-                .radius   = blast->radius,
-                .push     = blast->push,
-                .kind     = blast->kind,
-            };
-            GameEvent area_ev{.type = GameEvent::AreaDamage};
-            p.template subsystem<GameEventBus>().inject(area_ev, &area);
-        }
+        landing::explode(
+            p, map, proj, ray.point, shot.shooter, static_cast<f32>(std::minstd_rand(shot.seed)() % 1024) / 1023.f);
         if(level)
         {
-            auto const hit = static_cast<i16>(ray.material_type);
-            if(auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>())
-                for(auto const* sound : impact_sounds(mode, map, hit))
-                {
-                    SoundEvent     sound_ev{.type = SoundEvent::play_sound};
-                    PlaySoundEvent play{
-                        .external = ExternalSound{world::game_of<Map>::game, sound->tag_id.value()}.key(),
-                        .position = ray.point,
-                    };
-                    sounds->inject(sound_ev, &play);
-                }
-            for(auto const* effect : impact_effects(mode, map, hit))
-            {
-                GameEvent         fx_ev{.type = GameEvent::ImpactEffect};
-                ImpactEffectEvent fx{
-                    .effect   = {world::game_of<Map>::game, effect->tag_id.value()},
-                    .position = ray.point,
-                    .normal   = ray.normal,
-                    .incoming = dir,
-                };
-                p.template subsystem<GameEventBus>().inject(fx_ev, &fx);
-            }
+            landing::land_on(p, map, proj, static_cast<i16>(ray.material_type), ray.point, ray.normal, dir);
             return;
         }
         if(!p.template get<Model>(ray.entity_id))
             return;
         auto const*    target = p.template get<PlayerInfo>(ray.entity_id);
-        auto const     damage = shot_damage(mode, map);
+        auto const     damage = shot_damage(proj, map);
         /* Within the damage's range, the same for every peer that lands it */
         f32 const      roll   = static_cast<f32>(std::minstd_rand(shot.seed ^ static_cast<u32>(ray.entity_id))() % 1024) / 1023.f;
         ObjectHitEvent hit{
@@ -1841,62 +1795,25 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         f32 windup{-1.f}; /* seconds to the release, negative when not throwing */
         f32 recover{0.f}; /* seconds until the hand is free again */
         f32 queued{0.f};  /* a press waiting for the hand, seconds left */
-        blam::tagref_t const* projectile{nullptr};
+        GameTag<blam::tag_class_t::proj> projectile{};
     };
 
-    struct grenade_t
+    blam::grenade_kind_t const* grenade_of(BipedEquipment::equipment_t const& kind) const
     {
-        blam::scn::equipment const* equipment{nullptr};
-        blam::tagref_t const*       projectile{nullptr};
-        blam::tagref_t const*       throwing_effect{nullptr};
-    };
-
-    void load_grenades(BlamFiles<halo_version> const& files)
-    {
-        m_grenades.clear();
-        auto const&                        magic = files.container.magic;
-        blam::tag_index_view<halo_version> index(files.container);
-        auto globals_tag = index.tag_of("globals\\globals");
-        if(!globals_tag.has_value())
-            return;
-        auto globals = (*globals_tag)->template data<blam::globals::globals>(magic);
-        if(!globals.has_value())
-            return;
-        auto grenades = globals.value()->grenades.data(magic);
-        if(!grenades.has_value())
-            return;
-        for(auto const& grenade : grenades.value())
-        {
-            auto tag = index.find(grenade.equipment.tag_id);
-            if(!grenade.equipment.valid() || tag == index.end())
-                continue;
-            auto eqip = (*tag).template data<blam::scn::equipment>(magic);
-            if(!eqip.has_value())
-                continue;
-            m_grenades.push_back({
-                .equipment       = eqip.value(),
-                .projectile      = &static_cast<blam::tagref_t const&>(grenade.projectile),
-                .throwing_effect = &static_cast<blam::tagref_t const&>(grenade.throwing_effect),
-            });
-        }
-    }
-
-    grenade_t const* grenade_of(blam::scn::equipment const* equipment) const
-    {
-        for(auto const& grenade : m_grenades)
-            if(grenade.equipment == equipment)
-                return &grenade;
-        return nullptr;
+        auto const it = std::ranges::find(m_grenades, kind.id.tag, &blam::grenade_kind_t::equipment);
+        return it != m_grenades.end() ? &*it : nullptr;
     }
 
     /* Switches type, starts a throw and lets go at the animation's key
      * frame; true while the hand is busy */
+    template<typename Map>
     bool grenade(
         Proxy&                         p,
         u64                            player,
         PlayerInfo const&              info,
         PlayerCamera const&            cam,
         BipedEquipment&                equip,
+        Map const&                     map,
         std::vector<TickEvent> const&  ticks,
         bool                           toss,
         bool                           cycle)
@@ -1905,7 +1822,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         auto& kinds = equip.equipment;
         /* Once the map's globals can be read */
         if(m_grenades.empty())
-            load_grenades(p.template subsystem<BlamFiles<halo_version>>());
+            m_grenades = grenade_kinds(map);
         /* Out of the chosen type, the next one carried is chosen */
         bool const empty = equip.grenade >= kinds.size() || kinds[equip.grenade].left == 0;
         if((cycle || empty) && !kinds.empty() && state.windup < 0.f)
@@ -1928,12 +1845,12 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         }
         if(state.queued > 0.f && state.windup < 0.f && state.recover <= 0.f && !equip.reloading &&
            equip.grenade < kinds.size() && kinds[equip.grenade].left > 0)
-            if(auto const* type = grenade_of(kinds[equip.grenade].equip))
+            if(auto const* type = grenade_of(kinds[equip.grenade]))
             {
                 state.queued = 0.f;
                 if(!p.template subsystem<GameState>().infinite_grenades)
                     kinds[equip.grenade].left--;
-                state.projectile = type->projectile;
+                state.projectile = {world::game_of<Map>::game, type->projectile};
                 state.windup     = release_time(p, player);
                 state.recover    = state.windup + throw_recovery;
                 equip.throwing   = true;
@@ -1945,8 +1862,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             if(state.windup < 0.f || (state.windup -= tick.seconds) > 0.f)
                 continue;
             state.windup = -1.f;
-            if(state.projectile)
-                toss_grenade(p, player, info, cam, equip, *state.projectile);
+            if(state.projectile.valid())
+                toss_grenade(p, player, info, cam, map, state.projectile);
         }
         equip.throwing = state.windup >= 0.f || state.recover > 0.f;
         return equip.throwing;
@@ -1974,14 +1891,17 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         GameEvent ev{.type = GameEvent::SpawnObject};
         game.inject(ev, &spawn);
 
-        for(auto const& grenade : m_grenades)
-            if(grenade.projectile->tag_id == shot.weapon.tag_id && grenade.throwing_effect->valid())
+        blam::tag_index_view<halo_version> index(files.container);
+        for(auto const& grenade : grenade_kinds(files.container))
+        {
+            auto effect_tag = index.find(blam::tag_index<>::of(grenade.throwing_effect));
+            if(grenade.projectile == shot.weapon.tag_id.value() && effect_tag != index.end())
             {
                 u64 const first = first_person(p, shot.shooter, false);
                 u64 const third = in_hand(p, shot.shooter, files);
                 auto const play = [&](u64 parent, bool visuals_only) {
                     SpawnEffectEvent effect{
-                        .effect       = *grenade.throwing_effect,
+                        .effect       = (*effect_tag).as_ref(),
                         .position     = shot.position,
                         .direction    = dir,
                         .parent       = parent,
@@ -1996,6 +1916,28 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     play(third, first != 0);
                 break;
             }
+        }
+    }
+
+    /* Another game's grenade leaving the hand; its loader makes it */
+    template<typename Map>
+    void launch(Proxy& p, WeaponFireEvent const& shot, Map const& map)
+    {
+        if constexpr(world::game_of<Map>::game != MapGameEvent::halo1)
+        {
+            auto const* info  = p.template get<PlayerInfo>(shot.shooter);
+            f32 const   speed = info && info->biped.throw_speed > 0.f ? info->biped.throw_speed : default_throw_speed;
+            p.template subsystem<world::GameItems>().launches.push_back({
+                .projectile = {shot.id.game, shot.id.tag},
+                .at         = shot.position,
+                .velocity   = shot.direction * speed,
+                .shooter    = shot.shooter,
+            });
+            for(auto const& grenade : grenades_of(map))
+                if(grenade.projectile.tag_id.value() == shot.id.tag && grenade.throwing_effect.valid())
+                    landing::play_effect(
+                        p, map, grenade.throwing_effect, shot.position, shot.direction, shot.direction, at_ear(p, shot.shooter));
+        }
     }
 
     /* When the first-person hands' throw lets go */
@@ -2024,18 +1966,18 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     }
 
     /* Out of the eye along the view, every peer flying its own */
+    template<typename Map>
     void toss_grenade(
         Proxy&                p,
         u64                   player,
         PlayerInfo const&     info,
         PlayerCamera const&   cam,
-        BipedEquipment const& equip,
-        blam::tagref_t const& projectile)
+        Map const&            map,
+        GameTag<blam::tag_class_t::proj> const& projectile)
     {
         Vecf3 const forward =
             glm::transpose(Matf3(cam.rotation)) * Vecf3{0.f, 0.f, -1.f};
         WeaponFireEvent shot{
-            .weapon     = projectile,
             .shooter    = player,
             .player_idx = info.player_idx,
             .seed       = static_cast<u32>(m_rng()),
@@ -2043,6 +1985,15 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             .position   = cam.camera.position + forward * muzzle_distance,
             .direction  = forward,
         };
+        if constexpr(world::game_of<Map>::game == MapGameEvent::halo1)
+        {
+            blam::tag_index_view<halo_version> index(map);
+            auto tag = index.find(blam::tag_index<>::of(projectile.tag));
+            if(tag == index.end())
+                return;
+            shot.weapon = (*tag).as_ref();
+        } else
+            shot.id = {projectile.game, projectile.tag};
         GameEvent ev{.type = GameEvent::WeaponFire};
         p.template subsystem<GameEventBus>().inject(ev, &shot);
     }
@@ -2539,7 +2490,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
     /*! The held weapon and its zoom level as last heard, by body */
     std::map<u64, std::pair<blam::tag_t const*, u8>> m_zooms_heard;
     std::map<u64, throw_t>    m_throws;
-    std::vector<grenade_t>    m_grenades;
+    std::vector<blam::grenade_kind_t>    m_grenades;
     std::minstd_rand          m_rng{std::random_device{}()};
     libc_types::u32 m_random_seen{0}; /*!< GameRandom generation it was seeded for */
 

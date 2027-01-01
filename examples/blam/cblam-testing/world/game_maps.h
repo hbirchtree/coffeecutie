@@ -43,6 +43,7 @@ struct game_of<blam::map_container<V>>
 {
     static constexpr auto game = MapGameEvent::halo1;
     using weapon               = blam::scn::weapon;
+    using projectile           = blam::scn::projectile;
 };
 
 #if defined(BLAM_DIMETER)
@@ -51,6 +52,7 @@ struct game_of<blam::dimeter::map_container<V>>
 {
     static constexpr auto game = MapGameEvent::halo2;
     using weapon               = blam::dimeter::obj::weapon_t;
+    using projectile           = blam::dimeter::obj::projectile_t;
 };
 #endif
 
@@ -60,6 +62,7 @@ struct game_of<blam::elegy::map_container>
 {
     static constexpr auto game = MapGameEvent::halo3;
     using weapon               = blam::elegy::weapon_t;
+    using projectile           = blam::elegy::projectile_t;
 };
 #endif
 

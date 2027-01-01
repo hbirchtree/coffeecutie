@@ -680,12 +680,90 @@ struct alignas(4) material_effects_t
 };
 
 /*! proj, as far as flying, detonating and damaging go */
+enum class projectile_flags_t : u32
+{
+    none                                = 0x0,
+    oriented_along_velocity             = 0x1,
+    ai_must_use_ballistic_aiming        = 0x2,
+    detonation_maximum_time_if_attached = 0x4,
+    has_super_combining_explosion       = 0x8,
+    damage_scales_based_on_distance     = 0x10,
+    travels_instantaneously             = 0x20,
+    steering_adjusts_orientation        = 0x40,
+    dont_noise_up_steering              = 0x80,
+    can_track_behind_itself             = 0x100,
+    robotron_steering                   = 0x200,
+    faster_when_owned_by_player         = 0x400,
+};
+C_FLAGS(projectile_flags_t, u32);
+
+/*! What starts a projectile's timer; Halo 3's is the same */
+enum class detonation_timer_t : u16
+{
+    immediately,
+    after_first_bounce_off_floor,
+    when_at_rest,
+    after_first_bounce_off_any_surface,
+};
+
+/*! What a projectile does where it lands; Halo 3 adds the last */
+enum class projectile_response_t : u16
+{
+    impact_detonate,
+    fizzle,
+    overpenetrate,
+    attach,
+    bounce,
+    bounce_dud,
+    fizzle_ricochet,
+    turn_physical,
+};
+
+enum class response_flags_t : u16
+{
+    none                = 0x0,
+    only_against_units  = 0x1,
+    never_against_units = 0x2,
+    /* TODO: bits unknown */
+};
+C_FLAGS(response_flags_t, u16);
+
+/*! How a projectile answers landing on one global material */
+struct alignas(4) projectile_material_t
+{
+    u16                   flags; /*!< 0x1: cannot be overpenetrated */
+    projectile_response_t default_response;
+    tag_reference<>       old_effect_0;
+    string_id             material;
+    i16                   material_index;
+    i16                   unknown_0;
+    projectile_response_t potential_response;
+    response_flags_t      response_flags;
+    f32                   chance_fraction;
+    Vecf2                 between_angle; /*!< Radians */
+    Vecf2                 and_velocity;  /*!< World units per second */
+    tag_reference<>       old_effect_1;
+    u16                   scale_effects_by;
+    i16                   unknown_1;
+    f32                   angular_noise;
+    f32                   velocity_noise;
+    tag_reference<>       old_effect_2;
+    f32                   initial_friction;
+    f32                   maximum_distance;
+    f32                   parallel_friction;
+    f32                   perpendicular_friction;
+};
+
+static_assert(offsetof(projectile_material_t, potential_response) == 0x14);
+static_assert(offsetof(projectile_material_t, parallel_friction) == 0x50);
+static_assert(sizeof(projectile_material_t) == 0x58);
+
 struct alignas(4) projectile_t : object_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::proj;
 
-    u32                              projectile_flags;
-    u16                              detonation_timer_starts;
+    projectile_flags_t               projectile_flags;
+    detonation_timer_t               detonation_timer_starts;
     u16                              impact_noise;
     f32                              ai_perception_radius;
     f32                              collision_radius;
@@ -724,7 +802,7 @@ struct alignas(4) projectile_t : object_t
     Vecf2                            acceleration_range;
     f32                              runtime_acceleration_bound_inverse;
     f32                              targeted_leading_fraction;
-    tag_block<u8>                    material_responses; /*!< 0x58 each, not decoded */
+    tag_block<projectile_material_t> material_responses;
 };
 
 static_assert(offsetof(projectile_t, projectile_flags) == 0xBC);
