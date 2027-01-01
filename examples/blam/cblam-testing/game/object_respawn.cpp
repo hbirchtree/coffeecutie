@@ -180,7 +180,8 @@ struct ObjectRespawn : compo::RestrictedSubsystem<ObjectRespawn, ObjectRespawnMa
         auto const it = live.find(slot.net_id);
         if(it == live.end())
             return replace(p, slot);
-        bool const home = glm::distance(it->second->position, slot.home) < home_reach &&
+        /* A wreck is as good as gone */
+        bool const home = it->second->body > 0.f && glm::distance(it->second->position, slot.home) < home_reach &&
                           std::abs(glm::dot(it->second->rotation, slot.facing)) > home_turn;
         if(ridden || home || respawn < 0.f)
         {
@@ -192,15 +193,22 @@ struct ObjectRespawn : compo::RestrictedSubsystem<ObjectRespawn, ObjectRespawnMa
         DespawnObjectEvent gone{.net_id = slot.net_id};
         GameEvent          ev{.type = GameEvent::DespawnObject};
         p.template subsystem<GameEventBus>().inject(ev, &gone);
-        replace(p, slot);
+        slot.waited = 0.f;
+        /* The map's own is made once the old one has gone, as they share an id */
+        if(SpawnObjectEvent::scenario_group(slot.net_id) == ScenarioGroup::None)
+            replace(p, slot);
     }
 
+    /* A vehicle of the map's comes back under its own id: scripts go by its
+     * name, and make another where that finds nothing */
     void replace(Proxy& p, slot_t& slot)
     {
+        u32 const id = slot.vehicle ? slot.net_id : 0;
         SpawnObjectEvent spawn{
             .object       = slot.tag->as_ref(),
             .position     = slot.home,
             .rotation     = slot.facing,
+            .net_id       = id,
             .server_owned = true,
         };
         GameEvent ev{.type = GameEvent::SpawnObject};
