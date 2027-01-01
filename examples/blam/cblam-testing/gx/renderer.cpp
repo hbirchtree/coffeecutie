@@ -14,6 +14,7 @@
 
 #include <coffee/components/subsystem.h>
 #include <coffee/core/CDebug>
+#include <coffee/gexxo/gexxo_api.h>
 #include <coffee/graphics/apis/gexxo/rhi.h>
 #include <platforms/gekko/card.h>
 
@@ -124,6 +125,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
         gx_sotr::load_swap_table();
         quads_t::load_swap_tables();
         on_no_room([this] { return give_up_geometry(); });
+        gexxo::drawAhead(true);
     }
 
     bool main_thread_only() const override
@@ -147,6 +149,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
 
     void start_restricted(Proxy& p, time_point const& time)
     {
+        gexxo::finishFrame();
         auto& loading = p.subsystem<LoadingStatus>();
         loading.set_shader_progress(1, 1);
         loading.check_all_loaded(true);
@@ -321,6 +324,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
     {
         if(m_drawing || !geometry.held())
             return false;
+        gexxo::finishFrame();
         GX_DrawDone();
         api.drop_display_lists();
         geometry.clear();
