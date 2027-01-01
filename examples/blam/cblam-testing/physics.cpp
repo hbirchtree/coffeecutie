@@ -1586,6 +1586,11 @@ struct PhysicsSystem
                     .mass_points = physics.mass_points,
                     .drive       = physics.drive,
                     .posed       = physics.upright || physics.animated,
+                    /* Hulls against the level cost a small machine too much */
+                    .trunk_radius = compile_info::low_memory && physics.upright ? physics.pill_radius : 0.f,
+                    .trunk_height = physics.pill_centre > 0.f
+                                        ? std::max(physics.pill_centre, physics.pill_radius + step_height)
+                                        : 0.f,
                     .max_slope   = physics.upright ? physics.max_slope : 0.f,
                     .tip_up      = physics.tip_up,
                 });
@@ -2788,7 +2793,8 @@ struct PhysicsSystem
         case Physics::BodyCreationShape::Hulls: {
             if(!body_create.hulls)
                 break;
-            auto compound = std::make_unique<btCompoundShape>();
+            auto       compound = std::make_unique<btCompoundShape>();
+            bool const trunk    = body_create.trunk_radius > 0.f;
             for(auto const& node : body_create.hulls->nodes)
             {
                 /* What doesn't move under its own power keeps a hollow
@@ -2831,7 +2837,7 @@ struct PhysicsSystem
                     continue;
                 }
                 /* What follows an animation keeps its size, see follow_scales() */
-                auto hull = body_create.posed ? shared_hull_of(body_create.hulls, node, body_create.offset)
+                auto hull = body_create.posed ? shared_hull_of(body_create.hulls, node, body_create.offset, trunk)
                                               : hull_of(node, body_create.offset);
                 btTransform identity;
                 identity.setIdentity();
@@ -2861,6 +2867,13 @@ struct PhysicsSystem
                 at.setOrigin(btVector3(
                     body_create.offset.x, body_create.offset.y, body_create.offset.z + foot_radius));
                 compound->addChildShape(at, entity_body.foot.get());
+                if(trunk)
+                {
+                    entity_body.trunk = std::make_unique<btSphereShape>(body_create.trunk_radius);
+                    at.setOrigin(btVector3(
+                        body_create.offset.x, body_create.offset.y, body_create.offset.z + body_create.trunk_height));
+                    compound->addChildShape(at, entity_body.trunk.get());
+                }
             }
             entity_body.world_shape = std::move(compound);
             entity_body.child_offset = body_create.offset;
@@ -3135,7 +3148,7 @@ struct PhysicsSystem
         if(!body.child_bones.empty())
         {
             auto* compound = static_cast<btCompoundShape*>(body.world_shape.get());
-            for(int i = 0; i < compound->getNumChildShapes(); i++)
+            for(int i = 0; i < static_cast<int>(body.child_bones.size()); i++)
                 compound->updateChildTransform(i, btTransform::getIdentity(), false);
             compound->recalculateLocalAabb();
         }
@@ -4246,7 +4259,7 @@ struct PhysicsSystem
         std::vector<std::shared_ptr<btCollisionShape>> child_shapes;
         /* Hollow nodes' slabs, shared between bodies of one kind */
         std::vector<std::shared_ptr<std::vector<std::shared_ptr<btConvexHullShape>> const>> shared_shapes;
-        std::unique_ptr<btCollisionShape>              foot; /* past the hull children */
+        std::unique_ptr<btCollisionShape>              foot, trunk; /* past the hull children */
         std::shared_ptr<btCollisionShape>              unscaled_shape; /* what a scaled world_shape is of */
         std::shared_ptr<btCollisionShape>              world_shape;
         std::unique_ptr<btRigidBody>                world_body;
@@ -4789,6 +4802,7 @@ struct PhysicsSystem
     /* Marks the hulls of a biped that its larger ones and its foot keep out of
      * walls: each hull costs a contact manifold wherever it is */
     static constexpr int limb        = 1;
+    static constexpr int shot_only   = 2; /* its body has a trunk to collide with */
     static constexpr u32 trunk_nodes = 3;
 
     static bool is_limb(CollisionGeometry const& geometry, CollisionGeometry::node_t const& node)
@@ -4811,6 +4825,8 @@ struct PhysicsSystem
     /* Two compounds' children come in either order */
     static bool limb_meets(btCollisionShape const* one, btCollisionShape const* other)
     {
+        if(one->getUserIndex() == shot_only || other->getUserIndex() == shot_only)
+            return false;
         return (one->getUserIndex() != limb || !other->isConcave()) &&
                (other->getUserIndex() != limb || !one->isConcave());
     }
@@ -4821,19 +4837,21 @@ struct PhysicsSystem
         std::shared_ptr<CollisionGeometry const> of;
         std::shared_ptr<btConvexHullShape>       shape;
     };
-    std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<shared_hull_t const>> m_hulls;
+    std::map<std::tuple<void const*, f32, f32, f32, bool>, std::weak_ptr<shared_hull_t const>> m_hulls;
 
     std::shared_ptr<btConvexHullShape> shared_hull_of(
         std::shared_ptr<CollisionGeometry const> const& geometry, CollisionGeometry::node_t const& node,
-        Vecf3 const& offset)
+        Vecf3 const& offset, bool trunk)
     {
-        auto& cached = m_hulls[{&node, offset.x, offset.y, offset.z}];
+        auto& cached = m_hulls[{&node, offset.x, offset.y, offset.z, trunk}];
         auto  out    = cached.lock();
         if(!out)
         {
             out    = std::make_shared<shared_hull_t>(geometry, hull_of(node, offset));
             cached = out;
-            if(is_limb(*geometry, node))
+            if(trunk)
+                out->shape->setUserIndex(shot_only);
+            else if(is_limb(*geometry, node))
                 out->shape->setUserIndex(limb);
         }
         return {out, out->shape.get()};
@@ -4893,6 +4911,7 @@ struct PhysicsSystem
         return surface_shape(out);
     }
     static constexpr f32           foot_radius  = .02f; /* wu */
+    static constexpr f32           step_height  = .05f; /* wu a trunk is off the ground, at least */
     /* Friction of a biped standing still */
     static constexpr f32 standing_friction    = 1.f;
     /* A vehicle hull's ground contact, as a multiple of its suspension */

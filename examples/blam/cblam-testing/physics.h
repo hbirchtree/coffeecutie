@@ -149,6 +149,10 @@ struct BodyCreationShape
     std::optional<VehicleDrive>       drive;
     /*! Hull children follow the entity's AnimationPlayback::pose */
     bool posed{false};
+    /*! Upright bodies: this ball and the feet do the colliding, and the hulls
+     * are only there to be shot; 0 = the hulls collide */
+    f32 trunk_radius{0.f};
+    f32 trunk_height{0.f}; /*!< Of its centre, before `offset` */
     /*! Upright bodies: steepest ground they walk up, radians; 0 = any */
     f32 max_slope{0.f};
     /*! Hz of a spring turning the body's +X up, 0 = none */

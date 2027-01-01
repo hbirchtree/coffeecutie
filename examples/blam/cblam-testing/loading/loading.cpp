@@ -3016,6 +3016,8 @@ struct ResourceLoader
                                   blam::scn::biped::biped_flags_t::passes_through_other_bipeds) !=
                                      blam::scn::biped::biped_flags_t::none,
                 .max_slope = biped.has_value() ? biped.value()->maximum_slope_angle : 0.f,
+                .pill_radius = biped.has_value() ? biped.value()->collision_radius : 0.f,
+                .pill_centre = biped.has_value() ? biped.value()->middle() : 0.f,
             };
         }
 
