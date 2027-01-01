@@ -5,7 +5,17 @@
 #include "blam_tag_classes.h"
 #include "blam_tag_ref.h"
 
+#include <peripherals/enum/helpers.h>
+
 namespace blam::sound {
+
+enum class sample_flags_t : u32
+{
+    none     = 0x0,
+    external = 0x1, /*!< In sounds.map, else in the map */
+};
+
+C_FLAGS(sample_flags_t, u32);
 
 struct pitch_permutation_t
 {
@@ -30,7 +40,7 @@ struct pitch_permutation_t
     u32 buffer_size;
     /* Three 20-byte data refs follow: samples, mouth aperture, subtitles */
     u32 sample_size;
-    u32 channels_maybe;
+    sample_flags_t sample_flags;
     u32 sample_offset;
     u32 pad[2];
 

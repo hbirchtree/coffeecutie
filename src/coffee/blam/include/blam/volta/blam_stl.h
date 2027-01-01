@@ -529,6 +529,21 @@ class tag_index_view
                     return val.value();
                 return std::nullopt;
             }
+        /* An offset into either file can fit in both */
+        if constexpr(std::is_same_v<Ver, custom_version_t>)
+        {
+            auto atlas = m_atlases.find(atlas_type_t::sounds);
+            auto from  = m_ptr.ptr_only();
+            if(enum_helpers::feval(perm.sample_flags & sound::sample_flags_t::external))
+            {
+                if(atlas == m_atlases.end())
+                    return std::nullopt;
+                from = atlas->second.magic;
+            }
+            if(auto val = perm.sample_data().data(from); val.has_value())
+                return val.value();
+            return std::nullopt;
+        }
         return deref(tag, perm.sample_data());
     }
 
