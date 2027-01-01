@@ -54,6 +54,8 @@ using Coffee::Logging::cBasicPrint;
 #include <coffee/components/restricted_subsystem.h>
 #include <peripherals/identify/system.h>
 
+#include <atomic>
+
 /* Peer identity and certificate signing live here, and are used with or
  * without the DataChannel transport. */
 using namespace webrtc_signaling;
@@ -2861,6 +2863,26 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             connection, priorities.size(), priorities.data(), weights.data());
     }
 
+    /* One message's bytes for everyone it goes to. A reliable one is read
+     * until its peer has it, so the slowest of them lets go last */
+    struct shared_payload_t
+    {
+        explicit shared_payload_t(size_t size) : bytes(size)
+        {
+        }
+
+        /* On whichever thread is done with it */
+        static void release(SteamNetworkingMessage_t* message)
+        {
+            auto* payload = reinterpret_cast<shared_payload_t*>(static_cast<intptr_t>(message->m_nUserData));
+            if(--payload->users == 0)
+                delete payload;
+        }
+
+        std::atomic<size_t> users{0};
+        std::vector<char>   bytes;
+    };
+
     template<typename T>
     void send_all(
         MessageBase&&                 data,
@@ -2875,7 +2897,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
 
         auto const payload_size =
             sizeof(MessageBase) + multi.size() * sizeof(T) + trailing.size();
-        char* payload_buf = new char[payload_size];
+        auto  payload     = std::make_unique<shared_payload_t>(payload_size);
+        char* payload_buf = payload->bytes.data();
 
         auto* header       = reinterpret_cast<MessageBase*>(payload_buf);
         *header            = *static_cast<MessageBase*>(&data);
@@ -2914,15 +2937,15 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             message->m_conn    = connection;
             message->m_nFlags  = flags;
             message->m_idxLane = lane;
+            message->m_nUserData   = reinterpret_cast<intptr_t>(payload.get());
+            message->m_pfnFreeData = &shared_payload_t::release;
         }
         if(messages.empty())
         {
             cWarning("Was supposed to send message, but none generated");
             return;
         }
-        messages.back()->m_pfnFreeData = [](SteamNetworkingMessage_t* msg) {
-            delete static_cast<char*>(msg->m_pData);
-        };
+        payload.release()->users = messages.size();
         m_outbox->post(std::move(messages));
     }
 
