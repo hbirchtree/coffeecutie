@@ -1471,7 +1471,8 @@ struct BlamScript
             {
                 auto const* model = p.template get<Model>(units[0]);
                 return value_t::number(
-                    type_t::real_, opcode == op::unit_get_health ? (model ? model->body : 1.f) : 0.f);
+                    type_t::real_,
+                    opcode == op::unit_get_health ? (model ? model->body : 1.f) : (model ? model->shield : 0.f));
             }
             return value_t::number(
                 type_t::real_, opcode == op::unit_get_health ? status->body : status->shield);
@@ -1506,6 +1507,11 @@ struct BlamScript
                             *status,
                             fraction(body, status->maximum_body()),
                             fraction(shield, status->maximum_shield()));
+                    else if(auto* model = p.template get<Model>(id); model && model->max_shield > 0.f)
+                    {
+                        model->body   = body > 0.f ? 1.f : 0.f;
+                        model->shield = fraction(shield, model->max_shield);
+                    }
                 });
             return {};
         case op::unit_set_maximum_vitality:

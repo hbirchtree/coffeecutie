@@ -1427,6 +1427,7 @@ struct ResourceLoader
         model.model         = mesh_data.models.at(0);
         model.permutations  = permutations;
         model.origin_object = instance_tag;
+        set_vehicle_shield(model, *instance_tag, instance_obj[0], files.container.magic);
         model.initialize(&instance);
         init_lods(p, model, instance_obj[0]);
         depth.position = model.position;
@@ -1987,6 +1988,22 @@ struct ResourceLoader
         return ObjectObject;
     }
 
+    /* A vehicle starts with its coll's shield, if it has one */
+    void set_vehicle_shield(
+        Model& model, blam::tag_t const& tag, blam::scn::object const& object, blam::map_ptr const& magic)
+    {
+        if(!tag.matches(blam::tag_class_t::vehi))
+            return;
+        auto coll_it = index.find(object.collider);
+        if(coll_it == index.end())
+            return;
+        auto coll = (*coll_it).template data<blam::coll::header>(magic);
+        if(!coll.has_value() || coll.value()[0].maximum_shield_vitality <= 0.f)
+            return;
+        model.max_shield = coll.value()[0].maximum_shield_vitality;
+        model.shield     = 1.f;
+    }
+
     /* Any object tag, outside the scenario's palettes. Bipeds go through
      * here like everything else; tying one to a player is a separate step. */
     void spawn_object(Proxy& p, SpawnObjectEvent const& spawn)
@@ -2139,6 +2156,7 @@ struct ResourceLoader
             model.permutations = permutations;
         }
         model.origin_object = &object_tag;
+        set_vehicle_shield(model, object_tag, object, files.container.magic);
         init_lods(p, model, object);
         /* A gate's shot has no model of its own at any distance */
         if(spawn.gate)

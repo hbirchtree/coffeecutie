@@ -173,6 +173,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             let_out(p, areas, dt);
         }
         recharge(p, dt);
+        recharge_vehicles(p, dt);
         wear_off(p, dt);
         export_functions(p);
     }
@@ -760,7 +761,11 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         if(!obj.has_value())
             return nullptr;
         auto const* coll = tag_data<blam::coll::header>(obj.value()[0].collider, blam::tag_class_t::coll);
-        if(!coll || coll->maximum_body_vitality <= 0.f)
+        if(!coll)
+            return nullptr;
+        if(model->max_shield > 0.f)
+            return coll;
+        if(coll->maximum_body_vitality <= 0.f)
             return nullptr;
         if(!coll->body_depleted_effect.valid() && !coll->body_destroyed_effect.valid() &&
            !destroyed_dead(*model))
@@ -778,14 +783,61 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         return u.has_value() && (u.value()[0].unit_flags & flags_t::destroyed_after_dying) != flags_t::none;
     }
 
+    /* A vehicle's shield takes the blow first; what it leaves for the body */
+    f32 soak(Proxy& p, u64 entity, Model& model, blam::coll::header const& coll, jpt_t const& jpt, f32 amount)
+    {
+        if(amount <= 0.f)
+            return 0.f;
+        model.shield_stunned = coll.stun_time > 0.f ? coll.stun_time : default_stun;
+        if(model.shield <= 0.f || (jpt.damage_flags & flag_t::skips_shields) != flag_t::none)
+            return amount;
+        f32 const struck = amount * modifier_of(jpt, coll.shield_material_type) / model.max_shield;
+        f32 const left   = model.shield - struck;
+        model.shield     = std::max(left, 0.f);
+        if(left > 0.f)
+            return 0.f;
+        if(coll.shield_depleted_effect.valid())
+        {
+            GameEvent        ev{.type = GameEvent::SpawnEffect};
+            SpawnEffectEvent play{
+                .effect = coll.shield_depleted_effect, .position = model.position, .direction = {0.f, 0.f, 1.f}, .parent = entity};
+            p.template subsystem<GameEventBus>().inject(ev, &play);
+        }
+        return amount * -left / struck;
+    }
+
+    /* Vehicles' shields, as units' */
+    void recharge_vehicles(Proxy& p, f32 dt)
+    {
+        for(auto ent : p.template select<Model>())
+        {
+            auto& model = ent.template get<Model>();
+            if(model.max_shield <= 0.f || model.shield >= 1.f || model.body <= 0.f || (model.shield_stunned -= dt) > 0.f)
+                continue;
+            if(auto const* coll = breakable(p, ent.id()))
+                model.shield = std::min(
+                    model.shield + dt / (coll->recharge_time > 0.f ? coll->recharge_time : default_recharge), 1.f);
+        }
+    }
+
     /* Spent, it plays its depleted effect on itself; past its destroyed
      * threshold it plays that one and is taken away */
     void break_object(Proxy& p, u64 entity, blam::coll::header const& coll, jpt_t const& jpt, f32 scale)
     {
         f32& body          = m_object_body.try_emplace(entity, 1.f).first->second;
-        f32 const before   = body;
         auto*       model   = p.template get<Model>(entity);
         bool const  vehicle = model && model->origin_object->matches(blam::tag_class_t::vehi);
+        /* A script may have set it */
+        if(model && model->body > 0.f)
+            body = model->body;
+        else if(model)
+            body = std::min(body, 0.f);
+        f32 const before = body;
+        f32       amount = uniform(jpt.upper_bound) * scale;
+        if(model && model->max_shield > 0.f)
+            amount = soak(p, entity, *model, coll, jpt, amount);
+        if(amount <= 0.f || coll.maximum_body_vitality <= 0.f)
+            return;
         /* A dead vehicle stays as a wreck, unless its tag destroys it past a
          * negative threshold or as soon as it dies */
         f32 const gone = model && destroyed_dead(*model) ? 0.f
@@ -794,7 +846,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                                    : std::min(coll.body_destroyed_threshold, 0.f);
         if(before <= gone)
             return;
-        body -= uniform(jpt.upper_bound) * scale / coll.maximum_body_vitality;
+        body -= amount / coll.maximum_body_vitality;
         auto const play = [&](blam::tagref_t const& effect, u64 parent) {
             auto const* model = p.template get<Model>(entity);
             if(!effect.valid() || !model)

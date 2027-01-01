@@ -326,6 +326,11 @@ struct Model
     bool litter{false};
     /*! A breakable object's body left; a vehicle at 0 is a wreck */
     libc_types::f32 body{1.f};
+    /*! A vehicle's shield: what it has in full (0 = none), the fraction
+     *  left, and seconds before it starts to come back */
+    libc_types::f32 max_shield{0.f};
+    libc_types::f32 shield{0.f};
+    libc_types::f32 shield_stunned{0.f};
 
     /*! Active camouflage: drawn as a refraction of what is behind it */
     bool camouflaged{false};
