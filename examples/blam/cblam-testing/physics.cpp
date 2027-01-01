@@ -1495,7 +1495,9 @@ struct PhysicsSystem
     void reconcile_object_bodies(P& p, bool glide = false)
     {
         using Shape = Physics::BodyCreationShape;
-        std::set<u64> live, frozen;
+        auto& [live, frozen] = m_object_lists;
+        live.clear();
+        frozen.clear();
         for(auto object : p.template select<Model, ObjectPhysics>())
         {
             auto [model, physics] = object.components();
@@ -1520,7 +1522,7 @@ struct PhysicsSystem
             if(moves && !simulated && section != m_object_sections.end() &&
                glm::length(physics.linear_velocity) < .5f)
             {
-                frozen.insert(id);
+                frozen.push_back(id);
                 continue;
             }
             /* A flyer may be placed in mid-air, with no ground under it */
@@ -1542,7 +1544,7 @@ struct PhysicsSystem
             }
             if(moves && section != m_object_sections.end())
                 section->second = m_built_section;
-            live.insert(id);
+            live.push_back(id);
             /* Bodies with a phys tag turn about its centre of mass */
             Vecf3 const com = physics.mass_points
                                   ? physics.mass_points->center_of_mass
@@ -1706,15 +1708,16 @@ struct PhysicsSystem
             model.update_matrix();
         }
 
+        std::ranges::sort(live);
         for(auto it = m_object_bodies.begin(); it != m_object_bodies.end();)
         {
-            if(live.contains(it->first))
+            if(std::ranges::binary_search(live, it->first))
             {
                 ++it;
                 continue;
             }
             remove_body(it->first);
-            if(!frozen.contains(it->first))
+            if(std::ranges::find(frozen, it->first) == frozen.end())
                 m_object_sections.erase(it->first);
             m_carried_at.erase(it->first);
             it = m_object_bodies.erase(it);
@@ -4692,9 +4695,11 @@ struct PhysicsSystem
     std::map<u64, std::deque<biped_sample_t>> m_biped_history;
     static constexpr size_t biped_history_ticks = TickClock::rate * 6 / 5;
     static constexpr btScalar rewind_reach = 4; /* Past any biped's hull from its origin */
-    std::map<u64, ObjectPhysics::authority_t> m_object_bodies;
+    std::unordered_map<u64, ObjectPhysics::authority_t> m_object_bodies;
     /* The section an object's body was made in */
-    std::map<u64, i16> m_object_sections;
+    std::unordered_map<u64, i16> m_object_sections;
+    /* Objects with a body, and ones waiting in another section, this frame */
+    std::pair<std::vector<u64>, std::vector<u64>> m_object_lists;
     /* Objects not in the active section, and where they were */
     std::unordered_map<u64, Vecf3> m_elsewhere;
     std::map<u64, Vecf3> m_carried_at; /* where a script-moved body was put last frame */
