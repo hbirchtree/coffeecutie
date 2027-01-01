@@ -117,11 +117,35 @@ static_assert(offsetof(object_placement_t, origin_bsp) == 0x3C);
 static_assert(offsetof(object_placement_t, variant) == 0x54);
 static_assert(sizeof(object_placement_t) == 0x6C);
 
+/*! The game types an object is for, none meaning all */
+enum class game_engine_flags_t : u16
+{
+    none             = 0x0,
+    capture_the_flag = 0x1,
+    slayer           = 0x2,
+    oddball          = 0x4,
+    king_of_the_hill = 0x8,
+    juggernaut       = 0x10,
+    territories      = 0x20,
+    assault          = 0x40,
+    vip              = 0x80,
+    infection        = 0x100,
+    target_training  = 0x200,
+};
+C_FLAGS(game_engine_flags_t, u16);
+
 struct scenery_placement_t
 {
-    object_placement_t   object;
-    std::array<u8, 0x48> unknown_0;
+    static constexpr u16 neutral_team = 8;
+
+    object_placement_t      object;
+    std::array<u8, 0x18>    unknown_0;
+    be<game_engine_flags_t> game_engines;
+    be<u16>                 team;
+    std::array<u8, 0x2C>    unknown_1;
 };
+
+static_assert(offsetof(scenery_placement_t, game_engines) == 0x84);
 
 static_assert(sizeof(scenery_placement_t) == 0xB4);
 
@@ -181,10 +205,38 @@ enum class multiplayer_object_flags_t : u16
 };
 C_FLAGS(multiplayer_object_flags_t, u16);
 
+enum class multiplayer_object_type_t : u8
+{
+    ordinary = 0,
+    weapon,
+    grenade,
+    projectile,
+    powerup,
+    equipment,
+    light_land_vehicle,
+    heavy_land_vehicle,
+    flying_vehicle,
+    teleporter_two_way,
+    teleporter_sender,
+    teleporter_receiver,
+    player_spawn_location,
+    player_respawn_zone,
+    oddball_spawn_location,
+    ctf_flag_spawn_location,
+    target_spawn_location,
+    ctf_flag_return_area,
+    koth_hill_area,
+    infection_safe_area,
+    territory_area,
+    vip_influence_area,
+    vip_destination_zone,
+    juggernaut_destination_zone,
+};
+
 struct multiplayer_object_t
 {
-    be<u16>                        game_engines;
-    u8                             type;
+    be<game_engine_flags_t>        game_engines;
+    multiplayer_object_type_t      type;
     u8                             teleporter_passability;
     be<multiplayer_object_flags_t> flags;
     std::array<u8, 0xBE>           unknown_0;
@@ -691,10 +743,17 @@ struct model_damage_info_t
     be<i16>              indirect_damage_section;
     std::array<u8, 0x1E> unknown_0;
     be<f32>              maximum_vitality;
-    std::array<u8, 0x50> unknown_1;
+    be<f32>              minimum_stun_damage;
+    be<f32>              stun_time;     /*!< s unhurt before it comes back */
+    be<f32>              recharge_time; /*!< s from nothing to full */
+    be<f32>              recharge_fraction;
+    std::array<u8, 0x40> unknown_1;
     be<f32>              maximum_shield_vitality;
     string_id            shield_material_name;
-    std::array<u8, 0x40> unknown_2;
+    be<f32>              shield_minimum_stun_damage;
+    be<f32>              shield_stun_time;
+    be<f32>              shield_recharge_time;
+    std::array<u8, 0x34> unknown_2;
     tag_block<model_damage_section_t> damage_sections;
     std::array<u8, 0x30> unknown_3;
 };

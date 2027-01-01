@@ -48,6 +48,13 @@ inline void pose_body(AnimationPlayback& anim, skin_clip_t const& clip, f32 seco
     pose_clip(clip, seconds, true, Span<Matf4>(anim.pose.data(), anim.pose.size()));
 }
 
+/*! A dead unit lies as its fall leaves it, `since` seconds in */
+inline void pose_fallen(AnimationPlayback& anim, skin_clip_t const& clip, f32 since)
+{
+    anim.pose.resize(clip.nodes);
+    pose_clip(clip, since, false, Span<Matf4>(anim.pose.data(), anim.pose.size()));
+}
+
 /*! Body points of a unit whose model says none */
 inline constexpr f32 default_unit_vitality = 45.f;
 

@@ -2068,6 +2068,12 @@ struct PhysicsSystem
         return true;
     }
 
+    /* Under all of the level's own static bodies: Halo 2 and 3's */
+    bool below_statics(Vecf3 const& pos) const
+    {
+        return m_statics_floor && pos.z < *m_statics_floor - statics_depth;
+    }
+
     /* This section's ground somewhere below; otherwise it lies on another
      * section's and would fall through this one */
     bool grounded(Vecf3 const& pos) const
@@ -3210,6 +3216,9 @@ struct PhysicsSystem
             reinterpret_cast<void*>(
                 static_cast<uintptr_t>(body_create.entity_id)));
         m_world->addRigidBody(body.world_body.get());
+        btVector3 low, high;
+        body.world_body->getAabb(low, high);
+        m_statics_floor = std::min(m_statics_floor.value_or(low.z()), low.z());
         wake_dynamic_bodies();
     }
 
@@ -3283,6 +3292,7 @@ struct PhysicsSystem
         m_ray_sets_stale = true;
         m_object_bodies.clear();
         m_object_sections.clear();
+        m_statics_floor.reset();
         m_world_item = nullptr;
         /* Bodies are gone; holders no longer carry anything */
         m_grabs.clear();
@@ -4204,6 +4214,8 @@ struct PhysicsSystem
     /* Thickness of open bounds, wu */
     static constexpr f32 bounds_depth = 64.f;
     static constexpr f32 out_of_world_depth = 1.f; /* wu above the bounds floor */
+    static constexpr f32 statics_depth = 5.f; /* wu below the lowest static body */
+    std::optional<f32>   m_statics_floor;
     static constexpr f32 sunk_tolerance     = .02f; /* wu of feet in the ground left alone */
     static constexpr f32 sunk_most          = .5f;  /* wu; deeper is a wall or floor above, not ground */
     static constexpr u32 unstick_steps      = 3;   /* in solid this long before it is put back */
@@ -5033,7 +5045,8 @@ void alloc_physics(compo::EntityContainer& container)
         });
     phys_bus.addEventFunction<Physics::OutOfWorld>(
         0, [&physics](Physics::Event&, Physics::OutOfWorld* query) {
-            query->out = physics.out_of_world(query->position);
+            query->out = physics.out_of_world(query->position) ||
+                         (query->below_statics && physics.below_statics(query->position));
         });
     phys_bus.addEventFunction<Physics::Drive>(
         0, [&physics](Physics::Event&, Physics::Drive* drive) {

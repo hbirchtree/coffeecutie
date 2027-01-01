@@ -44,6 +44,7 @@ inline void announce_game(compo::EntityContainer& container, MapGameEvent::game_
 /*! Tells the game's world is loaded and its local players are placed */
 inline void announce_world_ready(compo::EntityContainer& container, WorldReadyEvent ready)
 {
+    cDebug("World '{}' ready: {} start points, {} kill volumes", ready.map_name, ready.starts.size(), ready.kills.size());
     GameEvent ev{GameEvent::WorldReady};
     container.subsystem_cast<GameEventBus>().process(ev, &ready);
 }

@@ -93,7 +93,7 @@ struct MultiplayerController
         auto rejoins = std::exchange(m_rejoins, {});
         bool const  replica = p.template subsystem<NetworkState>().replica;
         auto const& files   = p.template subsystem<BlamFiles<halo_version>>();
-        if(p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded)
+        if(p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded && !files.other_world)
         {
             /* The game's rules go with its map */
             if(m_load_generation != files.load_generation)
@@ -110,6 +110,15 @@ struct MultiplayerController
         m_state             = &state;
         if(m_load_generation != files.load_generation)
             begin(state, files, p.template subsystem<GameSetup>(), replica);
+        /* No checkpoints in Halo 2 and 3 yet: their campaign's dead come back here */
+        if(state.kind == GameState::kind_t::campaign && files.other_world && !replica)
+        {
+            for(auto const& kill : kills)
+                if(kill.player != ObjectHitEvent::no_player)
+                    m_waiting[kill.unit] = m_respawn_delay;
+            m_claimed.clear();
+            respawn(p, state, files, dt);
+        }
         if(state.kind != GameState::kind_t::multiplayer)
             return;
         state.over_for = state.phase == GameState::phase_t::over ? state.over_for + dt : 0.f;
@@ -226,8 +235,14 @@ struct MultiplayerController
                       (setup.game_type == GameSetup::game_type_t::oddball && (!ball_type || ball_type->as_real() != 2.f));
         state.hill        = -1;
         state.hill_holder = -1;
-        build_hills(files);
-        build_track(files);
+        /* TODO: Halo 2 and 3's own hills and checkpoints */
+        m_hills.clear();
+        m_track.clear();
+        if(!files.other_world)
+        {
+            build_hills(files);
+            build_track(files);
+        }
         m_race_next.clear();
         m_touched.clear();
         m_rally_goal = 0;
@@ -355,7 +370,8 @@ struct MultiplayerController
     void run_track(Proxy& p, GameState& state)
     {
         /* Forge moved a checkpoint */
-        if(auto const& files = p.template subsystem<BlamFiles<halo_version>>(); m_track_revision != files.flags_revision)
+        if(auto const& files = p.template subsystem<BlamFiles<halo_version>>();
+           !files.other_world && m_track_revision != files.flags_revision)
             build_track(files);
         if(state.game_type != GameSetup::game_type_t::race || m_track.empty() || !m_vm ||
            state.phase != GameState::phase_t::playing)
@@ -1065,7 +1081,13 @@ struct MultiplayerController
         };
         /* Infection's sides share the free for all start points */
         i16 const team = me && state.game_type != GameSetup::game_type_t::infection ? me->team : i16(-1);
-        auto picked = spawn_points::pick(files, m_random, around, spawn_points::game_mode_of(state.game_type), team);
+        std::optional<std::pair<spawn_points::spot_t, size_t>> picked;
+        auto const mode = spawn_points::game_mode_of(state.game_type);
+        if(files.other_world)
+            picked = spawn_points::pick(spawn_points::starts_of(*files.other_world), m_random, around, mode, team);
+        else if(auto const* scenario = files.container.scenario().value_or(nullptr))
+            if(auto spots = scenario->player_start.locations.data(files.container.magic); spots.has_value())
+                picked = spawn_points::pick(spots.value(), m_random, around, mode, team);
         if(!picked)
             return std::nullopt;
         m_last_spot[info.player_idx] = picked->second;
@@ -1189,6 +1211,8 @@ void alloc_multiplayer_controller(compo::EntityContainer& e)
         if(!sounds)
             return;
         auto const& files = e.subsystem_cast<BlamFiles<halo_version>>();
+        if(files.other_world)
+            return;
         blam::tag_index_view<halo_version> index(files.container);
         auto globals_tag = index.tag_of("globals\\globals");
         if(!globals_tag.has_value())

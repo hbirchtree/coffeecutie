@@ -1644,6 +1644,8 @@ struct BipedStatus
     bool dead{false};
     /*! Seconds before the shield starts to come back */
     f32 stunned{0.f};
+    /*! As above, for a body that heals (Halo 2 and 3) */
+    f32 body_stunned{0.f};
     /*! Slowed by damage (jpt stun), 0 to 1, easing off over stun_time */
     f32 stun{0.f};
     f32 stun_time{0.f};
@@ -1692,6 +1694,14 @@ struct BipedStatus
 
     /*! What an over shield charges the shield to */
     static constexpr f32 over_shield = 3.f;
+
+    /*! How its shield comes back, by whichever game's tag it has */
+    std::optional<blam::unit_armor_t::recharge_t> shield_recharge() const
+    {
+        if(coll)
+            return blam::unit_armor_t::recharge_t{coll->stun_time, coll->recharge_time};
+        return armor ? std::optional(armor->shield_recharge) : std::nullopt;
+    }
 
     f32 maximum_body() const
     {

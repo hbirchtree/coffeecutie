@@ -253,6 +253,7 @@ struct H3MapLoader : compo::SubsystemBase
     void unload()
     {
         m_player_unit.reset();
+        m_died.clear();
         m_water = {};
         m_footsteps = nullptr;
         m_step_from.reset();
@@ -377,10 +378,43 @@ struct H3MapLoader : compo::SubsystemBase
                     auto const* group = m_map->group_of(tag);
                     return std::pair{group ? std::bit_cast<u32>(group->group) : 0u, m_map->id_of(tag).value()};
                 }),
+            .type        = static_cast<blam::maptype_t>(m_map->header->map_type.value()),
         };
         if(auto const scnr = m_map->find<el::scenario_t>())
+        {
             for(auto const& start : m_map->span(scnr->starting_locations))
                 ready.starts.push_back({.position = start.position, .yaw = start.facing.value().x});
+            /* The multiplayer maps place theirs as objects */
+            std::vector<WorldReadyEvent::start_t> placed;
+            for(auto const& [placement, ref] : el::placements(*m_map, scnr->scenery, scnr->scenery_palette))
+            {
+                auto const view = ref ? el::object_view::of(*m_map, *ref) : el::object_view{};
+                auto const mp   = view.object ? m_map->span(view.object->multiplayer) : Span<el::multiplayer_object_t const>();
+                if(mp.empty() || mp[0].type != el::multiplayer_object_type_t::player_spawn_location)
+                    continue;
+                /* TODO: starts of the other game types */
+                auto const engines = placement.game_engines.value();
+                if(engines != el::game_engine_flags_t::none &&
+                   !stl_types::any_flag_of(engines, el::game_engine_flags_t::slayer))
+                    continue;
+                Vecf3 const ahead = placement.object.orientation() * Vecf3(1.f, 0.f, 0.f);
+                u16 const   team  = placement.team;
+                placed.push_back({
+                    .position = placement.object.position,
+                    .yaw      = std::atan2(ahead.y, ahead.x),
+                    .team     = team < el::scenery_placement_t::neutral_team ? team : WorldReadyEvent::start_t::any_team,
+                });
+            }
+            if(!placed.empty())
+                ready.starts = std::move(placed);
+            auto const volumes = m_map->span(scnr->trigger_volumes);
+            for(auto const& kill : m_map->span(scnr->kill_triggers))
+                if(i16 const i = kill.trigger_volume; i >= 0 && static_cast<size_t>(i) < volumes.size())
+                {
+                    auto const& volume = volumes[static_cast<size_t>(i)];
+                    ready.kills.push_back({volume.forward, volume.up, volume.position, volume.extents});
+                }
+        }
         world::announce_world_ready(m_container, std::move(ready));
         /* The Halo 1 systems key off LoadingStatus; only the app state says
          * "loaded" (which is what the dummy plug waits for) */
@@ -2684,6 +2718,8 @@ struct H3MapLoader : compo::SubsystemBase
             if(status.max_body < 0.f && !status.coll)
                 world::arm_unit(status, m_player_vitality, m_player_armor);
         }
+        /* A respawn starts with the loadout again */
+        world::arm_local_players(m_container, loadout());
     }
 
     /* A squad's team, else its unit's own */
@@ -2959,6 +2995,13 @@ struct H3MapLoader : compo::SubsystemBase
             if(!anim || !physics || !physics->collision || physics->collision->nodes.empty() ||
                physics->collision->nodes[0].bone < 0)
                 continue;
+            if(auto const* status = m_container.get<BipedStatus>(entity); status && status->dead && unit.death >= 0)
+            {
+                f32 const since = seconds - m_died.try_emplace(entity, seconds).first->second;
+                world::pose_fallen(*anim, m_scene.animations[static_cast<size_t>(unit.death)], since);
+                continue;
+            }
+            m_died.erase(entity);
             world::pose_body(*anim, playing(entity, unit), seconds + unit_phase(entity));
         }
     }
@@ -4433,6 +4476,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
     world::squad_brain_t m_brain;      /*!< The squads' actors */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
+    std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
     time_point           m_last_think{};

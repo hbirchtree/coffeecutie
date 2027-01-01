@@ -46,7 +46,7 @@ struct GameModeSystem : compo::RestrictedSubsystem<GameModeSystem, GameModeManif
         m_kill_queue->poll();
         auto kills = std::exchange(m_kills, {});
         auto const& files = p.template subsystem<BlamFiles<halo_version>>();
-        if(p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded)
+        if(p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded && !files.other_world)
         {
             if(m_load_generation != files.load_generation)
                 m_in_play.clear();
@@ -69,7 +69,8 @@ struct GameModeSystem : compo::RestrictedSubsystem<GameModeSystem, GameModeManif
         m_load_generation = files.load_generation;
         m_in_play.clear();
         auto const& setup = p.template subsystem<GameSetup>();
-        auto const  type  = files.container.map ? files.container.map->map_type
+        auto const  type  = files.other_world ? files.other_world->type
+                            : files.container.map ? files.container.map->map_type
                                                 : blam::maptype_t::ui;
         state.kind = type == blam::maptype_t::multiplayer    ? GameState::kind_t::multiplayer
                      : type == blam::maptype_t::singleplayer ? GameState::kind_t::campaign

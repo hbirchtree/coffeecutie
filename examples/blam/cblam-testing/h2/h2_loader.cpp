@@ -253,6 +253,8 @@ struct H2MapLoader : compo::SubsystemBase
             if(status.max_body < 0.f && !status.coll)
                 world::arm_unit(status, m_player_vitality, m_player_armor);
         }
+        /* A respawn starts with the loadout again */
+        world::arm_local_players(m_container, m_loadout);
     }
 
     /* A moving slot's draws, again for another slot */
@@ -351,9 +353,21 @@ struct H2MapLoader : compo::SubsystemBase
     {
         f32 const seconds = world::pose_seconds(now);
         for(auto const& body : m_posed_bodies)
-            if(auto* anim = m_container.get<AnimationPlayback>(body.entity);
-               anim && body.animated < m_scene.animated_objects.size())
-                world::pose_body(*anim, playing(body.animated), seconds);
+        {
+            auto* anim = m_container.get<AnimationPlayback>(body.entity);
+            if(!anim || body.animated >= m_scene.animated_objects.size())
+                continue;
+            i32 const   death  = m_scene.animated_objects[body.animated].death;
+            auto const* status = m_container.get<BipedStatus>(body.entity);
+            if(status && status->dead && death >= 0)
+            {
+                f32 const since = seconds - m_died.try_emplace(body.entity, seconds).first->second;
+                world::pose_fallen(*anim, m_scene.animations[static_cast<size_t>(death)], since);
+                continue;
+            }
+            m_died.erase(body.entity);
+            world::pose_body(*anim, playing(body.animated), seconds);
+        }
     }
 
     void start_frame(ContainerProxy&, time_point const& now) override
@@ -676,6 +690,7 @@ struct H2MapLoader : compo::SubsystemBase
         m_map.release();
         m_source.reset();
         m_player_unit.reset();
+        m_died.clear();
         m_loadout = {};
         m_shell.loaded = false;
         m_bank.loaded  = false;
@@ -1026,13 +1041,28 @@ struct H2MapLoader : compo::SubsystemBase
                 MapGameEvent::halo2, map, [](dim::tag_t const& tag) {
                     return std::pair{std::bit_cast<u32>(tag.tag_class), tag.tag_id.value()};
                 }),
+            .type        = static_cast<blam::maptype_t>(from_le(static_cast<i32>(map.header->map_type))),
         };
         if(auto const* scenario = scnr_tag->template data<dim::scn::scenario_t>(map.magic()))
+        {
             for(auto const& start : map.span(scenario->player_starting_locations))
-                ready.starts.push_back({
+            {
+                auto& spot = ready.starts.emplace_back(WorldReadyEvent::start_t{
                     .position = {from_le(start.position[0]), from_le(start.position[1]), from_le(start.position[2])},
                     .yaw      = glm::radians(from_le(start.facing_degrees)),
                 });
+                if(start.team < dim::scn::team_t::neutral)
+                    spot.team = static_cast<u16>(start.team);
+                /* Numbered as Halo 1's; the campaign's say none */
+                if(start.game_types[0] != dim::scn::game_type_t::none)
+                    for(u32 i = 0; i < spot.types.size(); i++)
+                        spot.types[i] = static_cast<blam::scn::gamemode_t>(start.game_type(i));
+            }
+            auto const volumes = map.span(scenario->trigger_volumes);
+            for(auto const& kill : map.span(scenario->kill_triggers))
+                if(auto const* volume = kill.trigger_volume.resolve(volumes))
+                    ready.kills.push_back({volume->forward, volume->up, volume->position, volume->extents});
+        }
         world::announce_world_ready(m_container, std::move(ready));
 
         /* mainmenu.map brings the shell with it */
@@ -4696,6 +4726,7 @@ struct H2MapLoader : compo::SubsystemBase
     time_point           m_last_think{};
     std::string          m_map_name;        /*!< The map's file, as peers are told of it */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
+    std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
     std::unordered_map<

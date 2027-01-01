@@ -362,6 +362,7 @@ struct OutOfWorld
 {
     static constexpr auto event_type = Event::OutOfWorld;
     Vecf3                 position{};
+    bool                  below_statics{false}; /*!< Also under all static bodies */
     bool                  out{false};
 };
 
