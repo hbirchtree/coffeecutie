@@ -4304,22 +4304,34 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         std::map<u32, NetworkInfo const*> player_nets;
         for(auto player : p.select<PlayerInfo, NetworkInfo>())
             player_nets[player.get<PlayerInfo>().player_idx] = &player.get<NetworkInfo>();
+        /* Gone over for every connection, so looked up once */
+        struct camera_t
+        {
+            u32                idx;
+            CameraSync const*  latest;
+            NetworkInfo const* net;
+        };
+        std::vector<camera_t> cameras;
+        for(auto const& [idx, latest] : m_latest_cameras)
+            if(auto net = player_nets.find(idx); net != player_nets.end() && !m_spectators.contains(idx))
+                cameras.push_back({idx, &latest, net->second});
 
         struct due_t
         {
             f32    score;
             bool   camera;
-            size_t index; /* into moving, or the camera's player index */
+            size_t index; /* into moving, or cameras */
         };
         for(auto& [connection, state] : m_connections)
         {
             if(!state.verified)
                 continue;
             std::vector<due_t> due;
-            for(auto const& [idx, latest] : m_latest_cameras)
+            for(size_t i = 0; i < cameras.size(); i++)
             {
-                auto net = player_nets.find(idx);
-                if(state.own(idx) || net == player_nets.end() || m_spectators.contains(idx))
+                auto const& [idx, camera, net] = cameras[i];
+                CameraSync const& latest = *camera;
+                if(state.own(idx))
                     continue;
                 auto const sent = state.cameras_sent.find(idx);
                 if(sent != state.cameras_sent.end() && sent->second.tick >= latest.tick)
@@ -4330,13 +4342,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                    sent->second.deck != latest.deck || quiet)
                 {
                     send_single(connection, Message<CameraSync>(CameraSync(latest)));
-                    state.cameras_sent[idx] = latest;
+                    state.cameras_sent[idx] = {latest.tick, latest.flags, latest.deck};
                     continue;
                 }
-                auto const [priority, period] = rating_of(*net->second, state);
+                auto const [priority, period] = rating_of(*net, state);
                 u64 const age = tick - std::min(tick, sent->second.tick);
                 if(age >= period)
-                    due.push_back({priority * age / period, true, idx});
+                    due.push_back({priority * age / period, true, i});
                 else
                     state.streams_held++;
             }
@@ -4376,12 +4388,12 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 state.streams_sent++;
                 if(d.camera)
                 {
-                    auto const& latest = m_latest_cameras.at(static_cast<u32>(d.index));
+                    auto const& latest = *cameras[d.index].latest;
                     send_single(
                         connection,
                         Message<CameraSync>(CameraSync(latest)),
                         k_nSteamNetworkingSend_UnreliableNoNagle);
-                    state.cameras_sent[static_cast<u32>(d.index)] = latest;
+                    state.cameras_sent[cameras[d.index].idx] = {latest.tick, latest.flags, latest.deck};
                 } else
                 {
                     objects.push_back(moving[d.index]);
@@ -6777,8 +6789,14 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
         std::chrono::steady_clock::time_point census_due{}; /*!< Unset until synced */
         /* What it was last sent of each stream, by the tick of that state:
          * moving objects by net id, players' cameras by index */
-        std::map<u32, u64>        objects_sent;
-        std::map<u32, CameraSync> cameras_sent;
+        struct camera_sent_t
+        {
+            decltype(CameraSync::tick)  tick{};
+            decltype(CameraSync::flags) flags{};
+            decltype(CameraSync::deck)  deck{};
+        };
+        std::unordered_map<u32, u64>           objects_sent;
+        std::unordered_map<u32, camera_sent_t> cameras_sent;
         /* Stream states sent, held back as not yet due, and over budget,
          * since last journaled */
         u64 streams_sent{0};

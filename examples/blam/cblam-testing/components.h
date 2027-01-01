@@ -1001,14 +1001,12 @@ struct NetworkInfo
         f32 priority{0.f};  /*!< Relevance weighed by what it is */
         std::chrono::milliseconds update_period{1000};
     };
-    std::vector<relevance_t> relevance;
+    std::vector<relevance_t> relevance; /*!< In order of viewer */
 
     relevance_t const* relevance_for(u32 viewer) const
     {
-        for(auto const& r : relevance)
-            if(r.viewer == viewer)
-                return &r;
-        return nullptr;
+        auto const r = std::ranges::lower_bound(relevance, viewer, {}, &relevance_t::viewer);
+        return r != relevance.end() && r->viewer == viewer ? &*r : nullptr;
     }
 };
 

@@ -78,6 +78,7 @@ struct NetworkRelevance : compo::RestrictedSubsystem<NetworkRelevance, Relevance
                 .magnification = magnification_of(p, p.get<BipedEquipment>(player.id())),
             });
         }
+        std::ranges::sort(viewers, {}, &viewer_t::idx);
 
         for(auto object : p.select<NetworkInfo, Model>())
         {
