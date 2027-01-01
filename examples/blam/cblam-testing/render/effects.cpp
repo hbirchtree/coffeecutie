@@ -257,6 +257,9 @@ struct EffectSystem
         Vecf3         velocity{};
         u64           parent{0};
         u64           marker_parent{0}; /* markers the parent lacks */
+        /* Where it is from `hold` on the parent, in that marker's frame */
+        std::optional<Vecf3> carried;
+        std::string          hold{};
         u64           shooter{0}; /* blamed for its damage */
         f32           power{1.f}; /* how much of it it does */
         Vecf3         incident{};  /* what struck's travel, for impact locations */
@@ -1121,6 +1124,20 @@ struct EffectSystem
         };
     }
 
+    /* A direction in a place's forward/right/up as `basis` has them, and back */
+    static Vecf3 into(place_t const& at, Vecf3 const& v)
+    {
+        Vecf3 x, y;
+        basis(at.forward, x, y);
+        return {glm::dot(v, at.forward), glm::dot(v, x), glm::dot(v, y)};
+    }
+    static Vecf3 out_of(place_t const& at, Vecf3 const& v)
+    {
+        Vecf3 x, y;
+        basis(at.forward, x, y);
+        return at.forward * v.x + x * v.y + y * v.z;
+    }
+
     bool has_marker(Model const& model, std::string const& marker)
     {
         if(!model.tag)
@@ -1209,7 +1226,7 @@ struct EffectSystem
            !has_marker(p, fx.parent, name) && has_marker(p, fx.marker_parent, name))
             if(auto at = marker_place(p, fx.marker_parent, name))
                 return *at;
-        if(fx.parent != 0 && name != "normal")
+        if(fx.parent != 0 && name != "normal" && !(fx.carried && name.empty()))
             if(auto at = marker_place(p, fx.parent, name))
                 return *at;
         return fx.place;
@@ -1244,8 +1261,17 @@ struct EffectSystem
                     .power         = request.power,
                     .incident      = request.incident,
                 });
-                m_effects.back().audience     = audience_of(p, request.parent);
-                m_effects.back().visuals_only = request.visuals_only;
+                auto& fx        = m_effects.back();
+                fx.visuals_only = request.visuals_only;
+                /* One on a body is for its own player too */
+                if(!request.carried)
+                    fx.audience = audience_of(p, request.parent);
+                else
+                {
+                    fx.hold = has_marker(p, request.parent, "body") ? "body" : "";
+                    if(auto at = marker_place(p, request.parent, fx.hold))
+                        fx.carried = into(*at, place.position - at->position);
+                }
             }
             break;
         default:
@@ -1458,8 +1484,8 @@ struct EffectSystem
                 return false;
             if(scale_of(p, fx.parent, fx.scale) <= 0.f)
                 return true;
-            if(auto at = marker_place(p, fx.parent, {}))
-                fx.place.position = at->position;
+            if(auto at = marker_place(p, fx.parent, fx.hold))
+                fx.place.position = at->position + (fx.carried ? out_of(*at, *fx.carried) : Vecf3{0.f});
             fx.velocity = velocity_of(p, fx.parent);
         }
         auto events = fx.tag->events.data(*m_magic);
@@ -1722,8 +1748,15 @@ struct EffectSystem
                 s.across = dir;
             s.dies_on_contact = has(pflags::dies_on_contact_with_structure);
             s.lit = !has(pflags::self_illuminated);
+            if(auto held = fx.carried ? marker_place(p, fx.parent, fx.hold) : std::nullopt)
+            {
+                s.parent         = fx.parent;
+                s.marker         = fx.hold;
+                s.local          = into(*held, s.look.position - held->position);
+                s.local_velocity = into(*held, s.velocity - fx.velocity);
+            }
             /* A muzzle flash rides the barrel it came out of */
-            if((burst.flags & effect::particle_t::flags_t::stay_attached_to_marker) !=
+            else if((burst.flags & effect::particle_t::flags_t::stay_attached_to_marker) !=
                    effect::particle_t::flags_t::none &&
                fx.parent != 0)
             {

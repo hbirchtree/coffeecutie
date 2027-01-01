@@ -1678,6 +1678,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                     .effect    = status->coll->shield_depleted_effect,
                     .position  = *centre,
                     .direction = {0.f, 0.f, 1.f},
+                    .parent    = unit,
+                    .carried   = true,
                 };
                 p.template subsystem<GameEventBus>().inject(ev, &play);
             }

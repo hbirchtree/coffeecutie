@@ -469,6 +469,7 @@ struct SpawnEffectEvent
     Vecf3           direction{1.f, 0.f, 0.f}; /*!< Forward, e.g. a surface normal */
     Vecf3           velocity{};               /*!< Inherited by what it creates */
     libc_types::u64 parent{0};                /*!< Followed while it plays */
+    bool            carried{false};           /*!< `position` moves with the parent's body, and its particles too */
     /*! Where a location's marker is missing on the parent, e.g. the gun in
      *  hand behind a first-person view */
     libc_types::u64 marker_parent{0};
