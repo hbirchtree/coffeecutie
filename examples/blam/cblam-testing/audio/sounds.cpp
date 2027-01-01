@@ -96,6 +96,7 @@ struct sound_unit_t
     f32                  occlusion{0.f}; /* smoothed, 0 = clear */
     f32                  occlusion_applied{-1.f};
     f32                  occlusion_target{0.f}; /* fraction of rays blocked */
+    u32                  traced_at{0};          /* m_trace_no then, 0 never */
     bool                 has_sends{false};
 
     /* Walk from each portal to the sound, used to move the apparent
@@ -194,6 +195,9 @@ struct SoundSystem
 
     /* Ways round are searched for a few sounds a frame */
     static constexpr u32 routes_per_frame = compile_info::low_memory ? 1 : 8;
+    /* Frames between a sound's traces to the listener */
+    static constexpr u32 trace_every = compile_info::low_memory ? 4 : 1;
+    u32                  m_trace_no{0};
     u32                  m_routes_left{0};
 
     /* Occlusion response, tunable from the Sound panel. Cuts are what is
@@ -1636,6 +1640,7 @@ struct SoundSystem
     void update_occlusion(Proxy& p, f32 dt)
     {
         m_routes_left = routes_per_frame;
+        m_trace_no++;
         BSPCache<Ver> const* bsp_cache{};
         p.subsystem(bsp_cache);
         BSPItem const* bsp = bsp_cache ? active_bsp(*bsp_cache) : nullptr;
@@ -1662,17 +1667,15 @@ struct SoundSystem
                 return;
             }
             update_route(unit, bsp);
-            f32 target = trace
-                             ? occlusion_fraction(
-                                   *bsp,
-                                   listener_pos,
-                                   unit.open_position.value_or(*unit.position))
-                             : 0.f;
-            if(target != unit.occlusion_target)
+            if(!trace)
+                unit.occlusion_target = 0.f, unit.traced_at = 0;
+            else if(!unit.traced_at || m_trace_no - unit.traced_at >= trace_every)
             {
-                unit.occlusion_target = target;
+                unit.occlusion_target = occlusion_fraction(
+                    *bsp, listener_pos, unit.open_position.value_or(*unit.position));
+                unit.traced_at = m_trace_no;
             }
-            unit.occlusion += (target - unit.occlusion) * blend;
+            unit.occlusion += (unit.occlusion_target - unit.occlusion) * blend;
             if(reapply)
                 unit.occlusion_applied = -1.f;
             apply_occlusion(unit);
