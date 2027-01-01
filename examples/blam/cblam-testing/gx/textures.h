@@ -39,6 +39,10 @@ struct texture_store
     }
     /* Takes a map's share, once: of the `have` free all but what the `game` needs */
     void hold(u32 have, u32 game);
+    bool held() const
+    {
+        return m_pool != nullptr;
+    }
     /* When some found no room though all are in use: drops every one, to be
      * read a size smaller. After the GP is done with them */
     void shrink();

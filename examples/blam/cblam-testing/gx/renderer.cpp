@@ -200,7 +200,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             geometry.hold(m_block);
         }
         m_drawing = true;
-        textures.hold(free_memory(), map_needs);
+        if(!textures.held())
+            textures.hold(free_memory(), map_needs);
         if(textures.short_of_room())
         {
             GX_DrawDone();
@@ -304,7 +305,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             quads.flush({});
         }
 
-        if(m_frame++ % 2 == 0)
+        if(m_frame++ % 8 == 0 || geometry.short_of_room())
         {
             u32 const have = free_memory();
             if(!hold_cushion() || geometry.short_of_room() || have < keep_free)
@@ -312,6 +313,8 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
                 api.drop_display_lists();
                 geometry.drop_unused();
             }
+            /* By what the heap has too, which the api doesn't count */
+            api.reserve_memory(have > list_room ? 0 : ~0u);
         }
         if(ticks_to_secs(SYS_Time() - m_reported) >= 6)
         {
