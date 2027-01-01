@@ -153,6 +153,8 @@ struct BodyCreationShape
     f32 max_slope{0.f};
     /*! Hz of a spring turning the body's +X up, 0 = none */
     f32 tip_up{0.f};
+    /*! Set down at rest: one under a floor with nothing below goes onto it */
+    bool set_down{false};
     /*! An actor's radius and height: it meets other actors as an upright
      *  pill instead of its hulls; 0 = by its hulls */
     Vecf2 pill{};

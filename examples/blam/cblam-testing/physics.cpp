@@ -18,6 +18,7 @@
 #if defined(FEATURE_ENABLE_BULLET3)
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
+#include <BulletCollision/NarrowPhaseCollision/btRaycastCallback.h>
 #include <BulletCollision/CollisionDispatch/btCollisionObjectWrapper.h>
 #include <BulletCollision/CollisionDispatch/btCompoundCompoundCollisionAlgorithm.h>
 #include <BulletCollision/CollisionDispatch/btManifoldResult.h>
@@ -1772,6 +1773,7 @@ struct PhysicsSystem
                     .posed       = physics.upright || physics.animated,
                     .max_slope   = physics.upright ? physics.max_slope : 0.f,
                     .tip_up      = physics.tip_up,
+                    .set_down    = glm::length(physics.linear_velocity) < .01f,
                     .pill        = physics.upright ? physics.pill : Vecf2{},
                 });
                 /* Nothing drives it, so it has to stop on its own */
@@ -2297,6 +2299,42 @@ struct PhysicsSystem
             m_bounds.begin(), m_bounds.end(), [&ground](auto const& bound) {
                 return bound.second.get() == ground.m_collisionObject;
             });
+    }
+
+    /* How far up a vehicle goes to stand on the floor it was placed under
+     * (Coldsnap's jets, below a thin deck), or out of the floor it stands
+     * deep in (Extinction's Phantoms), which would throw it */
+    f32 lift_onto_floor(MassPoints const& data, btTransform const& body) const
+    {
+        f32 low = std::numeric_limits<f32>::max(), high = std::numeric_limits<f32>::lowest();
+        for(auto const& point : data.points)
+        {
+            low  = std::min(low, point.position.z - point.radius);
+            high = std::max(high, point.position.z + point.radius);
+        }
+        btVector3 const reach(0, 0, std::max(high - low, 0.f));
+        auto const      level = [this](btVector3 const& from, btVector3 const& to) -> std::optional<f32> {
+            btCollisionWorld::ClosestRayResultCallback ray(from, to);
+            ray.m_collisionFilterMask = btBroadphaseProxy::StaticFilter;
+            /* A deck's underside is no floor */
+            ray.m_flags |= btTriangleRaycastCallback::kF_KeepUnflippedNormal;
+            m_world->rayTest(from, to, ray);
+            return ray.hasHit() && ray.m_hitNormalWorld.z() > 0.f ? std::optional<f32>(ray.m_hitPointWorld.z())
+                                                                  : std::nullopt;
+        };
+        /* By its middle: a tail fin may well reach through the floor */
+        bool const above = level(body.getOrigin(), body.getOrigin() - reach).has_value();
+        f32        lift  = 0.f;
+        for(auto const& point : data.points)
+        {
+            Vecf3 const     rel  = point.position - data.center_of_mass;
+            btVector3 const at   = body * btVector3(rel.x, rel.y, rel.z);
+            btVector3 const foot = at - btVector3(0, 0, point.radius);
+            btVector3 const top(at.x(), at.y(), above ? std::max(body.getOrigin().z(), at.z()) : at.z() + reach.z());
+            if(auto const floor = level(top, above ? foot : at))
+                lift = std::max(lift, *floor - foot.z());
+        }
+        return above && lift < data.ground_depth * .5f ? 0.f : lift;
     }
 
     static btTransform yaw_basis(f32 yaw)
@@ -3213,6 +3251,16 @@ struct PhysicsSystem
                     lo.setZ(lo.z() + sink + .01f);
                     hi.setZ(hi.z() + sink + .01f);
                 }
+            }
+            if(f32 const lift = body_create.set_down && body_create.mass_points
+                                    ? lift_onto_floor(*body_create.mass_points, transform)
+                                    : 0.f;
+               lift > 0.f)
+            {
+                transform.getOrigin().setZ(transform.getOrigin().z() + lift);
+                entity_body.world_body->setWorldTransform(transform);
+                lo.setZ(lo.z() + lift);
+                hi.setZ(hi.z() + lift);
             }
             btVector3 const extent = hi - lo;
             f32 const       thin =
