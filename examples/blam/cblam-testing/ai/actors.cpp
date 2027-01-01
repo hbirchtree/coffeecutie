@@ -237,10 +237,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if(actor.scripted || actor.board || actor.dodge_in > 0.f ||
            (actor.target && p.template get<PlayerInfo>(actor.target)))
             return false;
-        if(seen)
-            for(auto const& [_, visible] : seen->visible)
-                if(visible)
-                    return false;
+        if(seen && seen->visible.any(std::identity{}))
+            return false;
         f32 const reach = actor.dormant ? wake_within : dormant_beyond;
         for(auto const& spot : m_player_spots)
             if(glm::distance(spot, model.position) < reach)

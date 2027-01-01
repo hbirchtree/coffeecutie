@@ -397,12 +397,13 @@ struct ResourceLoader
             auto [model, vis] = ent.components();
             if(model.lod_built == 0)
                 continue;
-            for(auto const& [view, lod] : vis.lod)
-                if(lod < 5 && !((model.lod_built >> lod) & 1))
-                {
+            u8 const built = model.lod_built;
+            vis.lod.any([&](u8 lod) {
+                bool const missing = lod < 5 && !((built >> lod) & 1);
+                if(missing)
                     out.emplace_back(ent.id(), lod);
-                    break;
-                }
+                return missing;
+            });
         }
         return out;
     }

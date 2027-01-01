@@ -9,7 +9,9 @@
 #include <blam/volta/blam_antr.h>
 #include <blam/volta/blam_collision.h>
 #include <blam/volta/blam_scenario.h>
+#include <array>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <coffee/core/input/standard_input_handlers.h>
@@ -101,16 +103,51 @@ struct Visibility
     // Only player 1 and 2 have a mirror as per the old campaign limitations
     using viewport_id = std::pair<u32, bool>;
 
-    std::map<viewport_id, bool> visible{};
+    /* A value for some of the viewports, of four seats and their mirrors */
+    template<typename T>
+    struct per_viewport
+    {
+        T const* find(viewport_id const& id) const
+        {
+            u32 const at = place(id);
+            return at < values.size() && known >> at & 1 ? &values[at] : nullptr;
+        }
+        T& operator[](viewport_id const& id)
+        {
+            u32 const at = place(id);
+            if(at >= values.size())
+                Throw(std::out_of_range("no such viewport"));
+            known |= 1 << at;
+            return values[at];
+        }
+        bool any(auto&& pred) const
+        {
+            for(u32 i = 0; i < values.size(); i++)
+                if(known >> i & 1 && pred(values[i]))
+                    return true;
+            return false;
+        }
+
+        std::array<T, 8> values{};
+        u8               known{0}; /*!< Bit per value */
+
+      private:
+        static u32 place(viewport_id const& id)
+        {
+            return id.first * 2 + id.second;
+        }
+    };
+
+    per_viewport<bool> visible{};
     // Detail level the occluder picked, per viewport, in mod2_lod order
-    std::map<viewport_id, u8> lod{};
+    per_viewport<u8> lod{};
     // Interior is invariant to viewports
     bool interior{false};
 
     u8 lod_for(u32 player_id = 0, bool mirror = false) const
     {
-        auto it = lod.find(std::make_pair(player_id, mirror));
-        return it == lod.end() ? 0 : it->second;
+        u8 const* picked = lod.find({player_id, mirror});
+        return picked ? *picked : 0;
     }
     // Set for player biped to prevent rendering for self
     std::optional<u32> skip_render_for;
@@ -127,26 +164,18 @@ struct Visibility
         if(skip_render_for.has_value() && !mirror && !show_self)
             if(*skip_render_for == player_id)
                 return false;
-        if(auto vis = visible.find(std::make_pair(player_id, mirror));
-           vis != visible.end())
-            return vis->second;
-        return true;
+        bool const* seen = visible.find({player_id, mirror});
+        return !seen || *seen;
     }
 
     bool visible_any() const
     {
-        if(visible.empty())
-            return true;
-        for(auto const& [id, v] : visible)
-            if(v)
-                return true;
-        return false;
+        return !visible.known || visible.any(std::identity{});
     }
 
     void hide_all()
     {
-        for(auto& [id, v] : visible)
-            v = false;
+        visible.values.fill(false);
     }
 
     void set_visibility(bool visible, u32 player_id = 0, bool mirror = false)
