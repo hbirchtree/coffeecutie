@@ -1089,11 +1089,14 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     }
 
     /* The column list's last own row, which provider rows follow and look
-     * like: its last "op_" child, else its last child */
+     * like: its last "op_" child, else its last child but a button bar */
     u16 template_row(UIElementItem const& host)
     {
         for(size_t i = host.children.size(); i-- > 0;)
             if(auto const* item = find_item(host.children[i]); item && item->tag_name.starts_with("op_"))
+                return static_cast<u16>(i);
+        for(size_t i = host.children.size(); i-- > 0;)
+            if(auto const* item = find_item(host.children[i]); item && !item->tag_name.ends_with("button_bar"))
                 return static_cast<u16>(i);
         return static_cast<u16>(host.children.size() - 1);
     }
