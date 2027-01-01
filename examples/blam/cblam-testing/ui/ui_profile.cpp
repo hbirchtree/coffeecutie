@@ -489,8 +489,30 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto params = [](compo::EntityContainer& e) -> RenderingParameters& {
         return e.subsystem_cast<RenderingParameters>();
     };
+    /* Off, or the size of a cascade's tile */
     auto shadows = [&] {
-        return toggle(u"SHADOWS", [params](compo::EntityContainer& e) -> bool& { return params(e).shadows; });
+        static constexpr std::array<libc_types::u32, 3> sizes{1024, 2048, 4096};
+        return row_t{
+            .label  = u"SHADOWS",
+            .values = {u"OFF", u"LOW", u"MEDIUM", u"HIGH"},
+            .get    = [&e, params] {
+                auto const& p = params(e);
+                if(!p.shadows)
+                    return u16(0);
+                u16 best = 0;
+                for(u16 i = 1; i < sizes.size(); i++)
+                    if(std::abs(static_cast<i32>(sizes[i]) - static_cast<i32>(p.shadow_resolution)) <
+                       std::abs(static_cast<i32>(sizes[best]) - static_cast<i32>(p.shadow_resolution)))
+                        best = i;
+                return static_cast<u16>(best + 1);
+            },
+            .set = [&e, params](u16 value) {
+                params(e).shadows = value > 0;
+                if(value > 0)
+                    params(e).shadow_resolution = sizes.at(std::min<size_t>(value - 1, sizes.size() - 1));
+                save_settings(e);
+            },
+        };
     };
     /* A setting the GPU cannot run shows as such and does not change */
     auto unavailable = [](std::u16string label) {
@@ -845,10 +867,12 @@ void alloc_profile_provider(compo::EntityContainer& e)
         };
     };
 
-    auto graphics = [&](row_t more) {
+    auto graphics = [&](std::optional<row_t> more) {
         if(legacy)
             return std::vector<row_t>{enhanced(), resolution(), auto_quality(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
-        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), bloom(), std::move(more), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), bloom(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+        if(more)
+            rows.insert(rows.begin() + 6, std::move(*more));
         if constexpr(compile_info::platform::is_android)
             rows.push_back(hdr());
         rows.push_back(legacy_renderer());
@@ -873,7 +897,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
             };
         };
         std::vector<row_t> pages;
-        pages.push_back(page("graphics", u"GRAPHICS", graphics(enhancements_page("enhancements", screen, "advanced_controls_menu"))));
+        pages.push_back(page("graphics", u"GRAPHICS", graphics(std::nullopt)));
+        if(!legacy)
+            pages.push_back(page("enhancements", u"ENHANCEMENTS", enhancements()));
         pages.push_back(page("audio", u"AUDIO", {output(), bass(), treble(), cut_dialogue()}));
         std::vector<row_t> network{gateway()};
         if constexpr(NetworkConfig::direct_capable)
@@ -886,7 +912,11 @@ void alloc_profile_provider(compo::EntityContainer& e)
      * have nothing behind them */
     static constexpr std::string_view video_screen =
         "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\video_settings\\video_settings_screen";
-    data.bind_extra_rows("video_options_menu", graphics(enhancements_page("video_enhancements", video_screen, "video_options_menu")), true);
+    data.bind_extra_rows("video_options_menu", graphics(std::nullopt), true);
+    /* PC/CE: beside video settings, on that screen's layout */
+    if constexpr(!std::is_same_v<halo_version, blam::xbox_version_t>)
+        if(!legacy)
+            data.bind_extra_rows("profile_edit_select_list", {enhancements_page("video_enhancements", video_screen, "video_options_menu")});
     /* The edited profile's, like the map's own control rows */
     auto crouch = [&profile] {
         return row_t{

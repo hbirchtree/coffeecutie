@@ -133,6 +133,7 @@ void save_settings(compo::EntityContainer& e)
     if(!graphics.is_object())
         graphics = json::object();
     graphics["shadows"]       = rp.shadows;
+    graphics["shadowResolution"] = rp.shadow_resolution;
     graphics["ssao"]          = rp.ssao;
     graphics["ssr"]           = rp.ssr;
     graphics["renderScale"]   = rp.render_scale;
@@ -246,6 +247,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         config["graphics"] = {
             {"debugMeshes", render_params.debug_markers},
             {"shadows", render_params.shadows},
+            {"shadowResolution", render_params.shadow_resolution},
             {"ssao", render_params.ssao},
             {"ssr", render_params.ssr},
             {"renderScale", render_params.render_scale},
@@ -323,6 +325,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
                 render_params.debug_markers = graphics["debugMeshes"];
             }
             render_params.shadows   = graphics.value("shadows", render_params.shadows);
+            render_params.shadow_resolution = std::clamp<u32>(graphics.value("shadowResolution", render_params.shadow_resolution), 256, 4096);
             render_params.ssao      = graphics.value("ssao", render_params.ssao);
             render_params.ssr       = graphics.value("ssr", render_params.ssr);
             render_params.render_scale = std::clamp(graphics.value("renderScale", render_params.render_scale), .3f, 1.f);
