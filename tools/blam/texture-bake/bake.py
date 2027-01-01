@@ -14,6 +14,10 @@ Reads the maps through VoltaInfo. Kinds of image, each optional per bitmap:
           (sheen, log2 sheen power / 7), (wrap, unused)
   mask    model shaders whose "surface" asks for one: R = flesh, G = thin
           flesh that lets light through
+  relief  model shaders: heights for tessellated models, made as "shapes" in
+          materials.json says for the first pattern that fits.
+          R = height over relief_max, 128 at the surface, G = how much the
+          model is rounded, the same all over
 
 Per-bitmap overrides come from a JSON file (see materials.json), keyed by tag
 path or a * wildcard. All images of one kind are the same size, base level only:
@@ -43,6 +47,8 @@ KIND_HEIGHT = 1
 KIND_NORMAL = 2
 KIND_SURFACE = 3
 KIND_MASK = 4
+KIND_RELIEF = 5
+RELIEF_MAX = 0.04  # height at either end, in widths of the texture: TexturePack::relief_max
 # Self-illumination in the multipurpose map, the same on every version
 GLOW_CHANNEL = 1
 REFLECT_CHANNEL = {"xbox": 0}  # blue elsewhere
@@ -591,6 +597,207 @@ def scuffs(rgba, cfg, size):
     return -np.stack([np.gradient(h, axis=1), np.gradient(h, axis=0)], -1) * size * paint
 
 
+def seam_mask(rgba, cfg):
+    """1 in thin dark lines that run on for a while, not in grime or painted
+    shading"""
+    lum = blur(rgba[..., :3].mean(-1), 0.5)
+    reach = cfg.get("reach", 2)
+    img = Image.fromarray((np.clip(lum, 0, 1) * 255 + 0.5).astype(np.uint8))
+    around = img.filter(ImageFilter.MaxFilter(2 * reach + 1)).filter(ImageFilter.MinFilter(2 * reach + 1))
+    around = np.asarray(around, np.float32) / 255
+    dip = np.maximum(around - lum, 0) / (around + 0.05)
+    v, u = np.mgrid[0:dip.shape[0], 0:dip.shape[1]]
+    run = cfg.get("run", 10)
+    line = np.zeros_like(dip)
+    for angle in np.arange(24) * np.pi / 12:
+        # One way only, so that a line counts up to its end
+        ahead = sum(sampled(dip, v + np.sin(angle) * t, u + np.cos(angle) * t) for t in range(run + 1))
+        line = np.maximum(line, ahead / (run + 1))
+    seam = blur(step(*cfg.get("contrast", [0.08, 0.25]), 1.3 * np.minimum(line, dip)), 0.7)
+    if "outside" in cfg:
+        seam = seam * (1 - resized(covers(cfg["outside"], 512), seam.shape))
+    return seam
+
+
+def seam_normals(rgba, cfg, size):
+    """Panels are flat: slopes only into their seams"""
+    seam = seam_mask(rgba, cfg)
+    slope = cfg.get("slope", 0.8)
+    return np.stack([resized(np.gradient(seam, axis=a) * slope, (size, size)) for a in (1, 0)], -1)
+
+
+def ridges(rgba, cfg, size):
+    """Straight along u, where rows are brighter than those around them"""
+    rows = resized(rgba[..., :3].mean(-1), (size, size)).mean(1, keepdims=True).repeat(size, 1)
+    smooth, around = (blur(rows, cfg[k] * size) for k in ("smooth", "reach"))
+    v = (np.arange(size)[:, None] + 0.5) / size
+    on = step(*cfg["contrast"], (smooth - around) / (around + 0.03))
+    return on * step(cfg["rim"], cfg["rim"] + 0.04, np.minimum(v, 1 - v)) * cfg["height"]
+
+
+def covers(areas, size):
+    """1 inside of any of the areas, each u0, v0, u1, v1 or an outline of u, v pairs"""
+    img = Image.new("L", (size, size))
+    for area in areas:
+        if np.ndim(area) == 1:
+            u0, v0, u1, v1 = area
+            area = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        ImageDraw.Draw(img).polygon([(u * size, v * size) for u, v in area], fill=255)
+    return np.asarray(img, np.float32) / 255
+
+
+def wide_blur(img, radius):
+    """blur() at a lower resolution, where nobody can tell"""
+    by = max(int(radius // 3), 1)
+    small = np.asarray(Image.fromarray(img.astype(np.float32)).resize((img.shape[1] // by, img.shape[0] // by), Image.BOX))
+    return resized(blur(small, radius / by), img.shape)
+
+
+def creased(lines, width, size):
+    """1 along lines through the given points, fading towards their ends and
+    `width` to either side"""
+    v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
+    out = np.zeros((size, size), np.float32)
+    for line in lines:
+        # Smooth between the points
+        path = np.array(line, float)
+        for _ in range(2):
+            path = np.stack([np.interp(np.linspace(0, len(path) - 1, 2 * len(path)), np.arange(len(path)), path[:, i]) for i in (0, 1)], -1)
+            path[1:-1] = (path[:-2] + 2 * path[1:-1] + path[2:]) / 4
+        steps = np.linspace(0, len(path) - 1, 160)
+        x, y = (np.interp(steps, np.arange(len(path)), path[:, i]) for i in (0, 1))
+        for px, py, t in zip(x, y, np.linspace(0, 1, 160)):
+            fade = min(1, 5 * min(t, 1 - t) + 0.1)
+            out = np.maximum(out, fade * np.exp(-((u - px) ** 2 + (v - py) ** 2) / width ** 2))
+    return out
+
+
+def carved(rgba, cfg, size):
+    """How deep each spot is cut into the surface, in widths of the texture.
+    Each of "cuts" takes what is darker ("dark") or lighter ("light") than its
+    surroundings, all but the light tops ("tops"), what is darker than a set
+    level ("below"), what has a "hue", or all of the areas it is "within", but for
+    those it is "outside" of. "edge" is how soft its edges are. "ramp" is from
+    where to where it gets as deep as that, as
+    u0, v0, u1, v1. "folds" add to that: they follow the shading, what is lit
+    out of the surface and what is dark into it, as deep as "depth" where it
+    differs by "contrast". A "dome" is an area raised by "depth" in its middle.
+    A "band" is an area raised by "depth", or what has a "hue" within it. "creases" are lines drawn by hand, "width" to either side. Radii are in 256ths"""
+    deep = np.zeros((size, size), np.float32)
+    scale = size / 256
+    lum = resized(rgba[..., :3].mean(-1), (size, size))
+    # The blank between pieces is no surrounding of theirs
+    blank = background(rgba, cfg) if cfg.get("islands", True) else np.zeros(rgba.shape[:2], bool)
+    solid = 1 - resized(blank.astype(np.float32), (size, size))
+    folds = np.zeros_like(deep)
+    cuts = [(cut, False) for cut in cfg.get("cuts", [])]
+    for cut, fold in cuts + [(cut, True) for cut in cfg.get("folds", [])]:
+        smooth = blur(lum, cut.get("smooth", 0.5) * scale)
+        reach = cut.get("reach", 10) * scale
+        around = wide_blur(lum * solid, reach) / np.maximum(wide_blur(solid, reach), 1e-3)
+        apart = (smooth - around) / (around + 0.03)
+        on = np.ones_like(deep)
+        if "dark" in cut:
+            on = step(*cut["dark"], -apart)
+        if "light" in cut:
+            on = step(*cut["light"], apart)
+        if "tops" in cut:
+            on = 1 - step(*cut["tops"], apart)
+        if "hue" in cut:
+            on = on * hue_mask(rgba, size, cut)[..., 0] / 255.0
+        if "band" in cut or (fold and "hue" in cut):
+            # Rounded across: its edges blurred as far as "edge" says
+            area = covers(cut["band"], size) if "band" in cut else np.ones_like(deep)
+            if "hue" in cut:
+                area = area * hue_mask(rgba, size, cut)[..., 0] / 255.0
+            band = blur(area, cut.get("edge", 0.0) * scale)
+            on = -band / max(band.max(), 1e-3)
+        elif "creases" in cut:
+            on = creased(cut["creases"], cut["width"] / 256, size)
+        elif "dome" in cut:
+            u0, v0, u1, v1 = cut["dome"]
+            v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
+            on = -np.clip(1 - ((2 * u - u0 - u1) / (u1 - u0)) ** 2, 0, 1) * np.clip(1 - ((2 * v - v0 - v1) / (v1 - v0)) ** 2, 0, 1)
+        elif fold:
+            # What is near black is no deeper for its noise
+            on = np.tanh((around - smooth) / (around + 0.1) / cut["contrast"])
+        if "below" in cut:
+            on = on * (1 - step(*cut["below"], smooth))
+        if "within" in cut:
+            inside = covers(cut["within"], size)
+            on = on * (blur(inside, 2 * scale) if fold else inside)
+        if "outside" in cut:
+            on = on * (1 - covers(cut["outside"], size))
+        if "ramp" in cut:
+            u0, v0, u1, v1 = cut["ramp"]
+            v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
+            on = on * np.clip(((u - u0) * (u1 - u0) + (v - v0) * (v1 - v0)) / np.hypot(u1 - u0, v1 - v0) ** 2, 0, 1)
+        # Up to the rim of the piece, whose blank side must not pull it back up
+        near = blur(solid, scale)
+        on = np.where(solid > 0.5, on, blur(on * solid, scale) / np.maximum(near, 1e-3) * (near > 0.02))
+        if fold:
+            folds += blur(on, 0.4 * scale) * cut["depth"]
+        else:
+            deep = np.maximum(deep, blur(on, cut.get("edge", 0.4) * scale) * cut["depth"])
+    if cfg.get("seams"):
+        seam = resized(seam_mask(rgba, cfg), (size, size))
+        if "seams_within" in cfg:
+            seam = seam * covers(cfg["seams_within"], size)
+        deep = np.maximum(deep, seam * cfg["seams"])
+    deep = deep + folds
+    if "flat" in cfg:
+        deep = deep * (1 - covers(cfg["flat"], size))
+    return deep
+
+
+def carved_normals(deep, lit):
+    """The slopes of what is cut in, no steeper than light can show"""
+    xy = np.stack([np.gradient(deep, axis=a) for a in (1, 0)], -1) * deep.shape[0] * lit
+    return xy / np.sqrt(1 + (xy ** 2).sum(-1, keepdims=True))
+
+
+def with_eyes(h, eyes):
+    """Balls in place of whatever the paint of an eye made: a pupil is no hole.
+    One of strength 0 is left as its model has it"""
+    v, u = (np.mgrid[0:h.shape[0], 0:h.shape[1]] + 0.5) / h.shape[0]
+    for cu, cv, ru, rv, *strength in eyes:
+        d = np.hypot((u - cu) / ru, (v - cv) / rv)
+        ball = 0.35 * min(ru, rv, 0.03) * (strength or [1])[0] * np.maximum(1 - d ** 2, 0)
+        h = h + (ball - h) * step(1.6, 1.1, d)
+    return h
+
+
+def shaped(rgba, rg, deep, cfg, size):
+    """Height for tessellation, in widths of the texture. The surface is the
+    highest there is of made things: parts are cut `deep` into it, see carved(),
+    and "ridges" run along u. "soft" follows the normals, more in than out.
+    "sharpen" gives back what shrinking to `size` blurs away, by "amount" in
+    the areas it is within"""
+    h = -resized(deep, (size, size))
+    for area in cfg.get("sharpen", []):
+        inside = blur(covers(area["within"], size), 1.0)
+        h += area["amount"] * (h - blur(h, 1.0)) * inside
+    if "ridges" in cfg:
+        h += ridges(rgba, cfg["ridges"], size)
+    if cfg.get("soft"):
+        n = np.concatenate([rg.astype(np.float32) / 255, np.ones(rg.shape[:2] + (1,), np.float32)], -1)
+        xy = n[..., :2] * 2 - 1
+        n[..., 2] = np.sqrt(np.maximum(1 - (xy ** 2).sum(-1), 0.04)) / 2 + 0.5
+        soft = height_from_normals(n, False)
+        # Broad swells are the model's own shape, or drift between texture islands
+        soft = (soft - blur(soft, soft.shape[0] / 48)) / soft.shape[0]
+        soft = np.clip(blur(soft, soft.shape[0] / size / 2), -0.02, 0.02)
+        h += resized(np.where(soft > 0, soft * 0.25, soft), (size, size)) * cfg["soft"]
+    h = with_eyes(h, cfg.get("eyes", []))
+    if "flat" in cfg:
+        # Nothing at all there, the heights taken from the normals included
+        h = h * (1 - blur(covers(cfg["flat"], size), 1.0))
+    out = np.empty((size, size, 2), np.uint8)
+    out[..., 0] = np.clip(np.round(h / RELIEF_MAX * 127), -127, 127) + 128
+    out[..., 1] = round(cfg.get("round", 0.5) * 255)
+    return out
+
+
 def model_triangles(text, base, soso):
     """Triangles of the model's most detailed parts drawn with a base map:
     their corners' positions, and texture coordinates"""
@@ -757,6 +964,13 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         local = np.sqrt(blur((lum - soft) ** 2, rgba.shape[0] // 40)) / np.maximum(soft, 0.1)
         lo, hi = cfg["contrast"]
         xy *= (0.15 + 0.85 * step(lo, hi, resized(local, (h, w))))[..., None]
+    if "seams" in cfg:
+        h, w = size, size
+        v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
+        xy = seam_normals(rgba, cfg["seams"], size)
+    if "ridges" in cfg:
+        slope = -np.gradient(ridges(rgba, cfg["ridges"], h), axis=0) * h * cfg["ridges"]["lit"]
+        xy = xy + np.stack([np.zeros((h, w), np.float32), resized(slope, (h, w))], -1)
     if "hex" in cfg.get("hull", {}):
         # On the paint alone, not what glows in the same colours
         glow = step(0.6, 0.75, resized(blur(rgba[..., :3].max(-1), rgba.shape[0] // 128), (h, w)))
@@ -768,6 +982,7 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
                 ImageDraw.Draw(pieces_on).polygon([(u0 * w, v0 * h) for u0, v0 in outline], fill=255)
             on = on * np.asarray(pieces_on, np.float32) / 255
         xy = xy + hexagons(cfg["hull"]["hex"], h, cfg["hull"]["hex"].get("surface")) * on[..., None]
+    near = np.zeros(rgba.shape[:2], np.float32)
     if cfg.get("islands", True):
         # The rim of each piece is where the paint stops, not an edge of the model
         near = blur(background(rgba, cfg).astype(np.float32), rgba.shape[0] / 128)
@@ -780,23 +995,26 @@ def finish_normals(n, rgba, cfg, size, reflect=None):
         # Their own colours, where the surface's mask covers more than the cords
         skin = hue_mask(rgba, 256, cfg["strands"].get("mask", cfg["surface"]))[..., 0] / 255.0
         xy = strand_normals(xy, rgba, cfg["strands"], resized(skin, (h, w)))
+    if h < size and ("carve" in cfg or "scuffs" in cfg):
+        xy = np.stack([resized(xy[..., i], (size, size)) for i in (0, 1)], -1)
+        h, w = size, size
+        v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
+    if "carve" in cfg:
+        carve = np.stack([resized(cfg["carve"][..., i], (h, w)) for i in (0, 1)], -1)
+        xy = xy + carve * (1 - step(0.02, 0.2, resized(near, (h, w))))[..., None]
     if "scuffs" in cfg:
-        if h < size:
-            xy = np.stack([resized(xy[..., i], (size, size)) for i in (0, 1)], -1)
-            h, w = size, size
-            v, u = (np.mgrid[0:h, 0:w] + 0.5) / size
         xy = xy + scuffs(rgba, cfg["scuffs"], size)
     for u0, v0, u1, v1 in cfg.get("flat", []):
         # A painted edge that is no shape at all
         away = np.hypot(np.maximum(np.maximum(u0 - u, u - u1), 0), np.maximum(np.maximum(v0 - v, v - v1), 0))
         xy *= step(0.0, 0.03, away)[..., None]
-    for cu, cv, ru, rv in cfg.get("eyes", []):
+    for cu, cv, ru, rv, *strength in cfg.get("eyes", []):
         # A ball in its socket: rounded out to the rim, then sloping back up to the face
         du, dv = (u - cu) / ru, (v - cv) / rv
         d = np.maximum(np.hypot(du, dv), 1e-3)
         slope = np.where(d < 1, 0.9 * d, -0.6 * np.clip((1.6 - d) / 0.6, 0, 1)) / d
         inside = step(1.9, 1.5, d)[..., None]
-        xy = xy * (1 - inside) + np.stack([du, dv], -1) * slope[..., None] * inside
+        xy = xy * (1 - inside) + np.stack([du, dv], -1) * slope[..., None] * inside * (strength or [1])[0]
     xy *= cfg.get("strength", 1.0)
     if "border" in cfg:
         # A map whose edges meet elsewhere on the model: flat there, so no seam shows
@@ -821,6 +1039,8 @@ def main():
     ap.add_argument("--mask-size", type=int, default=128)
     ap.add_argument("--only", help="bake just the bitmaps matching this wildcard")
     ap.add_argument("--no-normals", action="store_true")
+    ap.add_argument("--relief-size", type=int, default=256)
+    ap.add_argument("--no-relief", action="store_true")
     ap.add_argument("--deepbump", help="DeepBump's ONNX model (deepbump256.onnx) for model normals")
     ap.add_argument("--out", required=True)
     ap.add_argument("--preview", help="directory for PNGs of each baked image")
@@ -828,6 +1048,7 @@ def main():
 
     overrides = json.load(open(args.materials)) if args.materials else {}
     defaults = overrides.pop("defaults", {})
+    shapes = list(overrides.pop("shapes", {}).items())
     cone_max = CONE_RADIUS / args.height_size
     deepbump = DeepBump(args.deepbump) if args.deepbump and not args.no_normals else None
 
@@ -928,10 +1149,21 @@ def main():
         cfg = {**defaults.get("model", {}), **override(tag)}
         if cfg.get("skip"):
             continue
+        shape = next((c for pattern, c in shapes if fnmatch.fnmatchcase(tag, pattern)), {})
+        if "ridges" in shape:
+            cfg["ridges"] = shape["ridges"]
         rgba = dump_bitmap(args.volta, map_path, args.halo_version, tag)
         if rgba is None:
             print(f"  skipped {tag}: no pixels", file=sys.stderr)
             continue
+        # Cut-outs are flat cards
+        solid = not cfg.get("cutout") and not cfg.get("detail_map")
+        if solid:
+            deep = carved(rgba, shape, args.normal_size)
+            if "cuts" in shape or "folds" in shape:
+                cfg["carve"] = carved_normals(deep, shape.get("lit", 0.5))
+            if "eyes" in shape:
+                cfg["eyes"] = shape["eyes"]
         pixels = dump_bitmap(args.volta, map_path, args.halo_version, multi) if multi and "mirror" in cfg else None
         reflect = None if pixels is None else pixels[..., REFLECT_CHANNEL.get(args.halo_version, 2)]
         hexes = cfg.get("hull", {}).get("hex", {})
@@ -949,6 +1181,9 @@ def main():
         entries.setdefault(tag, []).append((KIND_NORMAL, rg))
         print(f"  normal  {'deepbump' if deepbump else 'brightness':10} {tag}")
         preview(tag, "_normal", np.concatenate([rg, np.full(rg.shape[:2] + (1,), 255, np.uint8)], -1))
+        if solid and not args.no_relief:
+            entries[tag].append((KIND_RELIEF, shaped(rgba, rg, deep, shape, args.relief_size)))
+            preview(tag, "_relief", entries[tag][-1][1][..., 0])
         if "surface" in cfg:
             entries[tag].append((KIND_SURFACE, surface_params(cfg["surface"])))
             mask = cfg["surface"].get("mask")

@@ -113,6 +113,7 @@ struct ModelCache
     gfx::api*                   allocator;
 
     Bytes vert_buffer, element_buffer;
+    Bytes weld_buffer; /*!< model_weld::vertex_t beside each vertex; empty without tessellation */
     u32   vert_ptr, element_ptr;
     /*! Called before a miss writes into the buffers: the loader maps them
      *  only then, as a map waits for the GPU to be done drawing from them */

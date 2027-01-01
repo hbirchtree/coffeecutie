@@ -215,7 +215,9 @@ struct program_t
                 stage == stage_t::Vertex     ? "vertex"
                 : stage == stage_t::Fragment ? "fragment"
                 : stage == stage_t::Compute  ? "compute"
-                                             : "other",
+                : stage == stage_t::TessControl ? "tessellation control"
+                : stage == stage_t::TessEval    ? "tessellation evaluation"
+                                                : "other",
                 shader->m_data.size() / 1024);
         return out;
     }

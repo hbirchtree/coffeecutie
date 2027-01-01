@@ -2,6 +2,7 @@
 #include "ui/chat_input.h"
 #include "game/game_mode.h"
 #include "caching/resource_creation.h"
+#include "caching/model_weld.h"
 #include "game/film.h"
 #include "game/save_state.h"
 
@@ -132,6 +133,7 @@ void save_settings(compo::EntityContainer& e)
     if(!graphics.is_object())
         graphics = json::object();
     graphics["shadows"]       = rp.shadows;
+    graphics["shadowResolution"] = rp.shadow_resolution;
     graphics["ssao"]          = rp.ssao;
     graphics["ssr"]           = rp.ssr;
     graphics["renderScale"]   = rp.render_scale;
@@ -143,6 +145,14 @@ void save_settings(compo::EntityContainer& e)
     graphics["particles"]     = rp.particle_density;
     graphics["bumpMaps"]      = rp.bump_maps;
     graphics["firstPersonLegs"] = rp.first_person_legs;
+    graphics["parallax"] = rp.parallax;
+    graphics["modelNormals"] = rp.model_normals;
+    graphics["tessellation"] = rp.tessellation;
+    graphics["modelRelief"] = rp.model_relief;
+    graphics["skin"] = rp.skin;
+    graphics["lushPlants"] = rp.lush_plants;
+    graphics["grass"] = rp.grass;
+    graphics["wind"] = rp.wind;
     graphics["modelDetail"]   = rp.lod_scale;
     graphics["textureDetail"] = rp.tex_res;
     graphics["hdr"]           = rp.hdr;
@@ -237,6 +247,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
         config["graphics"] = {
             {"debugMeshes", render_params.debug_markers},
             {"shadows", render_params.shadows},
+            {"shadowResolution", render_params.shadow_resolution},
             {"ssao", render_params.ssao},
             {"ssr", render_params.ssr},
             {"renderScale", render_params.render_scale},
@@ -248,6 +259,14 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"particles", render_params.particle_density},
             {"bumpMaps", render_params.bump_maps},
             {"firstPersonLegs", render_params.first_person_legs},
+            {"parallax", render_params.parallax},
+            {"modelNormals", render_params.model_normals},
+            {"tessellation", render_params.tessellation},
+            {"modelRelief", render_params.model_relief},
+            {"skin", render_params.skin},
+            {"lushPlants", render_params.lush_plants},
+            {"grass", render_params.grass},
+            {"wind", render_params.wind},
             {"modelDetail", render_params.lod_scale},
             {"textureDetail", render_params.tex_res},
             {"hdr", render_params.hdr},
@@ -306,6 +325,7 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
                 render_params.debug_markers = graphics["debugMeshes"];
             }
             render_params.shadows   = graphics.value("shadows", render_params.shadows);
+            render_params.shadow_resolution = std::clamp<u32>(graphics.value("shadowResolution", render_params.shadow_resolution), 256, 4096);
             render_params.ssao      = graphics.value("ssao", render_params.ssao);
             render_params.ssr       = graphics.value("ssr", render_params.ssr);
             render_params.render_scale = std::clamp(graphics.value("renderScale", render_params.render_scale), .3f, 1.f);
@@ -317,6 +337,14 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.particle_density = std::clamp(graphics.value("particles", render_params.particle_density), .1f, 1.f);
             render_params.bump_maps = graphics.value("bumpMaps", render_params.bump_maps);
             render_params.first_person_legs = graphics.value("firstPersonLegs", render_params.first_person_legs);
+            render_params.parallax = graphics.value("parallax", render_params.parallax);
+            render_params.model_normals = graphics.value("modelNormals", render_params.model_normals);
+            render_params.tessellation = graphics.value("tessellation", render_params.tessellation);
+            render_params.model_relief = graphics.value("modelRelief", render_params.model_relief);
+            render_params.skin = graphics.value("skin", render_params.skin);
+            render_params.lush_plants = graphics.value("lushPlants", render_params.lush_plants);
+            render_params.grass = graphics.value("grass", render_params.grass);
+            render_params.wind = std::clamp(graphics.value("wind", render_params.wind), 0.f, 3.f);
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
             render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
             render_params.hdr       = graphics.value("hdr", render_params.hdr);
@@ -659,6 +687,16 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
                      set_val("bump_maps", rp.bump_maps);
                      set_val("parallax", rp.parallax);
                      set_val("model_normals", rp.model_normals);
+                     set_val("wind", rp.wind);
+                     set_val("grass", rp.grass);
+                     set_val("grass_distance", rp.grass_distance);
+                     set_val("grass_density", rp.grass_density);
+                     set_val("grass_height", rp.grass_height);
+                     set_val("lush_plants", rp.lush_plants);
+                     set_val("tessellation", rp.tessellation);
+                     set_val("model_relief", rp.model_relief);
+                     set_val("tessellation_edge", rp.tessellation_edge);
+                     set_val("tessellation_size", rp.tessellation_size);
                      set_val("skin", rp.skin);
                      for(auto i : stl_types::range<size_t>(4))
                      {
@@ -1595,6 +1633,14 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
     resources.model_index = api.alloc_buffer(gfx::buffers::element, access);
     resources.model_index->alloc();
     resources.model_index->commit(budget.mesh_elements);
+    if(tessellates(api))
+    {
+        constexpr size_t vertex_size = sizeof(blam::vert::mod2_vertex<std::conditional_t<
+            std::is_same_v<halo_version, blam::xbox_version_t>, blam::vert::compressed, blam::vert::uncompressed>>);
+        resources.model_weld = api.alloc_buffer(gfx::buffers::vertex, access);
+        resources.model_weld->alloc();
+        resources.model_weld->commit(budget.mesh_buffer / vertex_size * sizeof(model_weld::vertex_t));
+    }
 
     const u32 per_frame_bufs =
         compile_info::platform::is_emscripten || api.workarounds().buffer.lowmem ? 1 : 3;
@@ -1802,6 +1848,26 @@ void create_resources(compo::EntityContainer& e, rq::runtime_queue* background_w
         mod2_array.add(node_wt_attr);
     }
 
+    if(resources.model_weld)
+    {
+        using weld_t = model_weld::vertex_t;
+        for(u32 i : {0u, 1u})
+        {
+            gfx::vertex_attribute weld;
+            weld.index = 7 + i;
+            weld.value = {
+                .offset = i == 0 ? offsetof(weld_t, normal) : offsetof(weld_t, relief),
+                .stride = sizeof(weld_t),
+                .count  = 4u,
+                .type   = i == 0 ? semantic::type_t::i8 : semantic::type_t::u8,
+                .flags  = gfx::vertex_attribute::attribute_flags::packed |
+                         gfx::vertex_attribute::attribute_flags::normalized,
+            };
+            weld.buffer.id = 1;
+            mod2_array.add(weld);
+        }
+        mod2_array.set_buffer(gfx::buffers::vertex, resources.model_weld, 1);
+    }
     mod2_array.set_buffer(gfx::buffers::vertex, resources.model_buf, 0);
     mod2_array.set_buffer(gfx::buffers::element, resources.model_index);
     constexpr std::string_view node_weight_name =
@@ -2114,6 +2180,17 @@ static void create_uber_shaders(gfx::api& api, BlamResources& resources)
     }};
 
     create_shaders(api, std::move(shaders));
+
+    if(resources.model_weld)
+    {
+        std::array<shader_pair_t, 1> tessellated = {{{
+            .vertex_file       = is_xbox ? "scenery_tess_xbox"sv : "scenery_tess"sv,
+            .fragment_file     = scenery_frag_soso,
+            .shader            = resources.model_pipeline_tess,
+            .tessellation_file = "scenery"sv,
+        }}};
+        create_shaders(api, std::move(tessellated));
+    }
 }
 
 static void create_uber_lite_shaders(gfx::api& api, BlamResources& resources)
@@ -2291,6 +2368,8 @@ void set_resource_labels(EntityContainer& e)
         debug.annotate(*resources.model_pipeline_chicago, "mod2_chicago");
     if(resources.model_pipeline_sotr)
         debug.annotate(*resources.model_pipeline_sotr, "mod2_sotr");
+    if(resources.model_pipeline_tess)
+        debug.annotate(*resources.model_pipeline_tess, "mod2_tess");
     if(resources.model_pipeline_soso)
         debug.annotate(*resources.model_pipeline_soso, "mod2_soso");
     if(resources.camo)

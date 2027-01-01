@@ -66,7 +66,15 @@ struct shader_pair_t
     std::string_view                 vertex_file;
     std::string_view                 fragment_file;
     std::shared_ptr<gfx::program_t>& shader;
+    std::string_view                 tessellation_file{}; /*!< .tesc and .tese between the two */
 };
+
+/*! Models can be drawn as patches: the full shaders, and a unit for the
+ *  height maps past the others' */
+inline bool tessellates(gfx::api& api)
+{
+    return api.feature_info().draw.tessellation && api.limits().textures.fragment_units >= 24;
+}
 
 /* Without hardware BCn, BC1-3 are decoded into the RGBA8 bucket and the
  * uber shader drops its four BC samplers */

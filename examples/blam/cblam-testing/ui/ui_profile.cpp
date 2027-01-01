@@ -489,8 +489,30 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto params = [](compo::EntityContainer& e) -> RenderingParameters& {
         return e.subsystem_cast<RenderingParameters>();
     };
+    /* Off, or the size of a cascade's tile */
     auto shadows = [&] {
-        return toggle(u"SHADOWS", [params](compo::EntityContainer& e) -> bool& { return params(e).shadows; });
+        static constexpr std::array<libc_types::u32, 3> sizes{1024, 2048, 4096};
+        return row_t{
+            .label  = u"SHADOWS",
+            .values = {u"OFF", u"LOW", u"MEDIUM", u"HIGH"},
+            .get    = [&e, params] {
+                auto const& p = params(e);
+                if(!p.shadows)
+                    return u16(0);
+                u16 best = 0;
+                for(u16 i = 1; i < sizes.size(); i++)
+                    if(std::abs(static_cast<i32>(sizes[i]) - static_cast<i32>(p.shadow_resolution)) <
+                       std::abs(static_cast<i32>(sizes[best]) - static_cast<i32>(p.shadow_resolution)))
+                        best = i;
+                return static_cast<u16>(best + 1);
+            },
+            .set = [&e, params](u16 value) {
+                params(e).shadows = value > 0;
+                if(value > 0)
+                    params(e).shadow_resolution = sizes.at(std::min<size_t>(value - 1, sizes.size() - 1));
+                save_settings(e);
+            },
+        };
     };
     /* A setting the GPU cannot run shows as such and does not change */
     auto unavailable = [](std::u16string label) {
@@ -785,10 +807,72 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto bass   = [&] { return tone(u"BASS BOOST", 2.f, &SoundPreferences::bass); };
     auto treble = [&] { return tone(u"TREBLE CUT", -2.f, &SoundPreferences::treble); };
 
-    auto graphics = [&] {
+    /* What the texture pack adds; does nothing without one */
+    auto pack_toggle = [&](std::u16string label, bool RenderingParameters::* field) {
+        return toggle(std::move(label), [params, field](compo::EntityContainer& e) -> bool& { return params(e).*field; });
+    };
+    /* Rounded models, then moved by the pack's height maps as well */
+    auto tessellation = [&] {
+        if(!tessellates(gpu))
+            return unavailable(u"TESSELLATION");
+        return row_t{
+            .label  = u"TESSELLATION",
+            .values = {u"OFF", u"ROUNDED", u"DETAILED"},
+            .get    = [&e, params] {
+                auto const& p = params(e);
+                return static_cast<u16>(!p.tessellation ? 0 : p.model_relief ? 2 : 1);
+            },
+            .set = [&e, params](u16 value) {
+                params(e).tessellation = value > 0;
+                params(e).model_relief = value > 1;
+                save_settings(e);
+            },
+        };
+    };
+    auto wind = [&] {
+        return row_t{
+            .label  = u"WIND",
+            .values = {u"OFF", u"GENTLE", u"FULL"},
+            .get    = [&e, params] { return static_cast<u16>(params(e).wind <= 0.f ? 0 : params(e).wind < .75f ? 1 : 2); },
+            .set    = [&e, params](u16 value) {
+                params(e).wind = std::array{0.f, .5f, 1.f}.at(std::min<u16>(value, 2));
+                save_settings(e);
+            },
+        };
+    };
+    auto enhancements = [&] {
+        return std::vector<row_t>{
+            shadows(),
+            occlusion(),
+            reflections(),
+            bump_maps(),
+            pack_toggle(u"PARALLAX", &RenderingParameters::parallax),
+            pack_toggle(u"MODEL NORMAL MAPS", &RenderingParameters::model_normals),
+            tessellation(),
+            pack_toggle(u"SKIN", &RenderingParameters::skin),
+            pack_toggle(u"FULLER TREES", &RenderingParameters::lush_plants),
+            pack_toggle(u"GRASS", &RenderingParameters::grass),
+            wind(),
+        };
+    };
+    /* Their own page, on the screen of the rows that open it */
+    auto enhancements_page = [&](std::string name, std::string_view screen, std::string list) {
+        data.bind_page(name, {.title = u"ENHANCEMENTS", .screen = std::string(screen), .list = std::move(list), .rows = enhancements()});
+        return row_t{
+            .label  = u"ENHANCEMENTS",
+            .values = {},
+            .get    = [] { return u16(0); },
+            .set    = [](u16) {},
+            .page   = std::move(name),
+        };
+    };
+
+    auto graphics = [&](std::optional<row_t> more) {
         if(legacy)
             return std::vector<row_t>{enhanced(), resolution(), auto_quality(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
-        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), bloom(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), bloom(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+        if(more)
+            rows.insert(rows.begin() + 6, std::move(*more));
         if constexpr(compile_info::platform::is_android)
             rows.push_back(hdr());
         rows.push_back(legacy_renderer());
@@ -813,7 +897,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
             };
         };
         std::vector<row_t> pages;
-        pages.push_back(page("graphics", u"GRAPHICS", graphics()));
+        pages.push_back(page("graphics", u"GRAPHICS", graphics(std::nullopt)));
+        if(!legacy)
+            pages.push_back(page("enhancements", u"ENHANCEMENTS", enhancements()));
         pages.push_back(page("audio", u"AUDIO", {output(), bass(), treble(), cut_dialogue()}));
         std::vector<row_t> network{gateway()};
         if constexpr(NetworkConfig::direct_capable)
@@ -824,7 +910,13 @@ void alloc_profile_provider(compo::EntityContainer& e)
 
     /* PC/CE: our own rows in place of its video screen's, most of which
      * have nothing behind them */
-    data.bind_extra_rows("video_options_menu", graphics(), true);
+    static constexpr std::string_view video_screen =
+        "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\video_settings\\video_settings_screen";
+    data.bind_extra_rows("video_options_menu", graphics(std::nullopt), true);
+    /* PC/CE: beside video settings, on that screen's layout */
+    if constexpr(!std::is_same_v<halo_version, blam::xbox_version_t>)
+        if(!legacy)
+            data.bind_extra_rows("profile_edit_select_list", {enhancements_page("video_enhancements", video_screen, "video_options_menu")});
     /* The edited profile's, like the map's own control rows */
     auto crouch = [&profile] {
         return row_t{

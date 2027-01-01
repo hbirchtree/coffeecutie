@@ -233,6 +233,10 @@ struct SubModel
     generation_idx_t model;
     /* Detail levels this part is drawn for, bit per mod2_lod */
     u8 lod_mask{0x1F};
+    /*! ModelItem's texture_width */
+    f32 texture_width{0.f};
+    /*! ModelItem's lush_count */
+    u32 lush_count{0};
     /* An overlay drawn only while this object function output is on */
     libc_types::i8 gate{-1};
 
@@ -251,13 +255,15 @@ struct SubModel
         state.draw.call = {
             .indexed   = true,
             .instanced = true,
-            .mode      = gfx::drawing::primitive::triangle_strip,
+            .mode      = gfx::drawing::primitive::triangle,
         };
         state.draw.data = {
             model_.draw,
         };
-        model  = model_idx;
-        shader = model_.shader;
+        model         = model_idx;
+        shader        = model_.shader;
+        texture_width = model_.texture_width;
+        lush_count    = model_.lush_count;
     }
 };
 

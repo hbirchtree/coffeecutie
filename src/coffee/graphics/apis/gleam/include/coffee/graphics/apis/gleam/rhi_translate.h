@@ -542,6 +542,12 @@ inline group::shader_type to(typing::graphics::ShaderStage stage)
     case stage_t::Compute:
         return group::shader_type::compute_shader;
 #endif
+#if GLEAM_MAX_VERSION >= 0x400 || GLEAM_MAX_VERSION_ES >= 0x320
+    case stage_t::TessControl:
+        return group::shader_type::tess_control_shader;
+    case stage_t::TessEval:
+        return group::shader_type::tess_evaluation_shader;
+#endif
     default:
         Throw(undefined_behavior("unhandled shader type"));
     }
@@ -562,6 +568,12 @@ inline group::use_program_stage_mask to(typing::graphics::ShaderStage stage)
         return stage_mask::fragment_shader_bit;
     case stage_t::Compute:
         return stage_mask::compute_shader_bit;
+#if GLEAM_MAX_VERSION >= 0x430 || GLEAM_MAX_VERSION_ES >= 0x320
+    case stage_t::TessControl:
+        return stage_mask::tess_control_shader_bit;
+    case stage_t::TessEval:
+        return stage_mask::tess_evaluation_shader_bit;
+#endif
     default:
         Throw(undefined_behavior("unhandled shader stage"));
     }
@@ -595,6 +607,11 @@ inline group::primitive_type to(drawing::primitive primitive)
         default:
             return group::primitive_type::triangles;
         }
+#if GLEAM_MAX_VERSION >= 0x400 || GLEAM_MAX_VERSION_ES >= 0x320
+    case drawing::primitive::patch:
+        /* GL_PATCH_VERTICES starts out at 3, and nothing changes it */
+        return group::primitive_type::patches;
+#endif
     default:
         Throw(undefined_behavior("invalid primitive type"));
     }

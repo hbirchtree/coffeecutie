@@ -29,6 +29,10 @@ typing::graphics::ShaderStage from_stage_string(
         return Stage::Fragment;
     if(stage == "tess")
         return Stage::TessControl | Stage::TessEval;
+    if(stage == "tesc")
+        return Stage::TessControl;
+    if(stage == "tese")
+        return Stage::TessEval;
     if(stage == "comp")
         return Stage::Compute;
     throw std::runtime_error("invalid stage specified: " + stage);
@@ -41,8 +45,10 @@ std::string to_stage_string(typing::graphics::ShaderStage stage)
         return "vert";
     if(stage == Stage::Fragment)
         return "frag";
-    if(stage == Stage::TessControl || stage == Stage::TessEval)
-        return "tess";
+    if(stage == Stage::TessControl)
+        return "tesc";
+    if(stage == Stage::TessEval)
+        return "tese";
     if(stage == Stage::Compute)
         return "comp";
     throw std::runtime_error("invalid stage specified");

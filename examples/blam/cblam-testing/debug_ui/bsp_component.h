@@ -96,6 +96,15 @@ struct BlamBspWidget
                     ImGui::Text("Texture pack");
                     ImGui::Checkbox("Parallax", &rendering->parallax);
                     ImGui::Checkbox("Model normal maps", &rendering->model_normals);
+                    ImGui::Checkbox("Lush plants", &rendering->lush_plants);
+                    ImGui::Checkbox("Grass blades", &rendering->grass);
+                    ImGui::SliderFloat("Grass distance", &rendering->grass_distance, 2.f, 16.f);
+                    ImGui::SliderFloat("Grass density", &rendering->grass_density, .1f, 1.f);
+                    ImGui::SliderFloat("Grass height", &rendering->grass_height, .02f, .3f);
+                    ImGui::SliderFloat("Wind", &rendering->wind, 0.f, 3.f);
+                    ImGui::Checkbox("Tessellate models", &rendering->tessellation);
+                    ImGui::Checkbox("Model height maps", &rendering->model_relief);
+                    ImGui::SliderFloat("Tessellated edge, px", &rendering->tessellation_edge, 2.f, 40.f);
                     ImGui::Checkbox("Subsurface scattering", &rendering->skin);
                     ImGui::Text("Shadows");
                     ImGui::Checkbox("Cascaded shadows", &rendering->shadows);

@@ -3,7 +3,8 @@
  * format is used. Both feed the same skinning + transform path. */
 
 #extension GL_GOOGLE_include_directive : enable
-#include "block_instances.glsl"
+#include "model_instances.glsl"
+#include "wind.glsl"
 
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec2 tex;
@@ -24,22 +25,12 @@ layout(location = 5) in uvec2 i_node_indices; /* bone indices (node0, node1) */
 layout(location = 6) in vec2  i_node_weights; /* blend weights */
 #endif
 
-struct InstanceData {
-    mat4 transform;
-    int  bone_base;
-    int  light_layer;
-    uint light_uv;
-    uint light_dir;
-    uvec2 cut_bones; /* clipped away: a player's own body above its legs */
-    float inflate; /* out along the normals, wu */
-    uint  cut_padding;
-    uvec4 change_colors; /* the object's own A..D, rgb8 with bit 24 set */
-};
-
-layout(binding = 0, std140) uniform MatrixStore
-{
-    InstanceData data[BLOCK_INSTANCES];
-} matrices;
+#ifdef TESSELLATED
+/* ModelCache's weld stream: the one normal of all vertices at this spot, how
+ * much it rounds the surface, and where height maps may move it */
+layout(location = 7) in vec4  i_weld;
+layout(location = 8) in vec4 i_relief;
+#endif
 
 layout(location = 1) uniform mat4 camera;
 
@@ -63,6 +54,10 @@ layout(location = 0) out FragData {
     vec2 light_tex;
     flat int instanceId;
 } frag;
+#ifdef TESSELLATED
+layout(location = 7) out vec4 weld;
+layout(location = 8) out vec4 relief_seams;
+#endif
 
 out gl_PerVertex {
     vec4 gl_Position;
@@ -100,6 +95,9 @@ void main()
     vec4 local_normal = vec4(normal, 0.0);
     vec4 local_tan    = vec4(tangent, 0.0);
     vec4 local_bin    = vec4(binormal, 0.0);
+#ifdef TESSELLATED
+    vec4 local_weld   = vec4(i_weld.xyz, 0.0);
+#endif
 
 #if USE_SKINNING == 1
     if(bone_base >= 0 && (render_flags & RENDER_FLAG_BONES) != 0)
@@ -111,6 +109,9 @@ void main()
         local_normal = skin * local_normal;
         local_tan    = skin * local_tan;
         local_bin    = skin * local_bin;
+#ifdef TESSELLATED
+        local_weld   = skin * local_weld;
+#endif
     }
 #endif
 
@@ -128,6 +129,7 @@ void main()
 #endif
 
     vec4 world_pos = transform * local_pos;
+    world_pos.xyz += wind_sway(matrices.data[gl_InstanceID].wind, transform[3].xyz, world_pos.xyz);
     frag.tex        = tex;
     frag.instanceId = gl_InstanceID;
     frag.tangent    = (transform * local_tan).xyz;
@@ -135,6 +137,10 @@ void main()
     frag.normal     = (transform * local_normal).xyz;
     frag.position   = world_pos.xyz;
     gl_Position     = camera * world_pos;
+#ifdef TESSELLATED
+    weld          = vec4(normalize((transform * local_weld).xyz), i_weld.w);
+    relief_seams  = i_relief;
+#endif
     if(matrices.data[gl_InstanceID].light_layer == LIGHT_LAYER_SHADOW_ONLY &&
        (render_flags & RENDER_FLAG_SHADOW_PASS) == 0)
         gl_Position = vec4(0.0);

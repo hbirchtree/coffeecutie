@@ -82,6 +82,8 @@
             "shaders/ui.frag",
             "shaders/detail_object.vert",
             "shaders/detail_object.frag",
+            "shaders/grass.vert",
+            "shaders/grass.frag",
             "shaders/white.frag",
             "shaders/wireframe.frag"
         ],
@@ -112,6 +114,20 @@
                 "shaders/scenery.frag"
             ]
         }
+    },
+    "tessellation_shaders": {
+        "files": [
+            "shaders/scenery_tess.vert",
+            "shaders/scenery_tess_xbox.vert",
+            "shaders/scenery.tesc",
+            "shaders/scenery.tese"
+        ],
+        "variants": [
+            "core:410",
+            "core:430",
+            "core:460",
+            "es:320"
+        ]
     },
     "textures": {
         "files": [

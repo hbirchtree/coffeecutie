@@ -86,6 +86,16 @@ static void create_shaders(
             fragment->m_unused_samplers = {
                 "mirror_map"sv, "ssr_color"sv, "ssr_depth"sv, "gel_map"sv, "parallax_maps"sv};
         pipeline->add(gfx::program_t::stage_t::Fragment, fragment);
+        if(!shader.tessellation_file.empty())
+            for(auto const& [stage, extension] :
+                {std::pair(gfx::program_t::stage_t::TessControl, "tesc"sv),
+                 std::pair(gfx::program_t::stage_t::TessEval, "tese"sv)})
+            {
+                auto url = MkUrl(
+                    fmt::format("shaders/{0}.{1}.{2}", shader.tessellation_file, variant, extension),
+                    RSCA::AssetFile);
+                pipeline->add(stage, api.alloc_shader(Resource(url).data(), constants));
+            }
         if(auto res = pipeline->compile(); res.has_error())
         {
             auto [msg] = res.error();

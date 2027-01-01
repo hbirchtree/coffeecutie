@@ -139,9 +139,11 @@ struct BSPItem
             std::array<Vecf3, 3> position;
             std::array<Vecf2, 3> uv;
             std::array<Vecf3, 3> direction; /*!< length = how directional */
+            std::array<Vecf2, 3> base_uv;
         };
 
         generation_idx_t        light_bitm;
+        generation_idx_t        shader;
         Vecf3                   bmin{std::numeric_limits<f32>::max()};
         Vecf3                   bmax{std::numeric_limits<f32>::lowest()};
         std::vector<triangle_t> triangles;
@@ -288,6 +290,10 @@ struct ModelItem
         blam::mod2::part const*   header{nullptr};
         gfx::draw_command::data_t draw;
         generation_idx_t          shader;
+        /*! World units a width of its texture spans, for relief */
+        f32 texture_width{0.f};
+        /*! Indices after the draw's own that fill out a plant's leaves */
+        u32 lush_count{0};
     };
 
     struct LOD
@@ -299,6 +305,9 @@ struct ModelItem
     blam::mod2::header<V> const* header{nullptr};
     blam::tag_t const*           tag{nullptr};
     LOD                          mesh;
+
+    /*! Of a tree, bush or the like, which the wind sways; else 0 */
+    f32 plant_height{0.f};
 
     /* Inverse bind-world matrices from the mod2 bone axes. The only bone
      * data a model keeps; posed matrices are per-instance. */
@@ -401,6 +410,9 @@ struct ShaderItem
         generation_idx_t mask_bitm;
         /* normal_bitm is the detail map's, for want of one for the base */
         bool normal_is_detail{false};
+        /* TexturePack relief layer of the base map; -1 for none. Its rounding */
+        libc_types::i32 relief;
+        libc_types::f32 rounding{TexturePack::default_rounding};
         /* TexturePack surface entry (scatter, sheen) of the base map; -1 for none */
         libc_types::i32 surface;
     };

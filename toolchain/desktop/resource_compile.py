@@ -261,7 +261,7 @@ def compile_shaders(
         extra_dependencies: list):
     files = values['files']
     variants = values['variants']
-    assemblies = values['assemblies']
+    assemblies = values.get('assemblies', {})
     opt_level = '--O0'
 
     allowed_variants = _get_best_match(values.get('matrix', {}), target, arch, api)
@@ -546,7 +546,8 @@ def _process_gx_texture(
 def process_resources(definition: dict, extra_dependencies: list,
                       include_directory: str = None, **kwargs):
     for key in definition:
-        if key == 'shaders':
+        # More sets, such as tessellation_shaders, can have their own variants
+        if key.endswith('shaders'):
             compile_shaders(definition[key],
                             extra_dependencies=extra_dependencies + [PROGRAMS['ShaderCooker']],
                             **kwargs)

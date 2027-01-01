@@ -264,6 +264,7 @@ enum class primitive
     point    = 0x1,
     line     = 0x2,
     triangle = 0x4,
+    patch    = 0x8, /*!< Three control points each, for tessellation */
     strip    = 0x10,
     fan      = 0x20,
 
@@ -271,7 +272,7 @@ enum class primitive
     triangle_strip = triangle | strip,
     triangle_fan   = triangle | fan,
 
-    primitive_mask    = point | line | triangle,
+    primitive_mask    = point | line | triangle | patch,
     construction_mask = strip | fan,
 };
 
