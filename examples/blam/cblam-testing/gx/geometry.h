@@ -48,6 +48,7 @@ struct mesh_t
     u32                                    vertices{0};
     u32                                    bytes{0};
     u32                                    used{0}; /*!< Frame it was last drawn in */
+    bool                                   strip{false};
 };
 
 /* A model part's triangles, by the ten matrices or fewer they need */
@@ -57,6 +58,7 @@ struct skinned_mesh_t
     {
         mesh_t                      mesh;
         std::vector<gx_skin::key_t> keys;
+        bool                        strip{false};
     };
 
     std::vector<batch_t> batches;

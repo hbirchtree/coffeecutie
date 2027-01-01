@@ -62,11 +62,49 @@ struct batch_t
     std::vector<key_t>                keys;
 };
 
+/* The triangles at `picked`, in order, of a strip as a strip of their own:
+ * vertices repeat where it jumps. `seen` tells whether the batch has a vertex */
+template<typename Strip, typename Seen>
+inline std::vector<u16> restrip(Strip const& strip, std::vector<u32> const& picked, Seen&& seen)
+{
+    std::vector<u16> out;
+    /* Without area, and of vertices the batch has: no need to jump over it */
+    auto const flat = [&](u32 i) {
+        u16 const a = strip[i], b = strip[i + 1], c = strip[i + 2];
+        return (a == b || b == c || a == c) && seen(a) && seen(b) && seen(c);
+    };
+    u32 next = ~0u;
+    for(u32 at : picked)
+    {
+        bool joined = next != ~0u && at - next <= 4;
+        for(u32 i = next; joined && i < at; i++)
+            joined = flat(i);
+        if(joined)
+            for(u32 i = next; i <= at; i++)
+                out.push_back(strip[i + 2]);
+        else
+        {
+            if(!out.empty())
+            {
+                out.push_back(out.back());
+                out.push_back(strip[at]);
+            }
+            if((out.size() ^ at) & 1) /* strips alternate winding */
+                out.push_back(strip[at]);
+            for(u32 k = 0; k < 3; k++)
+                out.push_back(strip[at + k]);
+        }
+        next = at + 1;
+    }
+    return out;
+}
+
 /* A triangle strip's triangles, in batches of palette_size matrices.
  * Sorted by the matrices they need, so triangles sharing them land together;
  * each batch then takes every one that still fits, in one pass, and is given
- * to emit() before the next is made */
-template<typename Vertices, typename Strip, typename Emit>
+ * to emit() before the next is made. With `strips` it is a strip where that
+ * is shorter, which emit() is told last */
+template<bool strips = false, typename Vertices, typename Strip, typename Emit>
 inline void split_each(Vertices const& verts, Strip const& strip, Emit&& emit)
 {
     using Vertex = std::remove_cvref_t<decltype(verts[0])>;
@@ -119,6 +157,7 @@ inline void split_each(Vertices const& verts, Strip const& strip, Emit&& emit)
     std::vector<bool>  done(tris.size(), false);
     std::vector<u16>   place(verts.size());
     std::vector<u16>   picked, triangles;
+    std::vector<u32>   places;
     std::vector<key_t> keys;
     size_t             left = tris.size();
     while(left)
@@ -126,12 +165,14 @@ inline void split_each(Vertices const& verts, Strip const& strip, Emit&& emit)
         std::fill(place.begin(), place.end(), unseen);
         picked.clear();
         triangles.clear();
+        places.clear();
         keys.clear();
         for(size_t i = 0; i < tris.size(); i++)
         {
             if(done[i])
                 continue;
-            auto const t     = tri_at(tris[i] & ((1u << place_bits) - 1));
+            u32 const  from  = tris[i] & ((1u << place_bits) - 1);
+            auto const t     = tri_at(from);
             u32        fresh = 0;
             for(u32 k = 0; k < 3; k++)
                 fresh += std::find(keys.begin(), keys.end(), t.key[k]) == keys.end() &&
@@ -150,6 +191,8 @@ inline void split_each(Vertices const& verts, Strip const& strip, Emit&& emit)
                 }
                 triangles.push_back(at);
             }
+            if constexpr(strips)
+                places.push_back(from);
             done[i] = true;
             left--;
         }
@@ -161,7 +204,19 @@ inline void split_each(Vertices const& verts, Strip const& strip, Emit&& emit)
                 *out++          = {static_cast<u8>(slot * 3), {}, verts[index]};
             }
         };
-        emit(picked.size(), fill, triangles, keys);
+        if constexpr(strips)
+        {
+            std::sort(places.begin(), places.end());
+            auto       out     = restrip(strip, places, [&](u16 i) { return i < place.size() && place[i] != unseen; });
+            bool const shorter = out.size() < triangles.size();
+            if(shorter)
+            {
+                triangles.resize(out.size());
+                std::transform(out.begin(), out.end(), triangles.begin(), [&](u16 i) { return place[i]; });
+            }
+            emit(picked.size(), fill, triangles, keys, shorter);
+        } else
+            emit(picked.size(), fill, triangles, keys);
     }
 }
 

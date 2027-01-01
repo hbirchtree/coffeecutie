@@ -1,6 +1,7 @@
 #include "gx/geometry.h"
 
 #include "gx/faults.h"
+#include "gx/strips.h"
 
 #include <coffee/core/CDebug>
 
@@ -169,10 +170,15 @@ mesh_t const& geometry_store::structure(BSPItem const& bsp, blam::bsp::material 
             cWarning("gx: structure without GX vertices, was the map transcoded?");
             return {};
         }
-        return upload<bsp_vertex>(
+        semantic::Span<u16 const> const list{
+            reinterpret_cast<u16 const*>(faces.value().data()), faces.value().size() * 3};
+        auto const strip = strip_of({list.data(), list.size()});
+        mesh_t     out   = upload<bsp_vertex>(
             {reinterpret_cast<bsp_vertex const*>(vertices.value().data()),
              vertices.value().size_bytes() / sizeof(bsp_vertex)},
-            {reinterpret_cast<u16 const*>(faces.value().data()), faces.value().size() * 3});
+            strip.empty() ? list : semantic::Span<u16 const>{strip.data(), strip.size()});
+        out.strip = !strip.empty();
+        return out;
     });
 }
 
@@ -206,12 +212,13 @@ skinned_mesh_t const& geometry_store::skinned(ModelCache<halo_version>& cache, b
     return find_or_make(m_skinned, &part, [&] {
         skinned_mesh_t out;
         if(auto const from = source(cache, part))
-            gx_skin::split_each(
+            gx_skin::split_each<true>(
                 from->vertices, from->strip,
-                [&](size_t count, auto const& fill, auto const& triangles, auto const& keys) {
+                [&](size_t count, auto const& fill, auto const& indices, auto const& keys, bool strip) {
                     out.batches.push_back({
-                        .mesh = upload<skinned_vertex>(count, fill, {triangles.data(), triangles.size()}),
+                        .mesh = upload<skinned_vertex>(count, fill, {indices.data(), indices.size()}),
                         .keys = keys,
+                        .strip = strip,
                     });
                 });
         return out;

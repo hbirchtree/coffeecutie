@@ -1008,6 +1008,7 @@ struct draw_command
         vertex_array_t const*  vertices{nullptr};
         u32                    count{0};
         gsl::span<Matf4 const> palette{};
+        bool                   strip{false}; /*!< Whatever the command's mode */
     };
 
     gsl::span<batch_t const> batches{};

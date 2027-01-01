@@ -656,8 +656,10 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
             if(!bsp || (index >> 16) >= bsp->groups.size() ||
                (index & 0xFFFF) >= bsp->groups[index >> 16].meshes.size())
                 return;
-            use(cmd, geometry.structure(*bsp, *bsp->groups[index >> 16].meshes[index & 0xFFFF].mesh));
-            cmd.call.mode = gexxo::drawing::primitive::triangle;
+            auto const& mesh = geometry.structure(*bsp, *bsp->groups[index >> 16].meshes[index & 0xFFFF].mesh);
+            use(cmd, mesh);
+            cmd.call.mode =
+                mesh.strip ? gexxo::drawing::primitive::triangle_strip : gexxo::drawing::primitive::triangle;
         } else
         {
             modelview    = m_view * item.model->transform;
@@ -674,7 +676,7 @@ struct Renderer : compo::RestrictedSubsystem<Renderer, RendererManifest>
                         palette[k] = modelview * gx_skin::matrix(batch.keys[k], m_poses[item.pose]);
                     m_batches.push_back(
                         {batch.mesh.array.get(), batch.mesh.indices,
-                         gsl::span<Matf4 const>(palette, batch.keys.size())});
+                         gsl::span<Matf4 const>(palette, batch.keys.size()), batch.strip});
                 }
                 if(m_batches.empty())
                     return;
