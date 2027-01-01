@@ -42,7 +42,6 @@ coffee_application(
     ${GAME}/game/campaign_controller.cpp
     ${GAME}/game/checkpoint.cpp
     ${GAME}/game/ctf_flags.cpp
-    ${GAME}/game/film.cpp
     ${GAME}/game/game_mode.cpp
     ${GAME}/game/game_types.cpp
     ${GAME}/game/multiplayer_controller.cpp
@@ -80,7 +79,7 @@ coffee_application(
 target_include_directories(BlamGraphicsGX BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shim ${GAME}
     ${PROJECT_SOURCE_DIR}/tools/blam/gc-gateway/include)
 target_compile_definitions(BlamGraphicsGX PRIVATE BLAM_HALO_VERSION=xbox_version_t FEATURE_ENABLE_BULLET3=1 FEATURE_ENABLE_OAF=1
-    USE_NETWORKING=1 NETWORK_CLIENT_ONLY=1)
+    USE_NETWORKING=1 NETWORK_CLIENT_ONLY=1 DISABLE_FILM_SYSTEM=1)
 target_compile_options(BlamGraphicsGX PRIVATE -Os -ffunction-sections -fdata-sections -w)
 target_include_directories(BlamGraphicsGX SYSTEM PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(BlamGraphicsGX PRIVATE Gexxo libogc::bba GekkoAudio GCDolBoot ${BULLET_LIBRARIES})
