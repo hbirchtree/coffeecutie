@@ -262,23 +262,43 @@ inline std::shared_ptr<damage_table_t const> damage_table(map_container<V> const
     return globals ? damage_table_of(map, *globals) : nullptr;
 }
 
-/*! What a projectile's detonation does around where it lands */
-struct detonation_t
+/*! What a damage effect does around where it goes off, none without a radius */
+template<typename V, typename Id>
+inline std::optional<detonation_t> blast_of(Id const& damage, map_container<V> const& map)
 {
-    Vecf2 radius{0.f}; /*!< Full damage within x, none past y */
-    Vecf2 damage{0.f}; /*!< At the core, its range */
-    f32   push{0.f};   /*!< Speed it throws things at */
-    damage_kind_t kind;
-};
+    auto const jpt = map.template get<damage_effect_t>(damage);
+    if(!jpt || jpt->radius.y <= 0.f)
+        return std::nullopt;
+    return detonation_t{jpt->radius, jpt->damage_upper_bound, jpt->instantaneous_acceleration, damage_kind_of(*jpt.data)};
+}
+
+/*! What a response's damage effect does around the object, none without a radius */
+template<typename V>
+inline std::optional<detonation_t> response_blast(model_damage_response_t const& response, map_container<V> const& map)
+{
+    return blast_of(response.transition_damage.tag_id, map);
+}
+
+inline std::array<tag_reference<> const*, 1> response_effects(model_damage_response_t const& response)
+{
+    return {&response.transition_effect};
+}
+
+/*! How an object breaks, null when it does not */
+template<typename V>
+inline std::shared_ptr<breakage_t const> breakage(
+    object_t const& object, map_container<V> const& map, std::shared_ptr<damage_table_t const> const& table, u16 game)
+{
+    auto const model = map.template get<hlmt_t>(object.model.tag_id);
+    auto const info  = model ? map.span(model->damage_info) : decltype(map.span(model->damage_info)){};
+    return info.empty() ? nullptr : breakage_of(map, info[0], unit_armor(object, map, table), game);
+}
 
 /*! The barrel's projectile's detonation damage, none when it only hurts what it strikes */
 template<typename V>
 inline std::optional<detonation_t> detonation(projectile_t const& p, map_container<V> const& map)
 {
-    auto const jpt = map.template get<damage_effect_t>(p.detonation_damage.tag_id);
-    if(!jpt || jpt->radius.y <= 0.f)
-        return std::nullopt;
-    return detonation_t{jpt->radius, jpt->damage_upper_bound, jpt->instantaneous_acceleration, damage_kind_of(*jpt.data)};
+    return blast_of(p.detonation_damage.tag_id, map);
 }
 
 /*! How much a model takes: body and shield vitality, none when it says nothing */
@@ -340,6 +360,38 @@ inline i16 rounds_loaded_maximum(magazine_t const& magazine)
 inline i16 rounds_total_initial(magazine_t const& magazine)
 {
     return magazine.rounds_total_initial();
+}
+
+/*! Rounds that can be carried past the first magazine */
+inline i16 rounds_reserved_maximum(magazine_t const& magazine)
+{
+    return magazine.rounds_inventory_maximum();
+}
+
+/*! Rounds an ammo pack gives a weapon with this magazine, 0 if it is not for it */
+template<typename V>
+inline i16 rounds_of_pack(magazine_t const& magazine, map_container<V> const& map, u32 pack)
+{
+    for(auto const& entry : map.span(magazine.equipment))
+        if(entry.equipment.tag_id.value() == pack)
+            return from_le(entry.rounds_raw);
+    return 0;
+}
+
+template<typename V>
+inline powerup_t powerup_of(equipment_t const& equipment, map_container<V> const&)
+{
+    return {equipment.powerup_type(), from_le(equipment.powerup_time)};
+}
+
+inline tag_reference<> const& pickup_sound(weapon_t const& weapon)
+{
+    return weapon.pickup_sound.untyped();
+}
+
+inline tag_reference<> const& pickup_sound(equipment_t const& equipment)
+{
+    return equipment.pickup_sound.untyped();
 }
 
 inline f32 reload_time(magazine_t const& magazine)

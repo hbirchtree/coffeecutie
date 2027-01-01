@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../common/damage.h"
+#include "../common/powerup.h"
 #include "structures.h"
 
 namespace blam::elegy {
@@ -164,10 +165,37 @@ using sound_scenery_placement_t = placement_t<0x70>;
 
 using biped_placement_t     = placement_t<0x74>;
 using vehicle_placement_t   = placement_t<0xA8>;
-using equipment_placement_t = placement_t<0x8C>;
-using weapon_placement_t    = placement_t<0xA8>;
 using machine_placement_t   = placement_t<0x70>;
 using crate_placement_t     = placement_t<0xB0>;
+
+/*! Its own fields start where others have their change colours */
+struct equipment_placement_t : placement_t<0x8C>
+{
+    /*! Seconds until multiplayer puts it back once taken, 0 = never */
+    inline i16 spawn_time() const
+    {
+        return static_cast<i16>(object.change_colors[2].value() >> 16);
+    }
+};
+
+static_assert(sizeof(equipment_placement_t) == 0x8C);
+
+struct weapon_placement_t
+{
+    object_placement_t   object;
+    std::array<u8, 0x14> unknown_0;
+    be<i16>              spawn_time_raw;
+    std::array<u8, 0x26> unknown_1;
+
+    /*! Seconds until multiplayer puts it back once taken, 0 = never */
+    inline i16 spawn_time() const
+    {
+        return spawn_time_raw.value();
+    }
+};
+
+static_assert(offsetof(weapon_placement_t, spawn_time_raw) == 0x80);
+static_assert(sizeof(weapon_placement_t) == 0xA8);
 
 struct starting_location_t
 {
@@ -239,9 +267,12 @@ struct multiplayer_object_t
     multiplayer_object_type_t      type;
     u8                             teleporter_passability;
     be<multiplayer_object_flags_t> flags;
-    std::array<u8, 0xBE>           unknown_0;
+    u16                            unknown_0;
+    be<i16>                        default_spawn_time; /*!< Seconds, where its placement has none */
+    std::array<u8, 0xBA>           unknown_1;
 };
 
+static_assert(offsetof(multiplayer_object_t, default_spawn_time) == 0x8);
 static_assert(sizeof(multiplayer_object_t) == 0xC4);
 
 /*! Something attached at a marker of an object's model: a light, an
@@ -622,6 +653,16 @@ static_assert(offsetof(biped_t, maximum_slope_angle) == 0x3D0);
 static_assert(offsetof(biped_t, cosine_maximum_slope_angle) == 0x3EC);
 static_assert(sizeof(biped_t) == 0x4E0);
 
+/*! An ammo pack for a magazine */
+struct magazine_equipment_t
+{
+    be<i16>         rounds; /*!< 0 = all it can hold */
+    be<i16>         unknown_0;
+    tag_reference<> equipment;
+};
+
+static_assert(sizeof(magazine_equipment_t) == 0x14);
+
 /*! A weapon's magazine, as far as loading and reloading go */
 struct magazine_t
 {
@@ -636,7 +677,8 @@ struct magazine_t
     be<i16>                rounds_reloaded;
     be<i16>                unknown_1;
     be<f32>                chamber_time;
-    std::array<u8, 0x64>   unknown_2; /*!< Effects, ammo pack equipment */
+    std::array<u8, 0x58>   unknown_2; /*!< Effects */
+    tag_block<magazine_equipment_t> equipment;
 };
 
 static_assert(sizeof(magazine_t) == 0x80);
@@ -762,6 +804,31 @@ static_assert(offsetof(barrel_t, firing_effects) == 0x128);
 static_assert(offsetof(barrel_t, illumination_recovery_time) == 0xE0);
 static_assert(sizeof(barrel_t) == 0x134);
 
+/*! Multiplayer's powerups, by colour */
+enum class powerup_flavor_t : u32
+{
+    red = 0,
+    blue,
+    yellow, /*!< Its traits are the game type's */
+};
+
+/*! equipment ("eqip"): grenades to pick up, and what can be deployed */
+struct equipment_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::eqip;
+
+    object_t                          object;
+    std::array<u8, 0x1D0 - sizeof(object_t)> unknown_0;
+    tag_block<be<powerup_flavor_t>>   multiplayer_powerup;
+    std::array<u8, 0x64>              unknown_2;
+    tag_reference<>                   pickup_sound;
+    std::array<u8, 0x30>              unknown_1; /*!< Activation effects */
+};
+
+static_assert(offsetof(equipment_t, multiplayer_powerup) == 0x1D0);
+static_assert(offsetof(equipment_t, pickup_sound) == 0x240);
+static_assert(sizeof(equipment_t) == 0x280);
+
 /*! weapon ("weap") */
 struct weapon_t
 {
@@ -776,7 +843,9 @@ struct weapon_t
     be<f32>                          heat_loss_per_second;
     be<f32>                          heat_illumination;
     be<f32>                          overheated_heat_loss_per_second;
-    std::array<u8, 0x1FC>            unknown_1;
+    std::array<u8, 0x1C0>            unknown_1;
+    tag_reference<>                  pickup_sound;
+    std::array<u8, 0x2C>             unknown_4;
     string_id                        weapon_class; /*!< Its holder's stance, e.g. rifle */
     string_id                        weapon_name;
     std::array<u8, 0x18>             unknown_3;
@@ -792,6 +861,7 @@ struct weapon_t
 
 static_assert(offsetof(weapon_t, heat_recovery_threshold) == 0x1E4);
 static_assert(offsetof(weapon_t, heat_loss_per_second) == 0x1F4);
+static_assert(offsetof(weapon_t, pickup_sound) == 0x3C0);
 static_assert(offsetof(weapon_t, weapon_class) == 0x3FC);
 static_assert(offsetof(weapon_t, first_person) == 0x41C);
 static_assert(offsetof(weapon_t, magazines) == 0x444);
@@ -847,12 +917,39 @@ static_assert(offsetof(light_t, gel) == 0x60);
 static_assert(offsetof(light_t, lens_flare) == 0x84);
 
 /*! A model's damage info, as far as how much it takes */
+struct model_damage_response_t
+{
+    be<damage_response_type_t>  type;
+    be<u16>                     constraint_damage;
+    string_id                   constraint;
+    be<damage_response_flags_t> flags;
+    be<f32>                     damage_threshold; /*!< Of the section left, 1 = unhurt */
+    tag_reference<>             generic_transition_effect;
+    tag_reference<>             specific_transition_effect;
+    tag_reference<>             transition_damage;
+    string_id                   region;
+    be<u16>                     new_state;
+    be<i16>                     runtime_region;
+    std::array<u8, 0x18>        unknown_0; /*!< Second region, markers, custom behaviour */
+    be<f32>                     delay; /*!< s */
+    tag_reference<>             delay_effect;
+    string_id                   delay_marker;
+    string_id                   ejecting_seat;
+    be<f32>                     skip_fraction;
+    string_id                   destroyed_child_marker;
+    be<f32>                     total_damage_threshold;
+};
+
+static_assert(offsetof(model_damage_response_t, delay) == 0x60);
+static_assert(sizeof(model_damage_response_t) == 0x88);
+
 struct model_damage_section_t
 {
-    string_id                  name;
-    be<damage_section_flags_t> flags;
-    be<f32>                    vitality_percentage;
-    std::array<u8, 0x38>       unknown_0; /*!< Responses, resurrection */
+    string_id                          name;
+    be<damage_section_flags_t>         flags;
+    be<f32>                            vitality_percentage;
+    tag_block<model_damage_response_t> responses;
+    std::array<u8, 0x2C>               unknown_0; /*!< Recharge, resurrection */
 };
 
 static_assert(sizeof(model_damage_section_t) == 0x44);

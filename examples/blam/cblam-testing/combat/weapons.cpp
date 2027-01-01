@@ -208,7 +208,12 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         {
             m_use_queue->poll();
             if(!p.template subsystem<NetworkState>().replica)
-                take_items(p);
+            {
+                f32 elapsed = 0.f;
+                for(auto const& tick : ticks)
+                    elapsed += tick.seconds;
+                take_items(p, elapsed);
+            }
             return;
         }
 
@@ -509,11 +514,133 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 static_cast<u32>(ticks.size()));
     }
 
-    /* Another game's weapon lying within reach is taken by holding use,
-     * into the hand in place of what was held there */
-    void take_items(Proxy& p)
+    /* What taking an item sounds like, to the seat that took it */
+    void sound_taken(Proxy& p, world::GameItems::id_t const& id, Vecf3 const& at, bool own)
     {
-        auto& items = p.template subsystem<world::GameItems>().items;
+        world::with_map(p, id.game, [&](auto const& map) {
+            using game = world::game_of<std::decay_t<decltype(map)>>;
+            if constexpr(game::game != MapGameEvent::halo1)
+            {
+                auto const play = [&](auto const& item) {
+                    if(item && pickup_sound(*item).valid())
+                        landing::play_sounds(p, map, std::array{&pickup_sound(*item)}, at, own);
+                };
+                play(world::lookup<typename game::weapon>(map, id));
+                play(world::lookup<typename game::equipment>(map, id));
+            }
+        });
+    }
+
+    /* Rounds a full weapon of another game comes with, and the most it can
+     * have in reserve */
+    struct supply_t
+    {
+        std::array<u16, 2> rounds{};
+        u16                most{0};
+    };
+
+    supply_t supply_of(Proxy& p, world::GameItems::id_t const& id)
+    {
+        supply_t out;
+        world::with_map(p, id.game, [&](auto const& map) {
+            using weapon_type = typename world::game_of<std::decay_t<decltype(map)>>::weapon;
+            if constexpr(world::game_of<std::decay_t<decltype(map)>>::game != MapGameEvent::halo1)
+                if(auto const weapon = world::lookup<weapon_type>(map, id))
+                {
+                    auto const modes = firing_modes(*weapon, map);
+                    if(auto const* magazine = modes.empty() ? nullptr : magazine_of(*weapon, modes[0], map))
+                    {
+                        auto const count = [](i16 rounds) { return static_cast<u16>(std::max<i16>(rounds, 0)); };
+                        out.rounds = {count(rounds_loaded_maximum(*magazine)), count(rounds_total_initial(*magazine))};
+                        out.most   = count(rounds_reserved_maximum(*magazine));
+                    }
+                }
+        });
+        return out;
+    }
+
+    /* What another game's equipment is, besides a grenade */
+    blam::powerup_t powerup_in(Proxy& p, world::GameItems::id_t const& id)
+    {
+        blam::powerup_t out;
+        world::with_map(p, id.game, [&](auto const& map) {
+            using game = world::game_of<std::decay_t<decltype(map)>>;
+            if constexpr(game::game != MapGameEvent::halo1)
+                if(auto const equipment = world::lookup<typename game::equipment>(map, id))
+                    out = powerup_of(*equipment, map);
+        });
+        return out;
+    }
+
+    /* The rounds an ammo pack adds to a weapon carried, up to its reserve */
+    u16 pack_rounds(Proxy& p, BipedEquipment::weapon_t const& carried, world::GameItems::id_t const& pack)
+    {
+        i32 out = 0;
+        world::with_map(p, carried.id.game, [&](auto const& map) {
+            using game = world::game_of<std::decay_t<decltype(map)>>;
+            if constexpr(game::game != MapGameEvent::halo1)
+                if(auto const weapon = world::lookup<typename game::weapon>(map, carried.id); weapon && game::game == pack.game)
+                {
+                    auto const modes = firing_modes(*weapon, map);
+                    if(auto const* magazine = modes.empty() ? nullptr : magazine_of(*weapon, modes[0], map))
+                        out = std::min<i32>(
+                            rounds_of_pack(*magazine, map, pack.tag), rounds_reserved_maximum(*magazine) - carried.rounds_total);
+                }
+        });
+        return static_cast<u16>(std::max(out, 0));
+    }
+
+    /* Walking over it: a grenade of a kind carried, a powerup, or rounds for a
+     * weapon carried, while there is use for it. True once nothing of it is left */
+    bool walk_over(Proxy& p, u64 player, PlayerInfo const& info, world::GameItems::item_t& item, BipedEquipment& equip)
+    {
+        if(auto const powerup = powerup_in(p, item.id); wanted_powerup(p, player, info, powerup.type))
+        {
+            GameEvent    ev{.type = GameEvent::PowerUp};
+            PowerUpEvent taken{.unit = player, .powerup = powerup};
+            p.template subsystem<GameEventBus>().inject(ev, &taken);
+            return true;
+        }
+        for(auto& weapon : equip.weapons)
+            if(u16 const rounds = weapon.id.valid() ? pack_rounds(p, weapon, item.id) : 0; rounds > 0)
+            {
+                weapon.rounds_total = static_cast<u16>(weapon.rounds_total + rounds);
+                return true;
+            }
+        for(auto& kind : equip.equipment)
+            if(kind.id.key() == item.id.key() && kind.left < kind.most)
+            {
+                kind.left++;
+                return true;
+            }
+        for(auto& weapon : equip.weapons)
+            if(weapon.id.valid() && weapon.id.key() == item.id.key())
+            {
+                auto const supply = supply_of(p, item.id);
+                auto       rounds = item.rounds.value_or(supply.rounds);
+                u16 const  room   = static_cast<u16>(std::max(supply.most - weapon.rounds_total, 0));
+                if(room == 0 || rounds[0] + rounds[1] == 0)
+                    return false;
+                /* Its reserve first, as Halo 1's */
+                u16 const from_reserve = std::min(room, rounds[1]);
+                u16 const from_loaded  = std::min(static_cast<u16>(room - from_reserve), rounds[0]);
+                weapon.rounds_total    = static_cast<u16>(weapon.rounds_total + from_reserve + from_loaded);
+                rounds                 = {static_cast<u16>(rounds[0] - from_loaded), static_cast<u16>(rounds[1] - from_reserve)};
+                item.rounds            = rounds;
+                return rounds == std::array<u16, 2>{};
+            }
+        return false;
+    }
+
+    /* Another game's grenades and rounds are taken by walking over them; a
+     * weapon within reach by holding use, into the hand in place of what was
+     * held there */
+    void take_items(Proxy& p, f32 elapsed)
+    {
+        auto& lying = p.template subsystem<world::GameItems>();
+        auto& items = lying.items;
+        if(p.template subsystem<GameState>().kind == GameState::kind_t::multiplayer)
+            lying.respawn(elapsed);
         for(auto ent : p.template select<PlayerInfo, PlayerCamera, BipedEquipment>())
         {
             auto [info, cam, equip] = ent.components();
@@ -522,55 +649,71 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             bool&     spent_press = m_swapped[ent.id()];
             if(held_ticks == 0)
                 spent_press = false;
-            if(held_ticks < PlayerInput::swap_hold_ticks || spent_press || !info.mode.physics)
+            auto const* status = p.template get<BipedStatus>(ent.id());
+            if(!info.mode.physics || (status && status->dead))
                 continue;
             Vecf3 const body = cam.camera.position - Vecf3(0.f, 0.f, info.biped.eye_height - info.biped.height * .5f);
+            for(auto it = items.begin(); it != items.end(); ++it)
+            {
+                auto const* model = p.template get<Model>(it->entity);
+                if(!model || glm::distance(model->position, body) >= item_reach)
+                    continue;
+                auto const before = it->rounds;
+                bool const gone   = walk_over(p, ent.id(), info, *it, equip);
+                if(!gone && it->rounds == before)
+                    continue;
+                cDebug("Player {} walks over {:#x}, {}", info.player_idx, it->id.tag, gone ? "all of it" : "some left");
+                sound_taken(p, it->id, body, info.is_local_seat());
+                if(gone)
+                {
+                    u64 const entity = lying.take(it);
+                    p.remove_entity_if([entity](compo::Entity const& en) { return en.id == entity; });
+                }
+                break;
+            }
+            if(held_ticks < PlayerInput::swap_hold_ticks || spent_press)
+                continue;
             auto        best = items.end();
             f32         near = item_reach;
             for(auto it = items.begin(); it != items.end(); ++it)
                 if(auto const* model = p.template get<Model>(it->entity))
-                    if(f32 const d = glm::distance(model->position, body); d < near && it->weapon.key() != equip.weapons[0].id.key())
+                    if(f32 const d = glm::distance(model->position, body);
+                       d < near && is_weapon(p, it->id) && it->id.key() != equip.weapons[0].id.key())
                     {
                         near = d;
                         best = it;
                     }
             if(best == items.end())
                 continue;
-            BipedEquipment::weapon_t taken{.id = best->weapon};
-            world::with_map(p, best->weapon.game, [&](auto const& map) {
-                using weapon_type = typename world::game_of<std::decay_t<decltype(map)>>::weapon;
-                if constexpr(world::game_of<std::decay_t<decltype(map)>>::game != MapGameEvent::halo1)
-                    if(auto const weapon = world::lookup<weapon_type>(map, best->weapon))
-                    {
-                        auto const modes = firing_modes(*weapon, map);
-                        if(auto const* magazine = modes.empty() ? nullptr : magazine_of(*weapon, modes[0], map))
-                        {
-                            taken.rounds_loaded = static_cast<u16>(std::max<i16>(rounds_loaded_maximum(*magazine), 0));
-                            taken.rounds_total  = static_cast<u16>(std::max<i16>(rounds_total_initial(*magazine), 0));
-                        }
-                    }
-            });
-            if(best->rounds)
-            {
-                taken.rounds_loaded = (*best->rounds)[0];
-                taken.rounds_total  = (*best->rounds)[1];
-            }
-            cDebug("Player {} takes weapon {:#x}", info.player_idx, best->weapon.tag);
+            auto const               rounds = best->rounds.value_or(supply_of(p, best->id).rounds);
+            BipedEquipment::weapon_t taken{.id = {best->id.game, best->id.tag}};
+            taken.rounds_loaded = rounds[0];
+            taken.rounds_total  = rounds[1];
+            cDebug("Player {} takes weapon {:#x}", info.player_idx, best->id.tag);
+            sound_taken(p, best->id, body, info.is_local_seat());
             /* An empty slot keeps what was in hand; with both full it is dropped */
             if(!equip.weapons[1].id.valid())
                 equip.weapons[1] = equip.weapons[0];
             else if(equip.weapons[0].id.valid() && equip.weapons[0].id.game != MapGameEvent::halo1)
-                p.template subsystem<world::GameItems>().drops.push_back({
-                    .weapon = equip.weapons[0].id,
+                lying.drops.push_back({
+                    .id     = {equip.weapons[0].id.game, equip.weapons[0].id.tag},
                     .at     = body,
-                    .rounds = {equip.weapons[0].rounds_loaded, equip.weapons[0].rounds_total},
+                    .rounds = std::array{equip.weapons[0].rounds_loaded, equip.weapons[0].rounds_total},
                 });
             equip.weapons[0] = taken;
             spent_press      = true;
-            u64 const gone   = best->entity;
-            items.erase(best);
+            u64 const gone   = lying.take(best);
             p.remove_entity_if([gone](compo::Entity const& en) { return en.id == gone; });
         }
+    }
+
+    static bool is_weapon(Proxy& p, world::GameItems::id_t const& id)
+    {
+        bool out = false;
+        world::with_map(p, id.game, [&](auto const& map) {
+            out = static_cast<bool>(world::lookup<typename world::game_of<std::decay_t<decltype(map)>>::weapon>(map, id));
+        });
+        return out;
     }
 
     /* The authority hands out what bodies walk over, local and remote alike:
@@ -706,14 +849,17 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         blam::tag_t const&             tag,
         BlamFiles<halo_version> const& files)
     {
-        using powerup_t = blam::scn::equipment::powerup_type_t;
         if(!tag.matches(blam::tag_class_t::eqip))
             return false;
         auto eqip = tag.template data<blam::scn::equipment>(files.container.magic);
-        if(!eqip.has_value())
-            return false;
+        return eqip.has_value() && wanted_powerup(p, player, info, eqip.value()[0].powerup_type);
+    }
+
+    static bool wanted_powerup(Proxy& p, u64 player, PlayerInfo const& info, blam::powerup_type_t type)
+    {
+        using powerup_t    = blam::powerup_type_t;
         auto const* status = p.template get<BipedStatus>(player);
-        switch(eqip.value()[0].powerup_type)
+        switch(type)
         {
         case powerup_t::health:
             return status && status->body < 1.f;

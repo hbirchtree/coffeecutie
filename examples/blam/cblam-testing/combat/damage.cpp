@@ -1,4 +1,5 @@
 #include "combat/damage.h"
+#include "combat/breakage.h"
 #include "game/random.h"
 
 #include "loading/blam_files.h"
@@ -118,6 +119,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             m_gone.clear();
             m_destroyed.clear();
             m_broods.clear();
+            m_breakage.clear();
         }
         /* Looked up each frame: a map loading in replaces what a cached
          * pointer saw */
@@ -132,6 +134,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         bool const authority = !p.template subsystem<NetworkState>().replica;
         for(auto const& pickup : pickups)
             power_up(p, pickup, authority);
+        m_powerup_queue->poll();
+        for(auto const& taken : std::exchange(m_powerups, {}))
+            grant(p, taken.unit, taken.powerup, authority);
         if(authority)
         {
             for(auto const& hit : hits)
@@ -159,6 +164,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
                     hurt_by(p, hit);
             for(auto const& area : areas)
                 splash(p, area);
+            m_breakage.tick(p, dt);
             for(auto const& s : struck)
                 run_down(p, s);
             for(auto const& respawn : respawns)
@@ -179,27 +185,32 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
 
     /* ---- Powerups ---- */
 
-    /* Shield and health are the authority's to give; the timed ones run on
-     * every peer that hears of the pickup */
     void power_up(Proxy& p, EquipWeaponEvent const& pickup, bool authority)
     {
-        using powerup_t = blam::scn::equipment::powerup_type_t;
-        auto it         = m_index->find(pickup.weapon);
+        auto it = m_index->find(pickup.weapon);
         if(it == m_index->end() || !(*it).matches(blam::tag_class_t::eqip))
             return;
-        auto eqip = (*it).template data<blam::scn::equipment>(*m_magic);
-        auto* info   = p.template get<PlayerInfo>(pickup.entity_id);
-        auto* status = p.template get<BipedStatus>(pickup.entity_id);
-        if(!eqip.has_value() || !info || !status || status->dead)
+        if(auto eqip = (*it).template data<blam::scn::equipment>(*m_magic); eqip.has_value())
+            grant(p, pickup.entity_id, {eqip.value()[0].powerup_type, eqip.value()[0].powerup_time}, authority);
+    }
+
+    /* Shield and health are the authority's to give; the timed ones run on
+     * every peer that hears of the pickup */
+    void grant(Proxy& p, u64 unit, blam::powerup_t const& powerup, bool authority)
+    {
+        using powerup_t = blam::powerup_type_t;
+        auto* info   = p.template get<PlayerInfo>(unit);
+        auto* status = p.template get<BipedStatus>(unit);
+        if(!info || !status || status->dead)
             return;
-        f32 const time = eqip.value()[0].powerup_time;
-        switch(eqip.value()[0].powerup_type)
+        f32 const time = powerup.time;
+        switch(powerup.type)
         {
         case powerup_t::over_shield:
             if(!authority || status->maximum_shield() <= 0.f)
                 return;
             if(status->shield <= 0.f)
-                shield_down(p, pickup.entity_id, false);
+                shield_down(p, unit, false);
             status->shield = BipedStatus::over_shield;
             /* Multiplayer runs it down over the powerup time; the campaign
              * keeps it until damage takes it */
@@ -226,7 +237,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         default:
             return;
         }
-        tell(p, pickup.entity_id, *status);
+        tell(p, unit, *status);
     }
 
     /* Timed powerups run out, and are lost with the body; a player's own
@@ -437,9 +448,10 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     }
 
     /* Another game's shot landing on a unit: its damage as the shot says,
-     * through the same wound as Halo 1's */
+     * through the same wound as Halo 1's; or on something that breaks */
     void hurt_by(Proxy& p, ObjectHitEvent const& hit)
     {
+        m_breakage.harm(p, hit.target, hit.amount * hit.power, hit.kind, material_of(p, hit.target, hit.part), false, hit.shooter);
         auto* status = p.template get<BipedStatus>(hit.target);
         if(!status || status->maximum_body() <= 0.f || status->dead || status->invulnerable || forging(p, hit.target))
             return;
@@ -692,6 +704,16 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             wound(p, unit, *status, area.amount * scale * area.power, shield, body, flags_of(area.kind), false, 0.f, -1, false,
                   player_of(p, area.shooter), centre - area.position, area.position);
         });
+        for(auto ent : p.template select<Model>())
+        {
+            auto const& model = ent.template get<Model>();
+            f32 const   d     = model.breakage ? glm::distance(model.position, area.position) : area.radius.y;
+            if(d >= area.radius.y || shielded(p, area.position, model.position, ent.id()))
+                continue;
+            f32 const inner = std::min(area.radius.x, area.radius.y);
+            f32 const scale = d <= inner ? 1.f : 1.f - (d - inner) / std::max(area.radius.y - inner, 1e-3f);
+            m_breakage.harm(p, ent.id(), area.amount * scale * area.power, area.kind, -1, true, area.shooter);
+        }
     }
 
     /* Units a blast at `at` reaches past the level's cover, each with how
@@ -1986,6 +2008,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         u32            like{0};
     };
 
+    BreakageRunner             m_breakage;
     std::unique_ptr<TickQueue> m_ticks;
     std::shared_ptr<GameEventBus::queue_type<ObjectHitEvent>>    m_hit_queue;
     std::shared_ptr<GameEventBus::queue_type<AreaDamageEvent>>   m_area_queue;
@@ -2025,6 +2048,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
     std::vector<RespawnUnitEvent>    m_respawns;
     std::shared_ptr<GameEventBus::queue_type<EquipWeaponEvent>> m_pickup_queue;
     std::vector<EquipWeaponEvent>    m_pickups;
+    std::shared_ptr<GameEventBus::queue_type<PowerUpEvent>> m_powerup_queue;
+    std::vector<PowerUpEvent>        m_powerups;
     std::map<u64, f32>               m_dying; /* unit: seconds until destroyed */
     std::vector<u32>                 m_gone;  /* net ids, despawned next frame */
     std::map<u64, f32>               m_object_body; /* breakable objects' body left, by entity */
@@ -2058,6 +2083,8 @@ void alloc_damage(compo::EntityContainer& e)
             if(equip->mode == EquipWeaponEvent::pick_up)
                 damage.m_pickups.push_back(*equip);
         });
+    damage.m_powerup_queue = game.addQueuedEventFunction<PowerUpEvent>(
+        0, [&damage](GameEvent&, PowerUpEvent* taken) { damage.m_powerups.push_back(*taken); });
     damage.m_area_queue = game.addQueuedEventFunction<AreaDamageEvent>(
         0, [&damage](GameEvent&, AreaDamageEvent* area) {
             damage.m_areas.push_back(*area);

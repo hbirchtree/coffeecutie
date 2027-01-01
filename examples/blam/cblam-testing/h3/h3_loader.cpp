@@ -294,7 +294,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.particles.clear();
         m_particle_looks.clear();
         m_particle_models.clear();
-        m_container.subsystem_cast<world::GameItems>().items.clear();
+        m_container.subsystem_cast<world::GameItems>().clear();
         m_container.subsystem_cast<world::GameHud>().clear();
         m_indices.clear();
         m_material_index.clear();
@@ -302,6 +302,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_model_views.clear();
         m_unit_clips.clear();
         m_damage_table = nullptr;
+        m_breakages.clear();
         m_side_maps.clear();
         m_side_files.clear();
         m_zone_masks.clear();
@@ -693,6 +694,8 @@ struct H3MapLoader : compo::SubsystemBase
         u32 count = 0, impacts = 0;
         for(auto const* ref : holdable_weapons(*scnr))
             if(auto const weapon = m_map->get<el::weapon_t>(*ref))
+            {
+                count += ensure_sound(pickup_sound(*weapon)) != 0;
                 for(auto const& mode : firing_modes(*weapon, *m_map))
                 {
                     for(auto const* sound : firing_sounds(mode, *m_map))
@@ -707,9 +710,12 @@ struct H3MapLoader : compo::SubsystemBase
                     for(auto const* effect : projectile_effects(*proj, *m_map))
                         load_effect_particles(*effect);
                 }
+            }
         /* Grenades leaving the hand, landing and going off */
         for(auto const& grenade : grenades_of(*m_map))
         {
+            if(auto const lying = m_map->get<el::equipment_t>(grenade.equipment))
+                count += ensure_sound(pickup_sound(*lying)) != 0;
             auto const proj = m_map->get<el::projectile_t>(grenade.projectile);
             if(!proj)
                 continue;
@@ -730,6 +736,12 @@ struct H3MapLoader : compo::SubsystemBase
                 load_effect_particles(*effect);
             }
         }
+        for(auto const& [_, breakage] : m_breakages)
+            world::each_effect(breakage.get(), [&](blam::breakage_t::effect_t const& effect) {
+                for(u32 const sound : effect.sounds)
+                    impacts += ensure_sound(el::tag_reference<>::of(blam::tag_class_t::snd, sound)) != 0;
+                load_effect_particles(el::tag_reference<>::of(blam::tag_class_t::effe, effect.tag));
+            });
         cDebug("H3: {} weapon firing sounds, {} impact sounds", count, impacts);
         cDebug("H3: {} impact particle systems, {} decals, {} looks", m_scene.particles.systems.size(), m_scene.particles.decals.size(), m_scene.particles.looks.size());
     }
@@ -984,7 +996,9 @@ struct H3MapLoader : compo::SubsystemBase
         bool const model = style == el::particle_billboard_t::world || style == el::particle_billboard_t::velocity_horizontal;
         if(model)
             look.model = particle_model(particle->model);
-        look.hidden = look.hidden || (model && look.model < 0);
+        /* Never seen: it carries what trails behind it (an explosion's ejecta) */
+        bool const clear = stl_types::any_flag_of(particle->alpha.runtime_flags, el::property_flags_t::zero);
+        look.hidden      = look.hidden || clear || (model && look.model < 0);
         look.stretch     = particle->fades_and_blur[2].value();
         u32 const index = static_cast<u32>(m_scene.particles.looks.size());
         m_scene.particles.looks.push_back(std::move(look));
@@ -1665,7 +1679,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_scene.particles.clear();
         m_particle_looks.clear();
         m_particle_models.clear();
-        m_container.subsystem_cast<world::GameItems>().items.clear();
+        m_container.subsystem_cast<world::GameItems>().clear();
         m_container.subsystem_cast<world::GameHud>().clear();
         m_indices.clear();
         build_zone(*scnr, m_zone_masks[static_cast<size_t>(zone_set)], eye);
@@ -2150,9 +2164,21 @@ struct H3MapLoader : compo::SubsystemBase
                 bool const  unit     = !item && object_ref && object_ref->matches(blam::tag_class_t::bipd);
                 if(unit)
                     physics = world::hull_body(unit_hulls(view, scale)).value_or(world::standing_body(scale));
-                /* A weapon is an entity even without a body, to be taken */
-                bool const  weapon   = item && object_ref && object_ref->matches(blam::tag_class_t::weap);
-                if(!physics && weapon)
+                auto const lay = [&](u64 id) {
+                    std::optional<world::GameItems::spot_t> spot;
+                    if constexpr(requires { placement.spawn_time(); })
+                    {
+                        auto const mp    = view.object ? m_map->span(view.object->multiplayer) : Span<el::multiplayer_object_t const>();
+                        f32 const  after = placement.spawn_time() > 0 ? placement.spawn_time()
+                                           : !mp.empty()              ? mp[0].default_spawn_time.value()
+                                                                      : i16(0);
+                        spot = {.at = position, .rotation = q, .after = after > 0.f ? after : world::GameItems::default_time};
+                    }
+                    m_container.subsystem_cast<world::GameItems>().lay(
+                        id, {.id = {MapGameEvent::halo3, object_ref->tag_id.value()}, .spot = spot});
+                };
+                /* An item is an entity even without a body, to be taken */
+                if(!physics && item && object_ref)
                 {
                     auto  ref    = m_container.create_entity(object_recipe);
                     auto& placed = *m_container.get<Model>(ref.id());
@@ -2162,8 +2188,7 @@ struct H3MapLoader : compo::SubsystemBase
                     placed.tick_rotation = q;
                     placed.update_matrix();
                     append_model(model, glm::scale(Matf4(1.f), Vecf3(scale)), lit, ref.id(), q);
-                    m_container.subsystem_cast<world::GameItems>().items.push_back(
-                        {ref.id(), GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, object_ref->tag_id)});
+                    lay(ref.id());
                     moving++;
                     continue;
                 }
@@ -2179,9 +2204,10 @@ struct H3MapLoader : compo::SubsystemBase
                 physics->sleeping = enum_helpers::feval(
                     object.placement_flags.value(), el::placement_flags_t::create_at_rest);
                 u64 const id = place_moving(view, model, lit, position, q, scale, std::move(*physics), unit, object.variant);
-                if(weapon)
-                    m_container.subsystem_cast<world::GameItems>().items.push_back(
-                        {id, GameTag<blam::tag_class_t::weap>::of(MapGameEvent::halo3, object_ref->tag_id)});
+                if(object_ref && object_ref->matches(blam::tag_class_t::bloc))
+                    m_container.get<Model>(id)->breakage = breakage_for(view, *object_ref);
+                if(item && object_ref)
+                    lay(id);
                 moving++;
             }
         };
@@ -2193,7 +2219,7 @@ struct H3MapLoader : compo::SubsystemBase
         place(scnr.crates, scnr.crate_palette, false);
         place(scnr.weapons, scnr.weapon_palette, true);
         place(scnr.equipment, scnr.equipment_palette, true);
-        cDebug("H3: {} weapons to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
+        cDebug("H3: {} items to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         cDebug(
             "H3: objects: {} moving, {} fixed in place, {} editor-only or modelless, {} on a parent; {} lights",
             moving,
@@ -2793,6 +2819,16 @@ struct H3MapLoader : compo::SubsystemBase
     }
 
     /* What a unit wears, against this map's damage table */
+    std::shared_ptr<blam::breakage_t const> breakage_for(el::object_view const& view, el::tag_reference<> const& object)
+    {
+        auto [it, fresh] = m_breakages.try_emplace(object.tag_id.value());
+        if(!m_damage_table)
+            m_damage_table = el::damage_table(*m_map);
+        if(fresh && view.object)
+            it->second = breakage(*view.object.data, *m_map, m_damage_table, MapGameEvent::halo3);
+        return it->second;
+    }
+
     std::shared_ptr<blam::unit_armor_t const> armor_of(el::object_view const& view)
     {
         if(!m_damage_table)
@@ -3055,7 +3091,10 @@ struct H3MapLoader : compo::SubsystemBase
         for(auto const* ref : holdable_weapons(scnr))
             spawn_template(*ref);
         for(auto const& grenade : grenades_of(map))
+        {
             spawn_template(grenade.projectile);
+            spawn_template(grenade.equipment);
+        }
         m_flown.clear();
         cDebug("H3: {} weapons can be dropped", m_templates.size());
     }
@@ -3215,8 +3254,8 @@ struct H3MapLoader : compo::SubsystemBase
             {
                 if(unit)
                     items.drops.push_back({
-                        .weapon = GameTag<blam::tag_class_t::weap>{MapGameEvent::halo3, held.weapon},
-                        .at     = Vecf3(unit->transform * held.hand * Vecf4(0.f, 0.f, 0.f, 1.f)),
+                        .id = {MapGameEvent::halo3, held.weapon},
+                        .at = Vecf3(unit->transform * held.hand * Vecf4(0.f, 0.f, 0.f, 1.f)),
                     });
                 u64 const gone = held.entity;
                 m_container.remove_entity_if([gone](compo::Entity const& en) { return en.id == gone; });
@@ -3263,15 +3302,15 @@ struct H3MapLoader : compo::SubsystemBase
     {
         auto& items = m_container.subsystem_cast<world::GameItems>();
         std::erase_if(items.drops, [&](world::GameItems::drop_t const& drop) {
-            if(drop.weapon.game != MapGameEvent::halo3)
+            if(drop.id.game != MapGameEvent::halo3)
                 return false;
-            auto const it = m_templates.find(drop.weapon.tag);
+            auto const it = m_templates.find(drop.id.tag);
             if(it == m_templates.end())
                 return true;
             auto  ref    = m_container.create_entity(object_recipe);
             auto& placed = *m_container.get<Model>(ref.id());
             placed.position      = drop.at;
-            placed.rotation      = Quatf(1.f, 0.f, 0.f, 0.f);
+            placed.rotation      = drop.rotation;
             placed.tick_position = drop.at;
             placed.tick_rotation = placed.rotation;
             placed.update_matrix();
@@ -3282,12 +3321,8 @@ struct H3MapLoader : compo::SubsystemBase
                 *m_container.get<ObjectPhysics>(ref.id()) = std::move(physics);
             }
             clone_draws(it->second.entity, ref.id(), drop.at);
-            items.items.push_back({
-                .entity = ref.id(),
-                .weapon = drop.weapon,
-                .rounds = drop.rounds[1] ? std::optional(drop.rounds) : std::nullopt,
-            });
-            cDebug("H3: weapon {:#x} dropped at {}", drop.weapon.tag, drop.at);
+            items.lay(ref.id(), drop);
+            cDebug("H3: item {:#x} laid at {}", drop.id.tag, drop.at);
             return true;
         });
     }
@@ -4705,6 +4740,7 @@ struct H3MapLoader : compo::SubsystemBase
     std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */
     std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
     std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
+    std::unordered_map<u32, std::shared_ptr<blam::breakage_t const>> m_breakages; /*!< By object tag */
     time_point           m_last_think{};
     bool                 m_allied{false}; /*!< This load's allegiances set */
     std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */

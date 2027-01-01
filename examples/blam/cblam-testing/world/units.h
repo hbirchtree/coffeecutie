@@ -97,4 +97,16 @@ inline void arm_unit(
     status.shield     = status.max_shield > 0.f ? 1.f : 0.f;
 }
 
+/*! Every effect a breaking object can play, for its loader to have ready */
+template<typename Fn>
+inline void each_effect(blam::breakage_t const* breakage, Fn&& fn)
+{
+    if(breakage)
+        for(auto const& section : breakage->sections)
+            for(auto const& response : section.responses)
+                for(auto const* effects : {&response.effects, &response.waiting})
+                    for(auto const& effect : *effects)
+                        fn(effect);
+}
+
 } // namespace world

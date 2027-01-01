@@ -121,6 +121,7 @@ struct GameEvent
         ServerPassword,
         KickPlayer,
         ImpactEffect,
+        PowerUp,
         ProjectileFlight,
     };
 
@@ -674,6 +675,16 @@ struct WeaponFireEvent
 /*! A shot struck an object or a biped, as the authority (the server, or a
  *  peer on its own) decides. Every peer gets each hit once, replicas as
  *  Remote: what shields, health and damage go by */
+/*! A unit has taken a powerup from a Halo 2/3 map; Halo 1's come with
+ * EquipWeaponEvent */
+struct PowerUpEvent
+{
+    static constexpr auto event_type = GameEvent::PowerUp;
+
+    u64             unit{0};
+    blam::powerup_t powerup{};
+};
+
 /*! A Halo 2/3 effect played where a shot lands, local only; Halo 1's go
  * through SpawnEffectEvent */
 struct ImpactEffectEvent

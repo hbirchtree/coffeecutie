@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../common/damage.h"
+#include "../common/powerup.h"
 #include "../common/tag_class.h"
 #include "collision.h"
 #include "structures.h"
@@ -1164,6 +1165,11 @@ struct alignas(4) magazine_t
         return from_le(rounds_total_initial_raw);
     }
 
+    inline i16 rounds_inventory_maximum() const
+    {
+        return from_le(rounds_inventory_maximum_raw);
+    }
+
     inline i16 rounds_loaded_maximum() const
     {
         return from_le(rounds_loaded_maximum_raw);
@@ -1571,17 +1577,6 @@ static_assert(offsetof(weapon_t, handle_node) == 0x284);
 static_assert(offsetof(weapon_t, magazines) == 0x2C0);
 static_assert(sizeof(weapon_t) == 0x31C);
 
-enum class powerup_type_t : u16
-{
-    none = 0,
-    double_speed,
-    over_shield,
-    active_camouflage,
-    full_spectrum_vision,
-    health,
-    grenade,
-};
-
 /*! eqip */
 struct alignas(4) equipment_t : item_t
 {
@@ -1898,12 +1893,39 @@ enum class shadow_fade_t : u16
 };
 
 /*! A model's damage info, as far as how much it takes */
+struct alignas(4) model_damage_response_t
+{
+    damage_response_type_t  type;
+    u16                     constraint_damage;
+    damage_response_flags_t flags;
+    f32                     damage_threshold; /*!< Of the section left, 1 = unhurt */
+    tag_reference<>         transition_effect;
+    tag_reference<>         transition_damage;
+    string_id               region;
+    u16                     new_state;
+    i16                     runtime_region;
+    string_id               effect_marker;
+    string_id               damage_marker;
+    f32                     delay; /*!< s */
+    tag_reference<>         delay_effect;
+    string_id               delay_marker;
+    string_id               constraint;
+    string_id               ejecting_seat;
+    f32                     skip_fraction;
+    string_id               destroyed_child_marker;
+    f32                     total_damage_threshold;
+};
+
+static_assert(offsetof(model_damage_response_t, delay) == 0x2C);
+static_assert(sizeof(model_damage_response_t) == 0x50);
+
 struct alignas(4) model_damage_section_t
 {
-    string_id              name;
-    damage_section_flags_t flags;
-    f32                    vitality_percentage;
-    std::array<u8, 0x2C>   unknown_0; /*!< Responses, resurrection */
+    string_id                          name;
+    damage_section_flags_t             flags;
+    f32                                vitality_percentage;
+    tag_block<model_damage_response_t> responses;
+    std::array<u8, 0x24>               unknown_0; /*!< Recharge, resurrection */
 };
 
 static_assert(sizeof(model_damage_section_t) == 0x38);
