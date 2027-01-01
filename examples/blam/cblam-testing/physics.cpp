@@ -2713,24 +2713,28 @@ struct PhysicsSystem
     {
         struct sink_t : btCollisionWorld::ContactResultCallback
         {
-            btCollisionObject const* self{};
-            bool                     standing{false};
-            bool                     hit{false};
+            bool standing{false};
+            bool hit{false};
+
+            /* Passed over before their hulls are met: in a crowd of remote
+             * players, all the others */
+            bool needsCollision(btBroadphaseProxy* proxy) const override
+            {
+                auto const* other = static_cast<btCollisionObject const*>(proxy->m_clientObject);
+                return !hit && !other->isStaticOrKinematicObject() &&
+                       !(other->getCollisionFlags() & btCollisionObject::CF_NO_CONTACT_RESPONSE) &&
+                       ContactResultCallback::needsCollision(proxy);
+            }
 
             btScalar addSingleResult(
                 btManifoldPoint&                cp,
-                btCollisionObjectWrapper const* a,
+                btCollisionObjectWrapper const*,
                 int,
                 int,
-                btCollisionObjectWrapper const* b,
+                btCollisionObjectWrapper const*,
                 int,
                 int) override
             {
-                auto const* other = a->getCollisionObject() == self ? b->getCollisionObject()
-                                                                    : a->getCollisionObject();
-                if(other->isStaticOrKinematicObject() ||
-                   (other->getCollisionFlags() & btCollisionObject::CF_NO_CONTACT_RESPONSE))
-                    return 0;
                 f32 const depth = -cp.getDistance();
                 bool const rests = standing &&
                                    std::abs(cp.m_normalWorldOnB.z()) >= standing_normal &&
@@ -2743,7 +2747,6 @@ struct PhysicsSystem
         btTransform const was = body.getWorldTransform();
         body.setWorldTransform(at);
         sink_t sink;
-        sink.self                    = &body;
         sink.standing                = standing;
         sink.m_collisionFilterGroup  = body.getBroadphaseHandle()->m_collisionFilterGroup;
         sink.m_collisionFilterMask   = body.getBroadphaseHandle()->m_collisionFilterMask;
