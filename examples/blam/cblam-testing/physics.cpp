@@ -18,7 +18,9 @@
 #if defined(FEATURE_ENABLE_BULLET3)
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
+#include <BulletCollision/CollisionDispatch/btCollisionObjectWrapper.h>
 #include <BulletCollision/CollisionDispatch/btCompoundCompoundCollisionAlgorithm.h>
+#include <BulletCollision/CollisionDispatch/btManifoldResult.h>
 #include <BulletCollision/CollisionShapes/btBvhTriangleMeshShape.h>
 #include <BulletCollision/CollisionShapes/btCapsuleShape.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -974,6 +976,113 @@ struct PhysicsSystem
         u32 revision{0};
     };
 
+    /* A body's hulls, and for an actor the pill other actors meet, as in
+     * Halo: in a crowd, hull against hull is most of the step */
+    struct hulls_t : btCompoundShape
+    {
+        static constexpr int tag = 0x70696c6c;
+
+        hulls_t()
+        {
+            setUserIndex2(tag);
+        }
+        static hulls_t* of(btCollisionShape* shape)
+        {
+            return shape && shape->isCompound() && shape->getUserIndex2() == tag ? static_cast<hulls_t*>(shape) : nullptr;
+        }
+        /* Null for what meets everything by its hulls: players, vehicles, the dead */
+        static hulls_t const* pill_of(btCollisionObjectWrapper const* wrap)
+        {
+            auto const* shape = of(const_cast<btCollisionShape*>(wrap->getCollisionShape()));
+            return shape && shape->radius > 0.f && !shape->lying ? shape : nullptr;
+        }
+
+        f32       radius{0.f};
+        btVector3 low{0, 0, 0}, high{0, 0, 0}; /* the middles of its ends */
+        bool      lying{false};
+    };
+
+    /* Two pills: the one contact where they are nearest, worked out directly */
+    struct pill_pair_t : btCollisionAlgorithm
+    {
+        pill_pair_t(
+            btCollisionAlgorithmConstructionInfo const& ci,
+            btCollisionObjectWrapper const*             a,
+            btCollisionObjectWrapper const*             b) :
+            btCollisionAlgorithm(ci), manifold(ci.m_manifold), owned(!ci.m_manifold)
+        {
+            if(owned)
+                manifold = m_dispatcher->getNewManifold(a->getCollisionObject(), b->getCollisionObject());
+        }
+        ~pill_pair_t() override
+        {
+            if(owned)
+                m_dispatcher->releaseManifold(manifold);
+        }
+
+        void processCollision(
+            btCollisionObjectWrapper const* wa,
+            btCollisionObjectWrapper const* wb,
+            btDispatcherInfo const&,
+            btManifoldResult* out) override
+        {
+            auto const* a = hulls_t::pill_of(wa);
+            auto const* b = hulls_t::pill_of(wb);
+            if(!a || !b)
+                return;
+            out->setPersistentManifold(manifold);
+            btVector3 const a0 = wa->getWorldTransform() * a->low, a1 = wa->getWorldTransform() * a->high;
+            btVector3 const b0 = wb->getWorldTransform() * b->low, b1 = wb->getWorldTransform() * b->high;
+            /* Both upright: level with each other over what heights they
+             * share, else end to end */
+            btScalar const lo = btMax(a0.z(), b0.z()), hi = btMin(a1.z(), b1.z());
+            btVector3      pa = a0, pb = b0;
+            if(lo <= hi)
+                pa.setZ((lo + hi) * .5f), pb.setZ((lo + hi) * .5f);
+            else if(a0.z() > b1.z())
+                pb = b1;
+            else
+                pa = a1;
+            btVector3 const apart  = pa - pb;
+            btScalar const  away   = apart.length();
+            btScalar const  gap    = away - a->radius - b->radius;
+            /* One in the other: pushed apart along a fixed way */
+            btVector3 const normal = away > SIMD_EPSILON ? apart / away : btVector3(1, 0, 0);
+            if(gap < manifold->getContactBreakingThreshold() + out->m_closestPointDistanceThreshold)
+                out->addContactPoint(normal, pb + normal * b->radius, gap);
+            if(owned)
+                out->refreshContactPoints();
+        }
+        btScalar calculateTimeOfImpact(
+            btCollisionObject*, btCollisionObject*, btDispatcherInfo const&, btManifoldResult*) override
+        {
+            return 1.f;
+        }
+        void getAllContactManifolds(btManifoldArray& manifolds) override
+        {
+            if(owned)
+                manifolds.push_back(manifold);
+        }
+
+        btPersistentManifold* manifold;
+        bool                  owned;
+    };
+
+    struct pill_pairs_t : btCollisionAlgorithmCreateFunc
+    {
+        btCollisionAlgorithmCreateFunc* otherwise{nullptr};
+
+        btCollisionAlgorithm* CreateCollisionAlgorithm(
+            btCollisionAlgorithmConstructionInfo& ci,
+            btCollisionObjectWrapper const*       a,
+            btCollisionObjectWrapper const*       b) override
+        {
+            if(!hulls_t::pill_of(a) || !hulls_t::pill_of(b))
+                return otherwise->CreateCollisionAlgorithm(ci, a, b);
+            return new(ci.m_dispatcher1->allocateCollisionAlgorithm(sizeof(pill_pair_t))) pill_pair_t(ci, a, b);
+        }
+    };
+
     PhysicsSystem()
     {
         /* After everything that moves bodies or asks the world questions;
@@ -981,6 +1090,11 @@ struct PhysicsSystem
         this->priority = 3069;
         m_config       = std::make_unique<btDefaultCollisionConfiguration>();
         m_dispatcher = std::make_unique<dispatcher_t>(m_config.get());
+        constexpr int compound = COMPOUND_SHAPE_PROXYTYPE;
+        m_pills.otherwise      = m_config->getCollisionAlgorithmCreateFunc(compound, compound);
+        m_pills_near.otherwise = m_config->getClosestPointsAlgorithmCreateFunc(compound, compound);
+        m_dispatcher->registerCollisionCreateFunc(compound, compound, &m_pills);
+        m_dispatcher->registerClosestPointsCreateFunc(compound, compound, &m_pills_near);
         m_broadphase = std::make_unique<btDbvtBroadphase>();
         m_solver     = std::make_unique<btSequentialImpulseConstraintSolver>();
         m_world      = std::make_unique<btDiscreteDynamicsWorld>(
@@ -1563,6 +1677,7 @@ struct PhysicsSystem
                     .posed       = physics.upright || physics.animated,
                     .max_slope   = physics.upright ? physics.max_slope : 0.f,
                     .tip_up      = physics.tip_up,
+                    .pill        = physics.upright ? physics.pill : Vecf2{},
                 });
                 /* Nothing drives it, so it has to stop on its own */
                 if(physics.upright && m_bodies.contains(id))
@@ -2747,7 +2862,15 @@ struct PhysicsSystem
         case Physics::BodyCreationShape::Hulls: {
             if(!body_create.hulls)
                 break;
-            auto compound = std::make_unique<btCompoundShape>();
+            auto compound = std::make_unique<hulls_t>();
+            if(f32 const r = body_create.pill.x; r > 0.f && body_create.pill.y > 0.f && body_create.posed)
+            {
+                f32 const middle = body_create.offset.z + body_create.pill.y * .5f;
+                f32 const half   = std::max(body_create.pill.y * .5f - r, 0.f);
+                compound->radius = r;
+                compound->low    = btVector3(body_create.offset.x, body_create.offset.y, middle - half);
+                compound->high   = btVector3(body_create.offset.x, body_create.offset.y, middle + half);
+            }
             for(auto const& node : body_create.hulls->nodes)
             {
                 /* What doesn't move under its own power keeps a hollow
@@ -3077,6 +3200,8 @@ struct PhysicsSystem
             if(lying && laid->second.frozen)
                 thaw(id, laid->second);
             m_world->removeRigidBody(rigid);
+            if(auto* hulls = hulls_t::of(rigid->getCollisionShape()))
+                hulls->lying = dead;
             if(dead)
                 m_corpses[id] = {.body = rigid};
             else
@@ -4189,6 +4314,7 @@ struct PhysicsSystem
             return !oa || !ob || !oa->isStaticOrKinematicObject() || !ob->isStaticOrKinematicObject();
         }
     } m_pair_filter;
+    pill_pairs_t                                         m_pills, m_pills_near; /* outlive the dispatcher */
     std::unique_ptr<dispatcher_t>                        m_dispatcher;
     mutable std::unordered_map<btCollisionObject const*, contact_list_t> m_contacts;
     mutable u32                                          m_contacts_revision{0};

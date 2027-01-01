@@ -3003,6 +3003,8 @@ struct ResourceLoader
                                   blam::scn::biped::biped_flags_t::passes_through_other_bipeds) !=
                                      blam::scn::biped::biped_flags_t::none,
                 .max_slope = biped.has_value() ? biped.value()->maximum_slope_angle : 0.f,
+                .pill      = biped.has_value() ? Vecf2(biped.value()->collision_radius, biped.value()->standing_collision_height)
+                                               : Vecf2{},
             };
         }
 

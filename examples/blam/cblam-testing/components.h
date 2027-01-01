@@ -907,6 +907,7 @@ struct ObjectPhysics
     f32   restitution{-1.f};
     bool  animated{false}; /*!< Devices: still, but hulls follow the pose */
     f32   max_slope{0.f};  /*!< Bipeds: steepest ground walked up, radians; 0 = any */
+    Vecf2 pill{};          /*!< Bipeds: radius and height other actors meet, 0 = its hulls */
 
     /*! Who moves a body with mass: this peer's simulation, or someone else
      * (the server) through Model, with the body following kinematically */
