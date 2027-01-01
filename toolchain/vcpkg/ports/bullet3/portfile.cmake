@@ -4,9 +4,9 @@ endif()
 
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
-    REPO bulletphysics/bullet3
-    REF "${VERSION}"
-    SHA512 7086e5fcf69635801bb311261173cb8d173b712ca1bd78be03df48fad884674e85512861190e45a1a62d5627aaad65cde08c175c44a3be9afa410d3dfd5358d4
+    REPO bulletphysics/bullet3-legacy
+    REF 2c204c49e56ed15ec5fcfa71d199ab6d6570b3f5 # 3.25; bullet3 itself is Bullet 4 now
+    SHA512 016e821e5e86597f5d2e00f51a8a3381da3bb0a33a7b585e5d989af7cb26345cc92a7350817d8bd27266e82132bdcf0c63c5b9ddb5e4cba65a09e4299ce270a4
     HEAD_REF master
     PATCHES
         cmake-version.diff
