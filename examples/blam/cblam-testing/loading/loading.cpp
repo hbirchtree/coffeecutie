@@ -2691,6 +2691,7 @@ struct ResourceLoader
                             hull.concave.push_back(at);
                         }
                         geometry->triangle_materials.push_back(material_type);
+                        geometry->triangle_nodes.push_back(static_cast<i16>(geometry->nodes.size()));
                     }
                 }
             }

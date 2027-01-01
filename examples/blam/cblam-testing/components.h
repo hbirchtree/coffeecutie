@@ -742,6 +742,7 @@ struct CollisionGeometry
     std::vector<Vecf3>  triangles; /*!< Exact surfaces, 3 per triangle */
     /*! Each triangle's material kind, as node_t::material_type */
     std::vector<libc_types::u16> triangle_materials;
+    std::vector<i16>             triangle_nodes; /*!< And its place in nodes */
 };
 
 /*! A phys tag: the body's mass and the spheres (mass points) it meets the

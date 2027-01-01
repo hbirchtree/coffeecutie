@@ -110,7 +110,7 @@ class MassPointAction : public btActionInterface
 
     /* Held for a few substeps, so a frame rate under the step rate doesn't
      * make the throttle stutter */
-    void steer(f32 throttle, f32 strafe, btVector3 const& aim, bool brake, bool recorded)
+    void steer(f32 throttle, f32 strafe, btVector3 const& aim, f32 lift, bool brake, bool recorded)
     {
         m_throttle   = std::clamp(throttle, -1.f, 1.f);
         m_strafe     = std::clamp(strafe, -1.f, 1.f);
@@ -290,6 +290,7 @@ class MassPointAction : public btActionInterface
         if(driven)
             drive(touches, body, mass, gravity, dt);
         else
+        {
             m_braking = false;
 
         for(size_t i = 0; i < data.points.size(); i++)
@@ -2966,6 +2967,7 @@ struct PhysicsSystem
             entity_body.child_shapes.clear();
             entity_body.child_meshes.clear();
             entity_body.mesh_iface.reset();
+            entity_body.surfaces.reset();
         }
         entity_body.child_bones.clear();
         entity_body.child_bounds.clear();
@@ -3052,6 +3054,8 @@ struct PhysicsSystem
                     for(auto const& slab : *slabs)
                         compound->addChildShape(identity, slab.get());
                     entity_body.shared_shapes.push_back(std::move(slabs));
+                    if(!entity_body.surfaces)
+                        entity_body.surfaces = surfaces_of(*body_create.hulls, body_create.offset);
                     continue;
                 }
                 auto hull = std::make_unique<btConvexHullShape>();
@@ -4073,6 +4077,10 @@ struct PhysicsSystem
             /* Shared by every ray until a body comes or goes */
             std::unordered_set<btCollisionObject const*> const* players{nullptr};
             std::unordered_set<btCollisionObject const*> const* bounds{nullptr};
+            std::unordered_map<btCollisionObject const*, btCollisionShape*> const* surfaces{nullptr};
+            /* Met by their own surfaces afterwards, not the pieces that
+             * stand in for them */
+            mutable std::vector<btCollisionObject const*> hollow;
 
             bool needsCollision(btBroadphaseProxy* proxy) const override
             {
@@ -4081,9 +4089,13 @@ struct PhysicsSystem
                 if(object == ignore || object == ignore_also || rewound.contains(object) || skip.contains(object) ||
                    (bounds && bounds->contains(object)))
                     return false;
-                return (players && players->contains(object)) || bipeds.contains(object) ||
-                       (object->hasContactResponse() &&
-                        ClosestRayResultCallback::needsCollision(proxy));
+                bool const meets = (players && players->contains(object)) || bipeds.contains(object) ||
+                                   (object->hasContactResponse() &&
+                                    ClosestRayResultCallback::needsCollision(proxy));
+                if(!meets || !surfaces || !surfaces->contains(object))
+                    return meets;
+                hollow.push_back(object);
+                return false;
             }
 
             btScalar addSingleResult(
@@ -4122,6 +4134,10 @@ struct PhysicsSystem
         {
             m_ray_players.clear();
             m_ray_bounds.clear();
+            m_ray_surfaces.clear();
+            for(auto const& [_, body] : m_bodies)
+                if(body.surfaces && body.world_body)
+                    m_ray_surfaces.emplace(body.world_body.get(), body.surfaces->shape.get());
             for(auto const& [id, _] : m_player_bodies)
                 if(auto it = m_bodies.find(id); it != m_bodies.end())
                     m_ray_players.insert(it->second.world_body.get());
@@ -4130,6 +4146,7 @@ struct PhysicsSystem
         }
         closest.players = &m_ray_players;
         closest.bounds  = &m_ray_bounds;
+        closest.surfaces = &m_ray_surfaces;
         /* Except those aboard what the ray passes through: a vehicle's
          * guns don't hit its own crew */
         for(auto const& [id, vehicle] : m_seated)
@@ -4145,6 +4162,17 @@ struct PhysicsSystem
                 if(auto it = m_bodies.find(id); it != m_bodies.end())
                     closest.rewound.insert(it->second.world_body.get());
         m_world->rayTest(from, to, closest);
+        for(auto const* object : closest.hollow)
+        {
+            btTransform from_at, to_at;
+            from_at.setIdentity();
+            to_at.setIdentity();
+            from_at.setOrigin(from);
+            to_at.setOrigin(to);
+            btCollisionWorld::rayTestSingle(
+                from_at, to_at, const_cast<btCollisionObject*>(object), m_ray_surfaces.at(object),
+                object->getWorldTransform(), closest);
+        }
         if(ray.rewind)
             for(auto const& [id, _] : m_biped_history)
             {
@@ -4187,7 +4215,14 @@ struct PhysicsSystem
         ray.invisible = structure && surface_invisible(closest.triangle);
         /* A compound's child index stands in for the triangle */
         if(auto it = m_bodies.find(ray.entity_id);
-           !structure && it != m_bodies.end() && closest.triangle >= 0 &&
+           !structure && it != m_bodies.end() && it->second.surfaces)
+        {
+            auto const& [_, shape, kinds, nodes] = *it->second.surfaces;
+            auto const  hit = static_cast<size_t>(std::max(closest.triangle, 0));
+            if(hit < kinds.size())
+                ray.material_type = kinds[hit];
+            ray.part = hit < nodes.size() ? nodes[hit] : i16(0);
+        } else if(!structure && it != m_bodies.end() && closest.triangle >= 0 &&
            static_cast<size_t>(closest.triangle) < it->second.child_shapes.size())
         {
             ray.part = static_cast<i16>(closest.triangle);
@@ -4489,9 +4524,19 @@ struct PhysicsSystem
     /* Player bodies and the bounds box as rays see them; the bounds box
      * only catches what falls out, nothing stands on it */
     std::unordered_set<btCollisionObject const*> m_ray_players, m_ray_bounds;
+    std::unordered_map<btCollisionObject const*, btCollisionShape*> m_ray_surfaces;
     bool                                         m_ray_sets_stale{true};
     std::unique_ptr<btSphereShape>              m_probe_shape;
     std::unique_ptr<btRigidBody>                m_probe_body;
+
+    /* A hollow body's collision model, every node of it */
+    struct surfaces_t
+    {
+        btTriangleMesh                          mesh;
+        std::unique_ptr<btBvhTriangleMeshShape> shape;
+        std::vector<u16>                        materials; /*!< Per triangle */
+        std::vector<i16>                        nodes;
+    };
 
     struct entity_body
     {
@@ -4502,6 +4547,7 @@ struct PhysicsSystem
         std::vector<std::unique_ptr<btCollisionShape>> child_shapes;
         /* Hollow nodes' slabs, shared between bodies of one kind */
         std::vector<std::shared_ptr<std::vector<std::shared_ptr<btConvexHullShape>> const>> shared_shapes;
+        std::shared_ptr<surfaces_t const>       surfaces; /*!< A hollow body's, what rays meet */
         std::unique_ptr<btCollisionShape>              foot; /* past the hull children */
         std::unique_ptr<btCollisionShape>               world_shape;
         std::unique_ptr<btRigidBody>                world_body;
@@ -5049,6 +5095,28 @@ struct PhysicsSystem
                             join(next);
             add_hull(points);
         }
+    }
+
+    std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<surfaces_t const>> m_surfaces;
+
+    /* Built once per geometry and offset while any body holds them */
+    std::shared_ptr<surfaces_t const> surfaces_of(CollisionGeometry const& geometry, Vecf3 const& offset)
+    {
+        auto& cached = m_surfaces[std::tuple{static_cast<void const*>(geometry.triangles.data()), offset.x, offset.y, offset.z}];
+        if(auto held = cached.lock())
+            return held;
+        auto       built = std::make_shared<surfaces_t>();
+        auto const pt    = [&](size_t i) {
+            Vecf3 const at = geometry.triangles[i] + offset;
+            return btVector3(at.x, at.y, at.z);
+        };
+        for(size_t i = 0; i + 2 < geometry.triangles.size(); i += 3)
+            built->mesh.addTriangle(pt(i), pt(i + 1), pt(i + 2));
+        built->shape     = std::make_unique<btBvhTriangleMeshShape>(&built->mesh, true);
+        built->materials = geometry.triangle_materials;
+        built->nodes     = geometry.triangle_nodes;
+        cached           = built;
+        return built;
     }
 
     std::shared_ptr<slabs_t const> slabs_of(CollisionGeometry::node_t const& node, Vecf3 const& offset)
