@@ -234,7 +234,8 @@ class MassPointAction : public btActionInterface
                                 std::min(vn, 0.f);
                 /* No more than stops its fall and lifts it out in a step: a
                  * shallow spring hit fast would otherwise throw it */
-                f32 const most = share * (std::max(-vn, 0.f) + touch.depth / dt) / dt;
+                f32 const most =
+                    std::min(share, borne(rel, touch.normal)) * (std::max(-vn, 0.f) + touch.depth / dt) / dt;
                 push = std::clamp(push, 0.f, most);
                 m_body.applyImpulse(touch.normal * (push * dt), rel);
                 m_ground_impulse += touch.normal * (push * dt);
@@ -780,6 +781,13 @@ class MassPointAction : public btActionInterface
         return contact_t{deepest.depth, deepest.normal.normalized(), deepest.triangle, deepest.object};
     }
 
+    /* The mass a push at `rel` along `way` meets: far out it mostly turns
+     * the body, and a push for more than that flings it round (phantoms) */
+    f32 borne(btVector3 const& rel, btVector3 const& way) const
+    {
+        return 1.f / m_body.computeImpulseDenominator(m_body.getCenterOfMassPosition() + rel, way);
+    }
+
     /* Coulomb friction, split along the point's friction axis */
     void friction(
         MassPoints::point_t const& point,
@@ -788,7 +796,7 @@ class MassPointAction : public btActionInterface
         btVector3 const&           v,
         btVector3 const&           rel,
         f32                        grip,
-        f32                        share,
+        f32                        whole,
         f32                        steering,
         bool                       rolling)
     {
@@ -801,6 +809,7 @@ class MassPointAction : public btActionInterface
             f32 const speed = component.length();
             if(speed < 1e-5f || fraction <= 0.f)
                 return;
+            f32 const share = std::min(whole, borne(rel, component / speed));
             m_body.applyImpulse(
                 component * (-share * std::min(fraction, 1.f)), rel);
             m_ground_impulse += component * (-share * std::min(fraction, 1.f));
