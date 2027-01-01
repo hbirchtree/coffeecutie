@@ -1460,6 +1460,7 @@ struct PlayerInput
         Vecf2 move{};       /*!< Forward and right, camera-relative, |move| <= 1 */
         f32   throttle{0.f}; /*!< Forward is positive */
         f32   steer{0.f};    /*!< Right is positive */
+        f32   lift{0.f};  /*!< A plane's: jump held, less crouch */
         bool  use{false};    /*!< Held: enter or leave a vehicle */
         bool  grab{false};   /*!< Held: forge grab */
         bool  fire{false};   /*!< Held: pull the trigger */

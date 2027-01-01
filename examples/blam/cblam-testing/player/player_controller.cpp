@@ -528,7 +528,7 @@ struct PlayerController
             auto& intent    = input.intent;
             input.movement  = {};
             intent.move     = {};
-            intent.throttle = intent.steer = 0.f;
+            intent.throttle = intent.steer = intent.lift = 0.f;
             intent.use = intent.grab = intent.jump = intent.fire = intent.fire2 = false;
             intent.swap = intent.reload = false;
             intent.grenade = intent.grenade_switch = intent.melee = false;
@@ -648,7 +648,7 @@ struct PlayerController
         {
             input.movement  = {};
             intent.move     = {};
-            intent.throttle = intent.steer = 0.f;
+            intent.throttle = intent.steer = intent.lift = 0.f;
             intent.use = intent.grab = intent.jump = intent.fire = false;
             intent.swap = intent.reload = false;
             intent.grenade = intent.grenade_switch = intent.melee = false;
@@ -668,6 +668,7 @@ struct PlayerController
                 (key(CK_d) ? 1.f : 0.f) - (key(CK_a) ? 1.f : 0.f)};
         intent.throttle = std::clamp(move.x, -1.f, 1.f);
         intent.steer    = std::clamp(move.y, -1.f, 1.f);
+        intent.lift     = f32(input.jump.current) - f32(input.crouch);
         /* Clamp, not normalize, so partial stick stays analog */
         if(f32 len2 = glm::dot(move, move); len2 > 1.f)
             move /= std::sqrt(len2);
@@ -778,6 +779,8 @@ struct PlayerController
         switch(seat_of(info))
         {
         case seat_t::vehicle:
+            /* Nothing jumps from a seat; kept, it would on getting out */
+            input.intent.jump = false;
             route_vehicle(input, cam, info, physics);
             break;
         case seat_t::body:
@@ -1227,6 +1230,7 @@ struct PlayerController
             .throttle = input.intent.throttle,
             .steer    = input.intent.steer,
             .aim      = cam.camera_.cached.forward,
+            .lift     = input.intent.lift,
         };
         physics.process(ev, &drive);
     }

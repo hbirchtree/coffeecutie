@@ -227,6 +227,7 @@ struct Drive
     f32                   throttle{0.f};
     f32                   steer{0.f}; /*!< Stick right, -1..1 */
     Vecf3                 aim{1, 0, 0}; /*!< Where the driver looks */
+    f32                   lift{0.f}; /*!< A plane's: 1 climbs (jump), -1 sinks (crouch) */
     bool                  brake{false}; /*!< Handbrake: the wheels lock */
     /*! A recording's input, applied as Halo does: wheels turn by the look's
      *  own angle */

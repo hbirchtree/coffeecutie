@@ -3549,6 +3549,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                         .vehicle  = vehicle->instance_id,
                         .throttle = input->intent.throttle,
                         .steer    = input->intent.steer,
+                        .lift     = input->intent.lift,
                     }),
                     k_nSteamNetworkingSend_UnreliableNoNagle,
                     {m_connection},
@@ -5483,6 +5484,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 .throttle = drive.throttle,
                 .steer    = drive.steer,
                 .aim      = Vecf3(drive.aim),
+                .lift     = drive.lift,
             };
             p.subsystem<PhysicsBus>().process(ev, &input);
             break;

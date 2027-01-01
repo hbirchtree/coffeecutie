@@ -533,7 +533,7 @@ struct alignas(8) DriveInput
     u32   vehicle{0}; /*!< The vehicle's net id */
     f32   throttle{0.f};
     f32   steer{0.f};
-    u32   padding{0};
+    f32   lift{0.f}; /*!< A plane's, jump less crouch */
 };
 
 /*! A trigger pulled (WeaponFireEvent): the client's own shots to the

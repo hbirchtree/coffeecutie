@@ -112,6 +112,7 @@ class MassPointAction : public btActionInterface
      * make the throttle stutter */
     void steer(f32 throttle, f32 strafe, btVector3 const& aim, f32 lift, bool brake, bool recorded)
     {
+        m_climb      = std::clamp(lift, -1.f, 1.f);
         m_throttle   = std::clamp(throttle, -1.f, 1.f);
         m_strafe     = std::clamp(strafe, -1.f, 1.f);
         m_aim        = aim;
@@ -135,7 +136,7 @@ class MassPointAction : public btActionInterface
             m_input_left--;
         else
         {
-            m_throttle = m_strafe = 0.f;
+            m_throttle = m_strafe = m_climb = 0.f;
             m_handbrake = false;
         }
         /* Flown, or its engine still running down, it never sleeps: asleep
@@ -292,6 +293,8 @@ class MassPointAction : public btActionInterface
         else
         {
             m_braking = false;
+            m_speed = m_hover = 0.f;
+        }
 
         for(size_t i = 0; i < data.points.size(); i++)
             if(lifts(data.points[i]))
@@ -344,6 +347,8 @@ class MassPointAction : public btActionInterface
             return roll(touches, body, forward, aim, mass, dt);
         case VehicleDrive::alien_fighter:
             return fly(body, mass, gravity, dt);
+        case VehicleDrive::human_plane:
+            return soar(body, mass, gravity, dt);
         default:
             return hover(forward, aim, mass, dt);
         }
@@ -579,6 +584,43 @@ class MassPointAction : public btActionInterface
                 btVector3(0, 0, mass * grip * (-coast_sink_pull - f32(velocity.z()))));
     }
 
+    /* A dropship, as a recording flies one: thrust toward the throttle's
+     * speed, lift from airspeed and from a hover that fades as the thrust
+     * rises. Jump raises the hover and brakes, crouch lowers it */
+    void soar(btTransform const& body, f32 mass, f32 gravity, f32 dt)
+    {
+        VehicleDrive const& d     = *m_drive;
+        f32 const           ticks = halo_tick_rate * dt;
+        f32 const           top   = std::max(d.forward_speed, 1e-3f);
+        f32 const           target =
+            m_climb > 0.f ? 0.f : m_throttle * (m_throttle >= 0.f ? top : d.reverse_speed);
+        m_braking       = std::abs(target) < std::abs(m_speed) || target * m_speed < 0.f;
+        f32 const rate  = (m_braking ? d.deceleration_or_accel() : d.acceleration) * dt;
+        m_speed += std::clamp(target - m_speed, -rate, rate);
+
+        f32 const thrust = glm::pow(std::clamp(m_speed / top, 0.f, 1.f), 2.f);
+        f32 const hold   = (m_climb < 0.f ? hover_low : m_climb > 0.f ? hover_high : hover_cruise) * (1.f - thrust);
+        m_hover += std::clamp(hold - m_hover, -hover_rate * ticks, hover_rate * ticks);
+
+        btVector3 const nose     = body.getBasis().getColumn(0);
+        btVector3 const velocity = m_body.getLinearVelocity();
+        f32 const       airspeed = velocity.dot(nose);
+        f32 const       lift     = (std::abs(airspeed) / top * speed_lift + m_hover * hover_lift) * gravity;
+        m_body.applyCentralImpulse(
+            (nose * ((m_speed - airspeed) * thrust * plane_thrust * ticks) + body.getBasis().getColumn(2) * (lift * dt)) *
+            mass);
+
+        /* Lags the look, banked into a sideways slip so its lift turns it */
+        btVector3 flat(m_aim.x(), m_aim.y(), 0.f);
+        flat = flat.length2() > 1e-6f ? flat.normalized() : btVector3(nose.x(), nose.y(), 0.f).normalized();
+        btVector3 const side(-flat.y(), flat.x(), 0.f);
+        f32 const       pitch = std::clamp(
+            std::asin(std::clamp(f32(m_aim.normalized().z()), -1.f, 1.f)), -max_flight_pitch, max_flight_pitch);
+        btVector3 const ahead = flat * std::cos(pitch) + btVector3(0, 0, std::sin(pitch));
+        f32 const       bank  = std::clamp(f32(velocity.dot(side)) * glm::half_pi<f32>() / top, -max_bank, max_bank);
+        aim_attitude(body, ahead, ahead.cross(side).rotate(ahead, bank), plane_frequency, dt);
+    }
+
     /* Damped spring turning the body to `nose` and `up` */
     void aim_attitude(
         btTransform const& body,
@@ -655,6 +697,15 @@ class MassPointAction : public btActionInterface
     static constexpr f32 steer_gain             = 2.5f;
     static constexpr f32 level_frequency        = .8f;  /* Hz */
     static constexpr f32 flight_frequency       = 1.2f; /* Hz */
+    /* A plane's: as its recordings fly (hover_* and lifts, per tick) */
+    static constexpr f32 plane_frequency        = .35f; /* Hz */
+    static constexpr f32 plane_thrust           = .05f;
+    static constexpr f32 hover_low              = .25f;
+    static constexpr f32 hover_cruise           = .75f;
+    static constexpr f32 hover_high             = 1.f;
+    static constexpr f32 hover_rate             = .05f;
+    static constexpr f32 hover_lift             = 1.3f;
+    static constexpr f32 speed_lift             = 1.05f;
     static constexpr f32 attitude_damping       = .9f;
     static constexpr f32 max_flight_pitch       = 1.2f; /* rad */
     static constexpr f32 max_bank               = .6f;  /* rad */
@@ -896,6 +947,9 @@ class MassPointAction : public btActionInterface
     u32                                             m_driver_left{0};
     f32                                             m_steering{0.f};
     f32                                             m_strafe{0.f};
+    f32                                             m_climb{0.f};
+    f32                                             m_speed{0.f}; /* A plane's, sought by its throttle */
+    f32                                             m_hover{0.f};
     f32                                             m_power{0.f}; /* The engine's, 0..1 */
     bool                                            m_braking{false};
     bool                                            m_handbrake{false};
@@ -3668,6 +3722,7 @@ struct PhysicsSystem
             drive.throttle,
             drive.steer,
             btVector3(drive.aim.x, drive.aim.y, drive.aim.z),
+            drive.lift,
             drive.brake,
             drive.recorded);
     }
