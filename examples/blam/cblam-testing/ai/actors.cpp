@@ -215,9 +215,18 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         /* Each tick on its own, its walking given to that tick's step, so a
          * slow frame's AI goes as a fast one's would */
         m_plans_left = plans_per_frame;
-        for(m_tick_no = 0; m_tick_no < ticks.size(); m_tick_no++)
-            advance(p, ticks[m_tick_no].seconds);
-        m_tick_no = 0;
+        /* Far behind, a small machine thinks for two at a time */
+        u32 const at_once = compile_info::low_memory && ticks.size() >= coarse_ticks ? 2 : 1;
+        for(m_tick_no = 0; m_tick_no < ticks.size(); m_tick_no += at_once)
+        {
+            m_ticks_given = std::min<u32>(at_once, ticks.size() - m_tick_no);
+            f32 seconds   = 0.f;
+            for(u32 i = 0; i < m_ticks_given; i++)
+                seconds += ticks[m_tick_no + i].seconds;
+            advance(p, seconds);
+        }
+        m_tick_no     = 0;
+        m_ticks_given = 1;
     }
 
     /* Left to itself, unseen and far from every player: it waits where it
@@ -1965,7 +1974,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             .entity_id  = id,
             .velocity   = dir * std::min(speed, left / std::max(dt, 1e-3f)),
             .preserve_z = true,
-            .tick       = m_tick_no};
+            .tick       = m_tick_no,
+            .ticks      = m_ticks_given};
         /* A flier rises or sinks to its goal: a script's point as given, a
          * place to fight from at a hover over it */
         if(auto const* physics = p.template get<ObjectPhysics>(id); physics && physics->flying)
@@ -2163,7 +2173,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         actor.moving = false;
         Physics::Event    ev{Physics::Event::Velocity};
         Physics::Velocity still{
-            .entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no, .rest = true};
+            .entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no, .ticks = m_ticks_given, .rest = true};
         p.template subsystem<PhysicsBus>().process(ev, &still);
     }
 
@@ -2181,7 +2191,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         }
         actor.moving = false;
         Physics::Event    ev{Physics::Event::Velocity};
-        Physics::Velocity still{.entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no};
+        Physics::Velocity still{.entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no, .ticks = m_ticks_given};
         p.template subsystem<PhysicsBus>().process(ev, &still);
     }
 
@@ -3153,7 +3163,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         }
         Vecf3 const way = to / flat * pace;
         Physics::Event    ev{Physics::Event::Velocity};
-        Physics::Velocity off{.entity_id = id, .velocity = way, .preserve_z = true, .jump = rise, .tick = m_tick_no};
+        Physics::Velocity off{.entity_id = id, .velocity = way, .preserve_z = true, .jump = rise, .tick = m_tick_no, .ticks = m_ticks_given};
         p.template subsystem<PhysicsBus>().process(ev, &off);
         actor.leaping   = true;
         actor.leap      = {way.x, way.y, rise};
@@ -3192,7 +3202,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             return false;
         }
         Physics::Event    ev{Physics::Event::Velocity};
-        Physics::Velocity on{.entity_id = id, .velocity = {actor.leap.x, actor.leap.y, 0.f}, .preserve_z = true, .tick = m_tick_no};
+        Physics::Velocity on{.entity_id = id, .velocity = {actor.leap.x, actor.leap.y, 0.f}, .preserve_z = true, .tick = m_tick_no, .ticks = m_ticks_given};
         p.template subsystem<PhysicsBus>().process(ev, &on);
         if(auto const* target = p.template get<Model>(actor.target); target && alive(p, actor.target))
         {
@@ -3606,6 +3616,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     BSPItem const*                                                   m_nav_item{nullptr};
     std::map<u32, nlohmann::json>                                    m_reading; /*!< Actors a disk checkpoint names, by net id */
     u32                                                              m_tick_no{0}; /*!< Of the frame's ticks, the one being run */
+    u32                                                              m_ticks_given{1}; /*!< From it on, run together */
+    static constexpr u32                                             coarse_ticks = 3;
     /* A small machine finds new ways for a few a frame; the others keep to the way they had */
     static constexpr u32                                             plans_per_frame = compile_info::low_memory ? 2 : 1024;
     u32                                                              m_plans_left{plans_per_frame};

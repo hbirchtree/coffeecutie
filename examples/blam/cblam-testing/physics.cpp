@@ -1094,7 +1094,7 @@ struct PhysicsSystem
         for(auto const& tick : ticks)
         {
             for(auto const& velocity : velocities)
-                if(velocity.tick == tick_no)
+                if(tick_no - velocity.tick < (velocity.jump == 0.f ? velocity.ticks : 1))
                     set_linear_velocity(velocity);
             tick_no++;
             for(u32 step = 0; step < per_tick; step++)

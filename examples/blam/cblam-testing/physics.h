@@ -185,6 +185,7 @@ struct Velocity
                     * with ground just under the body. Applied on top of
                     * preserve_z. */
     libc_types::u32 tick{0}; /*!< Of the frame's ticks, the one it takes effect at */
+    libc_types::u32 ticks{1}; /*!< And for how many it is given again */
     bool rest{false}; /*!< Standing on ground, it sleeps until touched */
 };
 
