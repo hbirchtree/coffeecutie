@@ -2923,13 +2923,10 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             }
 
         std::vector<SteamNetworkingMessage_t*> messages;
-        for(auto const& [connection, info] : m_connections)
-        {
-            if(!connections.empty() && !connections.contains(connection))
-                continue;
+        auto const address = [&](HSteamNetConnection connection, connection_state_t const& info) {
             /* Before it has proven the password, only the challenge for it */
             if(!info.authorized && header->type != MessageBase::AuthChallenge)
-                continue;
+                return;
             messages.push_back(m_utils->AllocateMessage(0));
             auto& message      = messages.back();
             message->m_pData   = payload_buf;
@@ -2939,7 +2936,13 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             message->m_idxLane = lane;
             message->m_nUserData   = reinterpret_cast<intptr_t>(payload.get());
             message->m_pfnFreeData = &shared_payload_t::release;
-        }
+        };
+        if(connections.empty())
+            for(auto const& [connection, info] : m_connections)
+                address(connection, info);
+        for(auto const connection : connections)
+            if(auto const peer = m_connections.find(connection); peer != m_connections.end())
+                address(connection, peer->second);
         if(messages.empty())
         {
             cWarning("Was supposed to send message, but none generated");
