@@ -173,6 +173,10 @@ inline constexpr u64 first_person_views = 64;
 
 /*! Geometry built at load for what may be spawned later: never drawn itself */
 inline constexpr u64 spawn_template_entity = 0x5450'0000'0000'0000ull;
+/* What players' bodies draw is copied from */
+inline constexpr u64 player_body_entity = 0x5042'0000'0000'0000ull;
+/*! Squad actors' looks, cloned for each one placed */
+inline constexpr u64 actor_look_entity = 0x5341'0000'0000'0000ull;
 
 inline constexpr bool is_first_person(u64 entity)
 {
@@ -302,6 +306,8 @@ struct H3Scene : compo::SubsystemBase
         u32 idle{0};
         i32 death{-1}; /*!< Into animations; none and it goes from view when dead */
         i32 move{-1};  /*!< Walking forward, into animations */
+        i32  seated{-1};    /*!< A rider's clip in its seat, into animations */
+        bool hidden{false}; /*!< A player's body that nobody is to see */
     };
     std::vector<world::skin_clip_t>    animations;
     std::unordered_map<u64, unit_t>    units;

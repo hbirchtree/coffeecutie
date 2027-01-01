@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../common/damage.h"
+#include "../common/vehicle.h"
 #include "../common/powerup.h"
 #include "../common/tag_class.h"
 #include "collision.h"
@@ -229,31 +230,7 @@ enum class unit_grenade_type_t : u16
     covenant_plasma,
 };
 
-enum class seat_flags_t : u32
-{
-    none                                       = 0x0,
-    invisible                                  = 0x1,
-    locked                                     = 0x2,
-    driver                                     = 0x4,
-    gunner                                     = 0x8,
-    third_person_camera                        = 0x10,
-    allows_weapons                             = 0x20,
-    third_person_on_enter                      = 0x40,
-    first_person_camera_slaved_to_gun          = 0x80,
-    allow_vehicle_communication_animations     = 0x100,
-    not_valid_without_driver                   = 0x200,
-    allow_ai_noncombatants                     = 0x400,
-    boarding_seat                              = 0x800,
-    ai_firing_disabled_by_maximum_acceleration = 0x1000,
-    boarding_enters_seat                       = 0x2000,
-    boarding_need_any_passenger                = 0x4000,
-    controls_open_and_close                    = 0x8000,
-    invalid_for_player                         = 0x10000,
-    invalid_for_non_player                     = 0x20000,
-    gunner_player_only                         = 0x40000,
-    invisible_under_major_damage               = 0x80000,
-};
-C_FLAGS(seat_flags_t, u32);
+using seat_flags_t = unit_seat_flags_t;
 
 enum class ai_seat_type_t : u16
 {
@@ -437,7 +414,7 @@ struct alignas(4) seat_t
     string_id                        camera_submerged_marker_name;
     f32                              pitch_auto_level;
     Vecf2                            pitch_range;
-    tag_block<tag_ref_t>             camera_tracks;
+    tag_block<tag_reference<tag_class_t::trak>> camera_tracks;
     tag_block<tag_ref_t>             unit_hud_interface;
     string_id                        enter_seat_string;
     Vecf2                            yaw_range;
@@ -1009,6 +986,17 @@ enum class vehicle_physics_flags_t : u32
 };
 C_FLAGS(vehicle_physics_flags_t, u32);
 
+/*! trak: a chase camera's path */
+struct alignas(4) camera_track_t
+{
+    static constexpr tag_class_t tag_class = tag_class_t::trak;
+
+    u32                                                    flags; /* TODO: bits unknown */
+    tag_block<camera_control_point_t<std::endian::little>> control_points;
+};
+
+static_assert(sizeof(camera_track_t) == 0xC);
+
 /*! vehi (Halo2Xbox layout) */
 struct alignas(4) vehicle_t : unit_t
 {
@@ -1070,8 +1058,8 @@ struct alignas(4) vehicle_t : unit_t
     f32                              steering_bank_reaction_scale;
     f32                              gravity_scale;
     f32                              radius;
-    tag_block<u8>                    anti_gravity_points; /* elem 0x4C */
-    tag_block<u8>                    friction_points;     /* elem 0x4C */
+    tag_block<anti_gravity_point_t<std::endian::little>> anti_gravity_points;
+    tag_block<friction_point_t<std::endian::little>>     friction_points;
     tag_block<u8>                    phantom_shapes;      /* elem 0x2A0 */
 
     inline vehicle_type_t vehicle_type() const

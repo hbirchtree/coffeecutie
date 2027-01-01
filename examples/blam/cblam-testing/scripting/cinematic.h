@@ -111,3 +111,13 @@ struct CinematicState : compo::SubsystemBase
     bool invert_pitch{false};  /*!< player0_look_invert_pitch: player 0 looks up by pushing down */
     libc_types::u32 unzooms{0}; /*!< players_unzoom_all calls: each takes every zoom back out */
 };
+
+/*! A view along yaw and pitch, rolled about its line of sight, built as the
+ * player camera's rotation is */
+inline typing::vector_types::Quatf camera_look(libc_types::f32 yaw, libc_types::f32 pitch, libc_types::f32 roll)
+{
+    using typing::vector_types::Vecf3;
+    return glm::normalize(
+        glm::angleAxis(roll, Vecf3{0.f, 0.f, -1.f}) * glm::angleAxis(pitch, Vecf3{-1.f, 0.f, 0.f}) *
+        glm::angleAxis(glm::pi<libc_types::f32>() - yaw, Vecf3{0.f, 1.f, 0.f}));
+}

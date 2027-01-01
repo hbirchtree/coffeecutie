@@ -10,6 +10,7 @@
 #include "combat/weapons.h"
 #include "network/networking.h"
 #include "ticks.h"
+#include "world/seats.h"
 
 #include <coffee/components/proxy.h>
 #include <coffee/components/restricted_subsystem.h>
@@ -60,13 +61,11 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         auto& game    = p.template subsystem<GameEventBus>();
         if(auto const generation =
                p.template subsystem<BlamFiles<halo_version>>().load_generation;
-           generation != m_markers_generation)
+           generation != m_seats_generation)
         {
-            m_markers.clear();
-            m_seat_nodes.clear();
-            m_tracks.clear();
+            m_seats.clear();
             m_leaving.clear();
-            m_markers_generation = generation;
+            m_seats_generation = generation;
             m_flag_looked        = false;
         }
 
@@ -149,60 +148,19 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     void seat(Proxy& p, PlayerInfo const& info, Model& model)
     {
         auto const* vehicle = p.template get<Model>(info.riding.vehicle);
-        if(!vehicle || !vehicle->tag)
+        auto const* taken   = vehicle ? seat_of(p, *vehicle, info.riding.seat) : nullptr;
+        if(!taken || !taken->marker)
             return;
-        auto const seats = seats_of(p, *vehicle);
-        i16 const  index = info.riding.seat;
-        if(!seats || index < 0 || static_cast<size_t>(index) >= seats->size())
-            return;
-        std::string name((*seats)[index].marker_name.str());
-        auto [it, fresh] = m_seat_nodes.try_emplace(std::pair{vehicle->tag, name});
-        if(fresh)
-            it->second = bind_marker_node(
-                *vehicle->tag, name, p.template subsystem<BlamFiles<halo_version>>().container.magic);
-        if(!it->second)
-            return;
-        Matf4       seat = it->second->transform;
+        Matf4       seat = taken->marker->transform;
         auto const* anim = p.template get<AnimationPlayback>(info.riding.vehicle);
-        auto const  node = static_cast<size_t>(it->second->node);
-        if(anim && it->second->node >= 0 && node < anim->pose.size())
+        auto const  node = static_cast<size_t>(taken->marker->node);
+        if(anim && taken->marker->node >= 0 && node < anim->pose.size())
             seat = anim->pose[node] * seat;
         /* On the vehicle's tick pose, drawn on its drawn one */
         Matf4 const world = vehicle->placed() * seat;
         model.position    = Vecf3(world[3]);
         model.rotation    = glm::normalize(Quatf(Matf3(world)));
         model.transform   = vehicle->transform * seat;
-    }
-
-    /* Model space transform of a seat's marker in the bind pose */
-    std::optional<Matf4> const& seat_marker(
-        Proxy& p, Model const& vehicle, i16 seat_index)
-    {
-        static std::optional<Matf4> const none;
-        auto const seats = seats_of(p, vehicle);
-        if(!seats || seat_index < 0 ||
-           static_cast<size_t>(seat_index) >= seats->size())
-            return none;
-        return marker_transform(
-            p,
-            vehicle,
-            std::string((*seats)[seat_index].marker_name.str()));
-    }
-
-    /* Model space transform of a named marker in the bind pose */
-    std::optional<Matf4> const& marker_transform(
-        Proxy& p, Model const& vehicle, std::string const& name)
-    {
-        auto key = std::pair{vehicle.tag, name};
-        if(auto it = m_markers.find(key); it != m_markers.end())
-            return it->second;
-        auto& out = m_markers[key];
-        if(vehicle.tag)
-            out = bind_marker(
-                *vehicle.tag,
-                name,
-                p.template subsystem<BlamFiles<halo_version>>().container.magic);
-        return out;
     }
 
     /* A rider gets out; anyone else boards the seat on offer, or asks for it */
@@ -238,14 +196,13 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     void board(Proxy& p, GameEventBus& game, u64 player, u64 vehicle_id, i16 seat)
     {
         auto const* vehicle = p.template get<Model>(vehicle_id);
-        auto const  seats   = vehicle ? seats_of(p, *vehicle) : std::nullopt;
-        if(!seats || static_cast<size_t>(seat) >= seats->size())
+        auto const* taken   = vehicle ? seat_of(p, *vehicle, seat) : nullptr;
+        if(!taken)
             return;
         GameEvent             ev{.type = GameEvent::UnitEnterVehicle};
         UnitEnterVehicleEvent enter{
             .unit       = player,
             .vehicle    = vehicle_id,
-            .seat       = (*seats)[seat].label,
             .seat_index = seat};
         game.process(ev, &enter);
     }
@@ -277,7 +234,7 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         auto const seat   = nearest_seat(p, info, cam);
         auto const weapon = nearest_weapon(p, player, info, cam);
         f32 const  seat_facing =
-            seat ? facing(cam, entry_point(p, *p.template get<Model>(seat->vehicle), seat->seat)
+            seat ? facing(cam, entry_point(p, *p.template get<Model>(seat->vehicle), seat->seat, cam.camera.position)
                                    .value_or(cam.camera.position))
                  : -2.f;
         if(weapon && weapon->second > seat_facing)
@@ -336,8 +293,8 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     {
         Vecf3 const feet =
             cam.camera.position - Vecf3{0, 0, info.eye_height()};
-        using seat_flags = blam::scn::unit::seat_t::seat_flags_t;
-        f32 closest = seat_reach, closest_yielded = seat_reach;
+        using world::seat_flags_t;
+        f32 closest = std::numeric_limits<f32>::max(), closest_yielded = closest;
         std::optional<seat_offer_t> chosen, yielded;
         for(auto object : p.template select<Model, ObjectPhysics>())
         {
@@ -346,31 +303,25 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
                glm::distance(vehicle.position, feet) > vehicle_reach)
                 continue;
             auto const taken = taken_seats(p, object.id());
-            auto const seats = seats_of(p, vehicle);
-            if(!seats)
-                continue;
+            auto const& seats = seats_of(p, vehicle);
             bool driven = false;
-            for(i16 i = 0; i < static_cast<i16>(seats->size()); i++)
-                if(taken.contains(i) &&
-                   ((*seats)[i].flags & seat_flags::driver) != seat_flags::none)
+            for(i16 i = 0; i < static_cast<i16>(seats.size()); i++)
+                if(taken.contains(i) && seats[i].is(seat_flags_t::driver))
                     driven = true;
-            for(i16 i = 0; i < static_cast<i16>(seats->size()); i++)
+            for(i16 i = 0; i < static_cast<i16>(seats.size()); i++)
             {
-                /* Seats without a HUD name (text 0, a placeholder) are for
-                 * AI and cutscenes: dropship slots, the cryotube */
-                if((*seats)[i].hud_text_message_index == 0)
+                if(!seats[i].is(seat_flags_t::offered))
                     continue;
                 u64 const occupant = taken.contains(i) ? seated_npc(p, object.id(), i) : 0;
                 if(taken.contains(i) && !yields(p, occupant, cam))
                     continue;
                 /* A tank's side seats wait for its driver */
-                if(!driven && ((*seats)[i].flags & seat_flags::not_valid_without_driver) !=
-                                  seat_flags::none)
+                if(!driven && seats[i].is(seat_flags_t::needs_driver))
                     continue;
-                auto const& at = entry_point(p, vehicle, i);
+                auto const at = entry_point(p, vehicle, i, feet);
                 if(!at || std::abs(at->z - feet.z) > seat_rise)
                     continue;
-                if(f32 d = glm::distance(Vecf2(*at), Vecf2(feet)); d < (occupant ? closest_yielded : closest))
+                if(f32 d = glm::distance(Vecf2(*at), Vecf2(feet)); d < seats[i].reach && d < (occupant ? closest_yielded : closest))
                 {
                     (occupant ? closest_yielded : closest) = d;
                     (occupant ? yielded : chosen)          = seat_offer_t{object.id(), i, occupant};
@@ -388,22 +339,71 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         return body && body->yields && model && facing(cam, model->position) > ask_facing;
     }
 
-    using seats_t = semantic::Span<blam::scn::unit::seat_t const>;
-
-    /* The vehicle's seats, from its unit tag */
-    std::optional<seats_t> seats_of(Proxy& p, Model const& vehicle)
+    /* The vehicle's seats: its loader's, or read from its Halo 1 unit tag */
+    world::vehicle_seats_t const& seats_of(Proxy& p, Model const& vehicle)
     {
-        if(!vehicle.origin_object)
-            return std::nullopt;
-        auto const& magic =
-            p.template subsystem<BlamFiles<halo_version>>().container.magic;
-        auto unit = vehicle.origin_object->data<blam::scn::unit>(magic);
+        if(vehicle.seats)
+            return *vehicle.seats;
+        auto [it, fresh] = m_seats.try_emplace(std::pair{vehicle.origin_object, vehicle.tag});
+        if(fresh && vehicle.origin_object)
+            it->second = read_seats(p, vehicle);
+        return it->second;
+    }
+
+    world::vehicle_seat_t const* seat_of(Proxy& p, Model const& vehicle, i16 seat)
+    {
+        auto const& seats = seats_of(p, vehicle);
+        return seat >= 0 && static_cast<size_t>(seat) < seats.size() ? &seats[static_cast<size_t>(seat)] : nullptr;
+    }
+
+    static world::vehicle_seats_t read_seats(Proxy& p, Model const& vehicle)
+    {
+        auto const& files = p.template subsystem<BlamFiles<halo_version>>();
+        auto const& magic = files.container.magic;
+        auto const  unit  = vehicle.origin_object->data<blam::scn::unit>(magic);
         if(!unit.has_value())
-            return std::nullopt;
-        auto seats = unit.value()[0].seats.data(magic);
+            return {};
+        auto const seats = unit.value()[0].seats.data(magic);
         if(!seats.has_value())
-            return std::nullopt;
-        return seats.value();
+            return {};
+        auto const marker = [&](std::string const& name) {
+            return vehicle.tag ? bind_marker_node(*vehicle.tag, name, magic) : std::nullopt;
+        };
+        blam::tag_index_view<halo_version> index(files.container);
+        world::vehicle_seats_t             out;
+        for(auto const& seat : seats.value())
+        {
+            using tag_flags_t = blam::scn::unit::seat_t::seat_flags_t;
+            using world::seat_flags_t;
+            std::string const name(seat.marker_name.str());
+            auto&             to = out.emplace_back(world::vehicle_seat_t{
+                            .label  = std::string(seat.label.str()),
+                            .marker = marker(name),
+                            .camera = marker(std::string(seat.camera_marker_name.str())),
+            });
+            for(auto const& [has, means] : {
+                    std::pair{tag_flags_t::driver, seat_flags_t::driver},
+                    std::pair{tag_flags_t::gunner, seat_flags_t::gunner},
+                    std::pair{tag_flags_t::third_person_camera, seat_flags_t::chase},
+                    std::pair{tag_flags_t::allows_weapons, seat_flags_t::armed},
+                    std::pair{tag_flags_t::not_valid_without_driver, seat_flags_t::needs_driver}})
+                if((seat.flags & has) != tag_flags_t::none)
+                    to.flags |= means;
+            /* Seats without a HUD name (text 0, a placeholder) are for
+             * AI and cutscenes: dropship slots, the cryotube */
+            if(seat.hud_text_message_index != 0)
+                to.flags |= seat_flags_t::offered;
+            if(auto const entry = marker(name + " enter"))
+                to.entries.push_back(*entry);
+            if(seat.pitch_range.x < seat.pitch_range.y)
+                to.pitch_range = seat.pitch_range;
+            if(auto tracks = seat.camera_tracks.data(magic); tracks.has_value() && !tracks.value().empty())
+                if(auto track = index.template data<blam::scn::camera_track>(tracks.value()[0].track); track.has_value())
+                    if(auto points = track.value()->control_points.data(magic); points.has_value())
+                        for(auto const& point : points.value())
+                            to.track.push_back(point.position);
+        }
+        return out;
     }
 
     /* Seats players sit in, and those the scripts and AI seated */
@@ -421,53 +421,47 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         return taken;
     }
 
-    /* Where a seat is got into and out of */
-    std::optional<Vecf3> entry_point(Proxy& p, Model const& vehicle, i16 seat)
+    /* Where a seat is got into and out of, the place nearest `from` */
+    std::optional<Vecf3> entry_point(Proxy& p, Model const& vehicle, i16 index, Vecf3 const& from)
     {
-        auto const seats = seats_of(p, vehicle);
-        if(!seats || seat < 0 || static_cast<size_t>(seat) >= seats->size())
+        auto const* seat = seat_of(p, vehicle, index);
+        if(!seat)
             return std::nullopt;
-        std::string const name((*seats)[seat].marker_name.str());
-        auto const*       marker = &marker_transform(p, vehicle, name + " enter");
-        if(!*marker)
-            marker = &marker_transform(p, vehicle, name);
-        if(!*marker)
-            return std::nullopt;
-        return Vecf3(vehicle.placed() * (**marker)[3]);
+        std::optional<Vecf3> nearest;
+        auto const           consider = [&](bound_marker_t const& marker) {
+            Vecf3 const at = Vecf3(vehicle.placed() * marker.transform[3]);
+            if(!nearest || glm::distance(at, from) < glm::distance(*nearest, from))
+                nearest = at;
+        };
+        for(auto const& entry : seat->entries)
+            consider(entry);
+        if(!nearest && seat->marker)
+            consider(*seat->marker);
+        return nearest;
     }
 
     /* Seats flagged for it get the chase camera behind the vehicle along
      * the view; the rest see from the rider's eyes */
     void ride(Proxy& p, u64 rider, PlayerInfo& info, PlayerCamera& cam, NetworkInfo& net)
     {
-        using seat_flags = blam::scn::unit::seat_t::seat_flags_t;
+        using world::seat_flags_t;
         auto const* vehicle = p.template get<Model>(info.riding.vehicle);
         if(!vehicle)
         {
             info.riding = {};
             return;
         }
-        auto const seats = seats_of(p, *vehicle);
-        auto const seat  = info.riding.seat;
-        bool const known = seats && seat >= 0 && static_cast<size_t>(seat) < seats->size();
-        auto const& marker = seat_marker(p, *vehicle, seat);
-        info.riding.chase  = !known || !marker ||
-                            (static_cast<u32>((*seats)[seat].flags) &
-                             static_cast<u32>(seat_flags::third_person_camera));
-        info.riding.armed = known && (static_cast<u32>((*seats)[seat].flags) &
-                                      static_cast<u32>(seat_flags::allows_weapons));
-        info.riding.pitch_range = known && (*seats)[seat].pitch_range.x < (*seats)[seat].pitch_range.y
-                                      ? (*seats)[seat].pitch_range
-                                      : Vecf2{-1.5f, 1.5f};
+        auto const* seat         = seat_of(p, *vehicle, info.riding.seat);
+        info.riding.chase        = !seat || !seat->marker || seat->is(seat_flags_t::chase);
+        info.riding.armed        = seat && seat->is(seat_flags_t::armed);
+        info.riding.pitch_range  = seat ? seat->pitch_range : Vecf2{-1.5f, 1.5f};
         /* The seat's own camera marker, else the rider's head */
-        auto const* eye = known ? &marker_transform(
-                                      p, *vehicle, std::string((*seats)[seat].camera_marker_name.str()))
-                                : nullptr;
-        if(!info.riding.chase && eye && *eye)
-            cam.camera.position = Vecf3(vehicle->transform * (**eye)[3]);
+        auto const* eye = seat && seat->camera ? &*seat->camera : nullptr;
+        if(!info.riding.chase && eye)
+            cam.camera.position = Vecf3(vehicle->transform * eye->transform[3]);
         else if(!info.riding.chase)
             cam.camera.position = rider_eye(p, rider, info).value_or(
-                Vecf3(vehicle->transform * (*marker)[3]) +
+                Vecf3(vehicle->transform * seat->marker->transform[3]) +
                 Vecf3{0.f, 0.f, info.biped.eye_height});
         else
         {
@@ -478,8 +472,8 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
             f32 const   pitch = std::asin(std::clamp(view.z, -1.f, 1.f));
             /* The track's points stand off the seat's camera marker, which
              * on a turret rides the gun, so the view clears it */
-            Vecf3 const base = eye && *eye ? Vecf3(vehicle->transform * (**eye)[3]) : vehicle->position;
-            if(auto behind = known ? track_point(p, *vehicle, (*seats)[seat], pitch) : std::nullopt)
+            Vecf3 const base = eye ? Vecf3(vehicle->transform * eye->transform[3]) : vehicle->position;
+            if(auto behind = seat ? track_point(*seat, pitch) : std::nullopt)
                 cam.camera.position = base + glm::angleAxis(yaw, Vecf3{0.f, 0.f, 1.f}) * *behind;
             else
                 cam.camera.position =
@@ -492,24 +486,9 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     /* Where the seat's camera track puts the eye for a pitch, about the
      * vehicle in the look's frame: its points run from looking straight
      * down to straight up */
-    std::optional<Vecf3> track_point(
-        Proxy& p, Model const& vehicle, blam::scn::unit::seat_t const& seat, f32 pitch)
+    static std::optional<Vecf3> track_point(world::vehicle_seat_t const& seat, f32 pitch)
     {
-        auto const& files = p.template subsystem<BlamFiles<halo_version>>();
-        auto const& magic = files.container.magic;
-        auto [it, fresh]  = m_tracks.try_emplace(&seat);
-        if(fresh)
-        {
-            blam::tag_index_view<halo_version> index(files.container);
-            auto tracks = seat.camera_tracks.data(magic);
-            if(tracks.has_value() && !tracks.value().empty())
-                if(auto track = index.template data<blam::scn::camera_track>(tracks.value()[0].track);
-                   track.has_value())
-                    if(auto points = track.value()->control_points.data(magic); points.has_value())
-                        for(auto const& point : points.value())
-                            it->second.push_back(point.position);
-        }
-        auto const& points = it->second;
+        auto const& points = seat.track;
         if(points.size() < 2)
             return std::nullopt;
         f32 const at = (pitch / glm::pi<f32>() + .5f) * static_cast<f32>(points.size() - 1);
@@ -521,11 +500,11 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
      * is its own to send */
     void face_seat(Proxy& p, u64 rider, Model const& vehicle, i16 seat)
     {
-        auto*       cam    = p.template get<PlayerCamera>(rider);
-        auto const& marker = seat_marker(p, vehicle, seat);
-        if(!cam || !marker)
+        auto*       cam   = p.template get<PlayerCamera>(rider);
+        auto const* taken = seat_of(p, vehicle, seat);
+        if(!cam || !taken || !taken->marker)
             return;
-        Vecf3 const forward = Matf3(vehicle.placed() * *marker) * Vecf3{1.f, 0.f, 0.f};
+        Vecf3 const forward = Matf3(vehicle.placed() * taken->marker->transform) * Vecf3{1.f, 0.f, 0.f};
         f32 const   yaw     = std::atan2(forward.y, forward.x);
         cam->camera.rotation = glm::angleAxis(glm::pi<f32>() - yaw, Vecf3{0.f, 1.f, 0.f});
         if(auto* net = p.template get<NetworkInfo>(rider))
@@ -549,27 +528,18 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     {
         auto* info    = p.template get<PlayerInfo>(enter.unit);
         auto* vehicle = p.template get<Model>(enter.vehicle);
-        if(!info || !vehicle || !vehicle->origin_object ||
-           info->riding.vehicle != 0)
+        if(!info || !vehicle || info->riding.vehicle != 0)
             return;
-        auto const& magic =
-            p.template subsystem<BlamFiles<halo_version>>().container.magic;
-        auto unit = vehicle->origin_object->data<blam::scn::unit>(magic);
-        if(!unit.has_value())
-            return;
-        auto seats = unit.value()[0].seats.data(magic);
-        if(!seats.has_value())
-            return;
-        auto const taken = taken_seats(p, enter.vehicle);
-        using flags_t    = blam::scn::unit::seat_t::seat_flags_t;
-        auto const label = enter.seat.str();
-        for(i16 i = 0; i < static_cast<i16>(seats.value().size()); i++)
+        auto const& seats = seats_of(p, *vehicle);
+        auto const  taken = taken_seats(p, enter.vehicle);
+        auto const  label = enter.seat.str();
+        for(i16 i = 0; i < static_cast<i16>(seats.size()); i++)
         {
-            auto const& seat = seats.value()[i];
-            bool const  driver =
-                (seat.flags & flags_t::driver) != flags_t::none;
-            if(taken.contains(i) || (enter.seat_index >= 0 && i != enter.seat_index) ||
-               (label.empty() ? !driver : !iequals(seat.label.str(), label)))
+            auto const& seat   = seats[i];
+            bool const  driver = seat.is(world::seat_flags_t::driver);
+            if(taken.contains(i) || (enter.seat_index >= 0 ? i != enter.seat_index
+                                     : label.empty()       ? !driver
+                                                           : !iequals(seat.label, label)))
                 continue;
             info->riding = {
                 .vehicle = enter.vehicle,
@@ -581,7 +551,7 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
             cDebug(
                 "Player {} takes seat {} of {}",
                 info->player_idx,
-                seat.label.str(),
+                seat.label,
                 enter.vehicle);
             return;
         }
@@ -617,11 +587,10 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     {
         auto const* vehicle = p.template get<Model>(info.riding.vehicle);
         auto const* graph   = info.biped.anim_graph;
-        auto const  seats   = vehicle ? seats_of(p, *vehicle) : std::nullopt;
-        if(!graph || !seats || info.riding.seat < 0 ||
-           static_cast<size_t>(info.riding.seat) >= seats->size())
+        auto const* seat    = vehicle ? seat_of(p, *vehicle, info.riding.seat) : nullptr;
+        if(!graph || !seat)
             return 0.f;
-        auto const label = (*seats)[info.riding.seat].label.str();
+        auto const& label = seat->label;
         auto const& magic =
             p.template subsystem<BlamFiles<halo_version>>().container.magic;
         auto units = graph->units.data(magic);
@@ -655,7 +624,7 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         if(auto const* vehicle = p.template get<Model>(info->riding.vehicle))
         {
             Vecf3 feet;
-            if(auto at = entry_point(p, *vehicle, info->riding.seat))
+            if(auto at = entry_point(p, *vehicle, info->riding.seat, cam->camera.position))
                 feet = *at;
             else
             {
@@ -702,7 +671,6 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     }
 
     static constexpr f32 vehicle_reach  = 6.f;  /* wu, from its origin: worth looking at its seats */
-    static constexpr f32 seat_reach     = .9f;  /* wu, from the feet to a seat's entry point */
     static constexpr f32 seat_rise      = 1.2f; /* wu, how far above or below the feet an entry point may sit */
     static constexpr f32 ask_facing     = .7f;  /* cosine to a rider it is looked at within */
     static constexpr u64 ask_ticks      = 45;   /* how long a seat asked for is waited on */
@@ -714,14 +682,12 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
     std::vector<UnitEnterVehicleEvent> m_enters;
     std::vector<UnitExitVehicleEvent>  m_exits;
     std::map<u64, bool>                m_using;
-    std::map<std::pair<blam::tag_t const*, std::string>, std::optional<Matf4>>
-        m_markers;
-    std::map<std::pair<blam::tag_t const*, std::string>, std::optional<bound_marker_t>> m_seat_nodes;
-    std::map<blam::scn::unit::seat_t const*, std::vector<Vecf3>> m_tracks;
+    /* Halo 1's, by unit and model tag */
+    std::map<std::pair<blam::tag_t const*, blam::tag_t const*>, world::vehicle_seats_t> m_seats;
     /* Riders playing their exit, and when they stand up */
     std::map<u64, u64> m_leaving; /*!< Tick the exit animation ends on */
     u64                m_tick{0};
-    u32 m_markers_generation{0};
+    u32 m_seats_generation{0};
     blam::tag_t const* m_flag{nullptr}; /*!< Taken by the game type's rules, never offered */
     bool               m_flag_looked{false};
 

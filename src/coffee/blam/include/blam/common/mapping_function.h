@@ -66,6 +66,7 @@ struct mapping_function
     /*! Halo 2's types, by the keys their curves are stored with */
     enum class halo2_type_t : u8
     {
+        identity     = 0,
         two_keys     = 4, /*!< Then slope and intercept */
         four_keys    = 5, /*!< Then ramps */
         spline_keys  = 6, /*!< Splines through four keys */
@@ -153,6 +154,9 @@ struct mapping_function
         size_t const body = 0x14;
         switch(kind)
         {
+        case halo2_type_t::identity:
+            out.type = type_t::identity;
+            break;
         case halo2_type_t::two_keys:
             out.type = type_t::keyed;
             points(0, body, 2);

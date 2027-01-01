@@ -291,6 +291,27 @@ inline std::vector<typing::vector_types::Matf4> rest_frames(
     return node_matrices(map, model, model_pose(map, model));
 }
 
+/*! The markers of a name, each its node and its frame in model space at rest */
+template<typename V>
+inline std::vector<std::pair<i32, typing::vector_types::Matf4>> marker_rests(
+    map_container<V> const& map, geo::model_header_t const& model, string_id name)
+{
+    using typing::vector_types::Matf4;
+    std::vector<std::pair<i32, Matf4>> out;
+    for(auto const& group : map.span(model.marker_groups))
+    {
+        if(group.name.index() != name.index() || name.index() == 0)
+            continue;
+        auto const nodes = rest_frames(map, model);
+        for(auto const& marker : map.span(group.markers))
+            if(marker.node >= 0 && static_cast<size_t>(marker.node) < nodes.size())
+                out.push_back({marker.node, nodes[static_cast<size_t>(marker.node)] *
+                                                glm::translate(Matf4(1.f), marker.translation) *
+                                                glm::mat4_cast(marker.rotation)});
+    }
+    return out;
+}
+
 /*! Per node: the inverse of its rest frame, as the model stores it */
 template<typename V>
 inline std::vector<typing::vector_types::Matf4> inverse_bind(

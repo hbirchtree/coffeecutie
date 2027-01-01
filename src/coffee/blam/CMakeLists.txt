@@ -12,6 +12,10 @@ set(BLAM_SOURCES
 )
 set(BLAM_LIBS Core) # result/semantic/task_queue (got via Image transitively before)
 if(NOT (GAMECUBE OR WII))
+  list(APPEND BLAM_SOURCES
+    private/common/script_program.cpp
+    private/dimeter/script_program.cpp
+  )
   list(APPEND BLAM_LIBS Image CoreZ GLTextureFormats)
   if(BUILD_BLAM_ELEGY)
     list(APPEND BLAM_SOURCES
@@ -23,6 +27,8 @@ if(NOT (GAMECUBE OR WII))
         private/elegy/map.cpp
         private/elegy/physics.cpp
         private/elegy/resources.cpp
+        private/elegy/script_opcodes.cpp
+        private/elegy/script_program.cpp
         private/elegy/sound.cpp
         private/elegy/views.cpp
     )

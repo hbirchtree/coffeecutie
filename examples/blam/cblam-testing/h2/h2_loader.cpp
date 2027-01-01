@@ -1,14 +1,17 @@
 #include "h2_bitmap.h"
 #include "h2_map.h"
 #include "h2_scene.h"
+#include "../world/player_bodies.h"
 #include "../world/column_grid.h"
 #include "../world/texels.h"
 #include "../world/map_lifecycle.h"
 #include "../world/player_spawn.h"
 #include "../world/game_hud.h"
 #include "../world/game_items.h"
-#include "../world/squad_brain.h"
+#include "../world/squads.h"
+#include "../scripting/level_scripts.h"
 #include "../world/units.h"
+#include "../world/vehicles.h"
 #include "../world/static_collision.h"
 
 #include <fmt/ranges.h>
@@ -188,30 +191,6 @@ struct H2MapLoader : compo::SubsystemBase
     {
     }
 
-    /* Scripted placements are picked at load, so a change reloads the map */
-    /* The teams the level's scripts ally (ai_allegiance), wherever they do:
-     * the scripts do not run, so every such call counts from the start */
-    template<typename V>
-    std::vector<std::pair<u16, u16>> scripted_allegiances(dim::map_container<V> const& map, dim::scn::scenario_t const& scnr) const
-    {
-        std::vector<std::pair<u16, u16>> out;
-        auto const syntax = scnr.syntax(map.magic());
-        for(auto const& node : syntax.nodes)
-        {
-            if(node.type() != dim::hsc::expression_type_t::group)
-                continue;
-            auto const* head = syntax.at(node.data_datum());
-            if(!head || syntax.string(*head) != "ai_allegiance")
-                continue;
-            auto const* a = syntax.at(head->next);
-            auto const* b = a ? syntax.at(a->next) : nullptr;
-            if(b)
-                out.emplace_back(static_cast<u16>(a->data_i16()), static_cast<u16>(b->data_i16()));
-        }
-        cDebug("H2: {} scripted allegiances: {}", out.size(), out);
-        return out;
-    }
-
     /* A character's unit, its own or its parents' */
     template<typename V>
     dim::tag_reference<> const* character_unit(dim::map_container<V> const& map, dim::tag_reference<blam::tag_class_t::char_> const& ref) const
@@ -266,14 +245,14 @@ struct H2MapLoader : compo::SubsystemBase
     }
 
     /* A moving slot's draws, again for another slot */
-    void clone_slot(i32 from, i32 to)
+    void clone_slot(i32 from, i32 to, i32 DrawTag::*slot = &DrawTag::object)
     {
         for(auto& mat : m_scene.materials)
             for(size_t i = 0, n = mat.section_draws.size(); i < n; i++)
-                if(mat.section_draws[i].tag.object == from)
+                if(mat.section_draws[i].tag.*slot == from)
                 {
-                    auto copy       = mat.section_draws[i];
-                    copy.tag.object = to;
+                    auto copy      = mat.section_draws[i];
+                    copy.tag.*slot = to;
                     mat.section_draws.push_back(copy);
                 }
     }
@@ -468,14 +447,11 @@ struct H2MapLoader : compo::SubsystemBase
         pose_bodies(now);
         spawn_drops();
         spawn_launches();
-        if(m_scene.loaded && (!m_templates.empty() || !m_brain.members.empty()))
+        if(m_scene.loaded && !m_templates.empty())
         {
             arm_players();
-            if(!std::exchange(m_allied, true))
-                world::ally_teams(m_container.subsystem_cast<AllegianceState>(), m_allegiances);
-            f32 const dt = m_last_think == time_point{} ? 0.f : std::chrono::duration<f32>(now - m_last_think).count();
-            m_last_think = now;
-            m_brain.think(m_container, std::min(dt, .1f));
+            show_players();
+            place_squads();
         }
         bool const show =
             m_container.subsystem_cast<RenderingParameters>().show_scripted_placements;
@@ -782,6 +758,10 @@ struct H2MapLoader : compo::SubsystemBase
     {
         m_map.release();
         m_source.reset();
+        stop_level_scripts(m_container);
+        m_container.subsystem_cast<world::Squads>().clear();
+        m_actor_looks.clear();
+        m_held_weapons.clear();
         m_player_unit.reset();
         m_died.clear();
         m_loadout = {};
@@ -1055,6 +1035,7 @@ struct H2MapLoader : compo::SubsystemBase
             load_sky(map, pool, *scenario);
             load_objects(map, pool, *scenario);
             load_first_person(map, pool, *scenario);
+            load_player_body(map, pool);
             load_weapon_sounds(map, pool);
             load_hud(map, pool);
             load_switches(map, *scenario);
@@ -1161,6 +1142,8 @@ struct H2MapLoader : compo::SubsystemBase
                     ready.kills.push_back({volume->forward, volume->up, volume->position, volume->extents});
         }
         world::announce_world_ready(m_container, std::move(ready));
+        if(auto const* scenario = scnr_tag->template data<dim::scn::scenario_t>(map.magic()))
+            load_scripts(map, *scenario, start_section);
 
         /* mainmenu.map brings the shell with it */
         std::vector<ShellFontFile> fonts;
@@ -2019,7 +2002,9 @@ struct H2MapLoader : compo::SubsystemBase
             H2Sound decoded;
             return sound_blocks(map, pool, sound.tag_id, gestalt, decoded) && register_sound(m_container, decoded, key);
         };
-        for(u32 const tag : holdable_weapons(map))
+        auto weapons = holdable_weapons(map);
+        std::ranges::copy(world::mounted_guns(m_container, MapGameEvent::halo2), std::back_inserter(weapons));
+        for(u32 const tag : weapons)
             if(auto const weapon = map.template get<dim::obj::weapon_t>(dim::datum_index::of(tag)))
             {
                 count += load(pickup_sound(*weapon));
@@ -2411,6 +2396,273 @@ struct H2MapLoader : compo::SubsystemBase
             fp.eye.x,
             fp.eye.y,
             fp.eye.z);
+    }
+
+    /* The player's unit as others see it, and as it sits in each seat; every
+     * player gets its draws under a slot of its own */
+    template<typename V>
+    void load_player_body(dim::map_container<V> const& map, dim::raw_pool const& pool)
+    {
+        m_player_look = -1;
+        m_seat_clips.clear();
+        auto const* globals_tag = map.globals();
+        auto const* globals     = globals_tag ? globals_tag->template data<dim::obj::matg::globals_t>(map.magic()) : nullptr;
+        if(!globals || !m_player_unit)
+            return;
+        for(auto const& rep : map.span(globals->player_representation))
+        {
+            if(rep.third_person_unit.tag_id != m_player_unit_tag)
+                continue;
+            auto const& unit     = rep.third_person_unit.untyped();
+            auto const* mode_tag = render_model_of(map, unit);
+            auto const  held     = map.template get<dim::obj::weapon_t>(dim::datum_index::of(m_loadout.weapons[0].id.tag));
+            auto const  stance   = held ? map.string(held->weapon_class) : std::string_view{};
+            auto const  idle     = mode_tag ? object_animation(map, pool, unit, *mode_tag, false, false, stance) : std::nullopt;
+            if(!idle)
+                return;
+            auto const index = static_cast<i32>(m_scene.animated_objects.size());
+            if(append_model(map, pool, *mode_tag, Matf4(1.f), false, DrawTag{.animated = index}) == 0)
+                return;
+            m_scene.animated_objects.push_back({
+                .animation = *idle,
+                .death     = static_cast<i32>(object_animation(map, pool, unit, *mode_tag, true).value_or(~0u)),
+                .move      = static_cast<i32>(object_animation(map, pool, unit, *mode_tag, false, true, stance).value_or(~0u)),
+                .hidden    = true,
+            });
+            m_player_look = index;
+            world::each_seat(m_container, [&](world::vehicle_seat_t const& seat) {
+                if(auto const clip = object_animation(map, pool, unit, *mode_tag, false, false, stance, &seat))
+                    m_seat_clips[seat.label] = *clip;
+            });
+            cDebug("H2: player body {} sits in {} kinds of seat", map.name_of(*mode_tag), m_seat_clips.size());
+            return;
+        }
+    }
+
+    /* The level's squads, posted for its scripts to place. Those starting in
+     * a vehicle wait for vehicles */
+    template<typename V>
+    void load_squads(dim::map_container<V> const& map, dim::raw_pool const& pool, dim::scn::scenario_t const& scnr)
+    {
+        auto& squads = m_container.subsystem_cast<world::Squads>();
+        squads.clear();
+        m_actor_looks.clear();
+        for(auto const& group : map.span(scnr.squad_groups))
+            squads.group_parents.push_back(group.parent.value());
+        auto const characters = map.span(scnr.character_palette);
+        auto const weapons    = map.span(scnr.weapon_palette);
+        for(auto const& squad : map.span(scnr.squads))
+        {
+            auto const index = static_cast<i16>(squads.squads.size());
+            squads.squads.push_back({.group = squad.parent_group.value()});
+            i16 at = 0;
+            for(auto const& start : map.span(squad.starting_locations))
+            {
+                i16 const  location  = at++;
+                auto const character = start.character_type.valid() ? start.character_type : squad.character_type;
+                if(!character.valid() || character.value() >= characters.size() || start.vehicle_type.valid())
+                    continue;
+                auto const& kind      = characters[character.value()].character;
+                auto const  gun_index = start.initial_weapon.valid() ? start.initial_weapon : squad.initial_weapon;
+                auto const* gun       = gun_index.valid() && gun_index.value() < weapons.size()
+                                            ? &weapons[gun_index.value()].tag.untyped()
+                                            : character_weapon(map, kind);
+                auto const* unit = character_unit(map, kind);
+                auto const  look = unit ? actor_look(map, pool, *unit, gun, squad.team()) : std::nullopt;
+                if(!look)
+                    continue;
+                i16 const count = squad.normal_difficulty_count();
+                squads.posts.push_back({
+                    .squad    = index,
+                    .location = location,
+                    .extra    = count > 0 && location >= count,
+                    .look     = *look,
+                    .position = start.position,
+                    .rotation = glm::angleAxis(glm::radians(start.facing.x), Vecf3(0.f, 0.f, 1.f)),
+                });
+            }
+        }
+        cDebug("H2: {} squads: {} actors posted, {} kinds", squads.squads.size(), squads.posts.size(), m_actor_looks.size());
+    }
+
+    /* A unit holding a weapon, made the first time it is asked for */
+    template<typename V>
+    std::optional<u32> actor_look(
+        dim::map_container<V> const& map,
+        dim::raw_pool const&         pool,
+        dim::tag_reference<> const&  unit,
+        dim::tag_reference<> const*  gun,
+        dim::obj::team_t             squad_team)
+    {
+        auto const team   = static_cast<u16>(squad_team != dim::obj::team_t::default_ ? squad_team : unit_team(map, unit));
+        if(gun && !gun->valid())
+            gun = nullptr;
+        for(size_t i = 0; i < m_actor_looks.size(); i++)
+            if(auto const& look = m_actor_looks[i]; look.unit->tag_id == unit.tag_id && look.team == team &&
+               (look.gun ? look.gun->tag_id.value() : 0) == (gun ? gun->tag_id.value() : 0))
+                return static_cast<u32>(i);
+        auto const* mode_tag = render_model_of(map, unit);
+        auto const  held     = gun ? map.template get<dim::obj::weapon_t>(gun->tag_id) : decltype(map.template get<dim::obj::weapon_t>(gun->tag_id)){};
+        auto const  stance   = held ? map.string(held->weapon_class) : std::string_view{};
+        auto        idle     = mode_tag ? object_animation(map, pool, unit, *mode_tag, false, false, stance) : std::nullopt;
+        if(!idle && mode_tag)
+            idle = object_animation(map, pool, unit, *mode_tag);
+        if(!idle)
+            return std::nullopt;
+        auto const view  = dim::object_view::of(map, unit);
+        auto const picks = dim::variant_picks(map, view, {});
+        auto const slot  = static_cast<i32>(m_scene.animated_objects.size());
+        if(append_model(map, pool, *mode_tag, Matf4(1.f), false, DrawTag{.animated = slot}, nullptr, nullptr, &picks) == 0)
+            return std::nullopt;
+        auto move = object_animation(map, pool, unit, *mode_tag, false, true, stance);
+        if(!move)
+            move = object_animation(map, pool, unit, *mode_tag, false, true);
+        m_scene.animated_objects.push_back({
+            .animation = *idle,
+            .death     = static_cast<i32>(object_animation(map, pool, unit, *mode_tag, true).value_or(~0u)),
+            .move      = static_cast<i32>(move.value_or(~0u)),
+            .hidden    = true,
+        });
+        auto const  armor = view.object ? unit_armor(*view.object, map, m_damage_table) : nullptr;
+        BipedStatus status;
+        world::arm_unit(status, view.object ? vitality(*view.object, map) : std::nullopt, armor);
+        m_actor_looks.push_back({
+            .unit    = &unit,
+            .gun     = gun,
+            .slot    = slot,
+            .physics = world::hull_body(unit_hulls(map, unit, &picks, armor.get())).value_or(world::standing_body(1.f)),
+            .status  = std::move(status),
+            .team    = team,
+            .hand    = gun ? marker_rest(map, *mode_tag, "right_hand") : std::nullopt,
+        });
+        return static_cast<u32>(m_actor_looks.size() - 1);
+    }
+
+    /* Puts the actors the scripts ordered in the world */
+    void place_squads()
+    {
+        auto& squads = m_container.subsystem_cast<world::Squads>();
+        for(auto const& order : std::exchange(squads.orders, {}))
+        {
+            auto const* post = squads.post_of(order);
+            if(!post)
+                continue;
+            auto const& look  = m_actor_looks[post->look];
+            auto        ref   = m_container.create_entity(unit_recipe);
+            auto&       model = ref.template get<Model>();
+            model.position    = order.kept ? order.kept->position : post->position;
+            model.rotation    = order.kept ? order.kept->rotation : post->rotation;
+            model.update_matrix();
+            ref.template get<ObjectPhysics>()                     = look.physics;
+            ref.template get<BipedStatus>()                       = order.kept ? order.kept->status : look.status;
+            ref.template get<AnimationPlayback>().posed_elsewhere = true;
+
+            /* The look of one that is gone, or another */
+            auto&      looks = m_scene.animated_objects;
+            auto const from  = looks[static_cast<size_t>(look.slot)];
+            auto       slot  = static_cast<size_t>(
+                std::find_if(looks.begin() + look.slot + 1, looks.end(), [&](auto const& l) {
+                    return l.look == look.slot && !m_container.get<Model>(l.entity);
+                }) - looks.begin());
+            if(slot == looks.size())
+            {
+                clone_slot(look.slot, static_cast<i32>(slot), &DrawTag::animated);
+                looks.push_back(from);
+            }
+            std::erase_if(m_posed_bodies, [&](posed_body_t const& body) { return body.animated == slot; });
+            looks[slot].entity = ref.id();
+            looks[slot].look   = look.slot;
+            looks[slot].hidden = false;
+            if(look.physics.collision)
+                m_posed_bodies.push_back({ref.id(), static_cast<u32>(slot)});
+            auto const light = light_below(model.position);
+            if(light)
+                m_scene.spawned_lights[ref.id()] = *light;
+
+            world::squad_member_t member{.entity = ref.id(), .team = look.team};
+            if(look.gun)
+                member.weapon = {MapGameEvent::halo2, look.gun->tag_id.value()};
+            if(auto const tmpl = m_templates.find(look.gun ? look.gun->tag_id.value() : 0); look.hand && tmpl != m_templates.end())
+            {
+                auto  held       = m_container.create_entity(held_recipe);
+                auto& held_model = held.template get<Model>();
+                Matf4 const hand  = world::pose_node(m_scene.animations[from.animation], 0.f, true, look.hand->first) * look.hand->second;
+                Matf4 const frame = m_container.get<Model>(ref.id())->transform * hand;
+                held_model.position = Vecf3(frame[3]);
+                held_model.rotation = glm::quat_cast(glm::mat3(frame));
+                held_model.update_matrix();
+                i32 const moving = static_cast<i32>(m_scene.moving_objects.size());
+                m_scene.moving_objects.push_back(held.id());
+                clone_slot(tmpl->second.slot, moving);
+                if(light)
+                    m_scene.spawned_lights[held.id()] = *light;
+                m_held_weapons.push_back({
+                    .unit     = ref.id(),
+                    .entity   = held.id(),
+                    .hand     = hand,
+                    .weapon   = look.gun->tag_id.value(),
+                    .animated = static_cast<u32>(slot),
+                    .node     = look.hand->first,
+                    .rest     = look.hand->second,
+                });
+                member.held   = held.id();
+                member.muzzle = look.muzzle;
+            }
+            squads.join(order, member);
+        }
+    }
+
+    /* The level's scripts, and what they refer to by number */
+    template<typename V>
+    void load_scripts(dim::map_container<V> const& map, dim::scn::scenario_t const& scnr, i32 bsp)
+    {
+        ScriptLevel level{
+            .game    = MapGameEvent::halo2,
+            .program = blam::hsc::link(blam::hsc::script_source(scnr.syntax(map.magic()))),
+            .zone    = bsp,
+        };
+        for(auto const& volume : map.span(scnr.trigger_volumes))
+            level.volumes.push_back({volume.forward, volume.up, volume.position, volume.extents});
+        for(auto const& flag : map.span(scnr.cutscene_flags))
+            level.flags.push_back({.position = flag.position, .yaw = flag.facing.x});
+        start_level_scripts(m_container, std::move(level));
+    }
+
+    /* Players' bodies follow them: on foot, seated or not to be seen */
+    void show_players()
+    {
+        if(m_player_look < 0)
+            return;
+        auto& looks = m_scene.animated_objects;
+        for(auto e : m_container.select<PlayerInfo, Model>())
+        {
+            auto const& info  = e.get<PlayerInfo>();
+            bool const  shown = world::shows_body(info);
+            auto        look  = std::ranges::find(looks, e.id(), &H2Scene::animated_t::entity);
+            if(look == looks.end())
+            {
+                if(!shown)
+                    continue;
+                /* One whose player left, or another */
+                look = std::find_if(looks.begin() + m_player_look, looks.end(), [&](auto const& l) {
+                    return l.animation == looks[static_cast<size_t>(m_player_look)].animation &&
+                           (l.entity == 0 || !m_container.get<Model>(l.entity));
+                });
+                if(look == looks.end())
+                {
+                    auto copy = looks[static_cast<size_t>(m_player_look)];
+                    clone_slot(m_player_look, static_cast<i32>(looks.size()), &DrawTag::animated);
+                    looks.push_back(copy);
+                    look = std::prev(looks.end());
+                }
+                look->entity = e.id();
+            }
+            look->hidden = !shown;
+            look->seated = world::seated_clip(m_container, info, m_seat_clips);
+            if(shown)
+                if(auto const light = light_below(e.get<Model>().position))
+                    m_scene.spawned_lights[e.id()] = *light;
+        }
     }
 
     /* One of a graph's clips on a model of another: the graph's skeleton
@@ -3099,7 +3351,8 @@ struct H2MapLoader : compo::SubsystemBase
         dim::tag_t const&            mode_tag,
         bool                         death        = false,
         bool                         move         = false,
-        std::string_view             weapon_class = {})
+        std::string_view             weapon_class = {},
+        world::vehicle_seat_t const* seat         = nullptr)
     {
         auto const  view  = dim::object_view::of(map, object);
         auto const& graph = view.animation;
@@ -3108,7 +3361,7 @@ struct H2MapLoader : compo::SubsystemBase
             return std::nullopt;
         u64 const key = ((static_cast<u64>(view.object.tag->tag_id.raw) << 32) |
                          mode_tag.tag_id.raw) ^ (death ? 1ull << 63 : 0) ^ (move ? 1ull << 62 : 0) ^
-                        std::hash<std::string_view>{}(weapon_class);
+                        std::hash<std::string>{}(seat ? seat->label + ':' + std::string(weapon_class) : std::string(weapon_class));
         if(auto it = m_animation_index.find(key); it != m_animation_index.end())
             return it->second;
         m_animation_index.emplace(key, std::nullopt);
@@ -3119,8 +3372,16 @@ struct H2MapLoader : compo::SubsystemBase
         if(anims.has_error() || groups.has_error() || nodes.has_error())
             return std::nullopt;
         dim::anim::animation_t const* chosen = nullptr;
+        if(seat)
+        {
+            for(auto const& name : world::seat_idles(*seat, weapon_class))
+                if(!chosen)
+                    chosen = dim::find_animation(map, *graph, name);
+            if(!chosen)
+                return std::nullopt;
+        }
         /* A unit holding a weapon stands as it is held */
-        if(!death && !weapon_class.empty())
+        if(!chosen && !death && !weapon_class.empty())
             chosen = dim::find_animation(map, *graph, fmt::format("combat:{}:idle", weapon_class));
         for(std::string_view name : {"idle", "device:position"})
             if(!chosen && !death && !move)
@@ -3428,6 +3689,68 @@ struct H2MapLoader : compo::SubsystemBase
         return it->second;
     }
 
+    /* A vehicle tag's speeds are per second */
+    template<typename V>
+    static VehicleDrive drive_of(dim::map_container<V> const& map, dim::obj::vehicle_t const& tag)
+    {
+        Vecf2 const engine = world::engine_times(map, tag);
+        return {
+            .type                = static_cast<VehicleDrive::type_t>(tag.vehicle_type()),
+            .forward_speed       = tag.maximum_forward_speed,
+            .reverse_speed       = tag.maximum_reverse_speed,
+            .acceleration        = tag.speed_acceleration,
+            .deceleration        = tag.speed_deceleration,
+            .max_turn            = world::vehicle_angle(tag.maximum_left_turn),
+            .turn_rate           = world::vehicle_angle(tag.turn_rate),
+            .wheel_circumference = tag.wheel_circumference,
+            .blur_speed          = tag.blur_speed,
+            .slide_speed         = std::max(tag.maximum_left_slide, tag.maximum_right_slide),
+            .slide_acceleration  = tag.slide_acceleration,
+            .powerup             = engine.x,
+            .powerdown           = engine.y,
+        };
+    }
+
+    /* Makes a vehicle's body one that is driven, and returns its seats */
+    template<typename V>
+    static std::shared_ptr<world::vehicle_seats_t const> outfit_vehicle(
+        dim::map_container<V> const& map, dim::tag_reference<> const& object, ObjectPhysics& body)
+    {
+        auto const view = dim::object_view::of(map, object);
+        auto const tag  = map.template get<dim::obj::vehicle_t>(object);
+        if(!tag || !view.render_model)
+            return nullptr;
+        auto const markers = [&](dim::string_id name) {
+            std::vector<bound_marker_t> out;
+            for(auto const& [node, frame] : dim::marker_rests(map, *view.render_model, name))
+                out.push_back({frame, node});
+            return out;
+        };
+        auto const named = [&](std::string_view name) {
+            for(auto const& group : map.span(view.render_model->marker_groups))
+                if(map.string(group.name) == name)
+                    return markers(group.name);
+            return std::vector<bound_marker_t>{};
+        };
+        /* It balances where its heaviest body does */
+        if(view.physics_model)
+            if(auto const bodies = map.span(view.physics_model->rigid_bodies); !bodies.empty())
+            {
+                auto const& heaviest = *std::ranges::max_element(bodies, {}, [](auto const& b) { return b.mass; });
+                auto const  nodes    = dim::rest_frames(map, *view.render_model);
+                auto const  node     = static_cast<size_t>(heaviest.node.value());
+                Vecf4 const at(Vecf3(heaviest.center_of_mass), 1.f);
+                body.center_of_mass = Vecf3(node < nodes.size() ? nodes[node] * at : at);
+            }
+        body.mass_points = world::mass_points(map, *tag, body, markers);
+        body.drive       = drive_of(map, *tag);
+        world::clear_wheels(body);
+        auto const guns = map.span(tag->weapons);
+        return world::vehicle_seats<dim::obj::camera_track_t>(
+            map, *tag, markers, {named("primary_trigger"), named("secondary_trigger")},
+            guns.empty() ? GameTag<blam::tag_class_t::weap>{} : GameTag<blam::tag_class_t::weap>{MapGameEvent::halo2, guns[0].tag.tag_id.value()});
+    }
+
     /* Every placement block of the scenario, then the multiplayer item and
      * vehicle spawns */
     template<typename V>
@@ -3487,6 +3810,9 @@ struct H2MapLoader : compo::SubsystemBase
             bool const  unit       = object_tag && object_tag->matches(blam::tag_class_t::bipd);
             if(unit)
                 physics = std::nullopt;
+            std::shared_ptr<world::vehicle_seats_t const> seats;
+            if(physics && object_tag && object_tag->matches(blam::tag_class_t::vehi))
+                seats = outfit_vehicle(map, *object, *physics);
             /* A projectile's template: ProjectileSystem moves what it draws */
             if(spawn_template && !physics)
                 physics.emplace();
@@ -3605,6 +3931,7 @@ struct H2MapLoader : compo::SubsystemBase
                 model.rotation = q;
                 model.update_matrix();
                 ref.template get<ObjectPhysics>() = std::move(*physics);
+                model.seats                       = seats;
                 if(object_tag && object_tag->matches(blam::tag_class_t::bloc))
                     model.breakage = breakage_for(map, *object);
                 m_scene.moving_objects.push_back(ref.id());
@@ -3731,71 +4058,8 @@ struct H2MapLoader : compo::SubsystemBase
             cDebug("H2: netgame equipment: {} placed, {} skipped", placed, skipped);
             cDebug("H2: {} items to pick up", m_container.subsystem_cast<world::GameItems>().items.size());
         }
-        /* Every squad's actors standing at their starting locations: until the
-         * scripts that place them run, the level's encounters are all there.
-         * Those starting in a vehicle wait for vehicles */
-        m_brain.members.clear();
         m_held_weapons.clear();
-        struct hold_t
-        {
-            u64                         unit;
-            u32                         animated;
-            std::pair<u32, Matf4>       hand; /*!< Node, marker frame in the bind pose */
-            dim::tag_reference<> const* weapon;
-        };
-        std::vector<hold_t> holds;
-        m_allegiances = scripted_allegiances(map, scnr);
-        m_allied      = false;
-        u32  actors = 0;
-        auto characters = map.span(scnr.character_palette);
-        auto weapons    = map.span(scnr.weapon_palette);
-        for(auto const& squad : map.span(scnr.squads))
-            for(auto const& start : map.span(squad.starting_locations))
-            {
-                auto const character = start.character_type.valid() ? start.character_type : squad.character_type;
-                auto const* unit_ref = character.valid() && character.value() < characters.size()
-                                           ? character_unit(map, characters[character.value()].character)
-                                           : nullptr;
-                auto const* mode_tag = unit_ref ? render_model_of(map, *unit_ref) : nullptr;
-                if(!mode_tag || start.vehicle_type.valid())
-                    continue;
-                Vecf3 const facing{glm::radians(start.facing.x), 0.f, 0.f};
-                size_t const before = m_scene.animated_objects.size();
-                if(!place(mode_tag, unit_ref, start.position, facing, 1.f, -1, -1, 0, {}, false))
-                    continue;
-                if(m_scene.animated_objects.size() == before || !m_scene.animated_objects.back().entity)
-                    continue;
-                auto const gun_index = start.initial_weapon.valid() ? start.initial_weapon : squad.initial_weapon;
-                auto const* gun = gun_index.valid() && gun_index.value() < weapons.size()
-                                      ? &weapons[gun_index.value()].tag.untyped()
-                                      : character_weapon(map, characters[character.value()].character);
-                /* Standing and walking as its weapon is held */
-                if(auto const held = gun && gun->valid() ? map.template get<dim::obj::weapon_t>(gun->tag_id) : decltype(map.template get<dim::obj::weapon_t>(gun->tag_id)){})
-                    if(auto const stance = map.string(held->weapon_class); !stance.empty())
-                        if(auto const idle = object_animation(map, pool, *unit_ref, *mode_tag, false, false, stance))
-                        {
-                            auto& unit     = m_scene.animated_objects.back();
-                            unit.animation = *idle;
-                            unit.move      = static_cast<i32>(object_animation(map, pool, *unit_ref, *mode_tag, false, true, stance).value_or(~0u));
-                        }
-                if(gun && gun->valid())
-                    if(auto const hand = marker_rest(map, *mode_tag, "right_hand"))
-                        holds.push_back({
-                            m_scene.animated_objects.back().entity,
-                            static_cast<u32>(m_scene.animated_objects.size() - 1),
-                            *hand,
-                            gun,
-                        });
-                auto const team = squad.team() != dim::obj::team_t::default_ ? squad.team() : unit_team(map, *unit_ref);
-                m_brain.members.push_back({
-                    .entity  = m_scene.animated_objects.back().entity,
-                    .weapon  = gun && gun->valid() ? GameTag<blam::tag_class_t::weap>{MapGameEvent::halo2, gun->tag_id.value()}
-                                                   : GameTag<blam::tag_class_t::weap>{},
-                    .team    = static_cast<u16>(team),
-                });
-                actors++;
-            }
-        cDebug("H2: squads: {} actors standing", actors);
+        load_squads(map, pool, scnr);
         /* What a player can drop: each weapon's geometry once, under a template */
         m_templates.clear();
         m_flown.clear();
@@ -3810,8 +4074,9 @@ struct H2MapLoader : compo::SubsystemBase
             if(auto const coll = map.template get<dim::scn::item_collection_t>(spawn.collection))
                 for(auto const& perm : map.span(coll->permutations))
                     droppable.push_back(&perm.item.untyped());
-        for(auto const& hold : holds)
-            droppable.push_back(hold.weapon);
+        for(auto const& look : m_actor_looks)
+            if(look.gun)
+                droppable.push_back(look.gun);
         for(auto const* ref : droppable)
         {
             auto const* tag = ref->valid() ? map.tag_at(ref->tag_id) : nullptr;
@@ -3821,43 +4086,9 @@ struct H2MapLoader : compo::SubsystemBase
                 place(mode_tag, ref, Vecf3(0.f), Vecf3(0.f), 1.f, -1, -1, 0, {}, false, false, true);
         }
         cDebug("H2: {} items can be dropped", m_templates.size());
-        /* Squads' weapons in hand, drawn with their template's geometry */
-        for(auto const& hold : holds)
-        {
-            auto const it   = m_templates.find(hold.weapon->tag_id.value());
-            auto const* unit = m_container.get<Model>(hold.unit);
-            if(it == m_templates.end() || !unit)
-                continue;
-            auto  ref   = m_container.create_entity(held_recipe);
-            auto& model = ref.template get<Model>();
-            Matf4 const hand  = world::pose_node(
-                m_scene.animations[m_scene.animated_objects[hold.animated].animation], 0.f, true, hold.hand.first) * hold.hand.second;
-            Matf4 const frame = unit->transform * hand;
-            model.position    = Vecf3(frame[3]);
-            model.rotation    = glm::quat_cast(glm::mat3(frame));
-            model.update_matrix();
-            i32 const slot = static_cast<i32>(m_scene.moving_objects.size());
-            m_scene.moving_objects.push_back(ref.id());
-            clone_slot(it->second.slot, slot);
-            if(auto const light = light_below(unit->position))
-                m_scene.spawned_lights[ref.id()] = *light;
-            m_held_weapons.push_back({
-                .unit     = hold.unit,
-                .entity   = ref.id(),
-                .hand     = hand,
-                .weapon   = hold.weapon->tag_id.value(),
-                .animated = hold.animated,
-                .node     = hold.hand.first,
-                .rest     = hold.hand.second,
-            });
-            if(auto member = std::ranges::find(m_brain.members, hold.unit, &world::squad_member_t::entity); member != m_brain.members.end())
-            {
-                member->held = ref.id();
-                if(auto const* weapon_mode = render_model_of(map, *hold.weapon))
-                    member->muzzle = Vecf3(view_marker(map, *weapon_mode, "primary_trigger").second);
-            }
-        }
-        cDebug("H2: {} squad weapons in hand", m_held_weapons.size());
+        for(auto& look : m_actor_looks)
+            if(auto const* weapon_mode = look.gun ? render_model_of(map, *look.gun) : nullptr)
+                look.muzzle = Vecf3(view_marker(map, *weapon_mode, "primary_trigger").second);
         cDebug("H2: {} devices' and units' collision follows their animation", m_posed_bodies.size());
         cDebug(
             "H2: {} of {} objects resolved to a cluster; {} contribute {} "
@@ -4986,6 +5217,8 @@ struct H2MapLoader : compo::SubsystemBase
         ObjectPhysics physics;
     };
     std::unordered_map<u32, spawn_template_t> m_templates; /*!< Weapon or projectile tag to its template */
+    i32                                       m_player_look{-1}; /*!< The first player body, into animated_objects */
+    world::seat_clips_t                       m_seat_clips;
     struct flown_t
     {
         u32 tag{0};    /*!< Its projectile's */
@@ -5010,10 +5243,20 @@ struct H2MapLoader : compo::SubsystemBase
         u32 animated{0}; /*!< Into H2Scene::animated_objects */
     };
     std::vector<posed_body_t> m_posed_bodies; /*!< Devices and units whose collision follows their loop */
-    world::squad_brain_t m_brain; /*!< The squads' actors */
-    std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */
-    bool                             m_allied{false}; /*!< This load's allegiances set */
-    time_point           m_last_think{};
+    /* A unit as a squad's actors look and are made, armed; world::Squads'
+     * posts name one */
+    struct actor_look_t
+    {
+        dim::tag_reference<> const*             unit{nullptr};
+        dim::tag_reference<> const*             gun{nullptr}; /*!< None unarmed */
+        i32                                     slot{-1}; /*!< Into H2Scene::animated_objects, never drawn itself */
+        ObjectPhysics                           physics;
+        BipedStatus                             status;
+        u16                                     team{0};
+        std::optional<std::pair<u32, Matf4>>    hand; /*!< Node, marker frame in the bind pose */
+        Vecf3                                   muzzle{};
+    };
+    std::vector<actor_look_t> m_actor_looks;
     std::string          m_map_name;        /*!< The map's file, as peers are told of it */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
     std::unordered_map<u64, f32> m_died;    /*!< When each unit fell, on pose_seconds' clock */

@@ -112,9 +112,10 @@ std::vector<Matf4> skinning_matrices(
     return out;
 }
 
-std::optional<Matf4> marker_frame(
-    map_container const& map, render_model_t const& model, string_id name, Span<Matf4 const> nodes)
+std::vector<std::pair<i32, Matf4>> marker_frames(
+    map_container const& map, render_model_t const& model, basic_string_id<std::endian::big> name, Span<Matf4 const> nodes)
 {
+    std::vector<std::pair<i32, Matf4>> out;
     for(auto const& group : map.span(model.marker_groups))
     {
         if(group.name.raw.value() != name.raw.value())
@@ -125,11 +126,18 @@ std::optional<Matf4> marker_frame(
             Matf4 const node = marker.node >= 0 && static_cast<size_t>(marker.node) < nodes.size()
                                    ? nodes[static_cast<size_t>(marker.node)]
                                    : Matf4(1.f);
-            return node * glm::translate(Matf4(1.f), marker.translation.value()) *
-                   glm::mat4_cast(Quatf(r.w, r.x, r.y, r.z));
+            out.push_back({marker.node, node * glm::translate(Matf4(1.f), marker.translation.value()) *
+                                            glm::mat4_cast(Quatf(r.w, r.x, r.y, r.z))});
         }
     }
-    return std::nullopt;
+    return out;
+}
+
+std::optional<Matf4> marker_frame(
+    map_container const& map, render_model_t const& model, string_id name, Span<Matf4 const> nodes)
+{
+    auto const markers = marker_frames(map, model, name, nodes);
+    return markers.empty() ? std::nullopt : std::optional(markers.front().second);
 }
 
 f32 function_scalar(Span<u8 const> function)
