@@ -415,6 +415,20 @@ vec2 parallax_aspect()
     return density / max(max(density.x, density.y), 1e-12);
 }
 
+/* A tile wider than this, in wu, is a small texture stretched over something
+ * large, as some custom maps have: depth stops growing with it, then goes */
+const float PARALLAX_WIDE_TILE = 12.0;
+
+/* Share of the depth a surface keeps, by how wide the map's tile is on it */
+float parallax_stretch(in float scale)
+{
+    vec3 dp1 = dFdx(frag.position), dp2 = dFdy(frag.position);
+    vec2 duv1 = dFdx(frag.tex) * scale, duv2 = dFdy(frag.tex) * scale;
+    float tiles = abs(duv1.x * duv2.y - duv1.y * duv2.x);
+    float tile  = sqrt(length(cross(dp1, dp2)) / max(tiles, 1e-12)) / PARALLAX_WIDE_TILE;
+    return min(1.0 / max(tile, 1e-4), 1.0) * (1.0 - smoothstep(1.0, 2.0, tile));
+}
+
 #if USE_NORMALMAP == 1
 /* A TexturePack normal map, in world space by the frame above */
 vec3 pack_normal(in uint map_id, in vec2 offset, in Material mat)
@@ -729,8 +743,8 @@ vec4 shader_environment(in Material mat)
         vec3 view = vec3(dot(view_world, px_t), dot(view_world, px_b), dot(view_world, px_n));
         float scale = mat.maps[bump_map_id].uv_scale.x;
         float sp    = mat.maps[primary_map_id].uv_scale.x;
-        float fade_bump = parallax_fade(frag.tex * scale);
-        float fade_detail = parallax_fade(frag.tex * sp);
+        float fade_bump = parallax_fade(frag.tex * scale) * parallax_stretch(scale);
+        float fade_detail = parallax_fade(frag.tex * sp) * parallax_stretch(sp);
         /* Blended terrain first: its detail heights decide the blend, and
          * a bump map it has still shades it */
         bool terrain = type == uint(TYPE_BLENDED) && px.y >= 0.0 && px.z >= 0.0;
