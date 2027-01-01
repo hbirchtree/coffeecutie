@@ -18,6 +18,7 @@
 #if defined(FEATURE_ENABLE_BULLET3)
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
+#include <BulletCollision/CollisionDispatch/btCompoundCompoundCollisionAlgorithm.h>
 #include <BulletCollision/CollisionShapes/btBvhTriangleMeshShape.h>
 #include <BulletCollision/CollisionShapes/btCapsuleShape.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -991,6 +992,8 @@ struct PhysicsSystem
         m_world->setGravity(btVector3(0, 0, -halo_gravity));
         m_world->getPairCache()->setOverlapFilterCallback(&m_pair_filter);
         gContactAddedCallback = deck_contact;
+        gCompoundChildShapePairCallback         = pieces_meet;
+        gCompoundCompoundChildShapePairCallback = pieces_meet;
         m_world_basis.setIdentity();
         m_world_basis.setRotation(
             btQuaternion(btVector3(1, 0, 0), stl_types::math::pi / 2));
@@ -2803,6 +2806,8 @@ struct PhysicsSystem
                 /* Bullet's default 0.04 margin would grow every node */
                 hull->setMargin(hull_margin);
                 hull->recalcLocalAabb();
+                if(!Physics::BodyCreationShape::is_biped(body_create.group))
+                    hull->setUserIndex(static_cast<int>(piece_t::whole));
                 btTransform identity;
                 identity.setIdentity();
                 compound->addChildShape(identity, hull.get());
@@ -4649,6 +4654,30 @@ struct PhysicsSystem
     static constexpr size_t        piece_faces    = 48;   /*!< At most these surfaces in one piece of a hollow node */
     static constexpr f32           piece_size     = .6f;  /*!< And no wider than this */
     static constexpr u32           piece_depth    = 6;    /*!< Yet split at most so often: 64 pieces */
+    /* With more surfaces than this those pieces are too coarse, and fill a
+     * Pelican's cabin: pieces grow from surface to surface instead */
+    static constexpr size_t        grown_faces    = 600;
+    /* A node with both keeps the coarse pieces for vehicles and the ground,
+     * hull against hull being slow with many, the grown for who walks in */
+    enum class piece_t : int
+    {
+        none = -1, /*!< As Bullet leaves it: bipeds, items */
+        whole,     /*!< Of a vehicle, for anything */
+        coarse,
+        grown,
+    };
+    static bool pieces_meet(btCollisionShape const* a, btCollisionShape const* b)
+    {
+        auto const piece  = [](btCollisionShape const* s) { return static_cast<piece_t>(s->getUserIndex()); };
+        auto const inside = [&](btCollisionShape const* s) { return piece(s) == piece_t::none && !s->isConcave(); };
+        for(auto const& [self, other] : {std::pair{a, b}, std::pair{b, a}})
+            if((piece(self) == piece_t::coarse && inside(other)) || (piece(self) == piece_t::grown && !inside(other)))
+                return false;
+        return true;
+    }
+    static constexpr f32           grown_rise     = .05f; /*!< wu a piece may stand out from its own surfaces */
+    static constexpr f32           grown_cover    = .8f;  /*!< Share of its outline its surfaces fill, so doorways stay open */
+    static constexpr f32           grown_bend     = .5f;  /*!< Cosine its surfaces may turn from the first */
 
     /* A hollow node cut into small convex pieces: its surfaces split in
      * space until each piece is small, each piece the hull of its surfaces
@@ -4656,6 +4685,100 @@ struct PhysicsSystem
      * once per node and offset while any body holds them */
     using slabs_t = std::vector<std::shared_ptr<btConvexHullShape>>;
     std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<slabs_t const>> m_slabs;
+
+    /* Area within the convex outline of some points */
+    static f32 outline_area(std::vector<Vecf2> points)
+    {
+        std::sort(points.begin(), points.end(), [](Vecf2 const& a, Vecf2 const& b) {
+            return a.x != b.x ? a.x < b.x : a.y < b.y;
+        });
+        auto const turn = [](Vecf2 const& o, Vecf2 const& a, Vecf2 const& b) {
+            return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+        };
+        f32        twice = 0.f;
+        auto const half  = [&](auto begin, auto end) {
+            std::vector<Vecf2> chain;
+            for(auto it = begin; it != end; ++it)
+            {
+                while(chain.size() > 1 && turn(chain[chain.size() - 2], chain.back(), *it) <= 0.f)
+                    chain.pop_back();
+                chain.push_back(*it);
+            }
+            for(size_t i = 1; i < chain.size(); i++)
+                twice += chain[i - 1].x * chain[i].y - chain[i].x * chain[i - 1].y;
+        };
+        half(points.begin(), points.end());
+        half(points.rbegin(), points.rend());
+        return std::abs(twice) / 2.f;
+    }
+
+    /* Pieces of a hollow node, each grown over neighbouring surfaces from
+     * the largest left while it stays in front of none of them */
+    template<typename Faces, typename Add>
+    static void grow_pieces(Faces const& faces, Add&& add_hull)
+    {
+        auto const corner = [](Vecf3 const& pt) {
+            return std::array<i32, 3>{
+                static_cast<i32>(std::lround(pt.x * 500.f)),
+                static_cast<i32>(std::lround(pt.y * 500.f)),
+                static_cast<i32>(std::lround(pt.z * 500.f))};
+        };
+        std::map<std::array<i32, 3>, std::vector<u32>> around;
+        std::vector<u32>                               order(faces.size());
+        for(u32 i = 0; i < faces.size(); i++)
+        {
+            order[i] = i;
+            for(size_t k = 0; k < faces[i].points.size(); k += 2)
+                around[corner(faces[i].points[k])].push_back(i);
+        }
+        std::sort(order.begin(), order.end(), [&faces](u32 a, u32 b) { return faces[a].area > faces[b].area; });
+        auto const in_front = [](auto const& points, auto const& face) {
+            f32 const plane = glm::dot(face.normal, face.centre) + grown_rise;
+            return std::any_of(points.begin(), points.end(), [&](Vecf3 const& pt) {
+                return glm::dot(face.normal, pt) > plane;
+            });
+        };
+        std::vector<bool> used(faces.size(), false);
+        for(u32 first : order)
+        {
+            if(used[first])
+                continue;
+            Vecf3 const n = faces[first].normal;
+            Vecf3 const a = glm::normalize(glm::cross(n, std::abs(n.x) < .7f ? Vecf3(1, 0, 0) : Vecf3(0, 1, 0)));
+            Vecf3 const b = glm::cross(n, a);
+
+            std::vector<u32>   members;
+            std::vector<Vecf3> points;
+            std::vector<Vecf2> outline;
+            f32                area = 0.f;
+            auto const         join = [&](u32 i) {
+                used[i] = true;
+                members.push_back(i);
+                points.insert(points.end(), faces[i].points.begin(), faces[i].points.end());
+                for(size_t k = 0; k < faces[i].points.size(); k += 2)
+                    outline.emplace_back(glm::dot(faces[i].points[k], a), glm::dot(faces[i].points[k], b));
+                area += faces[i].area * glm::dot(faces[i].normal, n);
+            };
+            auto const fits = [&](u32 i) {
+                auto const& face = faces[i];
+                f32 const   bend = glm::dot(face.normal, n);
+                if(bend < grown_bend || in_front(points, face) ||
+                   std::any_of(members.begin(), members.end(), [&](u32 m) { return in_front(face.points, faces[m]); }))
+                    return false;
+                auto with = outline;
+                for(size_t k = 0; k < face.points.size(); k += 2)
+                    with.emplace_back(glm::dot(face.points[k], a), glm::dot(face.points[k], b));
+                return area + face.area * bend >= grown_cover * outline_area(std::move(with));
+            };
+            join(first);
+            for(size_t at = 0; at < members.size(); at++)
+                for(size_t k = 0; k < faces[members[at]].points.size(); k += 2)
+                    for(u32 next : around[corner(faces[members[at]].points[k])])
+                        if(!used[next] && members.size() < piece_faces && fits(next))
+                            join(next);
+            add_hull(points);
+        }
+    }
 
     std::shared_ptr<slabs_t const> slabs_of(CollisionGeometry::node_t const& node, Vecf3 const& offset)
     {
@@ -4665,7 +4788,9 @@ struct PhysicsSystem
         struct face_t
         {
             Vecf3              centre{0.f};
-            std::vector<Vecf3> points; /* the polygon and its inward copy */
+            Vecf3              normal{0.f};
+            f32                area{0.f};
+            std::vector<Vecf3> points; /* the polygon and its inward copy, corner by corner */
         };
         std::vector<face_t> faces;
         for(auto const& face : node.polygons)
@@ -4679,14 +4804,28 @@ struct PhysicsSystem
                 continue;
             Vecf3 const inward = -glm::normalize(normal) * slab_thickness;
             auto&       f      = faces.emplace_back();
+            f.normal           = glm::normalize(normal);
+            f.area             = glm::length(normal) / 2.f;
             for(auto const& pt : face)
             {
-                f.centre += pt / static_cast<f32>(face.size());
+                f.centre += (pt + offset) / static_cast<f32>(face.size());
                 f.points.push_back(pt + offset);
                 f.points.push_back(pt + offset + inward);
             }
         }
-        auto built = std::make_shared<slabs_t>();
+        auto built    = std::make_shared<slabs_t>();
+        bool const both = faces.size() > grown_faces;
+        auto add_hull = [&built](auto const& points, piece_t kind) {
+            auto hull = std::make_shared<btConvexHullShape>();
+            for(auto const& pt : points)
+                hull->addPoint(btVector3(pt.x, pt.y, pt.z), false);
+            hull->setMargin(hull_margin);
+            hull->recalcLocalAabb();
+            hull->setUserIndex(static_cast<int>(kind));
+            built->push_back(std::move(hull));
+        };
+        if(both)
+            grow_pieces(faces, [&](auto const& points) { add_hull(points, piece_t::grown); });
         auto piece = [&](auto& self, std::span<face_t> part, u32 depth) -> void {
             Vecf3 lo(std::numeric_limits<f32>::max()), hi(std::numeric_limits<f32>::lowest());
             for(auto const& f : part)
@@ -4704,13 +4843,10 @@ struct PhysicsSystem
                 self(self, std::span<face_t>(mid, part.end()), depth + 1);
                 return;
             }
-            auto hull = std::make_shared<btConvexHullShape>();
+            std::vector<Vecf3> points;
             for(auto const& f : part)
-                for(auto const& pt : f.points)
-                    hull->addPoint(btVector3(pt.x, pt.y, pt.z), false);
-            hull->setMargin(hull_margin);
-            hull->recalcLocalAabb();
-            built->push_back(std::move(hull));
+                points.insert(points.end(), f.points.begin(), f.points.end());
+            add_hull(points, both ? piece_t::coarse : piece_t::whole);
         };
         piece(piece, std::span<face_t>(faces), 0);
         m_slabs[key] = built;
