@@ -456,6 +456,7 @@ struct DespawnObjectEvent
     static constexpr auto event_type = GameEvent::DespawnObject;
 
     libc_types::u32 net_id{0};
+    bool scripted{false}; /*!< A script took it away: it is not to come back by itself */
 };
 
 /*! Plays an effe (or a lone snd!) at a point, or on an entity's markers.

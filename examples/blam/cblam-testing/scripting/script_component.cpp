@@ -2971,7 +2971,7 @@ struct BlamScript
             if(player.template get<PlayerInfo>().riding.vehicle == id)
                 unseat(p, player.id());
         GameEvent          ev{.type = GameEvent::DespawnObject};
-        DespawnObjectEvent gone{.net_id = net->instance_id};
+        DespawnObjectEvent gone{.net_id = net->instance_id, .scripted = true};
         p.template subsystem<GameEventBus>().inject(ev, &gone);
         m_despawning.insert(net->instance_id);
     }

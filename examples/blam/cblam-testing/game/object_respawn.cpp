@@ -47,6 +47,7 @@ struct ObjectRespawn : compo::RestrictedSubsystem<ObjectRespawn, ObjectRespawnMa
         {
             m_load_generation = files.load_generation;
             m_slots.clear();
+            m_taken.clear();
         }
         if(p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded ||
            p.template subsystem<NetworkState>().replica)
@@ -56,9 +57,26 @@ struct ObjectRespawn : compo::RestrictedSubsystem<ObjectRespawn, ObjectRespawnMa
             return;
 
         std::map<u32, Model const*> live;
+        std::map<u32, u64>          entities;
         for(auto object : p.template select<Model, NetworkInfo>())
             if(u32 const id = object.template get<NetworkInfo>().instance_id)
-                live[id] = &object.template get<Model>();
+            {
+                live[id]     = &object.template get<Model>();
+                entities[id] = object.id();
+            }
+        /* What a script takes away is the script's to bring back; if it
+         * does, the new one is tracked as the old one was */
+        auto const entity_of = [&entities](u32 id) {
+            auto it = entities.find(id);
+            return it == entities.end() ? u64(0) : it->second;
+        };
+        m_removed->poll();
+        for(u32 id : std::exchange(m_scripted, {}))
+        {
+            std::erase_if(m_slots, [id](auto const& slot) { return slot.second.net_id == id; });
+            m_taken[id] = entity_of(id);
+        }
+        std::erase_if(m_taken, [&](auto const& t) { return entity_of(t.first) != t.second || t.second == 0; });
         std::set<u32> ridden;
         for(auto player : p.template select<PlayerInfo>())
             if(u64 const vehicle = player.template get<PlayerInfo>().riding.vehicle)
@@ -105,7 +123,7 @@ struct ObjectRespawn : compo::RestrictedSubsystem<ObjectRespawn, ObjectRespawnMa
         {
             auto const group = SpawnObjectEvent::scenario_group(id);
             if((group != ScenarioGroup::NetgameEquipment && group != ScenarioGroup::Vehicle) ||
-               m_slots.contains(id) || !model->origin_object)
+               m_slots.contains(id) || m_taken.contains(id) || !model->origin_object)
                 continue;
             bool const vehicle = group == ScenarioGroup::Vehicle;
             m_slots[id]        = {
@@ -237,6 +255,9 @@ struct ObjectRespawn : compo::RestrictedSubsystem<ObjectRespawn, ObjectRespawnMa
     std::unique_ptr<TickQueue> m_ticks;
     std::shared_ptr<GameEventBus::queue_type<SpawnObjectEvent>> m_placed;
     std::vector<point_t>       m_points;
+    std::shared_ptr<GameEventBus::queue_type<DespawnObjectEvent>> m_removed;
+    std::vector<u32>           m_scripted; /*!< Net ids scripts have taken away, as told */
+    std::map<u32, u64>         m_taken;    /*!< The entities those had, until they are gone */
     u32                        m_load_generation{0};
     std::map<u32, slot_t>      m_slots; /*!< By the map's own net id, or a spawn point's first item's */
 };
@@ -262,5 +283,10 @@ void alloc_object_respawn(compo::EntityContainer& e)
                 .rotation = spawn->rotation,
                 .net_id   = spawn->net_id,
             });
+        });
+    respawn.m_removed = e.subsystem_cast<GameEventBus>().addQueuedEventFunction<DespawnObjectEvent>(
+        200, [&respawn](GameEvent&, DespawnObjectEvent* gone) {
+            if(gone->scripted)
+                respawn.m_scripted.push_back(gone->net_id);
         });
 }
