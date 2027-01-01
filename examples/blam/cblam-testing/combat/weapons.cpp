@@ -628,6 +628,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                 /* The flag and the ball go by the game type's rules, not by
                  * walking over them */
                 if(item_net.instance_id == 0 ||
+                   !within_pickup_reach(info, cam, model.position) ||
                    SpawnObjectEvent::is_impostor(item_net.instance_id) || !tag || tag == m_flag || tag == m_ball ||
                    taken.contains(item.id()) || p.template get<PlayerInfo>(item.id()))
                     continue;
@@ -647,8 +648,6 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
                     continue;
                 /* A dropped weapon about to go off is not to be had */
                 if(model.litter && armed_drop(tag, files.container.magic))
-                    continue;
-                if(!within_pickup_reach(info, cam, model.position))
                     continue;
                 auto const* same = equip.weapons[0].tag == tag   ? &equip.weapons[0]
                                    : equip.weapons[1].tag == tag ? &equip.weapons[1]
@@ -1223,6 +1222,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             auto [info, cam, equip] = ent.components();
             equip.aimed             = 0;
             equip.aimed_unit        = 0;
+            if(info.is_remote() || !cam.is_active())
+                continue;
             /* A gunner's is the vehicle's gun; a passenger aims its own */
             auto const*        held    = equip.held(files.load_generation);
             blam::tag_t const* mounted = info.riding.vehicle ? mounted_weapon(p, info, files) : nullptr;
