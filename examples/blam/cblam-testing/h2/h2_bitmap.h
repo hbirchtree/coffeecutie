@@ -86,15 +86,28 @@ inline std::optional<u64> shared_key(
     return std::nullopt;
 }
 
+struct bitmap_levels_t
+{
+    struct level_t
+    {
+        u32             w, h;
+        std::vector<u8> pixels;
+    };
+    blam::bitm::format_t format;
+    bool                 expanded; /*!< One- or two-channel, now RGBA8 */
+    std::vector<level_t> levels;
+};
+
 /* One image of a bitm tag with its mip chain, from whichever LOD is
- * present in the files we have */
+ * present in the files we have. Without `swizzles`, one- and two-channel
+ * formats are expanded to RGBA8 */
 template<typename V>
-inline std::optional<std::shared_ptr<gfx::texture_2d_t>> upload_bitmap(
-    gfx::api&                    api,
+inline std::optional<bitmap_levels_t> read_bitmap(
     dim::map_container<V> const& map,
     dim::raw_pool const&         pool,
     dim::tag_t const&            bitm_tag,
-    size_t                       image = 0)
+    size_t                       image,
+    bool                         swizzles)
 {
     auto const* image_at = dim::image_of(map, bitm_tag, image);
     if(!image_at)
@@ -104,23 +117,14 @@ inline std::optional<std::shared_ptr<gfx::texture_2d_t>> upload_bitmap(
         return std::nullopt;
     auto format = from_le(img.format);
     bool p8     = format == blam::bitm::format_t::P8;
-    /* P8 bumps are expanded to RGBA8 normals at load */
-    auto fmt = blam::bitm::to_pixdesc(p8 ? blam::bitm::format_t::ARGB8 : format);
-    if(fmt.pixfmt == typing::pixels::pix_fmt::None)
-        return std::nullopt;
-
     u32 width  = static_cast<u32>(from_le(img.width));
     u32 height = static_cast<u32>(from_le(img.height));
     u32 base   = level_bytes(format, width, height);
     if(!width || !height || !base)
         return std::nullopt;
     bool compressed = is_compressed(format);
-    /* Without texture swizzle (WebGL) one- and two-channel formats go up
-     * expanded to RGBA8 */
     auto const swizzle = world::channel_swizzle(format);
-    bool const expand  = swizzle && !api.feature_info().texture.swizzle;
-    if(expand)
-        fmt = typing::pixels::PixDesc(typing::pixels::pix_fmt::RGBA8);
+    bool const expand  = swizzle && !swizzles;
     u32  bpp        = compressed ? 0 : base / (width * height);
     u32  mip_count  = static_cast<u32>(std::max<i16>(from_le(img.mipmaps), 0)) + 1;
 
@@ -147,11 +151,7 @@ inline std::optional<std::shared_ptr<gfx::texture_2d_t>> upload_bitmap(
             continue;
 
         /* Mips follow the base level back to back */
-        struct level_t
-        {
-            u32             w, h;
-            std::vector<u8> pixels;
-        };
+        using level_t = bitmap_levels_t::level_t;
         std::vector<level_t> levels;
         u32                  offset = 0, lw = width, lh = height;
         while(levels.size() < mip_count)
@@ -212,26 +212,43 @@ inline std::optional<std::shared_ptr<gfx::texture_2d_t>> upload_bitmap(
             levels.size(),
             mip_count,
             img.swizzled() && !compressed ? ", deswizzled" : "");
-        auto tex = api.alloc_texture(
-            gfx::textures::d2, fmt, static_cast<u32>(levels.size()));
-        tex->alloc(size_3d<u32>{width, height, 1});
-        if(swizzle && !expand)
-            world::set_swizzle(*tex, *swizzle);
-        for(size_t i = 0; i < levels.size(); i++)
-        {
-            auto& level = levels[i];
-            Veci2 size{static_cast<i32>(level.w), static_cast<i32>(level.h)};
-            tex->upload(
-                std::move(level.pixels),
-                Veci2{0, 0},
-                size,
-                static_cast<i32>(i));
-        }
-        return tex;
+        return bitmap_levels_t{.format = format, .expanded = expand, .levels = std::move(levels)};
     }
     return std::nullopt;
 }
 
+/* The same on the GPU */
+template<typename V>
+inline std::optional<std::shared_ptr<gfx::texture_2d_t>> upload_bitmap(
+    gfx::api&                    api,
+    dim::map_container<V> const& map,
+    dim::raw_pool const&         pool,
+    dim::tag_t const&            bitm_tag,
+    size_t                       image = 0)
+{
+    using blam::bitm::format_t;
+    auto read = read_bitmap(map, pool, bitm_tag, image, api.feature_info().texture.swizzle);
+    if(!read)
+        return std::nullopt;
+    auto& levels = read->levels;
+    /* P8 bumps are RGBA8 normals by now */
+    auto const fmt = read->expanded
+                         ? typing::pixels::PixDesc(typing::pixels::pix_fmt::RGBA8)
+                         : blam::bitm::to_pixdesc(read->format == format_t::P8 ? format_t::ARGB8 : read->format);
+    if(fmt.pixfmt == typing::pixels::pix_fmt::None)
+        return std::nullopt;
+    auto tex = api.alloc_texture(gfx::textures::d2, fmt, static_cast<u32>(levels.size()));
+    tex->alloc(size_3d<u32>{levels[0].w, levels[0].h, 1});
+    if(auto const swizzle = world::channel_swizzle(read->format); swizzle && !read->expanded)
+        world::set_swizzle(*tex, *swizzle);
+    for(size_t i = 0; i < levels.size(); i++)
+    {
+        auto& level = levels[i];
+        Veci2 size{static_cast<i32>(level.w), static_cast<i32>(level.h)};
+        tex->upload(std::move(level.pixels), Veci2{0, 0}, size, static_cast<i32>(i));
+    }
+    return tex;
+}
 
 /* A cube map. Xbox stores it face by face, each face with its whole mip
  * chain and padded to 128 bytes; faces go in the order Halo 1's do */

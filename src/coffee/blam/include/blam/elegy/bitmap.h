@@ -280,6 +280,12 @@ void decode_ctx1(
  */
 void decode_dxt3a(Span<u8 const> blocks, u32 width, u32 height, std::vector<u8>& out);
 
+/*!
+ * \brief A DXN block pair, linearized, to two 8-bit channels a texel, the
+ * block's first half first
+ */
+void decode_dxn(Span<u8 const> blocks, u32 width, u32 height, std::vector<u8>& out);
+
 /*! One texel of linearized DXT5 (BC3) blocks, RGBA */
 std::array<u8, 4> dxt5_texel(Span<u8 const> blocks, u32 width, u32 x, u32 y);
 

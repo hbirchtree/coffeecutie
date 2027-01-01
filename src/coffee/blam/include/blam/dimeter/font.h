@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../common/endian.h"
+#include "../common/glyph_code.h"
 #include "../volta/blam_structures.h"
 
 #include <array>
@@ -14,8 +15,7 @@ namespace blam::dimeter::font {
  * Halo 2's bitmap fonts, the files in the disc's fonts/ directory
  * (font_table.txt maps the UI's font slots to them). A zeroed 0x200-byte
  * prefix, a header, the kerning pairs, then a glyph index per codepoint
- * at 0x400 and the glyph table at 0x40400; each glyph's pixels are
- * run-length coded 4-bit ARGB (decoder after Lord Zedd's FontPackager).
+ * at 0x400 and the glyph table at 0x40400; decode_glyph() reads the pixels.
  */
 
 constexpr u32 header_offset      = 0x200;
@@ -152,58 +152,10 @@ struct font_t
             return false;
         out.width  = w;
         out.height = h;
-        out.rgba.assign(static_cast<size_t>(w) * h * 4, 0);
-        u8 const*  data  = file.data() + at;
-        size_t     pixel = 0;
-        size_t     total = static_cast<size_t>(w) * h;
-        u16        base  = 0xFFF; /* rgb, 4 bits each */
-        auto       put   = [&](u32 count, u16 argb) {
-            for(u32 i = 0; i < count && pixel < total; i++, pixel++)
-            {
-                u8* p = out.rgba.data() + pixel * 4;
-                p[0] = static_cast<u8>(((argb >> 8) & 0xF) * 17);
-                p[1] = static_cast<u8>(((argb >> 4) & 0xF) * 17);
-                p[2] = static_cast<u8>((argb & 0xF) * 17);
-                p[3] = static_cast<u8>(((argb >> 12) & 0xF) * 17);
-            }
-        };
-        for(u32 i = 0; i < size && pixel < total; i++)
-        {
-            u8 code  = data[i];
-            u8 flags = code >> 6;
-            u8 value = code & 0x3F;
-            if(flags < 2)
-            {
-                if(code == 0)
-                {
-                    /* Literal ARGB pixel, which also sets the colour */
-                    if(i + 2 >= size)
-                        return false;
-                    u16 argb = static_cast<u16>((data[i + 1] << 8) | data[i + 2]);
-                    i += 2;
-                    put(1, argb);
-                    base = argb & 0xFFF;
-                } else
-                    /* A run of the colour: transparent, or opaque */
-                    put(value, static_cast<u16>(base | (flags ? 0xF000 : 0)));
-                continue;
-            }
-            /* Two 3-bit alphas, or one plus a short run */
-            u16 hi = (code >> 3) & 7;
-            hi     = static_cast<u16>((hi << 1) | (hi & 1));
-            put(1, static_cast<u16>((hi << 12) | base));
-            u16 lo = code & 7;
-            if(flags != 2)
-            {
-                lo = static_cast<u16>((lo << 1) | (lo & 1));
-                put(1, static_cast<u16>((lo << 12) | base));
-            } else if(lo != 0)
-            {
-                u16 argb  = (lo & 4) ? base : static_cast<u16>(base | 0xF000);
-                u32 count = static_cast<u32>(std::abs(5 - static_cast<int>(lo & 3)));
-                put(count, argb);
-            }
-        }
+        auto pixels = decode_glyph(file.subspan(at, size), w, h);
+        if(!pixels)
+            return false;
+        out.rgba = std::move(*pixels);
         return true;
     }
 };

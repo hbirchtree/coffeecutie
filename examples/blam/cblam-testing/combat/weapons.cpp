@@ -129,10 +129,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         }
         bool const halo1 =
             p.template subsystem<LoadingStatus>().loaded_map == LoadingStatus::loaded;
+        mark_reticles(p, files);
         if(halo1)
         {
             zoom_sounds(p, files);
-            mark_reticles(p, files);
             if(!p.template subsystem<NetworkState>().replica)
             {
                 f32 dt = 0.f;
@@ -1221,7 +1221,8 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             auto const*        held    = equip.held(files.load_generation);
             blam::tag_t const* mounted = info.riding.vehicle ? mounted_weapon(p, info, files) : nullptr;
             blam::tag_t const* weapon  = mounted ? mounted : held ? held->tag : nullptr;
-            if(!weapon || !info.mode.physics || (cam.cinematic && !cam.cinematic->theater))
+            if((!weapon && !equip.drawn(files.load_generation)) || !info.mode.physics ||
+               (cam.cinematic && !cam.cinematic->theater))
                 continue;
             Matf3 const      to_world = glm::transpose(Matf3(cam.rotation));
             Vecf3 const      forward  = to_world * Vecf3{0.f, 0.f, -1.f};
@@ -1234,7 +1235,7 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
             u64 target = ray.hit && ray.entity_id && ray.entity_id != ent.id() && is_unit(p, ray.entity_id)
                              ? ray.entity_id
                              : 0;
-            if(!target)
+            if(!target && weapon)
                 target = autoaimed(p, ent.id(), info, cam.camera.position, forward, *weapon, magnification(p, &equip, *weapon));
             equip.aimed      = side_of(p, info, target);
             /* The dead take no side, and get no name under the reticle */
@@ -1260,6 +1261,10 @@ struct WeaponSystem : compo::RestrictedSubsystem<WeaponSystem, WeaponManifest>
         }
         if(auto const* actor = p.template get<Actor>(unit); actor && actor->active())
             return p.template subsystem<AllegianceState>().hostile(static_cast<team_t>(actor->team), team_t::player)
+                       ? 1
+                       : -1;
+        if(auto const* status = p.template get<BipedStatus>(unit); status && status->team)
+            return p.template subsystem<AllegianceState>().hostile(static_cast<team_t>(*status->team), team_t::player)
                        ? 1
                        : -1;
         return 0;

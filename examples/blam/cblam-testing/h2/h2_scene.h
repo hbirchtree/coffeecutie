@@ -200,6 +200,10 @@ struct Material
     Vecf4                                  env_glancing{0.f};
     std::array<Vecf3, 2>                   plasma_colors{};
     Vecf2                                  mask_scale{1.f, 1.f};
+    /*! A weapon's own round counter: `texture` is one of these ten, by the
+     * digit that `digit_place` is worth */
+    std::vector<Texture>                   digits;
+    u32                                    digit_place{0};
 };
 
 /* A sky light's lens flare: sprites along the line from the light through

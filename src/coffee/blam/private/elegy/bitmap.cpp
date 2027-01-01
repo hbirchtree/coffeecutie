@@ -182,6 +182,40 @@ void decode_dxt3a(Span<u8 const> blocks, u32 width, u32 height, std::vector<u8>&
         }
 }
 
+/* One of the 16 texels of a BC4 block, as DXT5's alpha */
+static u8 bc4_texel(u8 const* b, u32 i)
+{
+    u32 const a0 = b[0], a1 = b[1];
+    u64       bits = 0;
+    for(u32 k = 0; k < 6; k++)
+        bits |= u64(b[2 + k]) << (8 * k);
+    u32 const ai = (bits >> (3 * i)) & 7;
+    return static_cast<u8>(
+        ai == 0   ? a0
+        : ai == 1 ? a1
+        : a0 > a1 ? ((8 - ai) * a0 + (ai - 1) * a1) / 7
+        : ai < 6  ? ((6 - ai) * a0 + (ai - 1) * a1) / 5
+        : ai == 6 ? 0
+                  : 255);
+}
+
+void decode_dxn(Span<u8 const> blocks, u32 width, u32 height, std::vector<u8>& out)
+{
+    u32 const bw = (width + 3) / 4;
+    out.assign(size_t(width) * height * 2, 0);
+    for(u32 y = 0; y < height; y++)
+        for(u32 x = 0; x < width; x++)
+        {
+            size_t const at = (size_t(y / 4) * bw + x / 4) * 16;
+            if(at + 16 > blocks.size())
+                return;
+            u32 const    i  = (y % 4) * 4 + (x % 4);
+            size_t const to = (size_t(y) * width + x) * 2;
+            out[to]         = bc4_texel(blocks.data() + at, i);
+            out[to + 1]     = bc4_texel(blocks.data() + at + 8, i);
+        }
+}
+
 std::array<u8, 4> dxt5_texel(Span<u8 const> blocks, u32 width, u32 x, u32 y)
 {
     std::array<u8, 4> out{};
@@ -191,18 +225,6 @@ std::array<u8, 4> dxt5_texel(Span<u8 const> blocks, u32 width, u32 x, u32 y)
         return out;
     u8 const* b = blocks.data() + at;
     u32           i = (y % 4) * 4 + (x % 4);
-    /* Alpha: BC4 */
-    u32 a0 = b[0], a1 = b[1];
-    u64 alpha_bits = 0;
-    for(u32 k = 0; k < 6; k++)
-        alpha_bits |= u64(b[2 + k]) << (8 * k);
-    u32 ai = (alpha_bits >> (3 * i)) & 7;
-    u32 alpha = ai == 0 ? a0
-                : ai == 1 ? a1
-                : a0 > a1 ? ((8 - ai) * a0 + (ai - 1) * a1) / 7
-                : ai < 6  ? ((6 - ai) * a0 + (ai - 1) * a1) / 5
-                : ai == 6 ? 0
-                          : 255;
     /* Color: BC1, always four colors */
     auto rgb = [](u32 c) {
         return std::array<u32, 3>{
@@ -217,7 +239,7 @@ std::array<u8, 4> dxt5_texel(Span<u8 const> blocks, u32 width, u32 x, u32 y)
             : ci == 1 ? c1[c]
             : ci == 2 ? (2 * c0[c] + c1[c]) / 3
                       : (c0[c] + 2 * c1[c]) / 3);
-    out[3] = static_cast<u8>(alpha);
+    out[3] = bc4_texel(b, i);
     return out;
 }
 

@@ -1664,6 +1664,8 @@ struct BipedStatus
     blam::coll::header const* coll{nullptr};
     /*! Halo 2 and 3: what it wears, which damage is scaled by */
     std::shared_ptr<blam::unit_armor_t const> armor;
+    /*! Halo 2 and 3: a squad member's team; Halo 1's is its Actor's */
+    std::optional<libc_types::u16> team{};
     /*! Scripts may change what it can have, in points (below 0, its coll
      *  tag's), or keep it from harm */
     f32  max_body{-1.f};

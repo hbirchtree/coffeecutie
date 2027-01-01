@@ -5,6 +5,7 @@
 #include <coffee/components/subsystem.h>
 #include <peripherals/typing/vectors/vector_types.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,6 +25,9 @@ struct HudScene : compo::SubsystemBase
 
     static constexpr f32 height = 480.f;
 
+    /* Colours a texel's red, green and blue weigh, added to the sprite's */
+    using layers_t = std::array<Vecf4, 3>;
+
     /* One image, or a sprite on it */
     struct sprite_t
     {
@@ -38,6 +42,9 @@ struct HudScene : compo::SubsystemBase
         f32   fill{-1.f};
         Vecf4 empty{0.f};
         f32   rotation{0.f}; /*!< radians clockwise about its centre */
+        /* Halo 2 and 3: the texel's channels are weights and its alpha the
+         * coverage; meters have their ramp in blue */
+        std::optional<layers_t> layers;
     };
 
     /* Messages and help text: runs of glyphs with icons between them,

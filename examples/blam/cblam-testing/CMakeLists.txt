@@ -251,6 +251,7 @@ if(BUILD_BLAM_ELEGY)
 endif()
 if(BUILD_BLAM_DIMETER OR BUILD_BLAM_ELEGY)
     target_sources(BlamGraphics PRIVATE
+      world/game_hud.cpp
       world/looping_music.cpp
       world/map_lifecycle.cpp
       world/player_spawn.cpp

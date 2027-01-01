@@ -2319,6 +2319,22 @@ void BitmapCache<V>::calculate_storage()
         }
     }
 
+    for(size_t i = 0; i < m_adopted.size(); i++)
+    {
+        auto const&   image = m_adopted[i]->image;
+        PixDesc const fmt   = upload_fmt(image);
+        auto const    hash  = create_hash(fmt, image.type);
+        Veci2 const   size(image.isize.x, image.isize.y);
+        auto&         pool = m_reservations[hash];
+        pool.fmt           = fmt;
+        pool.type          = image.type;
+        pool.max_size      = Veci2(std::max(pool.max_size.x, size.x), std::max(pool.max_size.y, size.y));
+        m_census.insert({
+            std::make_tuple(blam::tag_index<>{adopted_tag + static_cast<u32>(i)}, i16(0)),
+            census_entry_t{.bucket = hash, .size = size, .own_layer = !supports_tex3d},
+        });
+    }
+
     cDebug(
         "Texture storage: {} images in {} buckets, committed on demand",
         m_census.size(),
@@ -2488,6 +2504,21 @@ BitmapItem BitmapCache<V>::predict_impl(const blam::tagref_t& bitmap, i16 idx)
 
     if(!bitmap.valid() || bitmap.tag_class != tag_class_t::bitm)
         Throw(std::runtime_error("non-bitm tag passed to BitmapCache"));
+
+    if(u32 const at = bitmap.tag_id.value() - adopted_tag; at < m_adopted.size())
+    {
+        static blam::bitm::header_t const no_header{};
+        BitmapItem                        out;
+        out.header       = &no_header;
+        out.image.pack   = m_adopted[at];
+        out.image.mip    = &out.image.pack->image;
+        out.image.fmt    = upload_fmt(*out.image.mip);
+        out.image.bucket = create_hash(out.image.fmt, out.image.mip->type);
+        if(!place(out, std::make_tuple(bitmap.tag_id, idx)))
+            return {};
+        commit_bitmap<gfx::compat::texture_2da_t>(out);
+        return out;
+    }
 
     auto shader_name = bitmap.to_name().to_string(magic);
     auto it          = index.template resource<blam::bitm::header_t>(bitmap);

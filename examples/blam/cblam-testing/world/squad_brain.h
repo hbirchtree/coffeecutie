@@ -73,6 +73,9 @@ struct squad_brain_t
         };
         auto const& allegiance = e.subsystem_cast<AllegianceState>();
         std::vector<foe_t> foes;
+        for(auto const& member : members)
+            if(auto* status = e.get<BipedStatus>(member.entity))
+                status->team = member.team;
         for(auto ent : e.select<PlayerInfo, PlayerCamera>())
         {
             auto const& info = ent.get<PlayerInfo>();
