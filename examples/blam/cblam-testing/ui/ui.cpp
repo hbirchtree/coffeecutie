@@ -2904,8 +2904,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                                 layout.frame + Vecf2(b.w, b.z),
                                 images[0]);
                     };
-                    arrow(el.spinner_header, sl.header_bounds);
-                    arrow(el.spinner_footer, sl.footer_bounds);
+                    /* A row that opens a page has no values to step through */
+                    if(!m_row_override || !m_row_override->values.empty())
+                    {
+                        arrow(el.spinner_header, sl.header_bounds);
+                        arrow(el.spinner_footer, sl.footer_bounds);
+                    }
                     /* Its items are the children, not a string, when it has any */
                     if(list_of(el) && !el.children.empty())
                         return true;

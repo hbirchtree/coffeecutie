@@ -785,10 +785,70 @@ void alloc_profile_provider(compo::EntityContainer& e)
     auto bass   = [&] { return tone(u"BASS BOOST", 2.f, &SoundPreferences::bass); };
     auto treble = [&] { return tone(u"TREBLE CUT", -2.f, &SoundPreferences::treble); };
 
-    auto graphics = [&] {
+    /* What the texture pack adds; does nothing without one */
+    auto pack_toggle = [&](std::u16string label, bool RenderingParameters::* field) {
+        return toggle(std::move(label), [params, field](compo::EntityContainer& e) -> bool& { return params(e).*field; });
+    };
+    /* Rounded models, then moved by the pack's height maps as well */
+    auto tessellation = [&] {
+        if(!tessellates(gpu))
+            return unavailable(u"TESSELLATION");
+        return row_t{
+            .label  = u"TESSELLATION",
+            .values = {u"OFF", u"ROUNDED", u"DETAILED"},
+            .get    = [&e, params] {
+                auto const& p = params(e);
+                return static_cast<u16>(!p.tessellation ? 0 : p.model_relief ? 2 : 1);
+            },
+            .set = [&e, params](u16 value) {
+                params(e).tessellation = value > 0;
+                params(e).model_relief = value > 1;
+                save_settings(e);
+            },
+        };
+    };
+    auto wind = [&] {
+        return row_t{
+            .label  = u"WIND",
+            .values = {u"OFF", u"GENTLE", u"FULL"},
+            .get    = [&e, params] { return static_cast<u16>(params(e).wind <= 0.f ? 0 : params(e).wind < .75f ? 1 : 2); },
+            .set    = [&e, params](u16 value) {
+                params(e).wind = std::array{0.f, .5f, 1.f}.at(std::min<u16>(value, 2));
+                save_settings(e);
+            },
+        };
+    };
+    auto enhancements = [&] {
+        return std::vector<row_t>{
+            shadows(),
+            occlusion(),
+            reflections(),
+            bump_maps(),
+            pack_toggle(u"PARALLAX", &RenderingParameters::parallax),
+            pack_toggle(u"MODEL NORMAL MAPS", &RenderingParameters::model_normals),
+            tessellation(),
+            pack_toggle(u"SKIN", &RenderingParameters::skin),
+            pack_toggle(u"FULLER TREES", &RenderingParameters::lush_plants),
+            pack_toggle(u"GRASS", &RenderingParameters::grass),
+            wind(),
+        };
+    };
+    /* Their own page, on the screen of the rows that open it */
+    auto enhancements_page = [&](std::string name, std::string_view screen, std::string list) {
+        data.bind_page(name, {.title = u"ENHANCEMENTS", .screen = std::string(screen), .list = std::move(list), .rows = enhancements()});
+        return row_t{
+            .label  = u"ENHANCEMENTS",
+            .values = {},
+            .get    = [] { return u16(0); },
+            .set    = [](u16) {},
+            .page   = std::move(name),
+        };
+    };
+
+    auto graphics = [&](row_t more) {
         if(legacy)
             return std::vector<row_t>{enhanced(), resolution(), auto_quality(), lightmaps(), texture_resolution(), particles(), legacy_renderer()};
-        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), bloom(), shadows(), occlusion(), reflections(), bump_maps(), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
+        std::vector<row_t> rows{brightness(), gamma(), resolution(), auto_quality(), antialiasing(), bloom(), std::move(more), model_detail(), texture_detail(), texture_resolution(), particles(), legs()};
         if constexpr(compile_info::platform::is_android)
             rows.push_back(hdr());
         rows.push_back(legacy_renderer());
@@ -813,7 +873,7 @@ void alloc_profile_provider(compo::EntityContainer& e)
             };
         };
         std::vector<row_t> pages;
-        pages.push_back(page("graphics", u"GRAPHICS", graphics()));
+        pages.push_back(page("graphics", u"GRAPHICS", graphics(enhancements_page("enhancements", screen, "advanced_controls_menu"))));
         pages.push_back(page("audio", u"AUDIO", {output(), bass(), treble(), cut_dialogue()}));
         std::vector<row_t> network{gateway()};
         if constexpr(NetworkConfig::direct_capable)
@@ -824,7 +884,9 @@ void alloc_profile_provider(compo::EntityContainer& e)
 
     /* PC/CE: our own rows in place of its video screen's, most of which
      * have nothing behind them */
-    data.bind_extra_rows("video_options_menu", graphics(), true);
+    static constexpr std::string_view video_screen =
+        "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\video_settings\\video_settings_screen";
+    data.bind_extra_rows("video_options_menu", graphics(enhancements_page("video_enhancements", video_screen, "video_options_menu")), true);
     /* The edited profile's, like the map's own control rows */
     auto crouch = [&profile] {
         return row_t{

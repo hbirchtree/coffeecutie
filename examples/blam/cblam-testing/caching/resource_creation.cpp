@@ -144,6 +144,14 @@ void save_settings(compo::EntityContainer& e)
     graphics["particles"]     = rp.particle_density;
     graphics["bumpMaps"]      = rp.bump_maps;
     graphics["firstPersonLegs"] = rp.first_person_legs;
+    graphics["parallax"] = rp.parallax;
+    graphics["modelNormals"] = rp.model_normals;
+    graphics["tessellation"] = rp.tessellation;
+    graphics["modelRelief"] = rp.model_relief;
+    graphics["skin"] = rp.skin;
+    graphics["lushPlants"] = rp.lush_plants;
+    graphics["grass"] = rp.grass;
+    graphics["wind"] = rp.wind;
     graphics["modelDetail"]   = rp.lod_scale;
     graphics["textureDetail"] = rp.tex_res;
     graphics["hdr"]           = rp.hdr;
@@ -249,6 +257,14 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             {"particles", render_params.particle_density},
             {"bumpMaps", render_params.bump_maps},
             {"firstPersonLegs", render_params.first_person_legs},
+            {"parallax", render_params.parallax},
+            {"modelNormals", render_params.model_normals},
+            {"tessellation", render_params.tessellation},
+            {"modelRelief", render_params.model_relief},
+            {"skin", render_params.skin},
+            {"lushPlants", render_params.lush_plants},
+            {"grass", render_params.grass},
+            {"wind", render_params.wind},
             {"modelDetail", render_params.lod_scale},
             {"textureDetail", render_params.tex_res},
             {"hdr", render_params.hdr},
@@ -318,6 +334,14 @@ void setup_config(compo::EntityContainer& e, bool map_selected)
             render_params.particle_density = std::clamp(graphics.value("particles", render_params.particle_density), .1f, 1.f);
             render_params.bump_maps = graphics.value("bumpMaps", render_params.bump_maps);
             render_params.first_person_legs = graphics.value("firstPersonLegs", render_params.first_person_legs);
+            render_params.parallax = graphics.value("parallax", render_params.parallax);
+            render_params.model_normals = graphics.value("modelNormals", render_params.model_normals);
+            render_params.tessellation = graphics.value("tessellation", render_params.tessellation);
+            render_params.model_relief = graphics.value("modelRelief", render_params.model_relief);
+            render_params.skin = graphics.value("skin", render_params.skin);
+            render_params.lush_plants = graphics.value("lushPlants", render_params.lush_plants);
+            render_params.grass = graphics.value("grass", render_params.grass);
+            render_params.wind = std::clamp(graphics.value("wind", render_params.wind), 0.f, 3.f);
             render_params.lod_scale = graphics.value("modelDetail", render_params.lod_scale);
             render_params.tex_res   = graphics.value("textureDetail", render_params.tex_res);
             render_params.hdr       = graphics.value("hdr", render_params.hdr);
