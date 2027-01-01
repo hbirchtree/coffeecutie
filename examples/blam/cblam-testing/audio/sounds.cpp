@@ -1959,6 +1959,9 @@ struct SoundUISystem
                     auto sound_row = [&](u64                 entity,
                                          sound_unit_t const& sound,
                                          ImVec4              color) {
+                        /* From a map just left; cleared as SoundSystem next runs */
+                        if(sound.index.gen < sound_cache.generation)
+                            return;
                         auto item_it = sound_cache.find(sound.index);
                         auto name    = snd.index.name_of(sound.source);
                         ImGui::TextColored(

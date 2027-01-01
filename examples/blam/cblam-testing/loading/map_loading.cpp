@@ -5,6 +5,7 @@
 #include "components.h"
 #include "data.h"
 #include "network/networking.h"
+#include "world/player_spawn.h"
 #include "loading/offline_maps.h"
 #include "physics.h"
 #include "caching/resource_creation.h"
@@ -325,17 +326,8 @@ static void load_resources(
             for(auto frame : range<size_t>(Visibility::type::frame_count_v))
                 e.get_at<Visibility>(ref.id(), frame)->skip_render_for = i;
             auto& info      = ref.get<PlayerInfo>();
-            info.player_idx = i;
+            info.player_idx = world::seat_player_idx(e, i);
             info.seat_idx   = i;
-            /* On a client, seats not yet joined stay out of the server's
-             * index space */
-            if(auto const& net = e.subsystem_cast<NetworkState>(); net.remote_player_idx)
-            {
-                auto const joined = net.remote_seats.find(i);
-                info.player_idx   = joined != net.remote_seats.end()
-                                        ? joined->second
-                                        : PlayerInfo::local_only_idx_base + i;
-            }
             auto& camera    = ref.get<PlayerCamera>();
             if(i == 0)
             {
@@ -522,7 +514,7 @@ static void load_resources(
 static MapListingEvent list_maps(
     compo::EntityContainer& e, MapLoadEvent const& load)
 {
-    MapListingEvent listing;
+    MapListingEvent listing{.game = load.game.value_or(MapGameEvent::halo1)};
     if(load.directory)
     {
         listing.directory = load.directory.value();
@@ -868,7 +860,7 @@ void setup_load_eventhandlers(compo::EntityContainer& e)
             GameEvent    event{GameEvent::MapLoadStart};
             MapLoadEvent map_load = {
                 .origin = load->origin,
-                .file   = files.map_directory /
+                .file   = files.directory_of(load->game) /
                         Path(load->map_name).addExtension("map"),
             };
             gbus.inject(event, &map_load);
@@ -899,11 +891,13 @@ void setup_load_eventhandlers(compo::EntityContainer& e)
         0, [&e](GameEvent&, MapRequestListingEvent* request) {
             auto& files = e.subsystem_cast<BlamFiles<halo_version>>();
             if(request->directory)
-                files.map_directory = *request->directory;
+                (request->game == MapGameEvent::halo1 ? files.map_directory : files.other_directory(request->game).emplace()) =
+                    *request->directory;
             list_maps(
                 e,
                 MapLoadEvent{
-                    .directory = files.map_directory,
+                    .directory = files.directory_of(request->game),
+                    .game      = request->game,
                 });
         });
 }

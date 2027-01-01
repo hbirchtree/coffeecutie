@@ -262,16 +262,7 @@ std::pair<T const&, gsl::span<const char>> MessageBase::value_with_trailing() co
     return {impl->data, gsl::span<const char>(trailing_base, byte_size)};
 }
 
-/*! Identifies the tag data a peer has loaded. Tag ids and object classes
- *  are only meaningful across peers when these agree. */
-struct MapFingerprint
-{
-    u32 tag_hash[2]{}; /*!< FNV-1a 64 over (classes, id, name) of every tag */
-    u32 tag_count{0};
-    u32 base_tag{0};
-
-    bool operator==(MapFingerprint const&) const = default;
-};
+using ::MapFingerprint;
 
 struct GameJoin
 {
@@ -293,7 +284,7 @@ struct MapVerify
 
 /*! What a client and server must agree on to talk at all. Bump it on any
  *  change to a message or network event: layout, type numbering or meaning */
-constexpr libc_types::u32 protocol_version = 2;
+constexpr libc_types::u32 protocol_version = 3;
 
 /*! Server -> client as soon as it is connected */
 struct AuthChallenge
@@ -1009,12 +1000,12 @@ struct alignas(8) PlayerChatMessage
  *  - We expect IEEE-754 floats/doubles
  *  - Padding should be the same on all platforms
  */
-static_assert(sizeof(Message<GameJoin>) == 68);
-static_assert(sizeof(Message<MapVerify>) == 32);
+static_assert(sizeof(Message<GameJoin>) == 72);
+static_assert(sizeof(Message<MapVerify>) == 36);
 static_assert(sizeof(Message<ClientAuth>) == sizeof(MessageBase) + ClientAuth::unversioned_size + 4);
 static_assert(sizeof(Message<AuthChallenge>) == sizeof(MessageBase) + 32);
 /* BlamGCGateway answers the challenge by these numbers */
-static_assert(MessageBase::ClientAuth == 42 && MessageBase::AuthChallenge == 44 && protocol_version == 2);
+static_assert(MessageBase::ClientAuth == 42 && MessageBase::AuthChallenge == 44 && protocol_version == 3);
 static_assert(sizeof(EntityTag) == 12);
 static_assert(sizeof(EntitySpawn) == 96);
 static_assert(sizeof(SpawnRequest) == 64);

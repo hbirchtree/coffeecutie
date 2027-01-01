@@ -6,7 +6,9 @@
 #include <coffee/comp_app/file_mapper.h>
 
 #include <memory>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace world {
 
@@ -40,16 +42,39 @@ inline void announce_game(compo::EntityContainer& container, MapGameEvent::game_
 }
 
 /*! Tells the game's world is loaded and its local players are placed */
-inline void announce_world_ready(compo::EntityContainer& container, MapGameEvent::game_t game)
+inline void announce_world_ready(compo::EntityContainer& container, WorldReadyEvent ready)
 {
-    GameEvent       ev{GameEvent::WorldReady};
-    WorldReadyEvent ready{.game = game};
+    GameEvent ev{GameEvent::WorldReady};
     container.subsystem_cast<GameEventBus>().process(ev, &ready);
+}
+
+/*! The fingerprint of a Halo 2 or 3 map's tags, by either's container;
+ * `identify` gives a tag's class and id */
+template<typename Map, typename Identify>
+MapFingerprint fingerprint_of(MapGameEvent::game_t game, Map const& map, Identify&& identify)
+{
+    tag_hasher_t hasher;
+    for(auto const& tag : map.tags())
+    {
+        if(!tag.valid())
+            continue;
+        std::pair<u32, u32> const tag_key = identify(tag);
+        auto const                name    = map.name_of(tag);
+        hasher.update(&tag_key.first, sizeof(u32));
+        hasher.update(&tag_key.second, sizeof(u32));
+        hasher.update(name.data(), name.size());
+        hasher.count++;
+    }
+    return hasher.finish(game, 0);
 }
 
 /*! The game a map's header (its first 0x3000 bytes) says it is from;
  * anything not Halo 2 or 3 is left to the Halo 1 loader */
 MapGameEvent::game_t detect_game(semantic::BytesConst const& head);
+
+/*! The multiplayer maps in a Halo 2 or 3 map directory, by file name without
+ * extension; none where the game has no directory of its own */
+std::vector<std::string> multiplayer_maps_of(compo::EntityContainer& container, MapGameEvent::game_t game);
 
 /*! Reads the header of every map load and sends it again tagged with its
  * game, before any loader sees it; registered ahead of the loaders */

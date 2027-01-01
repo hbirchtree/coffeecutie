@@ -18,6 +18,10 @@ inline bool is_local_seat(PlayerInfo const& info, u32 seat = 0)
  * does, flying, rather than as the last map left them */
 void reset_players_between_games(compo::EntityContainer& container);
 
+/*! The player index a local seat goes by: its own, or on a client the
+ * server's for it, out of the server's index space until it has joined */
+u32 seat_player_idx(compo::EntityContainer& container, u32 seat);
+
 /*! Puts the local players' cameras (their eyes) at `position` facing `yaw`.
  * With a `unit` they walk as it does, on whatever ground the map gives
  * Physics; without one they fly */

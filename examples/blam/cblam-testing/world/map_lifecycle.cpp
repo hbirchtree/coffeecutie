@@ -1,10 +1,16 @@
 #include "map_lifecycle.h"
 
 #include "../physics.h"
+#include "../selected_version.h"
 #include "audio/sounds.h"
+#include "loading/blam_files.h"
 
 #include <coffee/core/task_queue/task.h>
 #include <platforms/environment.h>
+#include <platforms/file.h>
+
+#include <algorithm>
+#include <fstream>
 
 #if defined(BLAM_DIMETER)
 #include <blam/dimeter/file_header.h>
@@ -62,6 +68,53 @@ MapGameEvent::game_t detect_game(semantic::BytesConst const& head)
     return MapGameEvent::halo1;
 }
 
+static bool is_multiplayer([[maybe_unused]] semantic::BytesConst const& head, MapGameEvent::game_t game)
+{
+#if defined(BLAM_ELEGY)
+    if(game == MapGameEvent::halo3)
+        return reinterpret_cast<blam::elegy::file_header_t const*>(head.data)->map_type.value() ==
+               blam::elegy::cache_type_t::multiplayer;
+#endif
+#if defined(BLAM_DIMETER)
+    namespace dim = blam::dimeter;
+    if(game == MapGameEvent::halo2)
+    {
+        /* Vista's has its build string further in; there Xbox's is empty */
+        auto const* xbox = reinterpret_cast<dim::file_header_xbox_t const*>(head.data);
+        auto const  type = !xbox->build.str().empty()
+                               ? xbox->map_type
+                               : reinterpret_cast<dim::file_header_vista_t const*>(head.data)->map_type;
+        return blam::from_le(static_cast<i32>(type)) == static_cast<i32>(dim::cache_type_t::multiplayer);
+    }
+#endif
+    return false;
+}
+
+std::vector<std::string> multiplayer_maps_of(compo::EntityContainer& container, MapGameEvent::game_t game)
+{
+    std::vector<std::string> out;
+    auto const&              directory = container.subsystem_cast<BlamFiles<halo_version>>().other_directory(game);
+    if(!directory)
+        return out;
+    auto const files = platform::file::list(*directory);
+    if(files.has_error())
+        return out;
+    std::vector<char> head(0x3000);
+    for(auto const& file : files.value())
+    {
+        if(!file.name.ends_with(".map"))
+            continue;
+        std::ifstream in(*(*directory / file.name), std::ios::binary);
+        if(!in.read(head.data(), static_cast<std::streamsize>(head.size())))
+            continue;
+        auto const bytes = semantic::mem_chunk<const char>::ofContainer(head);
+        if(detect_game(bytes) == game && is_multiplayer(bytes, game))
+            out.push_back(file.name.substr(0, file.name.size() - 4));
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
 void dispatch_map_loads(compo::EntityContainer& container)
 {
     container.subsystem_cast<GameEventBus>().addEventFunction<MapLoadEvent>(
@@ -82,6 +135,7 @@ void dispatch_map_loads(compo::EntityContainer& container)
                             GameEvent              list_ev{GameEvent::MapRequestListing};
                             MapRequestListingEvent request{
                                 .directory = load.file->path().dirname().url(load.file->flags),
+                                .game      = *load.game,
                             };
                             bus.process(list_ev, &request);
                         }

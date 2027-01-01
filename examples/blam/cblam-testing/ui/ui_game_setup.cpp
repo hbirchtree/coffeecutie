@@ -1,6 +1,7 @@
 #include "ui/ui_game_setup.h"
 
 #include "loading/blam_files.h"
+#include "loading/map_names.h"
 #include "components.h"
 #include "data.h"
 #include "network/networking.h"
@@ -9,6 +10,7 @@
 #include "ui/ui_caching.h"
 #include "ui/ui_data.h"
 #include "ui/ui_profile.h"
+#include "world/map_lifecycle.h"
 #include "game/film.h"
 #include "game/game_mode.h"
 #include "game/game_types.h"
@@ -125,7 +127,7 @@ struct list_source_t
     std::vector<u16>            entries;
     std::vector<std::u16string> names;
     std::vector<std::u16string> descriptions;
-    /*! Maps past the table, entries from `table` on: named by their file */
+    /*! Maps past the table, entries from `table` on, by map_ref_t's key */
     std::vector<std::string> custom;
     u16                      table{0};
 
@@ -137,7 +139,7 @@ struct list_source_t
         if(table && index >= table)
             return widget.ends_with("_data") || index - table >= custom.size()
                        ? std::u16string{}
-                       : utf8::utf8to16(utf8::replace_invalid(custom[index - table]));
+                       : utf8::utf8to16(utf8::replace_invalid(map_ref_t::parse(custom[index - table]).title()));
         auto const& from = widget.ends_with("_name") ? names
                            : widget.ends_with("_data") ? descriptions
                                                        : names;
@@ -383,7 +385,8 @@ void GameSetup::start_frame(ContainerProxy&, time_point const&)
     if(m_pending)
     {
         auto const map = *std::exchange(m_pending, std::nullopt);
-        auto       name = blam::bl_string::from(map);
+        auto const ref  = map_ref_t::parse(map);
+        auto       name = blam::bl_string::from(ref.name);
         if(!name)
             return;
         Coffee::Logging::cDebug("UI: starting {}", map);
@@ -410,7 +413,7 @@ void GameSetup::start_frame(ContainerProxy&, time_point const&)
         }
         m_container.subsystem_cast<RenderingParameters>().render_ui = false;
         GameEvent          ev{GameEvent::MapLoadByName};
-        MapLoadByNameEvent load{.map_name = *name};
+        MapLoadByNameEvent load{.map_name = *name, .game = ref.game};
         m_container.subsystem_cast<GameEventBus>().inject(ev, &load);
         return;
     }
@@ -526,7 +529,7 @@ lobby_game_t lobby_game(compo::EntityContainer& e, UIDataSource const& data, Gam
         .map_pictures = "ui\\shell\\bitmaps\\mp_map_grafix",
         .map_picture  = map.value_or(static_cast<u16>(multiplayer_maps.size())),
         .game_picture = static_cast<u16>(picked(input_t::mp_set_bitmap_for_ruleset)),
-        .map          = map ? at(maps, *map) : utf8::utf8to16(setup.lobby_map),
+        .map          = map ? at(maps, *map) : utf8::utf8to16(map_ref_t::parse(setup.lobby_map).title()),
         .game         = ruleset(),
         .goal         = goal ? utf8::utf8to16(std::to_string(goal->limit)) + u" " +
                                    at(words, static_cast<size_t>(pregame_text::captures + goal->unit))
@@ -697,6 +700,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     auto custom_maps = std::make_shared<std::vector<std::string>>();
     e.subsystem_cast<GameEventBus>().addEventFunction<MapListingEvent>(
         0, [custom_maps](GameEvent&, MapListingEvent* listing) {
+            if(listing->game != MapGameEvent::halo1)
+                return;
             custom_maps->clear();
             for(auto const& url : listing->maps)
             {
@@ -740,6 +745,9 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         setup.coop            = false;
         mp_maps->entries      = available_maps(e, multiplayer_maps);
         mp_maps->custom       = *custom_maps;
+        for(auto const game : {MapGameEvent::halo2, MapGameEvent::halo3})
+            for(auto& name : world::multiplayer_maps_of(e, game))
+                mp_maps->custom.push_back(map_ref_t{game, std::move(name)}.key());
         for(size_t i = 0; i < mp_maps->custom.size(); i++)
             mp_maps->entries.push_back(static_cast<u16>(mp_maps->table + i));
         mp_maps->names        = strings_of(e, "ui\\shell\\main_menu\\mp_map_list");
@@ -1808,7 +1816,8 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         return static_cast<i32>(mp_maps->entries[setup.mp_map]);
     });
     data.bind_index_text(input_t::mp_set_textbox_map_name, [mp_maps](i32 index) {
-        return index >= mp_maps->table ? utf8::utf8to16(utf8::replace_invalid(mp_maps->map_name(static_cast<u16>(index))))
+        return index >= mp_maps->table ? utf8::utf8to16(utf8::replace_invalid(
+                                             map_ref_t::parse(mp_maps->map_name(static_cast<u16>(index))).title()))
                                        : std::u16string{};
     });
     data.bind_index(input_t::mp_set_bitmap_for_map, chosen_map);

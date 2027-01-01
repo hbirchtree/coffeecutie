@@ -171,13 +171,64 @@ struct GameTag
     constexpr bool operator==(GameTag const&) const = default;
 };
 
+/*! Identifies the tag data a peer has loaded, and the game it is from. Tag
+ *  ids and object classes are only meaningful across peers when these agree. */
+struct MapFingerprint
+{
+    libc_types::u32 tag_hash[2]{}; /*!< FNV-1a 64 over (classes, id, name) of every tag */
+    libc_types::u32 tag_count{0};
+    libc_types::u32 base_tag{0};
+    /*! On the wire, so a whole word */
+    libc_types::u32 game{MapGameEvent::halo1};
+
+    bool operator==(MapFingerprint const&) const = default;
+};
+
+static_assert(sizeof(MapFingerprint) == 20);
+
+/*! Builds a fingerprint's tag hash, tag by tag */
+struct tag_hasher_t
+{
+    libc_types::u64 hash{0xcbf29ce484222325};
+    libc_types::u32 count{0};
+
+    void update(void const* data, size_t size)
+    {
+        auto const* bytes = static_cast<libc_types::u8 const*>(data);
+        for(size_t i = 0; i < size; ++i)
+            hash = (hash ^ bytes[i]) * 0x100000001b3;
+    }
+
+    MapFingerprint finish(MapGameEvent::game_t game, libc_types::u32 base_tag) const
+    {
+        return {
+            .tag_hash  = {static_cast<libc_types::u32>(hash), static_cast<libc_types::u32>(hash >> 32)},
+            .tag_count = count,
+            .base_tag  = base_tag,
+            .game      = game,
+        };
+    }
+};
+
 /*! A map's world is loaded and can be spawned into, whichever game it is
  * from: sent once, after the loader has placed the local players */
 struct WorldReadyEvent
 {
     static constexpr auto event_type = GameEvent::WorldReady;
 
+    /*! Where a player may start: at its feet, facing `yaw` (radians) */
+    struct start_t
+    {
+        Vecf3           position{};
+        libc_types::f32 yaw{0.f};
+        libc_types::u16 team{0};
+    };
+
     MapGameEvent::game_t game{MapGameEvent::halo1};
+    /*! Halo 2 and 3's; Halo 1's peers go by MapLoadFinished */
+    std::string          map_name{}; /*!< Its file's, without extension */
+    MapFingerprint       fingerprint{};
+    std::vector<start_t> starts{};
 };
 
 struct MapLoadEvent
@@ -202,14 +253,17 @@ struct MapLoadByNameEvent
 
     MapLoadEvent::Origin origin{MapLoadEvent::Local};
     blam::bl_string      map_name;
+    MapGameEvent::game_t game{MapGameEvent::halo1}; /*!< Whose directory it is in */
+    libc_types::u8       padding[3]{};
 };
 
 struct MapRequestListingEvent
 {
     static constexpr auto event_type = GameEvent::MapRequestListing;
 
-    /* Switches the map directory before listing */
+    /* Switches the game's map directory before listing */
     std::optional<platform::url::Url> directory{};
+    MapGameEvent::game_t              game{MapGameEvent::halo1};
 };
 
 struct MapListingEvent
@@ -218,6 +272,7 @@ struct MapListingEvent
 
     platform::url::Url              directory;
     std::vector<platform::url::Url> maps;
+    MapGameEvent::game_t            game{MapGameEvent::halo1}; /*!< Whose directory it is */
     platform::url::Url              bitmap_file;
     platform::url::Url              sound_file;
     platform::url::Url              loc_file;
