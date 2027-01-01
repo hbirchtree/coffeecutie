@@ -110,6 +110,10 @@ set(CMAKE_CXX_SCAN_FOR_MODULES FALSE)
 
 # glm SIMD for aligned_* types; default types stay packed for tag layouts
 add_compile_definitions(GLM_FORCE_INTRINSICS)
+if(GAMECUBE)
+  # A call costs more than most of its operations do
+  add_compile_definitions(GLM_FORCE_INLINE)
+endif()
 
 if(NOT IOS AND NOT MINGW)
   include(CheckIPOSupported)
