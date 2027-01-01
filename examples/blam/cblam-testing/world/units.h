@@ -4,6 +4,7 @@
 #include "../components.h"
 #include "skin.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -50,9 +51,40 @@ inline void pose_body(AnimationPlayback& anim, skin_clip_t const& clip, f32 seco
 /*! Body points of a unit whose model says none */
 inline constexpr f32 default_unit_vitality = 45.f;
 
-/*! A unit's vitality from its model (body, shield), else the default */
-inline void arm_unit(BipedStatus& status, std::optional<Vecf2> const& vitality)
+/*! The material most of a piece's surfaces are, -1 without any */
+inline i16 common_material(std::vector<i16> materials)
 {
+    std::sort(materials.begin(), materials.end());
+    i16    out  = -1;
+    size_t most = 0;
+    for(size_t i = 0, n = 0; i < materials.size(); i += n)
+    {
+        n = static_cast<size_t>(std::upper_bound(materials.begin() + static_cast<std::ptrdiff_t>(i), materials.end(), materials[i]) - materials.begin()) - i;
+        if(n > most)
+            most = n, out = materials[i];
+    }
+    return out;
+}
+
+/*! Marks the hulls a headshot lands on: those its model says, else by node name */
+inline void mark_heads(CollisionGeometry& hulls, blam::unit_armor_t const* armor)
+{
+    using flags_t = blam::damage_section_flags_t;
+    if(armor && std::any_of(armor->parts.begin(), armor->parts.end(), [](auto const& part) {
+           return stl_types::any_flag_of(part.flags, flags_t::headshotable);
+       }))
+        for(auto& hull : hulls.nodes)
+        {
+            auto const* part = armor->part(hull.material);
+            hull.head        = part && stl_types::any_flag_of(part->flags, flags_t::headshotable);
+        }
+}
+
+/*! A unit's vitality from its model (body, shield), else the default, and what it wears */
+inline void arm_unit(
+    BipedStatus& status, std::optional<Vecf2> const& vitality, std::shared_ptr<blam::unit_armor_t const> armor)
+{
+    status.armor      = std::move(armor);
     status.max_body   = vitality ? vitality->x : default_unit_vitality;
     status.max_shield = vitality ? vitality->y : 0.f;
     status.shield     = status.max_shield > 0.f ? 1.f : 0.f;

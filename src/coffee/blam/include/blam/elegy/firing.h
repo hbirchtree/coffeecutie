@@ -1,5 +1,6 @@
 #pragma once
 
+#include "collision.h"
 #include "effect.h"
 #include "map.h"
 #include "objects.h"
@@ -205,11 +206,11 @@ inline std::vector<tag_reference<> const*> impact_effects(firing_t const& f, map
     return out;
 }
 
-/*! What a shot does to what it hits: its damage range, and whether it can headshot */
+/*! What a shot does to what it hits: how much, its range, and of what kind */
 struct shot_damage_t
 {
-    Vecf2 damage{0.f};
-    bool  headshots{false};
+    Vecf2         damage{0.f};
+    damage_kind_t kind;
 };
 
 inline shot_damage_t shot_damage(firing_t const& f, map_container const& map)
@@ -218,7 +219,7 @@ inline shot_damage_t shot_damage(firing_t const& f, map_container const& map)
     auto const jpt        = projectile ? map.get<damage_effect_t>(projectile->impact_damage) : tagged<damage_effect_t>{};
     if(!jpt)
         return {};
-    return {jpt->damage_upper_bound.value(), stl_types::any_flag_of(jpt->flags.value(), damage_flags_t::can_cause_headshots)};
+    return {jpt->damage_upper_bound.value(), damage_kind_of(*jpt.data)};
 }
 
 /*! How much a model takes: body and shield vitality, none when it says nothing */
@@ -231,12 +232,37 @@ inline std::optional<Vecf2> vitality(object_t const& object, map_container const
     return Vecf2(info[0].maximum_vitality.value(), std::max(info[0].maximum_shield_vitality.value(), 0.f));
 }
 
+/*! What a model wears against `table`, as its collision materials say */
+inline std::shared_ptr<unit_armor_t const> unit_armor(
+    object_t const& object, map_container const& map, std::shared_ptr<damage_table_t const> const& table)
+{
+    auto const model   = map.get<model_t>(object.model);
+    auto const globals = map.find<phys::globals_t>();
+    if(!model || !globals)
+        return nullptr;
+    std::vector<u32> names;
+    if(auto const coll = map.get<coll::model_t>(model->collision_model))
+        for(auto const& material : map.span(coll->materials))
+            names.push_back(material.value());
+    auto out   = std::make_shared<unit_armor_t>(unit_armor_of(map, *globals.data, *model.data, names));
+    out->table = table;
+    return out;
+}
+
+/*! The map's damage table */
+inline std::shared_ptr<damage_table_t const> damage_table(map_container const& map)
+{
+    auto const globals = map.find<phys::globals_t>();
+    return globals ? damage_table_of(map, *globals.data) : nullptr;
+}
+
 /*! What a projectile's detonation does around where it lands */
 struct detonation_t
 {
     Vecf2 radius{0.f}; /*!< Full damage within x, none past y */
     Vecf2 damage{0.f}; /*!< At the core, its range */
     f32   push{0.f};   /*!< Speed it throws things at */
+    damage_kind_t kind;
 };
 
 /*! The barrel's projectile's detonation damage, none when it only hurts what it strikes */
@@ -246,7 +272,7 @@ inline std::optional<detonation_t> detonation(firing_t const& f, map_container c
     auto const jpt        = projectile ? map.get<damage_effect_t>(projectile->detonation_damage) : tagged<damage_effect_t>{};
     if(!jpt || jpt->radius.value().y <= 0.f)
         return std::nullopt;
-    return detonation_t{jpt->radius.value(), jpt->damage_upper_bound.value(), jpt->instantaneous_acceleration.value()};
+    return detonation_t{jpt->radius.value(), jpt->damage_upper_bound.value(), jpt->instantaneous_acceleration.value(), damage_kind_of(*jpt.data)};
 }
 
 /*! How fast the barrel's projectile flies, world units a second; 0 when it

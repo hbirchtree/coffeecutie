@@ -290,6 +290,7 @@ struct H3MapLoader : compo::SubsystemBase
         m_textures.clear();
         m_model_views.clear();
         m_unit_clips.clear();
+        m_damage_table = nullptr;
         m_side_maps.clear();
         m_side_files.clear();
         m_zone_masks.clear();
@@ -1551,6 +1552,7 @@ struct H3MapLoader : compo::SubsystemBase
         /* Model geometry is decoded; its pages need not stay */
         m_model_views.clear();
         m_unit_clips.clear();
+        m_damage_table = nullptr;
         return true;
     }
 
@@ -2045,7 +2047,10 @@ struct H3MapLoader : compo::SubsystemBase
         if(!player)
             return;
         if(auto const unit = map.get<el::object_t>(player->third_person_unit))
+        {
             m_player_vitality = el::vitality(*unit, map);
+            m_player_armor    = el::unit_armor(*unit.data, map, el::damage_table(map));
+        }
         if(auto const unit = map.get<el::object_t>(player->third_person_unit))
         {
             m_scene.change_colors[first_person_entity] = change_colors_of(*unit, player->third_person_variant);
@@ -2552,8 +2557,14 @@ struct H3MapLoader : compo::SubsystemBase
         return emitted;
     }
 
-    /* An object that moves, or a unit: its entity, body and geometry; units
-     * also their vitality and the idle and fall they are skinned through */
+    /* What a unit wears, against this map's damage table */
+    std::shared_ptr<blam::unit_armor_t const> armor_of(el::object_view const& view)
+    {
+        if(!m_damage_table)
+            m_damage_table = el::damage_table(*m_map);
+        return view.object ? el::unit_armor(*view.object.data, *m_map, m_damage_table) : nullptr;
+    }
+
     /* A unit's hulls from its collision model: each coll node's pieces in the
      * bind pose, on the render node of the same name */
     std::shared_ptr<CollisionGeometry> unit_hulls(el::object_view const& view, f32 scale)
@@ -2590,15 +2601,23 @@ struct H3MapLoader : compo::SubsystemBase
                 hull.bone = bone;
                 hull.node = node;
                 hull.head = map.string(name) == world::head_node;
-                for(auto const& v : el::coll::view_of(map, piece.bsp).vertices)
+                auto const bsp = el::coll::view_of(map, piece.bsp);
+                std::vector<i16> materials;
+                for(auto const& surface : bsp.surfaces)
+                    materials.push_back(surface.material.value());
+                hull.material = world::common_material(std::move(materials));
+                for(auto const& v : bsp.vertices)
                     hull.points.push_back(Vecf3(bind[static_cast<size_t>(bone)] * Vecf4(v.point.value(), 1.f)));
                 if(hull.points.size() >= 4)
                     hulls->nodes.push_back(std::move(hull));
             }
         }
+        world::mark_heads(*hulls, armor_of(view).get());
         return hulls;
     }
 
+    /* An object that moves, or a unit: its entity, body and geometry; units
+     * also their vitality and the idle and fall they are skinned through */
     u64 place_moving(
         el::object_view const&                view,
         el::tagged<el::render_model_t> const& model,
@@ -2613,7 +2632,10 @@ struct H3MapLoader : compo::SubsystemBase
         auto  ref    = m_container.create_entity(unit ? unit_recipe : object_recipe);
         auto& placed = *m_container.get<Model>(ref.id());
         if(auto* status = unit ? m_container.get<BipedStatus>(ref.id()) : nullptr)
-            world::arm_unit(*status, view.object ? el::vitality(*view.object, *m_map) : std::nullopt);
+        {
+            auto const armor = armor_of(view);
+            world::arm_unit(*status, view.object ? el::vitality(*view.object, *m_map) : std::nullopt, armor);
+        }
         if(auto* anim = unit ? m_container.get<AnimationPlayback>(ref.id()) : nullptr)
             anim->posed_elsewhere = true;
         placed.position      = position;
@@ -2645,7 +2667,7 @@ struct H3MapLoader : compo::SubsystemBase
         {
             auto& status = e.get<BipedStatus>();
             if(status.max_body < 0.f && !status.coll)
-                world::arm_unit(status, m_player_vitality);
+                world::arm_unit(status, m_player_vitality, m_player_armor);
         }
     }
 
@@ -4396,6 +4418,8 @@ struct H3MapLoader : compo::SubsystemBase
     std::vector<held_t> m_held_weapons; /*!< Squads' weapons in hand */
     world::squad_brain_t m_brain;      /*!< The squads' actors */
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
+    std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
+    std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
     time_point           m_last_think{};
     bool                 m_allied{false}; /*!< This load's allegiances set */
     std::vector<std::pair<u16, u16>> m_allegiances; /*!< Teams the scripts ally */

@@ -443,11 +443,37 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         auto* status = p.template get<BipedStatus>(hit.target);
         if(!status || status->maximum_body() <= 0.f || status->dead || status->invulnerable || forging(p, hit.target))
             return;
-        bool const headshot = hit.head && hit.headshots;
-        auto const killer = player_of(p, hit.shooter);
-        wound(p, hit.target, *status, hit.amount * hit.power * trait_scale(p, hit.target, killer), 1.f, 1.f,
-              headshot ? flag_t::can_cause_headshots : flag_t::none, headshot, 0.f, hit.part, hit.head,
-              killer, hit.direction, hit.point);
+        auto const [shield, body] = scales(*status, hit.kind, material_of(p, hit.target, hit.part));
+        auto const killer         = player_of(p, hit.shooter);
+        wound(p, hit.target, *status, hit.amount * hit.power * trait_scale(p, hit.target, killer), shield, body, flags_of(hit.kind),
+              hit.head && hit.kind.headshots, 0.f, hit.part, hit.head, killer, hit.direction, hit.point);
+    }
+
+    /* How another game's damage is scaled against a unit's shield and body,
+     * where `material` of it is struck: 0 for the shield where it does not
+     * cover, 0 for the body behind a part that takes the blow itself, until
+     * the shield is spent */
+    static std::pair<f32, f32> scales(BipedStatus const& status, blam::damage_kind_t const& kind, i16 material)
+    {
+        auto const* armor = status.armor.get();
+        if(!armor || !armor->table)
+            return {1.f, 1.f};
+        using flags_t = blam::damage_section_flags_t;
+        auto const* part  = armor->part(material);
+        bool const  bare  = part ? stl_types::any_flag_of(part->flags, flags_t::ignores_shields) : armor->shield_apart();
+        bool const  gate  = part && stl_types::any_flag_of(part->flags, flags_t::absorbs_body_damage);
+        f32 const   shield = bare ? 0.f : armor->table->scale(kind, armor->shield);
+        /* A shield proof against it stops all of it, too */
+        if(status.shield > 0.f && status.maximum_shield() > 0.f && (gate || (!bare && shield <= 0.f)))
+            return {shield, 0.f};
+        return {shield, armor->table->scale(kind, part && !gate ? part->armor : armor->body)};
+    }
+
+    static flag_t flags_of(blam::damage_kind_t const& kind)
+    {
+        return (kind.headshots ? flag_t::can_cause_headshots : flag_t::none) |
+               (kind.skips_shields ? flag_t::skips_shields : flag_t::none) |
+               (kind.only_hurts_shields ? flag_t::only_hurts_shields : flag_t::none);
     }
 
     /* What a blow does once its amount and multipliers are known: the shield,
@@ -644,7 +670,6 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             status.shield = 0.f;
     }
 
-    /* Everything near enough takes some, less further out */
     /* Another game's blast: Halo 1's reach and falloff, its own amount */
     void splash_by(Proxy& p, AreaDamageEvent const& area)
     {
@@ -660,7 +685,8 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
             auto* status = p.template get<BipedStatus>(unit);
             if(!status || status->maximum_body() <= 0.f || status->dead || status->invulnerable || forging(p, unit))
                 return;
-            wound(p, unit, *status, area.amount * scale * area.power, 1.f, 1.f, flag_t::none, false, 0.f, -1, false,
+            auto const [shield, body] = scales(*status, area.kind, -1);
+            wound(p, unit, *status, area.amount * scale * area.power, shield, body, flags_of(area.kind), false, 0.f, -1, false,
                   player_of(p, area.shooter), centre - area.position, area.position);
         });
     }
@@ -690,6 +716,7 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         }
     }
 
+    /* Everything near enough takes some, less further out */
     void splash(Proxy& p, AreaDamageEvent const& area)
     {
         if(area.amount >= 0.f)

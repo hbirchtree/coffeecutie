@@ -6,6 +6,7 @@
 #include "game_events.h"
 #include "types.h"
 
+#include <blam/common/damage.h>
 #include <blam/volta/blam_antr.h>
 #include <blam/volta/blam_collision.h>
 #include <blam/volta/blam_scenario.h>
@@ -1655,6 +1656,8 @@ struct BipedStatus
     f32 recent_shield{0.f};
     /*! What it takes damage by; none and it can't be hurt */
     blam::coll::header const* coll{nullptr};
+    /*! Halo 2 and 3: what it wears, which damage is scaled by */
+    std::shared_ptr<blam::unit_armor_t const> armor;
     /*! Scripts may change what it can have, in points (below 0, its coll
      *  tag's), or keep it from harm */
     f32  max_body{-1.f};

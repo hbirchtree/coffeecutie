@@ -248,7 +248,7 @@ struct H2MapLoader : compo::SubsystemBase
         {
             auto& status = e.get<BipedStatus>();
             if(status.max_body < 0.f && !status.coll)
-                world::arm_unit(status, m_player_vitality);
+                world::arm_unit(status, m_player_vitality, m_player_armor);
         }
     }
 
@@ -2035,7 +2035,10 @@ struct H2MapLoader : compo::SubsystemBase
         auto const         unit = map.template get<dim::obj::biped_t>(rep->third_person_unit);
         auto const         unit_view = dim::object_view::of(map, rep->third_person_unit);
         if(unit_view.object)
+        {
             m_player_vitality = vitality(*unit_view.object, map);
+            m_player_armor    = unit_armor(*unit_view.object, map, dim::obj::damage_table(map));
+        }
         if(unit)
         {
             m_player_unit = player_unit(map, *globals, *unit);
@@ -2407,7 +2410,8 @@ struct H2MapLoader : compo::SubsystemBase
     /* A unit's hulls from its collision model, one per coll node on its bone */
     template<typename V>
     std::shared_ptr<CollisionGeometry> unit_hulls(
-        dim::map_container<V> const& map, dim::tag_reference<> const& object, std::unordered_map<u32, i16> const* permutations)
+        dim::map_container<V> const& map, dim::tag_reference<> const& object, std::unordered_map<u32, i16> const* permutations,
+        blam::unit_armor_t const* armor)
     {
         auto const  view = dim::object_view::of(map, object);
         auto const& coll = view.collision_model;
@@ -2422,6 +2426,7 @@ struct H2MapLoader : compo::SubsystemBase
             hull.head = hull.node >= 0 && static_cast<size_t>(hull.node) < nodes.size() &&
                         map.string(nodes[static_cast<size_t>(hull.node)].name) == world::head_node;
         }
+        world::mark_heads(*hulls, armor);
         return hulls;
     }
 
@@ -2989,6 +2994,10 @@ struct H2MapLoader : compo::SubsystemBase
                     continue;
                 CollisionGeometry::node_t hull;
                 hull.node = node;
+                std::vector<i16> materials;
+                for(auto const& surface : map.span(ref.bsp.surfaces))
+                    materials.push_back(surface.material());
+                hull.material = world::common_material(std::move(materials));
                 for(auto const& v : vertices.value())
                 {
                     Vecf3 point{
@@ -3120,6 +3129,7 @@ struct H2MapLoader : compo::SubsystemBase
         dim::scn::scenario_t const&  scnr)
     {
         u32  collision_triangles = 0, collision_objects = 0;
+        m_damage_table = dim::obj::damage_table(map);
         u32  lit_objects = 0, varied_objects = 0, units = 0;
         auto place = [&](dim::tag_t const*         mode_tag,
                          dim::tag_reference<> const* object,
@@ -3245,13 +3255,14 @@ struct H2MapLoader : compo::SubsystemBase
                 model.position = pos;
                 model.rotation = q;
                 model.update_matrix();
-                auto body = animation && std::abs(scale - 1.f) < 1e-3f ? world::hull_body(unit_hulls(map, *object, &permutations)) : std::nullopt;
+                auto const view  = dim::object_view::of(map, *object);
+                auto const armor = view.object ? unit_armor(*view.object, map, m_damage_table) : nullptr;
+                auto body = animation && std::abs(scale - 1.f) < 1e-3f ? world::hull_body(unit_hulls(map, *object, &permutations, armor.get())) : std::nullopt;
                 if(body)
                     m_posed_bodies.push_back({ref.id(), static_cast<u32>(m_scene.animated_objects.size())});
                 ref.template get<ObjectPhysics>()                   = body ? std::move(*body) : world::standing_body(scale);
                 ref.template get<AnimationPlayback>().posed_elsewhere = true;
-                auto const view = dim::object_view::of(map, *object);
-                world::arm_unit(ref.template get<BipedStatus>(), view.object ? vitality(*view.object, map) : std::nullopt);
+                world::arm_unit(ref.template get<BipedStatus>(), view.object ? vitality(*view.object, map) : std::nullopt, armor);
                 hit_body = ref.id();
                 units++;
             }
@@ -4666,6 +4677,8 @@ struct H2MapLoader : compo::SubsystemBase
     bool                             m_allied{false}; /*!< This load's allegiances set */
     time_point           m_last_think{};
     std::optional<Vecf2> m_player_vitality; /*!< The player unit's body and shield */
+    std::shared_ptr<blam::unit_armor_t const>   m_player_armor;
+    std::shared_ptr<blam::damage_table_t const> m_damage_table; /*!< The loaded map's */
     std::unordered_map<
         u16,
         std::pair<std::shared_ptr<gfx::texture_cube_t>, std::shared_ptr<gfx::sampler_t>>>

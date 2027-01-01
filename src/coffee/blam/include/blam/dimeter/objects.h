@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../common/damage.h"
 #include "../common/tag_class.h"
 #include "collision.h"
 #include "structures.h"
@@ -1819,14 +1820,47 @@ enum class shadow_fade_t : u16
 };
 
 /*! A model's damage info, as far as how much it takes */
+struct alignas(4) model_damage_section_t
+{
+    string_id              name;
+    damage_section_flags_t flags;
+    f32                    vitality_percentage;
+    std::array<u8, 0x2C>   unknown_0; /*!< Responses, resurrection */
+};
+
+static_assert(sizeof(model_damage_section_t) == 0x38);
+
 struct alignas(4) model_damage_info_t
 {
-    std::array<u8, 0x28> unknown_0;
+    u32                  flags; /* TODO: not decoded */
+    string_id            indirect_material_name;
+    i16                  indirect_damage_section;
+    std::array<u8, 0x1E> unknown_0;
     f32                  maximum_vitality;
     std::array<u8, 0x60> unknown_1;
     f32                  maximum_shield_vitality;
-    std::array<u8, 0x68> unknown_2;
+    string_id            shield_material_name;
+    std::array<u8, 0x28> unknown_2;
+    tag_block<model_damage_section_t> damage_sections;
+    std::array<u8, 0x34> unknown_3;
 };
+
+static_assert(offsetof(model_damage_info_t, damage_sections) == 0xBC);
+
+/*! What a collision material of the model counts as */
+struct alignas(4) model_material_t
+{
+    string_id name;
+    u16       old_material_type;
+    i16       damage_section;
+    i16       collision_global_material;
+    i16       damage_global_material;
+    string_id global_material_name;
+    i16       global_material;
+    i16       unknown_0;
+};
+
+static_assert(sizeof(model_material_t) == 0x14);
 
 static_assert(offsetof(model_damage_info_t, maximum_shield_vitality) == 0x8C);
 static_assert(sizeof(model_damage_info_t) == 0xF8);
@@ -1853,7 +1887,7 @@ struct alignas(4) hlmt_t
     shadow_fade_t                    shadow_fade_distance;
     i16                              unknown_2;
     tag_block<model_variant_t>       variants;
-    tag_block<u8>                    materials; /*!< 0x14 each */
+    tag_block<model_material_t>      materials;
     tag_block<model_damage_info_t>   damage_info;
 };
 
@@ -2985,6 +3019,24 @@ struct alignas(4) material_t
 static_assert(offsetof(material_t, sound_sweeteners) == 0x38);
 static_assert(sizeof(material_t) == 0xB4);
 
+/*! How much more or less one kind of armor takes of a damage */
+struct alignas(4) armor_modifier_t
+{
+    string_id name;
+    f32       damage_multiplier;
+};
+
+struct alignas(4) damage_group_t
+{
+    string_id                   name; /*!< A jpt!'s general or specific damage */
+    tag_block<armor_modifier_t> armor_modifiers;
+};
+
+struct alignas(4) damage_table_t
+{
+    tag_block<damage_group_t> damage_groups;
+};
+
 struct alignas(4) globals_t
 {
     static constexpr tag_class_t tag_class = tag_class_t::matg;
@@ -2995,7 +3047,7 @@ struct alignas(4) globals_t
     tag_block<u8>                        collision_damage; /* elem 0x48 */
     tag_block<u8>                        sound_globals;    /* elem 0x24 */
     tag_block<u8>                        ai_globals;       /* elem 0x168 */
-    tag_block<u8>                        damage_table;     /* elem 8 */
+    tag_block<damage_table_t>            damage_table;
     tag_block<u8>                        unknown_1;
     tag_block<tag_ref_t>                 sounds;
     tag_block<u8>                        camera;         /* elem 0x14 */
