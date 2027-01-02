@@ -421,6 +421,14 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
         return taken;
     }
 
+    /* Whether a seat marks the spot it is got into and out of from */
+    bool way_out(Proxy& p, Model const& vehicle, i16 seat)
+    {
+        auto const seats = seats_of(p, vehicle);
+        return seats && seat >= 0 && static_cast<size_t>(seat) < seats->size() &&
+               marker_transform(p, vehicle, std::string((*seats)[seat].marker_name.str()) + " enter");
+    }
+
     /* Where a seat is got into and out of */
     std::optional<Vecf3> entry_point(Proxy& p, Model const& vehicle, i16 seat)
     {
@@ -665,15 +673,18 @@ struct Gameplay : compo::RestrictedSubsystem<Gameplay, GameplayManifest>
                     left = glm::normalize(left);
                 feet = vehicle->position + left * exit_distance;
             }
-            cam->camera.position =
-                feet + Vecf3{0.f, 0.f, info->biped.eye_height + .3f};
+            /* A cabin's seat has no spot outside, and a roof close above:
+             * the eye stays where it was */
+            if(info->riding.chase || way_out(p, *vehicle, info->riding.seat))
+                cam->camera.position =
+                    feet + Vecf3{0.f, 0.f, info->biped.eye_height + .3f};
             /* A peer's player: the server's spot, which its owner is told of */
             if(info->is_remote() && !p.template subsystem<NetworkState>().replica)
             {
                 GameEvent           ev{.type = GameEvent::PlayerTeleport};
                 PlayerTeleportEvent move{
                     .entity_id = unit,
-                    .position  = feet + Vecf3{0.f, 0.f, info->biped.height / 2 + .3f},
+                    .position  = cam->camera.position - Vecf3{0.f, 0.f, info->biped.eye_offset()},
                 };
                 p.template subsystem<GameEventBus>().inject(ev, &move);
             }

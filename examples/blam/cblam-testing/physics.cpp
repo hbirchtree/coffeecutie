@@ -1622,7 +1622,7 @@ struct PhysicsSystem
             auto existing = m_player_bodies.find(id);
             if(existing == m_player_bodies.end() ||
                existing->second.kinematic != kinematic ||
-               existing->second.riding != riding ||
+               existing->second.riding != info.riding.vehicle ||
                existing->second.shape != shape || !m_bodies.contains(id))
             {
                 Vecf3 const origin = kinematic
@@ -1659,9 +1659,9 @@ struct PhysicsSystem
                 /* Out of a seat inside the hull: it passes through what it
                  * overlaps until clear, instead of being shot out */
                 if(existing != m_player_bodies.end() && existing->second.riding && !riding)
-                    m_released.push_back(id);
+                    m_released.emplace_back(id, existing->second.riding);
                 m_player_bodies[id] = {
-                    .kinematic = kinematic, .riding = riding, .shape = shape};
+                    .kinematic = kinematic, .riding = info.riding.vehicle, .shape = shape};
                 m_ray_sets_stale = true;
                 if(riding && m_bodies.contains(id))
                 {
@@ -1763,7 +1763,10 @@ struct PhysicsSystem
             if(physics.scripted)
                 m_scripted.insert(id);
             else if(m_scripted.erase(id))
-                m_released.push_back(id);
+            {
+                auto const seat = m_seated.find(id);
+                m_released.emplace_back(id, seat != m_seated.end() ? seat->second : 0);
+            }
             auto const section = m_object_sections.find(id);
             bool const simulated =
                 section != m_object_sections.end() &&
@@ -4973,7 +4976,7 @@ struct PhysicsSystem
             auto* other = pair.first == gone ? pair.second : pair.first;
             other->setIgnoreCollisionCheck(gone, false);
             if(auto const id = reinterpret_cast<uintptr_t>(other->getUserPointer()))
-                m_released.push_back(id);
+                m_released.emplace_back(id, reinterpret_cast<uintptr_t>(gone->getUserPointer()));
             return true;
         });
     }
@@ -4998,7 +5001,7 @@ struct PhysicsSystem
     struct player_body_t
     {
         bool                      kinematic{};
-        bool                      riding{};
+        u64                       riding{}; /*!< The vehicle, 0 on foot */
         PlayerInfo::biped_shape_t shape{};
     };
 
@@ -5287,7 +5290,8 @@ struct PhysicsSystem
     std::set<u64>        m_scripted; /* placed by a script, as its riders are */
     std::set<u64>        m_recorded; /* vehicles a recording drives */
     std::set<u64>        m_flyers;   /* bipeds that fly */
-    std::vector<u64>     m_released; /* let go by a script this frame */
+    /* Let go this frame, and what of, 0 if nothing in particular */
+    std::vector<std::pair<u64, u64>> m_released;
     /* Bodies let go inside another (a rider in its seat): neither touches
      * the other until they are apart */
     std::vector<std::pair<btCollisionObject*, btCollisionObject*>> m_apart;
@@ -5329,13 +5333,19 @@ struct PhysicsSystem
     /* Released inside something, it leaves it rather than being thrown out */
     void separate_released()
     {
-        for(u64 id : std::exchange(m_released, {}))
+        for(auto const& [id, from] : std::exchange(m_released, {}))
         {
             auto it = m_bodies.find(id);
             if(it == m_bodies.end() || !it->second.world_body)
                 continue;
-            btRigidBody& body = *it->second.world_body;
-            for(auto* other : overlapping(body))
+            btRigidBody& body   = *it->second.world_body;
+            auto         others = overlapping(body);
+            /* Clear of every wall in a hollow cabin it is still shut in */
+            if(auto hull = m_bodies.find(from); hull != m_bodies.end() && hull->second.world_body)
+                if(btCollisionObject* left = hull->second.world_body.get();
+                   left != &body && std::find(others.begin(), others.end(), left) == others.end())
+                    others.push_back(left);
+            for(auto* other : others)
             {
                 body.setIgnoreCollisionCheck(other, true);
                 other->setIgnoreCollisionCheck(&body, true);
