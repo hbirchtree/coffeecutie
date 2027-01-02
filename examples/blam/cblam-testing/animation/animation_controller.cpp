@@ -920,6 +920,9 @@ struct AnimationController
             auto [model, physics, anim] = ent.components();
             if(!physics.drive || !physics.mass_points || !anim.graph)
                 continue;
+            /* A script's clip has it: a lifepod losing its airbrakes */
+            if(custom_playing(ent.id(), anim))
+                continue;
             auto const* graph    = anim.graph;
             auto        vehicles = graph->vehicles.data(magic);
             if(!vehicles.has_value() || vehicles.value().empty())
