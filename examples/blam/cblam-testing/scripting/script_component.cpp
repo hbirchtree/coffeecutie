@@ -5069,6 +5069,9 @@ struct BlamScript
             Vecf3 const ahead{std::cos(yaw), std::sin(yaw), 0.f};
             Vecf3 const right{std::sin(yaw), -std::cos(yaw), 0.f};
             auto const* drive = physics && physics->drive ? &*physics->drive : nullptr;
+            /* A lifepod cannot back up, which tells it from a banshee */
+            bool const falls = drive && drive->type == VehicleDrive::alien_fighter && drive->reverse_speed <= 0.f &&
+                               physics->mass_points;
             bool const plane = drive && drive->type == VehicleDrive::human_plane &&
                                physics->mass_points;
             if(plane)
@@ -5124,7 +5127,10 @@ struct BlamScript
                                right * (input.movement.y * slide);
             Vecf3 const delta = want - it->velocity;
             f32 const   step  = accel * dt;
-            it->velocity += glm::length(delta) > step ? glm::normalize(delta) * step : delta;
+            if(falls)
+                fall(*it, *physics->mass_points, input);
+            else
+                it->velocity += glm::length(delta) > step ? glm::normalize(delta) * step : delta;
 
             /* Bipeds stay upright and on the ground */
             bool const upright = physics && physics->upright;
@@ -5340,6 +5346,22 @@ struct BlamScript
         r.velocity = f.velocity * tick_rate;
     }
 
+    /* A lifepod on its way down: pushed along its nose while the throttle is
+     * on, slowed by its mass points' friction, and falling all the while */
+    void fall(recording_t& r, MassPoints const& body, blam::scn::recorded::input_state const& input)
+    {
+        auto const& facing = input.facing();
+        f32 const   yaw    = facing.yaw_radians();
+        Vecf3 const nose   = facing.direction();
+        Vecf3 const left{-std::sin(yaw), std::cos(yaw), 0.f};
+        Vecf3 const up   = glm::cross(nose, left);
+        Vecf3 const drag = air_drag(body) * body.air_friction;
+        Vecf3       v    = r.velocity / tick_rate;
+        v += nose * (input.movement.x * pod_thrust - drag.x * glm::dot(v, nose)) - left * (drag.y * glm::dot(v, left)) -
+             up * (drag.z * glm::dot(v, up)) - Vecf3{0.f, 0.f, halo_gravity * pod_weight};
+        r.velocity = v * tick_rate;
+    }
+
     /* Seated in `vehicle`, by the script or the game */
     bool rides(Proxy& p, u64 unit, u64 vehicle) const
     {
@@ -5517,6 +5539,8 @@ struct BlamScript
     /* A camera point's field of view of 0 is the default */
     static constexpr f32 default_camera_fov = 70.f;
 
+    /* To a cutscene camera point over `ticks`, in an object's space if
+     * given */
     void camera_set(Proxy& p, std::string_view point_name, f32 ticks, u64 relative_to)
     {
         auto const* point = named(m_scenario->cutscene.camera_points, point_name);
@@ -5540,8 +5564,6 @@ struct BlamScript
                 .rotation    = rotation,
                 .duration    = std::chrono::milliseconds(static_cast<libc_types::i64>(ticks * 1000.f / tick_rate)),
                 .cinematic   = true,
-    /* To a cutscene camera point over `ticks`, in an object's space if
-     * given */
                 .fov         = vertical_fov(point->fov > 0.f ? glm::degrees(point->fov) : default_camera_fov),
                 .relative_to = relative_to,
             };
@@ -6165,6 +6187,9 @@ struct BlamScript
     static constexpr f32 torque_scale = .05f;
     static constexpr f32 drive_radius = 4.f; /* wu, a driver is at its point within */
     static constexpr f32 ground_probe = 2.f; /* wu, either way of the origin */
+    /* Measured off the Xbox's a30 intro, by the ground behind the pod */
+    static constexpr f32 pod_thrust = .017f; /* wu/tick^2 */
+    static constexpr f32 pod_weight = .5f;   /* Of its gravity, the rest is held up */
     static constexpr f32 hull_reach   = 2.f; /* wu, from the origin to its side */
     static constexpr f32 wall_slope   = .7f; /* A face as steep or steeper, by its normal's z */
     static constexpr u32 max_rider_passes = 8;
