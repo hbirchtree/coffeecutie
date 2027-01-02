@@ -1284,7 +1284,8 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
             return is_server() && m_map;
         for(auto const& [_, state] : m_connections)
         {
-            if(state.loading_progress < 100 || !state.verified)
+            /* Not a player until it has proven the password */
+            if(state.authorized && (state.loading_progress < 100 || !state.verified))
                 return false;
         }
         return true;
