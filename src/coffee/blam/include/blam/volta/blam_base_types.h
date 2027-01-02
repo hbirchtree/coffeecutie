@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../common/endian.h"
 #include "peripherals/typing/vectors/glm_vector_types.h"
 #include <peripherals/error/result.h>
 #include <peripherals/libc/types.h>
@@ -129,9 +130,8 @@ struct bl_string_var
             return {};
 
         auto out = std::string(data.data(), Size);
-#if !defined(BLAM_NATIVE_ENDIAN_MAPS)
-        std::reverse(out.begin(), out.end());
-#endif
+        if constexpr(tag_endian == std::endian::little)
+            std::reverse(out.begin(), out.end());
         return out;
     }
 

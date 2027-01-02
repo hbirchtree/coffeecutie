@@ -14,6 +14,7 @@
 #include "task.h"
 #include "ui/ui.h"
 #include "ui/ui_caching.h"
+#include "ui/ui_game_setup.h"
 #include "game/bots.h"
 #include "ui/ui_profile.h"
 
@@ -696,6 +697,14 @@ static void open_map(compo::EntityContainer& e, MapLoadEvent const& load)
             if constexpr(compile_info::platform::is_android)
                 if(auto* picker = e.service<comp_app::FilePicker>(); picker && menu)
                     picker->open_directory();
+            /* Nothing else would lift the loading screen */
+            if constexpr(compile_info::platform::is_gekko)
+                if(!menu)
+                {
+                    auto& setup = e.subsystem_cast<GameSetup>();
+                    setup.leave("That map could not be loaded.");
+                    setup.start("ui");
+                }
             return -1;
         }
         auto& files = e.subsystem_cast<BlamFiles<halo_version>>();

@@ -2441,7 +2441,8 @@ struct H2MapLoader : compo::SubsystemBase
         auto       regions    = coll->regions.data(map.magic());
         if(regions.has_error())
             return nullptr;
-        auto out = std::make_shared<CollisionGeometry>();
+        auto   out           = std::make_shared<CollisionGeometry>();
+        size_t points_before = 0;
         for(auto const& region : regions.value())
         {
             auto const* perm = dim::picked_permutation(map, region, permutations);
@@ -2461,15 +2462,19 @@ struct H2MapLoader : compo::SubsystemBase
                 hull.points = mesh.vertices;
                 hull.bone   = node;
                 hull.node   = node;
+                if(hull.points.size() < 4 || points_before + hull.points.size() > 0x10000)
+                    continue;
                 for(i32 i : mesh.indices)
-                    hull.concave.push_back(mesh.vertices[static_cast<size_t>(i)]);
-                out->triangles.insert(out->triangles.end(), hull.concave.begin(), hull.concave.end());
+                {
+                    hull.concave.push_back(static_cast<u16>(i));
+                    out->triangles.push_back(static_cast<u16>(points_before + i));
+                }
+                points_before += hull.points.size();
                 out->triangle_materials.resize(out->triangles.size() / 3, 0xFFFF);
                 /* A hull fills in what is hollow: blades keep their gaps */
                 if(world::hull_fits(hull.points, hull.concave))
                     hull.concave.clear();
-                if(hull.points.size() >= 4)
-                    out->nodes.push_back(std::move(hull));
+                out->nodes.push_back(std::move(hull));
             }
         }
         return out->nodes.empty() ? nullptr : out;

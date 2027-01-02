@@ -519,7 +519,7 @@ inline std::optional<std::tuple<error, std::string_view>> api::submit(
     }
     std::optional<std::tuple<error, std::string_view>> out;
     if(cmd.batches.empty())
-        out = draw_geometry(cmd, *cmd.vertices, cmd.data, cmd.palette);
+        out = draw_geometry(cmd, cmd.call, *cmd.vertices, cmd.data, cmd.palette);
     for(auto const& b : cmd.batches)
     {
         if(!b.vertices || b.vertices->m_attributes.empty())
@@ -527,7 +527,10 @@ inline std::optional<std::tuple<error, std::string_view>> api::submit(
         auto data           = cmd.data;
         data.elements.count = b.count;
         data.arrays.count   = b.count;
-        if(auto err = draw_geometry(cmd, *b.vertices, data, b.palette))
+        auto call           = cmd.call;
+        if(b.strip)
+            call.mode = drawing::primitive::triangle_strip;
+        if(auto err = draw_geometry(cmd, call, *b.vertices, data, b.palette))
             out = err;
     }
     (detail::undo_state(state_changes), ...);
@@ -536,12 +539,13 @@ inline std::optional<std::tuple<error, std::string_view>> api::submit(
 
 inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
     draw_command const&         cmd,
+    draw_command::call_t const& call,
     vertex_array_t const&       vao,
     draw_command::data_t const& data,
     gsl::span<Matf4 const>      palette)
 {
     u32 const count =
-        cmd.call.indexed ? data.elements.count : data.arrays.count;
+        call.indexed ? data.elements.count : data.arrays.count;
     if(count == 0)
         return std::nullopt;
     auto const& xforms        = cmd.instance_transforms;
@@ -563,7 +567,7 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
         }
         GX_SetVtxDesc(
             gxattr,
-            cmd.call.indexed
+            call.indexed
                 ? (data.elements.type == semantic::type_t::u16 ? GX_INDEX16
                                                                : GX_INDEX8)
                 : GX_DIRECT);
@@ -573,7 +577,7 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
             detail::attr_to_type(attr),
             detail::attr_to_fmt(attr),
             attr.value.frac);
-        if(cmd.call.indexed)
+        if(call.indexed)
         {
             auto buffer = vao.m_vertex_buffers.find(attr.buffer.id);
             if(buffer == vao.m_vertex_buffers.end() || !buffer->second)
@@ -594,7 +598,7 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
      * only the matrix/material colour are re-issued per instance. The vertex
      * descriptor/format/array set above stay outside the list (they are state,
      * re-applied each submit). */
-    u64 const dl_key = detail::hash_draw(cmd.call, data, vao);
+    u64 const dl_key = detail::hash_draw(call, data, vao);
     auto      dl_it  = m_display_lists.find(dl_key);
     auto const room   = [this] {
         return static_cast<u32>(
@@ -602,10 +606,10 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
                    reinterpret_cast<uintptr_t>(SYS_GetArena1Lo())) >=
                m_list_reserve;
     };
-    if(!cmd.call.streamed && dl_it == m_display_lists.end() && room())
+    if(!call.streamed && dl_it == m_display_lists.end() && room())
     {
         u32 per_vert = 0;
-        if(cmd.call.indexed)
+        if(call.indexed)
         {
             u32 const idxsz =
                 data.elements.type == semantic::type_t::u16 ? 2u : 1u;
@@ -625,8 +629,8 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
             // later
             DCInvalidateRange(buf, cap);
             GX_BeginDispList(buf, cap);
-            GX_Begin(detail::prim_to_gx(cmd.call.mode), GX_VTXFMT0, count);
-            if(cmd.call.indexed)
+            GX_Begin(detail::prim_to_gx(call.mode), GX_VTXFMT0, count);
+            if(call.indexed)
                 detail::iterate_indices(data, vao);
             else
                 detail::iterate_arrays(data, vao);
@@ -639,7 +643,7 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
     }
     // None: streamed, or there's no memory to spare for recording it
     display_list_t const* dl =
-        cmd.call.streamed || dl_it == m_display_lists.end() ? nullptr
+        call.streamed || dl_it == m_display_lists.end() ? nullptr
                                                             : &dl_it->second;
 
     static const u8 debug_colors[4][3] = {
@@ -661,7 +665,7 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
             return a.role == vertex_attribute::normal;
         });
     for(u32 inst = data.instances.offset;
-        inst < (cmd.call.instanced ? data.instances.count : 0);
+        inst < (call.instanced ? data.instances.count : 0);
         inst++)
     {
         if(has_transform && palette.empty())
@@ -693,8 +697,8 @@ inline std::optional<std::tuple<error, std::string_view>> api::draw_geometry(
             GX_CallDispList(dl->buffer, dl->size);
         else
         {
-            GX_Begin(detail::prim_to_gx(cmd.call.mode), GX_VTXFMT0, count);
-            if(cmd.call.indexed)
+            GX_Begin(detail::prim_to_gx(call.mode), GX_VTXFMT0, count);
+            if(call.indexed)
                 detail::iterate_indices(data, vao);
             else
                 detail::iterate_arrays(data, vao);

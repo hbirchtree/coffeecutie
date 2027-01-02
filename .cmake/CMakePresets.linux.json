@@ -148,6 +148,23 @@
             }
         },
         {
+            "name": "desktop-x86_64-buildroot-linux-gnu-trim",
+            "displayName": "Linux x86_64v3, Halo 1 only and small, to compare consoles with",
+            "inherits": ["desktop-x86_64-buildroot-linux-gnu-multi"],
+            "cacheVariables": {
+                "BUILD_BLAM_DIMETER": "OFF",
+                "BUILD_BLAM_ELEGY": "OFF",
+                "BUILD_DISCORD_RPC": "OFF",
+                "BUILD_GNS": "OFF",
+                "BUILD_IMGUI": "OFF",
+                "BUILD_UTILITIES": "OFF",
+                "CMAKE_BUILD_TYPE": "MinSizeRel",
+                "GENERATE_APPDIR": "OFF",
+                "GENERATE_FLATPAK": "OFF",
+                "GENERATE_RWIMAGE": "OFF"
+            }
+        },
+        {
             "name": "desktop-x64-linux-multi",
             "displayName": "Linux x86_64 AVX2 Core OpenGL (SDL3, system libs)",
             "inherits": ["vcpkg-base"],
@@ -372,6 +389,12 @@
             "name": "desktop-x86_64-buildroot-linux-gnu-multi-dbg",
             "environment": {"BUILD_TYPE":"Debug"},
             "configurePreset": "desktop-x86_64-buildroot-linux-gnu-multi",
+            "inherits": "base-linux"
+        },
+        {
+            "name": "desktop-x86_64-buildroot-linux-gnu-trim-rel",
+            "environment": {"BUILD_TYPE":"MinSizeRel"},
+            "configurePreset": "desktop-x86_64-buildroot-linux-gnu-trim",
             "inherits": "base-linux"
         },
         {

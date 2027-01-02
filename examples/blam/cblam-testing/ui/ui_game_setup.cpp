@@ -28,7 +28,7 @@
 #include <map>
 #include <span>
 
-#if !defined(COFFEE_WASM) && !defined(_WIN32)
+#if !defined(COFFEE_WASM) && !defined(COFFEE_GEKKO) && !defined(_WIN32)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -48,7 +48,7 @@ constexpr std::string_view host_port     = "2302";
  * aimed outward picks it, without sending anything */
 std::optional<std::string> lan_address()
 {
-#if !defined(COFFEE_WASM) && !defined(_WIN32)
+#if !defined(COFFEE_WASM) && !defined(COFFEE_GEKKO) && !defined(_WIN32)
     int const fd = ::socket(AF_INET, SOCK_DGRAM, 0);
     if(fd < 0)
         return std::nullopt;
@@ -886,7 +886,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
      * opens, a joined one's waits for the host to start. The split screen
      * one shares its functions */
     auto const joined_lobby = [&e] {
-        return e.subsystem_cast<NetworkState>().client_state != NetworkState::ClientState::None;
+        return e.subsystem_cast<NetworkState>().joined();
     };
     auto const enter_lobby = [&e, &setup, mp_maps, campaign_map, listen, joined_lobby](UIFunctionCall const&) {
         setup.in_lobby = true;
@@ -1200,7 +1200,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
      * first, where F7 and --checkpoint last find it */
     auto leave_game = [&e, &setup](UIFunctionCall const&) {
         if(e.subsystem_cast<GameState>().kind == GameState::kind_t::campaign &&
-           e.subsystem_cast<NetworkState>().client_state == NetworkState::ClientState::None)
+           !e.subsystem_cast<NetworkState>().joined())
             e.subsystem_cast<SaveState>().save_file(SaveState::checkpoint_path());
         GameEvent             ev{GameEvent::ServerDisconnect};
         ServerDisconnectEvent disconnect{};
@@ -1216,7 +1216,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
         0, [&e, &setup](GameEvent&, PostgameChoiceEvent* choice) {
             auto const& net     = e.subsystem_cast<NetworkState>();
             bool const  hosting = net.server_state == NetworkState::ServerState::Listening;
-            if(choice->pick_game && net.client_state != NetworkState::ClientState::None)
+            if(choice->pick_game && net.joined())
                 return;
             if(!choice->pick_game || !hosting)
             {
@@ -1432,6 +1432,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
     };
     data.bind_button(std::string_view(lobby_screen).substr(std::string_view(lobby_screen).rfind('\\') + 1),
                      UINavigation::option, open_bots);
+#if !defined(DISABLE_FILM_SYSTEM)
     /* X on the multiplayer menu lists the films kept, newest first */
     auto film_focus = std::make_shared<u16>(0);
     auto play_film  = [&e, &setup](film::entry_t const& film) {
@@ -1495,6 +1496,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             {.box = {x + 22, 444, 138, 24}, .text = u"=FILMS"},
         };
     });
+#endif
     /* A saved pick is only asked for again when a map fails to load: X picks another */
     if constexpr(compile_info::platform::is_android)
         if(e.service<comp_app::FilePicker>())
@@ -1511,6 +1513,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
                 };
             });
         }
+#if !defined(DISABLE_FILM_SYSTEM)
     /* Beside the Xbox page's rows, the focused film, on the backdrop of the
      * screen's own description panel, which a page leaves out */
     if constexpr(xbox_menus)
@@ -1589,6 +1592,7 @@ void alloc_game_setup_provider(compo::EntityContainer& e)
             .leave = [] {},
             .focus = [film_focus](u16 button) { *film_focus = button; },
         });
+#endif
     data.bind_button("splitscreen_pregame_screen", UINavigation::option, open_bots);
     /* LB (C on a keyboard) in the host's lobby copies the join string to
      * hand out; without a clipboard it is shown instead */

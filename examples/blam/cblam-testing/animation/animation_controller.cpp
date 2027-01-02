@@ -104,6 +104,12 @@ struct AnimationController
         reach_for_held(p, files);
 
         auto& cache = p.template subsystem<ModelCache<halo_version>>();
+        std::optional<Vecf3> watched;
+        if constexpr(compile_info::low_memory)
+            for(auto player : p.template select<PlayerInfo, PlayerCamera>())
+                if(player.template get<PlayerInfo>().seat_idx == 0)
+                    watched = player.template get<PlayerCamera>().camera.position;
+        m_frame++;
         for(auto ent : p.template select<AnimationPlayback>())
         {
             auto& anim = ent.template get<AnimationPlayback>();
@@ -127,6 +133,15 @@ struct AnimationController
                                (physics && (physics->upright || physics->animated)) ||
                                p.template get<Attachment>(ent.id()) != nullptr ||
                                m_aimed.contains(ent.id());
+            /* Far off, a small machine lets the last pose stand for a while */
+            if(posed && model && !info && watched && !anim.pose.empty() && anim.graph &&
+               anim.pose.size() == cache.bone_count(model->model))
+            {
+                f32 const away  = glm::distance(model->position, *watched);
+                u32 const every = away > 35.f ? 4 : away > 12.f ? 2 : 1;
+                if((m_frame + ent.id()) % every != 0)
+                    continue;
+            }
             if(posed && model && anim.graph)
             {
                 anim.pose.assign(cache.bone_count(model->model), Matf4(1));
@@ -1823,6 +1838,8 @@ struct AnimationController
     /* Sound keys the clocks just passed, and feet that came down */
     void hear(Proxy& p, u64 entity, AnimationPlayback& anim)
     {
+        if(anim.cue_count == 0 && !anim.footsteps)
+            return;
         auto* sounds = p.template service<comp_app::EventBus<SoundEvent>>();
         auto const& magic =
             p.template subsystem<BlamFiles<halo_version>>().container.magic;
@@ -1984,6 +2001,7 @@ struct AnimationController
 
     std::unique_ptr<TickQueue>                   m_ticks;
     u32                                          m_generation{0};
+    u32                                          m_frame{0};
     std::map<
         std::tuple<blam::antr::header const*, std::string, std::string>,
         stance_t>

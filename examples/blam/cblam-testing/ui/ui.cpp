@@ -11,10 +11,13 @@
 #include "data.h"
 #include "graphics_api.h"
 #include "ui/hud.h"
+#if !defined(COFFEE_GEKKO)
 #include "caching/shader_compiler.h"
+#endif
 #include "ui/ui_caching.h"
 #include "ui/ui_data.h"
 #include "ui/ui_keyboard.h"
+#include "ui/ui_quads.h"
 
 #include <coffee/core/files/cfiles.h>
 #include <coffee/graphics/apis/gleam/rhi_submit.h>
@@ -147,6 +150,7 @@ using UIRendererManifest = compo::SubsystemManifest<
         ScreenText,
         UIEventBus,
         UIDataSource,
+        UIQuads,
         const HudScene>,
     type_list_t<
         comp_app::DisplayInfo,
@@ -161,20 +165,9 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     using type  = UIRenderer;
     using Proxy = compo::proxy_of<UIRendererManifest>;
 
-    struct vertex_t
-    {
-        Vecf2 position;
-        Vecf2 tex_coord;
-    };
-
-    struct instance_vertex_t
-    {
-        Vecf4                        color;
-        Vecf4                        tex_scale_offset{};
-        typing::vector_types::Vecui4 texture_source{};
-        /* x: draw_flags_t; meters: y the empty color as RGBA8, z the fill */
-        u32 extra[4] = {};
-    };
+    using vertex_t          = UIQuads::vertex_t;
+    using instance_vertex_t = UIQuads::instance_vertex_t;
+    using enum UIQuads::draw_flags_t;
 
     /* GL ES 2: the quad's instance data repeated on its vertices */
     struct legacy_vertex_t
@@ -185,20 +178,6 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         Vecf4 tex_scale_offset;
         Vecf4 params; /* flags, meter fill */
         Vecf4 empty;
-    };
-
-    enum draw_flags_t : u32
-    {
-        use_alpha = 0x1, /* the color's alpha fades the texel */
-        meter     = 0x2,
-        solid     = 0x4, /* the color alone */
-        premultiplied = 0x8, /* the texel's color is its coverage, and the
-                              * color's alpha how much it covers */
-        darken = 0x10, /* the texel's brightness is how dark what is behind turns */
-        clear_of = 0x40, /* the color where the texel is dark: a tint inside a mask */
-        glow = 0x80, /* solid, its alpha scaled by the vertices' second texture coordinate */
-        plasma = 0x20, /* Xbox: noise veins over the texel; y the noise's layer, z/w its atlas rect as halves,
-                        * bits 16+ of x the time */
     };
 
     struct atlas_intermediate_t
@@ -227,6 +206,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         if(m_legacy)
             return;
 
+#if !defined(COFFEE_GEKKO)
         m_instance_slots = materials::ui_instances(
             static_cast<libc_types::u32>(api.limits().buffers.ubo_size));
         create_shaders(
@@ -252,6 +232,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
         array->add(
             gfx::vertex_attribute::from_member(&vertex_t::tex_coord).at(1));
         array->set_buffer(gfx::buffers::vertex, vertices, 0);
+#endif
     }
 
     gfx::api&                     api;
@@ -2093,6 +2074,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
      * Fonts put in the config's fonts/ fill in what the bundled one lacks */
     void load_typeface()
     {
+#if !defined(COFFEE_GEKKO)
         using namespace Coffee::resource_literals;
         if(std::exchange(m_typeface_tried, true))
             return;
@@ -2117,6 +2099,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             m_typeface = image::font::typeface::open(files);
         if(!m_typeface)
             cWarning("No typeface for chat: the HUD font draws it");
+#endif
     }
 
     static std::vector<std::filesystem::path> extra_font_paths()
@@ -3186,6 +3169,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
     {
     }
 
+#if !defined(COFFEE_GEKKO)
     bool load_legacy()
     {
         using namespace Coffee::resource_literals;
@@ -3441,6 +3425,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                 first = last;
             }
     }
+#endif
 
     void end_restricted(Proxy& e, time_point const&)
     {
@@ -3526,6 +3511,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
 
         /* The HUD first, under any menu, a batch per viewport */
         std::vector<hud_batch_t> hud_batches;
+#if !defined(COFFEE_GEKKO) /* gx/hud.cpp draws it */
         if(auto const& params = e.subsystem<RenderingParameters>();
            params.render_hud && !params.render_ui)
             hud_batches = push_hud(
@@ -3535,6 +3521,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     .instance_data = instance_vertex_data,
                     .box           = {},
                 });
+#endif
         u32 const hud_vert_count = static_cast<u32>(vertex_data.size());
 
         /* Runs with the UI hidden too, open has to reach a closed menu */
@@ -3734,14 +3721,15 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
                     leaf->focused = false;
                 auto const& frame = screen.stack.back();
                 auto const* page  = m_data && !frame.page.empty() ? m_data->page(frame.page) : nullptr;
-                auto const* top   = find_item(frame.widget);
                 if(page && page->focus)
                     page->focus(frame.extra.value_or(0));
                 /* A page's overlay is its own, not its screen's */
-                auto const* overlay = !m_data ? nullptr
-                                      : page  ? m_data->overlay(frame.page)
-                                      : top   ? m_data->overlay(top->tag_name)
-                                              : nullptr;
+                auto const* overlay = page ? m_data->overlay(frame.page) : nullptr;
+                /* A screen may be in a wrapper */
+                if(m_data && !page)
+                    for(auto const* el : path)
+                        if(!overlay)
+                            overlay = m_data->overlay(el->tag_name);
                 if(overlay)
                     draw_elements(
                         widget_data_t{
@@ -3823,6 +3811,10 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             instance_vertex_data.push_back(inst);
         }
 
+#if defined(COFFEE_GEKKO)
+        auto& drawn = e.subsystem<UIQuads>();
+        drawn.ranges.clear();
+#endif
         if(vertex_data.empty())
             return;
 
@@ -3832,6 +3824,12 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             glm::translate(
                 Matf3(1), Vecf2{-screen_size.x / 2.f, -screen_size.y / 2.f});
 
+#if defined(COFFEE_GEKKO)
+        drawn.ranges     = {{screen_scale, 0, ui_vert_count}, {cursor_scale, text_start, text_count}};
+        drawn.vertices   = std::move(vertex_data);
+        drawn.quads      = std::move(instance_vertex_data);
+        drawn.generation = bitm_cache.generation;
+#else
         if(m_legacy)
         {
             std::vector<std::tuple<Matf3, u32, u32, gfx::blend_state>> ranges;
@@ -3981,6 +3979,7 @@ struct UIRenderer : compo::RestrictedSubsystem<UIRenderer, UIRendererManifest>
             do_submit(cursor_scale, text_start, text_count);
         if(cursor_visible)
             do_submit(cursor_scale, cursor_start, 6);
+#endif
     }
 };
 
@@ -3997,6 +3996,7 @@ void alloc_ui_system(compo::EntityContainer& e)
     e.register_subsystem_inplace<ScreenText>();
     e.register_subsystem_inplace<UIEventBus>();
     e.register_subsystem_inplace<UIDataSource>();
+    e.register_subsystem_inplace<UIQuads>();
 }
 
 void load_ui_items(

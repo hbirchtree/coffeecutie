@@ -18,19 +18,20 @@
 namespace world {
 
 /* Every point on one side of each surface: its hull is the shape */
-inline bool hull_fits(std::vector<Vecf3> const& points, std::vector<Vecf3> const& triangles)
+inline bool hull_fits(std::vector<Vecf3> const& points, std::vector<libc_types::u16> const& triangles)
 {
     constexpr f32 slack = .02f; /* wu */
     for(size_t i = 0; i + 2 < triangles.size(); i += 3)
     {
-        Vecf3 const n = glm::cross(triangles[i + 1] - triangles[i], triangles[i + 2] - triangles[i]);
+        Vecf3 const& a = points[triangles[i]];
+        Vecf3 const  n = glm::cross(points[triangles[i + 1]] - a, points[triangles[i + 2]] - a);
         if(glm::length(n) < 1e-6f)
             continue;
         Vecf3 const unit  = glm::normalize(n);
         bool        above = false, below = false;
         for(Vecf3 const& p : points)
         {
-            f32 const d = glm::dot(p - triangles[i], unit);
+            f32 const d = glm::dot(p - a, unit);
             above       = above || d > slack;
             below       = below || d < -slack;
         }

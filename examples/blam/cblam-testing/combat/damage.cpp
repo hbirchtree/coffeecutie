@@ -703,6 +703,9 @@ struct DamageSystem : compo::RestrictedSubsystem<DamageSystem, DamageManifest>
         reach(p, area.position, jpt->radius, flat, [&](u64 unit, f32 scale, Vecf3 const& centre) {
             hurt(p, unit, *jpt, scale * area.power, -1, false, player_of(p, area.shooter), centre - area.position, area.position);
         });
+        /* Only shakes the view, as some effects do each frame */
+        if(std::max(jpt->upper_bound.x, jpt->upper_bound.y) <= 0.f)
+            return;
         for(auto ent : p.template select<Model>())
         {
             auto const& model = ent.template get<Model>();

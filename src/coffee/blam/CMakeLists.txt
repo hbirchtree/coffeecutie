@@ -46,16 +46,27 @@ if(NOT (GAMECUBE OR WII))
   endif()
 endif()
 
-# The maps went through examples/blam/map-big-endian
-option(BLAM_NATIVE_ENDIAN_MAPS "Read tag data in the host's byte order" OFF)
-if(BLAM_NATIVE_ENDIAN_MAPS)
-  target_compile_definitions(Blam PUBLIC BLAM_NATIVE_ENDIAN_MAPS=1)
+set(BLAM_TARGETS Blam)
+# Blam reads maps in the host's byte order. On a big-endian host this one reads
+# them as they come; link one or the other
+if(CMAKE_CXX_BYTE_ORDER STREQUAL "BIG_ENDIAN")
+  coffee_library(
+    TARGET BlamLittleEndian
+    SOURCES ${BLAM_SOURCES}
+    LIBRARIES ${BLAM_LIBS}
+    HEADER_DIRS $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+                $<INSTALL_INTERFACE:include>
+  )
+  target_compile_definitions(BlamLittleEndian PUBLIC BLAM_LITTLE_ENDIAN_MAPS=1)
+  list(APPEND BLAM_TARGETS BlamLittleEndian)
 endif()
 
-target_compile_options(Blam PUBLIC
-    # We're doing some checks for the sizes of structs, so ignore the warnings...
-    $<$<COMPILE_LANGUAGE:CXX>:-Wno-invalid-offsetof>
-)
+foreach(BLAM_TARGET ${BLAM_TARGETS})
+  target_compile_options(${BLAM_TARGET} PUBLIC
+      # We're doing some checks for the sizes of structs, so ignore the warnings...
+      $<$<COMPILE_LANGUAGE:CXX>:-Wno-invalid-offsetof>
+  )
+endforeach()
 
 #target_precompile_headers(Blam PUBLIC $<$<COMPILE_LANGUAGE:CXX>:blam/cblam.h>)
 if(NOT (GAMECUBE OR WII))

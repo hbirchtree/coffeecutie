@@ -397,12 +397,13 @@ struct ResourceLoader
             auto [model, vis] = ent.components();
             if(model.lod_built == 0)
                 continue;
-            for(auto const& [view, lod] : vis.lod)
-                if(lod < 5 && !((model.lod_built >> lod) & 1))
-                {
+            u8 const built = model.lod_built;
+            vis.lod.any([&](u8 lod) {
+                bool const missing = lod < 5 && !((built >> lod) & 1);
+                if(missing)
                     out.emplace_back(ent.id(), lod);
-                    break;
-                }
+                return missing;
+            });
         }
         return out;
     }
@@ -646,11 +647,13 @@ struct ResourceLoader
 
                     // Annotate DrawState with the shader info
                     auto shader_name = index.name_of(*shader_.shader_tag);
+#if !defined(COFFEE_GEKKO)
                     for(auto& draw : sub_draw.draw.data)
                         draw.debug_identifier = fmt::format(
                             "{} {}",
                             shader_.shader_tag->tagclass[0].str(),
                             shader_name);
+#endif
                 }
             }
         }
@@ -727,6 +730,9 @@ struct ResourceLoader
         compo::EntityRecipe trigger_obj = shared_recipes::trigger_volume;
 
         debug_markers.map(debug_axes_verts, debug_axes_colors);
+        /* Nothing draws them there, and they are half a MiB of entities */
+        if constexpr(compile_info::platform::is_gekko)
+            return;
 
         auto trigger_vols = scenario->trigger_volumes.data(magic).value();
         for(blam::scn::trigger_volume const& trigger : trigger_vols)
@@ -1032,10 +1038,12 @@ struct ResourceLoader
                 shader_.shader_id           = mesh.shader;
 
                 bsp_draw.current_pass = shader_.get_render_pass(shader_cache);
+#if !defined(COFFEE_GEKKO)
                 bsp_draw.draw.data.back().debug_identifier = fmt::format(
                     "{} {}",
                     shader_it.tag->tagclass.front().str(),
                     shader_it.tag->to_name().to_string(shader_cache.magic));
+#endif
             }
     }
 
@@ -1628,11 +1636,13 @@ struct ResourceLoader
 
             // Annotate DrawState with the shader info
             auto shader_name = index.name_of(*shader_.shader_tag);
+#if !defined(COFFEE_GEKKO)
             for(auto& draw : sub_draw.draw.data)
                 draw.debug_identifier = fmt::format(
                     "{} {}",
                     shader_.shader_tag->tagclass[0].str(),
                     shader_name);
+#endif
         }
         /* The object's modifier shader (a shield hit) is a second coat over
          * every part, lit by the function its intensity names */
@@ -2603,6 +2613,7 @@ struct ResourceLoader
 
         auto geometry = std::make_shared<CollisionGeometry>();
         std::vector<i32> polygon;
+        size_t           points_before = 0;
         for(auto const& node : nodes.value())
         {
             CollisionGeometry::node_t hull;
@@ -2630,6 +2641,7 @@ struct ResourceLoader
                     continue;
                 auto const& vs = verts.value();
                 auto const& es = edges.value();
+                size_t const first = hull.points.size();
                 for(auto const& v : vs)
                     hull.points.push_back(Vecf3(bind * Vecf4(v.point, 1.f)));
                 /* Winged-edge walk, fanned into triangles */
@@ -2653,14 +2665,14 @@ struct ResourceLoader
                     {
                         bool whole = true;
                         for(i32 corner : {polygon[0], polygon[i - 1], polygon[i]})
-                            whole = whole && corner >= 0 && static_cast<u32>(corner) < vs.size();
+                            whole = whole && corner >= 0 && static_cast<u32>(corner) < vs.size() &&
+                                    points_before + first + corner <= 0xFFFF;
                         if(!whole)
                             continue;
                         for(i32 corner : {polygon[0], polygon[i - 1], polygon[i]})
                         {
-                            Vecf3 const at = Vecf3(bind * Vecf4(vs[corner].point, 1.f));
-                            geometry->triangles.push_back(at);
-                            hull.concave.push_back(at);
+                            geometry->triangles.push_back(static_cast<u16>(points_before + first + corner));
+                            hull.concave.push_back(static_cast<u16>(first + corner));
                         }
                         geometry->triangle_materials.push_back(material_type);
                     }
@@ -2668,11 +2680,15 @@ struct ResourceLoader
             }
             if(hull.points.empty())
                 continue;
-            if(world::hull_fits(hull.points, hull.concave))
-            {
-                hull.concave.clear();
-                hull.polygons.clear();
-            }
+            /* Freed, not only emptied: there is one of these per object kind */
+            bool const fits = world::hull_fits(hull.points, hull.concave);
+            if(fits)
+                hull.concave = {};
+            /* Slabs are too many for a GameCube, see Physics::create_body() */
+            if(fits || compile_info::platform::is_gekko)
+                hull.polygons = {};
+            hull.points.shrink_to_fit();
+            hull.concave.shrink_to_fit();
             /* A node is the material most of its surfaces are */
             auto most = std::max_element(
                 uses.begin(), uses.end(), [](auto const& a, auto const& b) {
@@ -2687,10 +2703,11 @@ struct ResourceLoader
                 hull.material      = static_cast<i16>(most->first);
                 hull.material_type = materials.value()[most->first].material_type;
             }
+            points_before += hull.points.size();
             geometry->nodes.push_back(std::move(hull));
         }
-        /* Corners that fell outside the vertex list break the triples */
-        geometry->triangles.resize(geometry->triangles.size() / 3 * 3);
+        geometry->triangles.shrink_to_fit();
+        geometry->triangle_materials.shrink_to_fit();
         if(!geometry->nodes.empty())
             out = std::move(geometry);
         return out;
@@ -2902,11 +2919,18 @@ struct ResourceLoader
         Vecf3 lo(std::numeric_limits<f32>::max()), hi(-std::numeric_limits<f32>::max());
         for(auto const* part : data.value().parts)
             if(auto verts = model_cache.vertex_data(*part); verts.has_value())
-                for(auto const& v : verts.value())
+            {
+                auto const   bytes  = reinterpret_cast<u8 const*>(verts.value().data());
+                size_t const stride = part->template vertex_stride<
+                    typename std::decay_t<decltype(verts.value())>::value_type>();
+                for(size_t i = 0; i < verts.value().size(); i++)
                 {
-                    lo = glm::min(lo, Vecf3(v.position));
-                    hi = glm::max(hi, Vecf3(v.position));
+                    Vecf3 at;
+                    std::memcpy(&at, bytes + i * stride, sizeof(at));
+                    lo = glm::min(lo, at);
+                    hi = glm::max(hi, at);
                 }
+            }
         if(lo.x <= hi.x)
             out = std::pair{lo, hi};
         return out;
@@ -2993,6 +3017,8 @@ struct ResourceLoader
                                   blam::scn::biped::biped_flags_t::passes_through_other_bipeds) !=
                                      blam::scn::biped::biped_flags_t::none,
                 .max_slope = biped.has_value() ? biped.value()->maximum_slope_angle : 0.f,
+                .pill_radius = biped.has_value() ? biped.value()->collision_radius : 0.f,
+                .pill_centre = biped.has_value() ? biped.value()->middle() : 0.f,
             };
         }
 

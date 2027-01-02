@@ -28,6 +28,7 @@ if(BUILD_BLAM AND NOT (
   if(BUILD_BLAM_ELEGY)
     add_subdirectory(blam/elegy-info)
   endif()
+  add_subdirectory(blam/map-big-endian)
   add_subdirectory(blam/map-decompress)
   add_subdirectory(blam/script-dumper)
   add_subdirectory(blam/volta-info)
@@ -40,6 +41,7 @@ endif()
 
 # Trimmed BSP+lightmap viewer for the GX backend (no gleam/GLSL).
 if(BUILD_BLAM AND BUILD_GX)
+  add_subdirectory(blam/cblam-testing/gx)
   add_subdirectory(blam/gx-bsp)
 endif()
 

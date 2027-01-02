@@ -4,8 +4,9 @@
 
 #include <peripherals/typing/vectors/vector_types.h>
 
+#include <limits>
 #include <optional>
-#include <unordered_map>
+#include <span>
 #include <vector>
 
 /* The walkable collision surfaces of a BSP section as a graph: a node per
@@ -21,13 +22,19 @@ struct NavMesh
     using i32   = libc_types::i32;
     using i64   = libc_types::i64;
 
-    /* The edge crossed into `to`, its ends as seen walking there */
+    /* The edge crossed into `to`, its ends as seen walking there: in vertices */
     struct link_t
     {
-        u32   to;
-        Vecf3 left;
-        Vecf3 right;
-        i32   leap{-1}; /* into leaps, where it is not simply walked */
+        u32 to;
+        u32 left;
+        u32 right;
+
+        /* `left` is one of the leaps then, where it is not simply walked */
+        static constexpr u32 leap_mark = ~0u;
+        bool                 leap() const
+        {
+            return right == leap_mark;
+        }
     };
 
     /* A way between floors that do not meet: a ladder, a ledge, a gap or a
@@ -105,7 +112,9 @@ struct NavMesh
     static constexpr f32 body_radius  = .25f; /* wu a route keeps off an edge's ends, and the walls they meet */
     static constexpr f32 through_cost = 50.f; /* wu a route goes round to miss an obstacle */
     static constexpr f32 stride       = .5f;  /* wu between the spots a straight walk is tested at */
-    static constexpr f32 cell_size    = 4.f;  /* wu, the lookup grid */
+    static constexpr f32 cell_size    = 4.f;  /* wu, the lookup grid, at the least */
+    static constexpr u32 floor_cells  = 8;    /* it gets coarser until floors take fewer than this each */
+    static constexpr u32 wide_cells   = 128;  /* a floor over more of them is kept out of the grid */
     static constexpr f32 feet_below   = .25f; /* wu a floor may lie over the feet and still be theirs */
     static constexpr f32 feet_above   = 1.f;  /* wu a floor may lie under the feet */
     static constexpr f32 jump_height  = .5f;  /* wu, short of what a player jumps */
@@ -118,8 +127,10 @@ struct NavMesh
     static constexpr f32 climb_past   = .3f;  /* wu over a floor a climb aims, to clear its edge */
 
   private:
-    static i64 cell_of(f32 x, f32 y);
-    std::vector<u32> const* cell(i64 key) const;
+    i64 cell_of(f32 x, f32 y) const;
+    /* Every node whose bounds reach the cell at a spot */
+    template<typename Visit>
+    void near(f32 x, f32 y, Visit&& visit) const;
     bool contains(node_t const& node, Vecf2 const& at) const;
     f32  height_at(node_t const& node, Vecf2 const& at) const;
     /* The floors over a spot between two heights, highest first */
@@ -127,7 +138,43 @@ struct NavMesh
 
     bool clear_walk(u32 node, Vecf3 const& a, Vecf3 const& b, Vecf3 const& from, Vecf3 const& to) const;
 
-    std::unordered_map<i64, std::vector<u32>>      m_grid;
-    std::unordered_map<u32, std::vector<sphere_t>> m_standing; /* by node */
-    std::vector<hop_t>                             m_hops;
+    /* The lookup grid, sorted by key, and the nodes in its cells */
+    struct cell_t
+    {
+        i64 key;
+        u32 first;
+        u32 count;
+    };
+    f32                                            m_cell{cell_size};
+    std::vector<cell_t>                            m_cells;
+    std::vector<u32>                               m_cell_nodes;
+    /* Floors as wide as a level: a few, but each in every cell */
+    struct wide_t
+    {
+        u32   node;
+        Vecf2 lo, hi; /* in cells */
+    };
+    std::vector<wide_t>                            m_wide;
+    /* route()'s, by node: how far it is, and over which link from where.
+     * Kept, as a console's memory has no such piece free for long */
+    struct way_t
+    {
+        f32 cost{std::numeric_limits<f32>::max()};
+        u32 link{0};
+        u32 from{0};
+    };
+    mutable std::vector<way_t>                     m_way;
+    std::vector<hop_t> m_hops;
+
+    /* Which of the spheres stand on which node, sorted by node */
+    struct standing_t
+    {
+        u32  node;
+        u32  sphere;
+        auto operator<=>(standing_t const&) const = default;
+    };
+    std::span<standing_t const> standing_on(u32 node) const;
+
+    std::vector<sphere_t>   m_spheres;
+    std::vector<standing_t> m_standing;
 };

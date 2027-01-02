@@ -147,6 +147,35 @@ return out;
                                  : Span<const blam::font::character_t>{};
     }
 
+#if defined(COFFEE_GEKKO)
+    /* Where each font's glyphs go in an atlas of its own, which gx/menu.cpp fills
+     * from the map when it first draws with it */
+    void allocate_font_texture()
+    {
+        for(auto& [id, item] : m_cache)
+        {
+            auto const chars = characters_of(item);
+            item.atlas_layer = static_cast<u32>(id);
+            item.atlas_size  = 256;
+            while(item.atlas_size < 1024 &&
+                  !pack_glyphs(chars, static_cast<i32>(item.atlas_size), [](auto const&, i32, i32) {}))
+                item.atlas_size *= 2;
+            item.glyph_map.clear();
+            pack_glyphs(chars, static_cast<i32>(item.atlas_size), [&item](auto const& ch, i32 x, i32 y) {
+                bool const placed         = x >= 0 && y >= 0;
+                item.glyph_map[ch.character] = {
+                    .atlas_x       = static_cast<i16>(placed ? x : 0),
+                    .atlas_y       = static_cast<i16>(placed ? y : 0),
+                    .bitmap_width  = static_cast<i16>(placed ? ch.bitmap_width : 0),
+                    .bitmap_height = static_cast<i16>(placed ? ch.bitmap_height : 0),
+                    .origin_x      = ch.origin.x,
+                    .origin_y      = ch.origin.y,
+                    .advance       = ch.character_width,
+                };
+            });
+        }
+    }
+#else
     void allocate_font_texture()
     {
         /* Every layer of the array is the same size, so the atlas has to be
@@ -277,6 +306,7 @@ return out;
             layer++;
         }
     }
+#endif
 };
 
 template<typename V>

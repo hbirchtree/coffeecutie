@@ -4,7 +4,6 @@
 #include "blam/volta/blam_tag_ref.h"
 #include "caching/caching.h"
 #include "caching/caching_item.h"
-#include "coffee/net/curl_context.h"
 #include "components.h"
 #include "data.h"
 #include "caching/data_cache.h"
@@ -21,21 +20,20 @@
 #include <glm/matrix.hpp>
 #include <magic_enum/magic_enum.hpp>
 
-#include <coffee/net/net_resource.h>
-#include <peripherals/stl/string/url_encode.h>
-
 #if defined(FEATURE_ENABLE_OAF)
-
 #if defined(FEATURE_ENABLE_ImGui)
 #include "debug_ui/debug_windows.h"
+#include <coffee/net/curl_context.h>
+#include <coffee/net/net_resource.h>
 #include <imgui.h>
+#include <oaf/wav/wav_decode.h>
+#include <peripherals/stl/string/url_encode.h>
 #endif
 
 #include <deque>
 #include <mutex>
 #include <oaf/api_system.h>
 #include <oaf/ogg/ogg_decode.h>
-#include <oaf/wav/wav_decode.h>
 #include <peripherals/stl/enumerate.h>
 #include <queue>
 #include <ranges>
@@ -98,6 +96,7 @@ struct sound_unit_t
     f32                  occlusion{0.f}; /* smoothed, 0 = clear */
     f32                  occlusion_applied{-1.f};
     f32                  occlusion_target{0.f}; /* fraction of rays blocked */
+    u32                  traced_at{0};          /* m_trace_no then, 0 never */
     bool                 has_sends{false};
 
     /* Walk from each portal to the sound, used to move the apparent
@@ -118,6 +117,7 @@ struct sound_unit_t
     /* Nearest open point, sounds are often placed inside a wall or device */
     std::optional<Vecf3> open_position{};
     Vecf3                route_origin{}; /* sound position the costs are from */
+    bool                 costs_found{false}; /* once first blocked */
     /* Smoothed turn and extra distance from the real position */
     Quatf route_turn{1.f, 0.f, 0.f, 0.f};
     f32   route_extra{0.f};
@@ -192,6 +192,13 @@ struct SoundSystem
     bool  portal_routing{true};
     bool  occlusion_gain_only{false}; /* the no-EFX path, for tuning */
     bool  occlusion_efx_applied{false};
+
+    /* Ways round are searched for a few sounds a frame */
+    static constexpr u32 routes_per_frame = compile_info::low_memory ? 1 : 8;
+    /* Frames between a sound's traces to the listener */
+    static constexpr u32 trace_every = compile_info::low_memory ? 4 : 1;
+    u32                  m_trace_no{0};
+    u32                  m_routes_left{0};
 
     /* Occlusion response, tunable from the Sound panel. Cuts are what is
      * lost when every ray is blocked; curve > 1 keeps partial blocking
@@ -1307,10 +1314,9 @@ struct SoundSystem
 
         u32  blocked{0};
         u32  total{0};
+        /* An end inside solid says nothing about the path between */
+        auto open = [&](Vecf3 const& at) { return bsp.find_cluster_tree(at).has_value(); };
         auto cast = [&](Vecf3 const& from, Vecf3 const& to) {
-            /* An end inside solid says nothing about the path between */
-            if(!bsp.find_cluster_tree(from) || !bsp.find_cluster_tree(to))
-                return;
             Vecf3 const span   = to - from;
             f32 const   length = glm::length(span);
             if(length < 0.2f)
@@ -1321,11 +1327,17 @@ struct SoundSystem
             if(bsp.raycast(from, end).has_value())
                 blocked++;
         };
-        cast(listener, source);
-        for(auto const& offset : offsets)
-            cast(listener, source + offset * source_spread);
-        for(auto const& offset : offsets)
-            cast(listener + offset * listener_spread, source);
+        bool const heard_open = open(listener), source_open = open(source);
+        if(heard_open && source_open)
+            cast(listener, source);
+        if(heard_open)
+            for(auto const& offset : offsets)
+                if(Vecf3 const at = source + offset * source_spread; open(at))
+                    cast(listener, at);
+        if(source_open)
+            for(auto const& offset : offsets)
+                if(Vecf3 const at = listener + offset * listener_spread; open(at))
+                    cast(at, source);
 
         return total ? static_cast<f32>(blocked) / static_cast<f32>(total)
                      : 0.f;
@@ -1456,10 +1468,15 @@ struct SoundSystem
 
     void update_route(sound_unit_t& unit, BSPItem const* bsp)
     {
-        /* Moving sounds only rebuild once they have gone some way */
+        /* Moving sounds only rebuild once they have gone some way, further
+         * where it is less of what the listener hears */
         if(unit.route_bsp == bsp &&
-           glm::distance(unit.route_origin, *unit.position) < 1.f)
+           glm::distance(unit.route_origin, *unit.position) <
+               std::max(1.f, glm::distance(*unit.position, listener_pos) * .2f))
             return;
+        /* Until its turn for a new one comes, the old way does */
+        if(unit.route_bsp != bsp)
+            unit.portal_costs.clear();
         unit.route_bsp    = bsp;
         unit.route_origin = *unit.position;
         unit.open_position =
@@ -1467,10 +1484,7 @@ struct SoundSystem
         unit.cluster = unit.open_position
                            ? bsp->find_cluster_tree(*unit.open_position)
                            : std::nullopt;
-        unit.portal_costs.clear();
-        if(unit.cluster)
-            unit.portal_costs =
-                find_portal_costs(*bsp, *unit.cluster, *unit.open_position);
+        unit.costs_found = false;
     }
 
     /* Way out of the listener's cluster towards the sound. Portals that are
@@ -1577,8 +1591,19 @@ struct SoundSystem
         f32         extra{0.f};
         unit.route_distance = 0.f;
         std::optional<Vecf3> routed;
-        if(portal_routing && bsp && listener && has_listener)
+        /* In plain view the way round isn't used, so it isn't found */
+        if(portal_routing && bsp && listener && has_listener && unit.occlusion > 1e-3f)
+        {
+            if(!unit.costs_found && m_routes_left > 0)
+            {
+                unit.costs_found = true;
+                m_routes_left--;
+                if(unit.cluster)
+                    unit.portal_costs =
+                        find_portal_costs(*bsp, *unit.cluster, *unit.open_position);
+            }
             routed = routed_position(unit, *bsp, *listener);
+        }
         Vecf3 const to_real   = real - listener_pos;
         f32 const   real_dist = glm::length(to_real);
         if(routed)
@@ -1614,6 +1639,8 @@ struct SoundSystem
 
     void update_occlusion(Proxy& p, f32 dt)
     {
+        m_routes_left = routes_per_frame;
+        m_trace_no++;
         BSPCache<Ver> const* bsp_cache{};
         p.subsystem(bsp_cache);
         BSPItem const* bsp = bsp_cache ? active_bsp(*bsp_cache) : nullptr;
@@ -1640,17 +1667,15 @@ struct SoundSystem
                 return;
             }
             update_route(unit, bsp);
-            f32 target = trace
-                             ? occlusion_fraction(
-                                   *bsp,
-                                   listener_pos,
-                                   unit.open_position.value_or(*unit.position))
-                             : 0.f;
-            if(target != unit.occlusion_target)
+            if(!trace)
+                unit.occlusion_target = 0.f, unit.traced_at = 0;
+            else if(!unit.traced_at || m_trace_no - unit.traced_at >= trace_every)
             {
-                unit.occlusion_target = target;
+                unit.occlusion_target = occlusion_fraction(
+                    *bsp, listener_pos, unit.open_position.value_or(*unit.position));
+                unit.traced_at = m_trace_no;
             }
-            unit.occlusion += (target - unit.occlusion) * blend;
+            unit.occlusion += (unit.occlusion_target - unit.occlusion) * blend;
             if(reapply)
                 unit.occlusion_applied = -1.f;
             apply_occlusion(unit);

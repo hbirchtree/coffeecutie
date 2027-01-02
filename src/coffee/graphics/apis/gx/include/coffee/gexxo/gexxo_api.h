@@ -24,6 +24,11 @@ extern void infiniteLoop();
 /* Copy EFB -> XFB (applying the copy-clear color) and flip. */
 extern void swapBuffers();
 
+/* Swaps leave the GP drawing from then on, and what it reads (vertices,
+ * textures, display lists) stays as it is until finishFrame() */
+extern void drawAhead(bool on);
+extern void finishFrame();
+
 /* With GEXXO_SCREEN_LOG, the console's framebuffer stays on screen until
  * this is called with false; otherwise a no-op */
 extern void showConsole(bool show);

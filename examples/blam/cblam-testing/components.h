@@ -9,7 +9,9 @@
 #include <blam/volta/blam_antr.h>
 #include <blam/volta/blam_collision.h>
 #include <blam/volta/blam_scenario.h>
+#include <array>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <coffee/core/input/standard_input_handlers.h>
@@ -101,16 +103,51 @@ struct Visibility
     // Only player 1 and 2 have a mirror as per the old campaign limitations
     using viewport_id = std::pair<u32, bool>;
 
-    std::map<viewport_id, bool> visible{};
+    /* A value for some of the viewports, of four seats and their mirrors */
+    template<typename T>
+    struct per_viewport
+    {
+        T const* find(viewport_id const& id) const
+        {
+            u32 const at = place(id);
+            return at < values.size() && known >> at & 1 ? &values[at] : nullptr;
+        }
+        T& operator[](viewport_id const& id)
+        {
+            u32 const at = place(id);
+            if(at >= values.size())
+                Throw(std::out_of_range("no such viewport"));
+            known |= 1 << at;
+            return values[at];
+        }
+        bool any(auto&& pred) const
+        {
+            for(u32 i = 0; i < values.size(); i++)
+                if(known >> i & 1 && pred(values[i]))
+                    return true;
+            return false;
+        }
+
+        std::array<T, 8> values{};
+        u8               known{0}; /*!< Bit per value */
+
+      private:
+        static u32 place(viewport_id const& id)
+        {
+            return id.first * 2 + id.second;
+        }
+    };
+
+    per_viewport<bool> visible{};
     // Detail level the occluder picked, per viewport, in mod2_lod order
-    std::map<viewport_id, u8> lod{};
+    per_viewport<u8> lod{};
     // Interior is invariant to viewports
     bool interior{false};
 
     u8 lod_for(u32 player_id = 0, bool mirror = false) const
     {
-        auto it = lod.find(std::make_pair(player_id, mirror));
-        return it == lod.end() ? 0 : it->second;
+        u8 const* picked = lod.find({player_id, mirror});
+        return picked ? *picked : 0;
     }
     // Set for player biped to prevent rendering for self
     std::optional<u32> skip_render_for;
@@ -127,26 +164,18 @@ struct Visibility
         if(skip_render_for.has_value() && !mirror && !show_self)
             if(*skip_render_for == player_id)
                 return false;
-        if(auto vis = visible.find(std::make_pair(player_id, mirror));
-           vis != visible.end())
-            return vis->second;
-        return true;
+        bool const* seen = visible.find({player_id, mirror});
+        return !seen || *seen;
     }
 
     bool visible_any() const
     {
-        if(visible.empty())
-            return true;
-        for(auto const& [id, v] : visible)
-            if(v)
-                return true;
-        return false;
+        return !visible.known || visible.any(std::identity{});
     }
 
     void hide_all()
     {
-        for(auto& [id, v] : visible)
-            v = false;
+        visible.values.fill(false);
     }
 
     void set_visibility(bool visible, u32 player_id = 0, bool mirror = false)
@@ -713,9 +742,9 @@ struct CollisionGeometry
     struct node_t
     {
         std::vector<Vecf3> points;
-        /*! Its surfaces, 3 per triangle, kept only where it isn't convex
+        /*! Its surfaces, 3 of its points per triangle, kept only where it isn't convex
          * (an elevator car), as a hull would fill it in */
-        std::vector<Vecf3> concave;
+        std::vector<libc_types::u16> concave;
         /*! The same surfaces as convex polygons, where it isn't convex: a
          *  moving body gets a thin slab per polygon, keeping it hollow */
         std::vector<std::vector<Vecf3>> polygons;
@@ -728,7 +757,8 @@ struct CollisionGeometry
     };
 
     std::vector<node_t> nodes;
-    std::vector<Vecf3>  triangles; /*!< Exact surfaces, 3 per triangle */
+    /*! Exact surfaces, 3 per triangle, of the nodes' points counted through */
+    std::vector<libc_types::u16> triangles;
     /*! Each triangle's material kind, as node_t::material_type */
     std::vector<libc_types::u16> triangle_materials;
 };
@@ -901,6 +931,8 @@ struct ObjectPhysics
     f32   restitution{-1.f};
     bool  animated{false}; /*!< Devices: still, but hulls follow the pose */
     f32   max_slope{0.f};  /*!< Bipeds: steepest ground walked up, radians; 0 = any */
+    f32   pill_radius{0.f}; /*!< Bipeds: of the pill their tag moves them by; 0 = none */
+    f32   pill_centre{0.f}; /*!< Above the biped's origin */
 
     /*! Who moves a body with mass: this peer's simulation, or someone else
      * (the server) through Model, with the body following kinematically */
@@ -1801,6 +1833,21 @@ struct Attachment
     u64   parent{0};
     Matf4 offset{1};
 };
+
+/* A rider sees its own body only from a chase camera's seat */
+inline bool watches_from_behind(PlayerInfo const& rider)
+{
+    return rider.riding.vehicle != 0 && rider.riding.chase;
+}
+
+/* A dead player's camera has backed out of its body: inside it, the head
+ * would fill the view */
+template<class Proxy>
+inline bool clear_of_body(Proxy& p, u64 entity)
+{
+    auto const* cam = p.template get<PlayerCamera>(entity);
+    return !cam || cam->spectating || glm::length(cam->view_offset) >= .5f;
+}
 
 /*! The rotation a seat is seen through: a film's free camera, else its own */
 inline Matf4 const& view_rotation(PlayerCamera const& cam)

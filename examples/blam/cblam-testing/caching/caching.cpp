@@ -158,6 +158,87 @@ void add_light_probe(
     }
 }
 
+#if defined(COFFEE_GEKKO)
+/* A chunk per material, drawn from the map where it lies: the renderer finds
+ * it by elements.offset, the group above the mesh. Its clusters are those its
+ * faces are seen from */
+template<typename V>
+void add_material_chunks(
+    BSPItem& out, blam::bsp::header const& section, BitmapCache<V>& bitmaps, ShaderCache<V>& shaders)
+{
+    auto const& magic         = out.bsp_magic;
+    auto const  lightmaps     = section.lightmaps.data(magic).value();
+    auto const  leaves        = section.leaves.data(magic).value();
+    auto const  leaf_surfaces = section.leaf_surfaces.data(magic).value();
+    struct range_t
+    {
+        u32 first, end;
+        u16 group, mesh;
+    };
+    std::vector<range_t> ranges;
+    for(auto const& lightmap : lightmaps)
+    {
+        auto const light     = bitmaps.predict(section.lightmap_, lightmap.lightmap_idx);
+        auto const materials = lightmap.materials.data(magic);
+        if(materials.has_error())
+            continue;
+        auto& group = out.groups.emplace_back();
+        for(blam::bsp::material const& mat : materials.value())
+        {
+            u32 const first = mat.surfaces.count, count = mat.surfaces.offset;
+            ranges.push_back(
+                {first, first + count, static_cast<u16>(out.groups.size() - 1), static_cast<u16>(group.meshes.size())});
+            auto& mesh                 = group.meshes.emplace_back();
+            mesh.mesh                  = &mat;
+            mesh.shader                = shaders.predict(mat.shader);
+            mesh.light_bitm            = light;
+            mesh.draw.elements.count   = count * 3;
+            mesh.draw.elements.offset  = (static_cast<u32>(ranges.back().group) << 16) | ranges.back().mesh;
+            mesh.bmin                  = Vecf3{std::numeric_limits<f32>::max()};
+            mesh.bmax                  = Vecf3{std::numeric_limits<f32>::lowest()};
+        }
+    }
+    std::sort(ranges.begin(), ranges.end(), [](range_t const& a, range_t const& b) { return a.first < b.first; });
+    auto const own = [&](u32 face, u16 cluster) {
+        auto it = std::upper_bound(
+            ranges.begin(), ranges.end(), face, [](u32 f, range_t const& r) { return f < r.first; });
+        if(it == ranges.begin() || face >= (--it)->end)
+            return;
+        auto&      mesh = out.groups[it->group].meshes[it->mesh];
+        auto const at   = std::lower_bound(mesh.clusters.begin(), mesh.clusters.end(), cluster);
+        if(at == mesh.clusters.end() || *at != cluster)
+            mesh.clusters.insert(at, cluster);
+    };
+    for(auto const& leaf : leaves)
+        for(u32 i = 0; leaf.cluster >= 0 && i < leaf.surface_reference_count; i++)
+            if(u32 const at = leaf.surface_reference_index + i; at < leaf_surfaces.size())
+                own(leaf_surfaces[at].surface, static_cast<u16>(leaf.cluster));
+    for(u32 c = 0; c < out.clusters.size(); c++)
+        for(auto const& sub : out.clusters[c].sub)
+            for(u32 face : sub.indices)
+                own(face, static_cast<u16>(c));
+    for(auto& group : out.groups)
+        for(auto& mesh : group.meshes)
+        {
+            auto const vertices = mesh.mesh->vertices().data(magic);
+            if(!vertices.has_value())
+                continue;
+            auto const   bytes  = vertices.value();
+            size_t const stride = mesh.mesh->vertex_size();
+            for(size_t at = 0; at + stride <= bytes.size_bytes(); at += stride)
+            {
+                Vecf3 pos;
+                std::memcpy(&pos, bytes.data() + at, sizeof(pos));
+                mesh.bmin = glm::min(mesh.bmin, pos);
+                mesh.bmax = glm::max(mesh.bmax, pos);
+            }
+            mesh.has_bounds = !bytes.empty();
+            if(mesh.clusters.size() == 1)
+                mesh.cluster_idx = mesh.clusters.front();
+        }
+}
+#endif
+
 } // namespace
 
 std::optional<BSPItem::light_sample_t> BSPItem::light_below(
@@ -359,8 +440,12 @@ BSPItem BSPCache<V>::predict_impl(const blam::bsp::info& bsp)
             auto [p1, p2] = sub.bounds.points();
             /* 16-vertex wire box tracing all 12 edges of the subcluster AABB,
              * appended through the shared debug-marker cursor. */
+#if defined(COFFEE_GEKKO)
+            DebugDraw const box{};
+#else
             DebugDraw box = debug_markers->create_box(p1, p2, Vecf3(0, 1, 0));
             out.portals.push_back(box.data);
+#endif
             it.sub.push_back(
                 BSPItem::Subcluster{
                     .cluster         = &sub,
@@ -494,6 +579,10 @@ BSPItem BSPCache<V>::predict_impl(const blam::bsp::info& bsp)
         section.nodes.count,
         clusters.size());
 
+#if defined(COFFEE_GEKKO)
+    add_material_chunks(out, section, bitm_cache, shader_cache);
+    return out;
+#else
     std::map<i32, std::vector<blam::vert::face const*>> node_surfaces;
 
     for(auto const& assoc : leaf_surfaces)
@@ -800,6 +889,7 @@ BSPItem BSPCache<V>::predict_impl(const blam::bsp::info& bsp)
     }
 
     return out;
+#endif
 }
 
 template BSPItem BSPCache<halo_version>::predict_impl(
@@ -882,6 +972,10 @@ ModelItem<V> ModelCache<V>::predict_impl(
             draw_data.draw.instances.count = 1;
             draw_data.shader =
                 shader_cache.predict(shaders[part->shader_idx].ref);
+#if defined(COFFEE_GEKKO)
+            /* Drawn from the map where it lies, found by its index */
+            draw_data.draw.elements.offset = static_cast<u32>(out.mesh.sub.size() - 1);
+#else
 
             auto vert_dest =
                 (*vert_buffer.at(vert_ptr)).template as<vertex_type>();
@@ -926,6 +1020,7 @@ ModelItem<V> ModelCache<V>::predict_impl(
 
             vert_ptr += vertices.size_bytes();
             element_ptr += elements.size_bytes();
+#endif
         }
     }
 
@@ -1172,6 +1267,16 @@ static f32 mix_scale(f32 a, f32 b, f32 t)
     return a == b ? a : glm::mix(a, b, t);
 }
 
+/* Turns this close go the same way straight through, without the arc's
+ * angles, to a tenth of a degree */
+static Quatf mix_turn(Quatf const& from, Quatf const& to, f32 t)
+{
+    f32 const cos_half = glm::dot(from, to);
+    if(!compile_info::low_memory || std::abs(cos_half) < .95f)
+        return glm::slerp(from, to, t);
+    return glm::normalize(from * (1.f - t) + to * (cos_half < 0.f ? -t : t));
+}
+
 /* Blends `from` toward `to` by t, node by node */
 static void mix_into(
     std::vector<Quatf>&       rot,
@@ -1184,7 +1289,7 @@ static void mix_into(
 {
     for(size_t i = 0; i < rot.size(); i++)
     {
-        rot[i]   = glm::slerp(rot[i], to_rot[i], t);
+        rot[i]   = mix_turn(rot[i], to_rot[i], t);
         trans[i] = glm::mix(trans[i], to_trans[i], t);
         scale[i] = mix_scale(scale[i], to_scale[i], t);
     }
@@ -1672,6 +1777,7 @@ f32 ShaderCache<V>::meter_value_of(
     }
 }
 
+#if !defined(COFFEE_GEKKO)
 template<typename V>
 void ShaderCache<V>::first_map_cube(
     materials::shader_data&         mat,
@@ -2184,9 +2290,11 @@ void ShaderCache<V>::populate_material(
     }
 }
 
+#endif
 template std::array<f32, 4> ShaderCache<halo_version>::resolved_functions(
     std::optional<material_context> const& context) const;
 
+#if !defined(COFFEE_GEKKO)
 template void ShaderCache<halo_version>::populate_material(
     materials::shader_data&            mat,
     const generation_idx_t&            shader_id,
@@ -2577,3 +2685,4 @@ BitmapItem BitmapCache<V>::predict_impl(const blam::tagref_t& bitmap, i16 idx)
 
 template BitmapItem BitmapCache<halo_version>::predict_impl(
     const blam::tagref_t& bitmap, i16 idx);
+#endif

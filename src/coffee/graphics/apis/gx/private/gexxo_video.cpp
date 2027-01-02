@@ -2,6 +2,7 @@
 
 #include <gccore.h>
 #include <malloc.h>
+#include <ogc/lwp.h>
 #include <ogc/lwp_watchdog.h> // gettime / millisecs_to_ticks (GP-stall watchdog)
 #include <sys/iosupport.h>
 
@@ -33,6 +34,9 @@ struct Context
     bool                 gxReady = false;
     void*                shown   = nullptr; // given to the video last
     bool                 console = false; // framebuffer[0] held for the log
+    bool                 ahead   = false;
+    void* volatile       drawing = nullptr; // what the GP is still to fill
+    u64                  deadline = 0;
 };
 
 Context* g_context = nullptr;
@@ -157,12 +161,59 @@ void infiniteLoop()
         VIDEO_WaitVSync();
 }
 
+/* In the interrupt: the copy is done, so it can be shown */
+static void frame_drawn()
+{
+    void* const drawn = g_context->drawing;
+    if(!drawn)
+        return;
+    g_context->shown = drawn;
+    VIDEO_SetNextFramebuffer(drawn);
+    VIDEO_Flush();
+    g_context->drawing = nullptr;
+}
+
+void drawAhead(bool on)
+{
+    finishFrame();
+    g_context->ahead = on;
+    GX_SetDrawDoneCallback(on ? frame_drawn : nullptr);
+}
+
+void finishFrame()
+{
+    if(!g_context || !g_context->drawing)
+        return;
+    while(g_context->drawing && gettime() < g_context->deadline)
+        LWP_YieldThread();
+    if(!g_context->drawing)
+        return;
+    printf("gexxo: GP stall, frame not drawn in 2s. Aborting it.\n");
+    g_context->drawing = nullptr;
+    GX_AbortFrame();
+}
+
 void swapBuffers()
 {
     if(!g_context)
         return;
 
     gecko::poll();
+
+    if(g_context->gxReady && g_context->ahead && !g_context->console)
+    {
+        finishFrame();
+        while(g_context->shown &&
+              VIDEO_GetCurrentFramebuffer() != g_context->shown)
+            VIDEO_WaitVSync();
+        void* const into    = g_context->framebuffer[g_context->currentFb];
+        g_context->deadline = gettime() + millisecs_to_ticks(2000);
+        g_context->drawing  = into;
+        GX_CopyDisp(into, GX_TRUE);
+        GX_SetDrawDone();
+        (++g_context->currentFb) %= 2;
+        return;
+    }
 
     if(g_context->gxReady)
     {

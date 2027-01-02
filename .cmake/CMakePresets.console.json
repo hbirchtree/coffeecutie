@@ -25,6 +25,7 @@
                 "BUILD_GNS": "OFF",
                 "BUILD_GRAPHICS_COMMON": "ON",
                 "BUILD_GX": "ON",
+                "GEKKO_MMAP_POOL_PAGES": "320",
                 "BUILD_HEADFUL": "ON",
                 "BUILD_IMGUI": "OFF",
                 "BUILD_LIBOGC": "ON",
@@ -37,7 +38,7 @@
                 "ELF2DOL": "${sourceDir}/multi_build/${presetName}/vcpkg_installed/x64-linux/bin/elf2dol",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/toolchain/cmake/Toolchains/$env{TOOLCHAIN_PREFIX}-$env{VARIANT}.toolchain.cmake",
                 "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": "ON",
-                "VCPKG_MANIFEST_FEATURES": "headful;image",
+                "VCPKG_MANIFEST_FEATURES": "headful;image;physics",
                 "VCPKG_TARGET_TRIPLET": "$env{ARCHITECTURE}-$env{VARIANT}"
             },
             "environment": {

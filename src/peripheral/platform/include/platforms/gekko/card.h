@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace platform::file::gekko::card {
@@ -52,13 +53,138 @@ inline void restart(u32 mhz)
     set_speed(mhz);
 }
 
+/* The card on the bus by itself: the library takes twice as long a word as the
+ * bus does, and adds the checksum up afterwards */
+struct bus_t
+{
+    bus_t()
+        : regs(reinterpret_cast<u32 volatile*>(0xCC006800) + g_channel * 5)
+    {
+        m_held = EXI_LockSync(g_channel, EXI_DEVICE_0);
+        m_open = m_held && EXI_Select(
+                               g_channel, EXI_DEVICE_0,
+                               g_mhz == 32 ? EXI_SPEED32MHZ : EXI_SPEED16MHZ);
+    }
+    ~bus_t()
+    {
+        if(m_open)
+            EXI_Deselect(g_channel);
+        if(m_held)
+            EXI_Unlock(g_channel);
+    }
+
+    explicit operator bool() const
+    {
+        return m_open;
+    }
+
+    void start(u32 out, u32 bytes)
+    {
+        regs[4] = out;
+        regs[3] = (bytes - 1) << 4 | EXI_READWRITE << 2 | 1;
+    }
+    u32 finish()
+    {
+        while(regs[3] & 1)
+            ;
+        return regs[4];
+    }
+    u8 byte(u8 out = 0xff)
+    {
+        start(out << 24 | 0xffffff, 1);
+        return finish() >> 24;
+    }
+
+    /* Its answer, or 0xff for none. Reads stop with a byte that isn't one */
+    u8 command(u8 index, u32 argument, bool stuffed = false)
+    {
+        byte();
+        u8 const bytes[5]{
+            static_cast<u8>(0x40 | index), static_cast<u8>(argument >> 24),
+            static_cast<u8>(argument >> 16), static_cast<u8>(argument >> 8),
+            static_cast<u8>(argument)};
+        u8 sum = 0;
+        for(u8 const b : bytes)
+        {
+            byte(b);
+            for(u32 bit = 0; bit < 8; bit++)
+                sum = sum << 1 ^ (((b << bit ^ sum) & 0x80) ? 0x12 : 0);
+        }
+        byte(sum | 1);
+        if(stuffed)
+            byte();
+        u8 answer = 0xff;
+        for(u32 i = 0; i < 16 && answer & 0x80; i++)
+            answer = byte();
+        return answer;
+    }
+
+    /* Waits while the card sends `idle` */
+    u8 after(u8 idle)
+    {
+        u64 const began = gettime();
+        u8        got;
+        while((got = byte()) == idle && ticks_to_millisecs(gettime() - began) < 1000)
+            ;
+        return got;
+    }
+
+    bool sector(u8* into)
+    {
+        if(after(0xff) != 0xfe)
+            return false;
+        u16 sum = 0;
+        u32 got;
+        start(~0u, 4);
+        for(u32 i = 0; i < kSector / 4; i++)
+        {
+            got = finish();
+            start(~0u, i + 1 < kSector / 4 ? 4 : 2);
+            memcpy(into + i * 4, &got, 4);
+            sum = sum << 8 ^ kSums[sum >> 8 ^ got >> 24];
+            sum = sum << 8 ^ kSums[sum >> 8 ^ (got >> 16 & 0xff)];
+            sum = sum << 8 ^ kSums[sum >> 8 ^ (got >> 8 & 0xff)];
+            sum = sum << 8 ^ kSums[sum >> 8 ^ (got & 0xff)];
+        }
+        return finish() >> 16 == sum;
+    }
+
+    bool read(u32 sector_no, u32 count, u8* into)
+    {
+        bool const bytes = sdgecko_getAddressingType(g_channel) == CARD_IO_BYTE_ADDRESSING;
+        if(command(18, bytes ? sector_no * kSector : sector_no) != 0)
+            return false;
+        bool good = true;
+        for(u32 i = 0; i < count && good; i++)
+            good = sector(into + i * kSector);
+        return !(command(12, 0, true) & 0x80) && after(0) == 0xff && good;
+    }
+
+  private:
+    static constexpr auto kSums = [] {
+        std::array<u16, 256> out{};
+        for(u32 i = 0; i < 256; i++)
+        {
+            u16 sum = i << 8;
+            for(u32 bit = 0; bit < 8; bit++)
+                sum = sum << 1 ^ (sum & 0x8000 ? 0x1021 : 0);
+            out[i] = sum;
+        }
+        return out;
+    }();
+
+    u32 volatile* const regs;
+    bool                m_held{false}, m_open{false};
+};
+
 /* Each sector has a checksum, so bad ones are known and read again */
 inline bool read_card(u32 sector, u32 count, u8* into)
 {
     constexpr u32 tries = 8, tries_fast = 3;
     for(u32 i = 0; i < tries; i++)
     {
-        if(g_device->readSectors(sector, count, into))
+        if(i == 0 ? bus_t().read(sector, count, into)
+                  : g_device->readSectors(sector, count, into))
             return true;
         g_errors++;
         restart(i + 1 < tries_fast ? g_mhz : 16);

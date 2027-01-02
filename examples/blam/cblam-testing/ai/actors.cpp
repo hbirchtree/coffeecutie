@@ -9,6 +9,7 @@
 #include "game/game_mode.h"
 #include "animation/model_markers.h"
 #include "ai/nav_mesh.h"
+#include "ai/obstacles.h"
 #include "network/networking.h"
 #include "physics.h"
 #include "selected_version.h"
@@ -83,14 +84,6 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     {
         return true;
     }
-
-    /* An object pathfinding sphere the AI walks round */
-    struct obstacle_t
-    {
-        Vecf3 center{};
-        f32   radius{0.f};
-        u64   entity{0};
-    };
 
     /* What an actor is, by its squad */
     struct kind_t
@@ -200,7 +193,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             m_generation = files.load_generation;
             m_kinds.clear();
             m_links.clear();
-            m_spheres.clear();
+            m_obstacles.clear();
         }
         if(ticks.empty() || !m_scenario ||
            p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded ||
@@ -221,9 +214,19 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             m_fire_queue->poll();
         /* Each tick on its own, its walking given to that tick's step, so a
          * slow frame's AI goes as a fast one's would */
-        for(m_tick_no = 0; m_tick_no < ticks.size(); m_tick_no++)
-            advance(p, ticks[m_tick_no].seconds);
-        m_tick_no = 0;
+        m_plans_left = plans_per_frame;
+        /* Far behind, a small machine thinks for two at a time */
+        u32 const at_once = compile_info::low_memory && ticks.size() >= coarse_ticks ? 2 : 1;
+        for(m_tick_no = 0; m_tick_no < ticks.size(); m_tick_no += at_once)
+        {
+            m_ticks_given = std::min<u32>(at_once, ticks.size() - m_tick_no);
+            f32 seconds   = 0.f;
+            for(u32 i = 0; i < m_ticks_given; i++)
+                seconds += ticks[m_tick_no + i].seconds;
+            advance(p, seconds);
+        }
+        m_tick_no     = 0;
+        m_ticks_given = 1;
     }
 
     /* Left to itself, unseen and far from every player: it waits where it
@@ -234,10 +237,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if(actor.scripted || actor.board || actor.dodge_in > 0.f ||
            (actor.target && p.template get<PlayerInfo>(actor.target)))
             return false;
-        if(seen)
-            for(auto const& [_, visible] : seen->visible)
-                if(visible)
-                    return false;
+        if(seen && seen->visible.any(std::identity{}))
+            return false;
         f32 const reach = actor.dormant ? wake_within : dormant_beyond;
         for(auto const& spot : m_player_spots)
             if(glm::distance(spot, model.position) < reach)
@@ -253,7 +254,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         if((m_obstacles_in -= dt) <= 0.f)
         {
             m_obstacles_in = 1.f;
-            gather_obstacles(p);
+            m_obstacles.gather(p, m_nav, [&p](u64 id) { return p.template get<Actor>(id) || p.template get<PlayerInfo>(id); });
         }
         if((m_platoon_in -= dt) <= 0.f)
         {
@@ -474,8 +475,6 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     static constexpr f32 route_height    = .5f;  /* wu above the feet a walk is checked at */
     static constexpr f32 route_knee      = .2f;  /* wu above the feet, for what is low */
     static constexpr f32 body_radius     = .3f;  /* wu either side of a walking body */
-    static constexpr f32 steer_ahead     = 2.f;  /* wu ahead obstacles are steered round */
-    static constexpr f32 fallback_obstacle = 3.f; /* wu, the most an object's bounds count for */
     static constexpr f32 default_windup  = .35f; /* s before a blow lands, a swing without a key frame */
     static constexpr f32 strike_reach    = .9f;  /* wu, feet to feet, a blow lands within: an arm past two bodies */
     static constexpr f32 far_reach       = 1.5f; /* wu, for a carrier's burst, and across a vehicle to its rider */
@@ -1305,6 +1304,15 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         return Vecf3((at * marker->transform)[3]);
     }
 
+    struct noticed_t
+    {
+        u64   other, vehicle;
+        Vecf3 to;
+        f32   rank;
+        bool  sighted, footsteps;
+    };
+    std::vector<noticed_t> m_noticed; /* look()'s, kept for its memory */
+
     /* The nearest enemy in the actor's vision, with a clear line to it */
     u64 look(Proxy& p, u64 id, Actor const& actor, Model const& model, actr_t const& actr, bool all_round = false)
     {
@@ -1316,11 +1324,10 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         f32 const   widest  = std::max(seen.max_vision, central);
         f32 const   corner  = std::max(seen.peripheral_vision, widest);
         f32 const   heard   = (seen.hearing_dist > 0.f ? seen.hearing_dist : 15.f) * footstep_share;
-        /* What it sees beats what it only hears, however near */
-        u64   best     = 0, best_heard = 0;
-        f32   best_d   = std::numeric_limits<f32>::max(), best_heard_d = best_d;
         /* Only blows to fight with: what flies is out of its reach */
         bool const grounded_only = !holds_gun(p, id);
+        auto&      noticed       = m_noticed;
+        noticed.clear();
         auto  consider = [&](u64 other, Model const& target, u64 vehicle, bool quiet, bool cloaked) {
             if(grounded_only)
                 if(auto const* flier = p.template get<ObjectPhysics>(other); flier && flier->flying)
@@ -1331,7 +1338,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
              * fighting a little, so it does not flit between two */
             f32 const rank = (m_preferred && m_preferred->contains(other) ? d * preferred_scale : d) *
                              (other == actor.target ? current_scale : 1.f);
-            if((rank >= best_d && rank >= best_heard_d) || d < 1e-3f)
+            if(d < 1e-3f)
                 return;
             /* Camouflage goes unseen and unheard but up close; its shots
              * still give it away (hear) */
@@ -1353,23 +1360,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             bool const sighted = d <= range;
             /* Footsteps close by give away who does not creep */
             bool const footsteps = !quiet && !vehicle && d <= heard;
-            if(!sighted && !footsteps)
-                return;
-            /* Inside a vehicle it is the vehicle the eye meets, and a
-             * vehicle is noticed by the actor's chance for it */
-            bool in_view = sighted && rank < best_d && clear(p, id, eye, eye + to, other, vehicle);
-            if(in_view && vehicle && other != actor.target &&
-               !chance(seen.vehicle_awareness > 0.f ? seen.vehicle_awareness : 1.f))
-                in_view = false;
-            if(in_view)
-            {
-                best   = other;
-                best_d = rank;
-            } else if(footsteps && rank < best_heard_d)
-            {
-                best_heard   = other;
-                best_heard_d = rank;
-            }
+            if(sighted || footsteps)
+                noticed.push_back({other, vehicle, to, rank, sighted, footsteps});
         };
         auto moving = [&p](u64 other) {
             auto const* physics = p.template get<ObjectPhysics>(other);
@@ -1396,7 +1388,22 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             consider(other.id(), target, vehicle, (anim && anim->stance == "crouch") || !moving(other.id()),
                      target.camouflaged);
         }
-        return best ? best : best_heard;
+        /* Nearest first: the first in plain view settles it */
+        std::sort(noticed.begin(), noticed.end(), [](auto const& a, auto const& b) { return a.rank < b.rank; });
+        u64 heard_one = 0;
+        for(auto const& n : noticed)
+        {
+            /* Inside a vehicle it is the vehicle the eye meets, and a
+             * vehicle is noticed by the actor's chance for it */
+            if(n.sighted && clear(p, id, eye, eye + n.to, n.other, n.vehicle) &&
+               (!n.vehicle || n.other == actor.target ||
+                chance(seen.vehicle_awareness > 0.f ? seen.vehicle_awareness : 1.f)))
+                return n.other;
+            if(n.footsteps && !heard_one)
+                heard_one = n.other;
+        }
+        /* What it sees beats what it only hears, however near */
+        return heard_one;
     }
 
     /* A unit of its own side standing between its muzzle and its aim */
@@ -1942,25 +1949,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         /* Around what is in the way, by its encounter's positions */
         Vecf3 to = waypoint(p, id, actor, model, kind, goal, dt) - model.position;
         to.z     = 0.f;
-        /* And round an obstacle just ahead, on the side nearer its way */
-        if(glm::dot(to, to) > 1e-6f)
-            if(auto const* o = obstacle_on(
-                   model.position, model.position + glm::normalize(to) * std::min(glm::length(to), steer_ahead), actor.board))
-            {
-                Vecf3 off = model.position - o->center;
-                off.z     = 0.f;
-                Vecf3 const round = glm::cross(Vecf3{0, 0, 1}, glm::normalize(off));
-                bool const  left  = (glm::dot(round, to) >= 0.f) != actor.steer_other;
-                to                = (left ? round : -round) * glm::length(to);
-            }
-        /* Standing in one, it edges out as it goes */
-        if(auto const* o = obstacle_at(model.position, goal, actor.board); o && glm::dot(to, to) > 1e-6f)
-        {
-            Vecf3 out = model.position - o->center;
-            out.z     = 0.f;
-            if(glm::dot(out, out) > 1e-6f)
-                to = glm::normalize(glm::normalize(to) + glm::normalize(out)) * glm::length(to);
-        }
+        /* And round an obstacle just ahead */
+        to = m_obstacles.round(model.position, to, goal, actor.steer_other, actor.board);
         /* Held by something unseen, it steps aside for a moment */
         if(actor.unstick_in > 0.f && glm::dot(to, to) > 1e-6f)
         {
@@ -1982,7 +1972,8 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             .entity_id  = id,
             .velocity   = dir * std::min(speed, left / std::max(dt, 1e-3f)),
             .preserve_z = true,
-            .tick       = m_tick_no};
+            .tick       = m_tick_no,
+            .ticks      = m_ticks_given};
         /* A flier rises or sinks to its goal: a script's point as given, a
          * place to fight from at a hover over it */
         if(auto const* physics = p.template get<ObjectPhysics>(id); physics && physics->flying)
@@ -2001,6 +1992,9 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
      * move on */
     bool walkable(Proxy& p, u64 self, Vecf3 const& a, Vecf3 const& b, u64 aboard = 0)
     {
+        /* Around what the AI is told to keep clear of */
+        if(m_obstacles.on(a, b, aboard))
+            return false;
         /* A body's width, at the knee and the waist */
         Vecf3 flat = b - a;
         flat.z     = 0.f;
@@ -2016,92 +2010,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
                                                        p.template get<PlayerInfo>(ray.entity_id))))
                     return false;
             }
-        /* Around what the AI is told to keep clear of */
-        return !obstacle_on(a, b, aboard);
-    }
-
-    /* The obstacle a point stands inside, unless the goal is in it too */
-    obstacle_t const* obstacle_at(Vecf3 const& at, Vecf3 const& goal, u64 aboard = 0) const
-    {
-        for(auto const& o : m_obstacles)
-            if(o.entity != aboard && std::abs(o.center.z - at.z) < o.radius + 1.f &&
-               glm::distance(Vecf2(at), Vecf2(o.center)) < o.radius + body_radius &&
-               glm::distance(Vecf2(goal), Vecf2(o.center)) >= o.radius + body_radius)
-                return &o;
-        return nullptr;
-    }
-
-    /* The first object pathfinding sphere a walk from a to b runs into */
-    obstacle_t const* obstacle_on(Vecf3 const& a, Vecf3 const& b, u64 aboard = 0) const
-    {
-        Vecf2 const      from{a}, to{b};
-        Vecf2 const      step = to - from;
-        f32 const        len2 = glm::dot(step, step);
-        obstacle_t const* first = nullptr;
-        f32               along = std::numeric_limits<f32>::max();
-        for(auto const& o : m_obstacles)
-        {
-            if(o.entity == aboard || o.center.z + o.radius < std::min(a.z, b.z) - .5f ||
-               o.center.z - o.radius > std::max(a.z, b.z) + 1.5f)
-                continue;
-            Vecf2 const c{o.center};
-            f32 const   t = len2 > 0.f ? std::clamp(glm::dot(c - from, step) / len2, 0.f, 1.f) : 0.f;
-            f32 const   d = glm::distance(from + step * t, c);
-            /* Already inside one, or going into one: only what lies
-             * between counts */
-            if(glm::distance(from, c) < o.radius + body_radius || glm::distance(to, c) < o.radius + body_radius)
-                continue;
-            if(d < o.radius + body_radius && t < along)
-            {
-                along = t;
-                first = &o;
-            }
-        }
-        return first;
-    }
-
-    /* Objects' pathfinding spheres, as they stand, every second */
-    void gather_obstacles(Proxy& p)
-    {
-        m_obstacles.clear();
-        auto const& files = p.template subsystem<BlamFiles<halo_version>>();
-        blam::tag_index_view<halo_version> index(files.container);
-        for(auto ent : p.template select<Model>())
-        {
-            auto const& model = ent.template get<Model>();
-            auto const* tag   = model.origin_object;
-            if(!tag || p.template get<Actor>(ent.id()) || p.template get<PlayerInfo>(ent.id()) ||
-               !(tag->matches(blam::tag_class_t::scen) || tag->matches(blam::tag_class_t::vehi) ||
-                 tag->matches(blam::tag_class_t::mach) || tag->matches(blam::tag_class_t::ctrl)))
-                continue;
-            auto [spheres, fresh] = m_spheres.try_emplace(tag);
-            if(fresh)
-                if(auto object = tag->template data<blam::scn::object>(*s_magic); object.has_value())
-                {
-                    auto coll_tag = index.find(object.value()[0].collider.tag_id);
-                    if(coll_tag != index.end())
-                        if(auto coll = (*coll_tag).template data<blam::coll::header>(*s_magic); coll.has_value())
-                            if(auto list = coll.value()[0].pathfinding_spheres.data(*s_magic); list.has_value())
-                                for(auto const& s : list.value())
-                                    spheres->second.push_back({s.center, s.radius});
-                    /* Scenery with none, such as boulders and crates, is kept
-                     * clear of by its bounds, which are generous; shrubs
-                     * don't collide at all */
-                    auto const& o = object.value()[0];
-                    if(coll_tag != index.end() && spheres->second.empty() && !tag->matches(blam::tag_class_t::vehi) && o.bound_radius > 0.f)
-                        spheres->second.push_back({o.bound_offset, std::min(o.bound_radius, fallback_obstacle) * .7f});
-                }
-            for(auto const& [center, radius] : spheres->second)
-                m_obstacles.push_back({
-                    .center = Vecf3(model.placed() * Vecf4(center, 1.f)),
-                    .radius = radius,
-                    .entity = ent.id(),
-                });
-        }
-        std::vector<NavMesh::sphere_t> standing;
-        for(auto const& o : m_obstacles)
-            standing.push_back({o.center, o.radius});
-        m_nav.obstruct(standing);
+        return true;
     }
 
     /* The positions a position has a clear walk to, found once each */
@@ -2214,8 +2123,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             if(!actor.route.empty())
                 actor.path.clear();
         };
-        if(glm::distance(goal, actor.route_goal) > 1.f)
+        /* The further off the goal, the less its moving changes the way there */
+        if(m_plans_left > 0 &&
+           glm::distance(goal, actor.route_goal) > std::max(1.f, glm::distance(goal, model.position) * .1f))
         {
+            m_plans_left--;
             actor.route_goal = goal;
             replan();
             actor.stuck_at = model.position;
@@ -2237,10 +2149,12 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         /* A goal moved by less than a replan still ends the path */
         if(!actor.path.empty())
             actor.path.back() = goal;
-        /* Points reached, or that can be cut straight past, are dropped */
+        /* Points reached, or that can be cut straight past, are dropped. Behind,
+         * a small machine looks for a cut once a frame, not every tick */
+        bool const cuts = !compile_info::low_memory || m_tick_no == 0;
         while(actor.path.size() > 1 &&
               (glm::distance(Vecf2(model.position), Vecf2(actor.path.front())) < arrive_radius * 2.f ||
-               (m_nav.floored(model.position, actor.path[1]) &&
+               (cuts && m_nav.floored(model.position, actor.path[1]) &&
                 walkable(p, id, model.position, actor.path[1], actor.board))))
             actor.path.erase(actor.path.begin());
         if(!actor.path.empty())
@@ -2257,7 +2171,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         actor.moving = false;
         Physics::Event    ev{Physics::Event::Velocity};
         Physics::Velocity still{
-            .entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no, .rest = true};
+            .entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no, .ticks = m_ticks_given, .rest = true};
         p.template subsystem<PhysicsBus>().process(ev, &still);
     }
 
@@ -2275,7 +2189,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         }
         actor.moving = false;
         Physics::Event    ev{Physics::Event::Velocity};
-        Physics::Velocity still{.entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no};
+        Physics::Velocity still{.entity_id = id, .velocity = {}, .preserve_z = true, .tick = m_tick_no, .ticks = m_ticks_given};
         p.template subsystem<PhysicsBus>().process(ev, &still);
     }
 
@@ -3247,7 +3161,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
         }
         Vecf3 const way = to / flat * pace;
         Physics::Event    ev{Physics::Event::Velocity};
-        Physics::Velocity off{.entity_id = id, .velocity = way, .preserve_z = true, .jump = rise, .tick = m_tick_no};
+        Physics::Velocity off{.entity_id = id, .velocity = way, .preserve_z = true, .jump = rise, .tick = m_tick_no, .ticks = m_ticks_given};
         p.template subsystem<PhysicsBus>().process(ev, &off);
         actor.leaping   = true;
         actor.leap      = {way.x, way.y, rise};
@@ -3286,7 +3200,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
             return false;
         }
         Physics::Event    ev{Physics::Event::Velocity};
-        Physics::Velocity on{.entity_id = id, .velocity = {actor.leap.x, actor.leap.y, 0.f}, .preserve_z = true, .tick = m_tick_no};
+        Physics::Velocity on{.entity_id = id, .velocity = {actor.leap.x, actor.leap.y, 0.f}, .preserve_z = true, .tick = m_tick_no, .ticks = m_ticks_given};
         p.template subsystem<PhysicsBus>().process(ev, &on);
         if(auto const* target = p.template get<Model>(actor.target); target && alive(p, actor.target))
         {
@@ -3677,8 +3591,7 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     u32                                                              m_generation{0};
     std::map<std::tuple<i16, i16, i16, u32>, kind_t>                 m_kinds;
     std::map<i16, std::vector<std::optional<std::vector<i32>>>>      m_links; /* encounter: per position */
-    std::vector<obstacle_t>                                          m_obstacles;
-    std::map<blam::tag_t const*, std::vector<std::pair<Vecf3, f32>>> m_spheres; /* object tag: its spheres */
+    Obstacles                                                        m_obstacles;
     f32                                                              m_obstacles_in{0.f};
     std::map<std::pair<i16, i16>, platoon_t>                         m_platoons;
     f32                                                              m_platoon_in{0.f};
@@ -3701,6 +3614,11 @@ struct ActorSystem : compo::RestrictedSubsystem<ActorSystem, ActorManifest>
     BSPItem const*                                                   m_nav_item{nullptr};
     std::map<u32, nlohmann::json>                                    m_reading; /*!< Actors a disk checkpoint names, by net id */
     u32                                                              m_tick_no{0}; /*!< Of the frame's ticks, the one being run */
+    u32                                                              m_ticks_given{1}; /*!< From it on, run together */
+    static constexpr u32                                             coarse_ticks = 3;
+    /* A small machine finds new ways for a few a frame; the others keep to the way they had */
+    static constexpr u32                                             plans_per_frame = compile_info::low_memory ? 2 : 1024;
+    u32                                                              m_plans_left{plans_per_frame};
     u32                                                              m_reading_frames{0};
     static constexpr u32                                             reading_frames = 300;
     AllegianceState*                                                 m_allegiance{nullptr};

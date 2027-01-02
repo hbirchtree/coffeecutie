@@ -13,6 +13,8 @@
 
 #include "types.h"
 
+#include <coffee/components/allocators.h>
+
 /* One animation playing on a model instance.
  *
  * Layers compose in array order. The antr tag carries the composition rule on
@@ -392,10 +394,6 @@ inline libc_types::f32 move_speed(
         return 0.f;
     libc_types::f32 moved = 0.f;
     for(libc_types::u32 i = 0; i < frames; i++)
-    {
-        typing::vector_types::Vecf2 delta;
-        std::memcpy(&delta, bytes.value().data() + i * stride, sizeof(delta));
-        moved += glm::length(delta);
-    }
+        moved += glm::length(typing::vector_types::Vecf2(blam::antr::root_motion(clip, bytes.value(), i).first));
     return moved * frame_rate(clip) / static_cast<libc_types::f32>(frames);
 }

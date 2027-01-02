@@ -6,6 +6,7 @@
 #include "data.h"
 #include "render/map_marker.h"
 #include "peripherals/stl/math.h"
+#include "physics_world.h"
 #include "selected_version.h"
 #include "ticks.h"
 #include "types.h"
@@ -19,6 +20,7 @@
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 #include <BulletCollision/CollisionShapes/btBvhTriangleMeshShape.h>
+#include <BulletCollision/CollisionShapes/btScaledBvhTriangleMeshShape.h>
 #include <BulletCollision/CollisionShapes/btCapsuleShape.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <BulletCollision/CollisionShapes/btCollisionShape.h>
@@ -28,9 +30,11 @@
 #include <LinearMath/btQuaternion.h>
 #include <LinearMath/btTransform.h>
 #include <LinearMath/btVector3.h>
+#include <BulletCollision/CollisionDispatch/btCompoundCollisionAlgorithm.h>
 #include <btBulletDynamicsCommon.h>
 
 #include <algorithm>
+#include <unordered_map>
 #include <chrono>
 #include <deque>
 #include <limits>
@@ -978,11 +982,17 @@ struct PhysicsSystem
         /* After everything that moves bodies or asks the world questions;
          * PhysicsStep and PhysicsApply follow */
         this->priority = 3069;
-        m_config       = std::make_unique<btDefaultCollisionConfiguration>();
+        btDefaultCollisionConstructionInfo pools;
+#if defined(COFFEE_GEKKO)
+        /* Megabytes at the default 4096. Past the pool the heap serves */
+        pools.m_defaultMaxPersistentManifoldPoolSize = 256;
+        pools.m_defaultMaxCollisionAlgorithmPoolSize = 256;
+#endif
+        m_config     = std::make_unique<btDefaultCollisionConfiguration>(pools);
         m_dispatcher = std::make_unique<dispatcher_t>(m_config.get());
         m_broadphase = std::make_unique<btDbvtBroadphase>();
         m_solver     = std::make_unique<btSequentialImpulseConstraintSolver>();
-        m_world      = std::make_unique<btDiscreteDynamicsWorld>(
+        m_world      = std::make_unique<PhysicsWorld>(
             m_dispatcher.get(),
             m_broadphase.get(),
             m_solver.get(),
@@ -991,6 +1001,8 @@ struct PhysicsSystem
         m_world->setGravity(btVector3(0, 0, -halo_gravity));
         m_world->getPairCache()->setOverlapFilterCallback(&m_pair_filter);
         gContactAddedCallback = deck_contact;
+        if constexpr(compile_info::low_memory)
+            gCompoundChildShapePairCallback = limb_meets;
         m_world_basis.setIdentity();
         m_world_basis.setRotation(
             btQuaternion(btVector3(1, 0, 0), stl_types::math::pi / 2));
@@ -1071,16 +1083,21 @@ struct PhysicsSystem
     {
         auto const ticks      = std::exchange(m_pending, {});
         auto const velocities = std::exchange(m_pending_velocities, {});
-        u32 const  steps      = static_cast<u32>(ticks.size()) * steps_per_tick;
+        /* Behind, a small machine takes the tick in one go: two would only
+         * leave it further behind */
+        u32 const per_tick =
+            compile_info::low_memory && ticks.size() >= coarse_ticks ? 1 : steps_per_tick;
+        u32 const steps = static_cast<u32>(ticks.size()) * per_tick;
+        m_step_seconds  = TickClock::tick_seconds / static_cast<f32>(per_tick);
         u32        step_no    = 0;
         u32        tick_no    = 0;
         for(auto const& tick : ticks)
         {
             for(auto const& velocity : velocities)
-                if(velocity.tick == tick_no)
+                if(tick_no - velocity.tick < (velocity.jump == 0.f ? velocity.ticks : 1))
                     set_linear_velocity(velocity);
             tick_no++;
-            for(u32 step = 0; step < steps_per_tick; step++)
+            for(u32 step = 0; step < per_tick; step++)
             {
                 glide(static_cast<f32>(++step_no) / static_cast<f32>(steps));
                 m_before_step.clear();
@@ -1097,7 +1114,7 @@ struct PhysicsSystem
                     }
                 /* One 60 Hz step a step: four 120 Hz substeps cost twice
                  * the frame for nothing a walking crowd needs */
-                m_world->stepSimulation(step_seconds, 1, step_seconds);
+                m_world->stepSimulation(m_step_seconds, 1, m_step_seconds);
                 m_steps++;
                 report_impacts();
                 bleed_carried();
@@ -1134,11 +1151,11 @@ struct PhysicsSystem
          * without one (world mesh, probe) are ignored. */
         if(m_bus)
         {
+            /* Not manifolds(): who hears of it may take a body away */
             auto* dispatcher = m_world->getDispatcher();
             for(int i = 0; i < dispatcher->getNumManifolds(); ++i)
             {
-                btPersistentManifold* manifold =
-                    dispatcher->getManifoldByIndexInternal(i);
+                btPersistentManifold* manifold = dispatcher->getManifoldByIndexInternal(i);
                 if(manifold->getNumContacts() == 0)
                     continue;
                 btCollisionObject const* a = manifold->getBody0();
@@ -1478,7 +1495,9 @@ struct PhysicsSystem
     void reconcile_object_bodies(P& p, bool glide = false)
     {
         using Shape = Physics::BodyCreationShape;
-        std::set<u64> live, frozen;
+        auto& [live, frozen] = m_object_lists;
+        live.clear();
+        frozen.clear();
         for(auto object : p.template select<Model, ObjectPhysics>())
         {
             auto [model, physics] = object.components();
@@ -1503,18 +1522,29 @@ struct PhysicsSystem
             if(moves && !simulated && section != m_object_sections.end() &&
                glm::length(physics.linear_velocity) < .5f)
             {
-                frozen.insert(id);
+                frozen.push_back(id);
                 continue;
             }
             /* A flyer may be placed in mid-air, with no ground under it */
             bool const flies = physics.drive && (physics.drive->type == VehicleDrive::alien_fighter ||
                                                  physics.drive->type == VehicleDrive::human_plane);
-            if(moves && !simulated &&
-               (!in_active_section(model.position) || (!flies && !grounded(model.position))))
-                continue;
+            if(moves && !simulated)
+            {
+                /* Found elsewhere, it is until it moves */
+                auto const away = m_elsewhere.find(id);
+                if(away != m_elsewhere.end() && away->second == model.position)
+                    continue;
+                if(!in_active_section(model.position))
+                {
+                    m_elsewhere[id] = model.position;
+                    continue;
+                }
+                if(!flies && !grounded(model.position))
+                    continue;
+            }
             if(moves && section != m_object_sections.end())
                 section->second = m_built_section;
-            live.insert(id);
+            live.push_back(id);
             /* Bodies with a phys tag turn about its centre of mass */
             Vecf3 const com = physics.mass_points
                                   ? physics.mass_points->center_of_mass
@@ -1558,6 +1588,11 @@ struct PhysicsSystem
                     .mass_points = physics.mass_points,
                     .drive       = physics.drive,
                     .posed       = physics.upright || physics.animated,
+                    /* Hulls against the level cost a small machine too much */
+                    .trunk_radius = compile_info::low_memory && physics.upright ? physics.pill_radius : 0.f,
+                    .trunk_height = physics.pill_centre > 0.f
+                                        ? std::max(physics.pill_centre, physics.pill_radius + step_height)
+                                        : 0.f,
                     .max_slope   = physics.upright ? physics.max_slope : 0.f,
                     .tip_up      = physics.tip_up,
                 });
@@ -1621,7 +1656,7 @@ struct PhysicsSystem
                 if(glide && !physics.sleeping)
                     m_glides[id] = {body.getWorldTransform(), transform};
                 else
-                    body.setWorldTransform(transform);
+                    m_world->place(body, transform);
                 /* A body a script moves keeps the velocity of that motion,
                  * so what it is let go with is how its carrier flew, not
                  * what it had before it was picked up */
@@ -1673,15 +1708,16 @@ struct PhysicsSystem
             model.update_matrix();
         }
 
+        std::ranges::sort(live);
         for(auto it = m_object_bodies.begin(); it != m_object_bodies.end();)
         {
-            if(live.contains(it->first))
+            if(std::ranges::binary_search(live, it->first))
             {
                 ++it;
                 continue;
             }
             remove_body(it->first);
-            if(!frozen.contains(it->first))
+            if(std::ranges::find(frozen, it->first) == frozen.end())
                 m_object_sections.erase(it->first);
             m_carried_at.erase(it->first);
             it = m_object_bodies.erase(it);
@@ -1889,7 +1925,16 @@ struct PhysicsSystem
             if(!model || model->scale == body.scale || !body.world_shape || !body.child_bones.empty())
                 continue;
             body.scale = model->scale;
-            body.world_shape->setLocalScaling(btVector3(body.scale, body.scale, body.scale));
+            btVector3 const scaling(body.scale, body.scale, body.scale);
+            /* Others of its kind keep the size they have */
+            if(body.world_shape->getShapeType() == TRIANGLE_MESH_SHAPE_PROXYTYPE && body.world_body)
+            {
+                body.unscaled_shape = body.world_shape;
+                body.world_shape    = std::make_shared<btScaledBvhTriangleMeshShape>(
+                    static_cast<btBvhTriangleMeshShape*>(body.unscaled_shape.get()), scaling);
+                body.world_body->setCollisionShape(body.world_shape.get());
+            } else
+                body.world_shape->setLocalScaling(scaling);
             if(body.world_body && body.world_body->isInWorld())
                 m_world->updateSingleAabb(body.world_body.get());
         }
@@ -2019,6 +2064,13 @@ struct PhysicsSystem
                 body.solid_steps = 0;
                 continue;
             }
+            /* Still where it was last found in the open */
+            if(body.has_open && body.solid_steps == 0 &&
+               (rb->getWorldTransform().getOrigin() - body.open_at.getOrigin()).length2() < open_drift * open_drift)
+            {
+                body.rescues = 0;
+                continue;
+            }
             if(m_world_item->find_cluster_tree(point) ||
                m_world_item->find_cluster_tree(point + Vecf3{0.f, 0.f, .1f}))
             {
@@ -2099,6 +2151,12 @@ struct PhysicsSystem
     bool on_ground(btRigidBody const& body, bool bipeds_count) const
     {
         return ground_under(body, bipeds_count) != nullptr;
+    }
+
+    /* The pairs in touch, without two virtual calls for each */
+    std::span<btPersistentManifold* const> manifolds() const
+    {
+        return {m_dispatcher->getInternalManifoldPointer(), static_cast<size_t>(m_dispatcher->getNumManifolds())};
     }
 
     /* A body's own contacts, kept by body: going through the world's for
@@ -2238,7 +2296,7 @@ struct PhysicsSystem
             btTransform at;
             at.setOrigin(g.from.getOrigin().lerp(g.to.getOrigin(), t));
             at.setRotation(g.from.getRotation().slerp(g.to.getRotation(), t));
-            it->second.world_body->setWorldTransform(at);
+            m_world->place(*it->second.world_body, at);
         }
     }
 
@@ -2250,18 +2308,14 @@ struct PhysicsSystem
     {
         if(!m_bus || seconds <= 0.f)
             return;
-        std::map<u64, btVector3> moved;
-        for(auto const& [id, body] : m_bodies)
+        for(auto& [_, body] : m_bodies)
             if(body.world_body)
             {
                 btVector3 const at = body.world_body->getCenterOfMassPosition();
-                if(auto last = m_last_at.find(id); last != m_last_at.end())
-                    moved[id] = (at - last->second) / seconds;
-                m_last_at[id] = at;
+                body.moved = body.has_last ? (at - body.last_at) / seconds : btVector3(0, 0, 0);
+                body.last_at  = at;
+                body.has_last = true;
             }
-        std::erase_if(m_last_at, [this](auto const& at) {
-            return !m_bodies.contains(at.first);
-        });
 
         using Shape = Physics::BodyCreationShape;
         struct touch_t : btCollisionWorld::ContactResultCallback
@@ -2288,9 +2342,8 @@ struct PhysicsSystem
         };
         for(auto const& [vehicle_id, vehicle] : m_bodies)
         {
-            auto const velocity = moved.find(vehicle_id);
-            if(!vehicle.mass_points || velocity == moved.end() ||
-               velocity->second.length() < struck_speed || m_recorded.contains(vehicle_id))
+            if(!vehicle.mass_points || !vehicle.world_body ||
+               vehicle.moved.length() < struck_speed || m_recorded.contains(vehicle_id))
                 continue;
             for(auto const& [unit_id, unit] : m_bodies)
             {
@@ -2310,10 +2363,7 @@ struct PhysicsSystem
                 if(toward.length2() < 1e-6f)
                     continue;
                 toward.normalize();
-                btVector3 relative = velocity->second;
-                if(auto own = moved.find(unit_id); own != moved.end())
-                    relative -= own->second;
-                f32 const speed = relative.dot(toward);
+                f32 const speed = (vehicle.moved - unit.moved).dot(toward);
                 if(speed < struck_speed)
                     continue;
                 auto const pair = std::pair{vehicle_id, unit_id};
@@ -2351,7 +2401,7 @@ struct PhysicsSystem
         transform.setRotation(btQuaternion(
             model.rotation.x, model.rotation.y, model.rotation.z, model.rotation.w));
         transform.setOrigin(btVector3(origin.x, origin.y, origin.z));
-        it->second.world_body->setWorldTransform(transform);
+        m_world->place(*it->second.world_body, transform);
     }
 
     /* Turns a posed hull body that cannot rotate itself, in place */
@@ -2360,8 +2410,9 @@ struct PhysicsSystem
         auto it = m_bodies.find(entity_id);
         if(it == m_bodies.end() || it->second.child_bones.empty())
             return;
-        btTransform& transform = it->second.world_body->getWorldTransform();
+        btTransform transform = it->second.world_body->getWorldTransform();
         transform.setRotation(btQuaternion(btVector3(0, 0, 1), yaw));
+        m_world->place(*it->second.world_body, transform);
     }
 
     /* A remote player's body is where its owner was a round trip ago: put
@@ -2396,7 +2447,7 @@ struct PhysicsSystem
             } else
                 transform.setOrigin(body.getWorldTransform().getOrigin());
         }
-        body.setWorldTransform(transform);
+        m_world->place(body, transform);
     }
 
     /* Placed at `at`, it would sink into a body that moves; `standing`
@@ -2553,6 +2604,7 @@ struct PhysicsSystem
     {
         Coffee::ProfContext _("Physics::rebuild_world()");
         m_built_section = cache.active_section;
+        m_elsewhere.clear();
 
         BSPItem const* item = find_section_item(cache);
         m_world_item        = item;
@@ -2561,6 +2613,7 @@ struct PhysicsSystem
         if(m_world_body)
         {
             m_world->removeRigidBody(m_world_body.get());
+            m_world->level = nullptr;
             m_world_body.reset();
             clear_bounds();
         }
@@ -2589,9 +2642,8 @@ struct PhysicsSystem
 
         btIndexedMesh mesh;
         mesh.m_numTriangles = static_cast<int>(m_triangles.size() / 3);
-        mesh.m_triangleIndexBase =
-            reinterpret_cast<unsigned char const*>(m_triangles.data());
-        mesh.m_triangleIndexStride = 3 * sizeof(i32);
+        mesh.m_triangleIndexBase   = m_triangles.data();
+        mesh.m_triangleIndexStride = static_cast<int>(3 * m_triangles.stride());
         mesh.m_numVertices = static_cast<int>(item->coll_vertices.size());
         /* Zero-copy: vertex positions read in place from the mapped tag
          * data; collision::vertex is {Vecf3 point; i32 first_edge} = 16 B */
@@ -2601,7 +2653,7 @@ struct PhysicsSystem
         mesh.m_vertexType   = PHY_FLOAT;
 
         m_mesh_iface = std::make_unique<btTriangleIndexVertexArray>();
-        m_mesh_iface->addIndexedMesh(mesh, PHY_INTEGER);
+        m_mesh_iface->addIndexedMesh(mesh, m_triangles.wide() ? PHY_INTEGER : PHY_SHORT);
 
         auto t2       = steady_clock::now();
         m_world_shape = std::make_unique<btBvhTriangleMeshShape>(
@@ -2614,6 +2666,7 @@ struct PhysicsSystem
         m_world_body = std::make_unique<btRigidBody>(info);
         m_world_body->setFriction(1.f);
         m_world->addRigidBody(m_world_body.get());
+        m_world->level = m_world_body.get();
         build_bounds(*item);
 
         cDebug(
@@ -2713,7 +2766,6 @@ struct PhysicsSystem
             entity_body.world_body.reset();
             entity_body.world_shape.reset();
             entity_body.child_shapes.clear();
-            entity_body.child_meshes.clear();
             entity_body.mesh_iface.reset();
         }
         entity_body.child_bones.clear();
@@ -2744,7 +2796,8 @@ struct PhysicsSystem
         case Physics::BodyCreationShape::Hulls: {
             if(!body_create.hulls)
                 break;
-            auto compound = std::make_unique<btCompoundShape>();
+            auto       compound = std::make_unique<btCompoundShape>();
+            bool const trunk    = body_create.trunk_radius > 0.f;
             for(auto const& node : body_create.hulls->nodes)
             {
                 /* What doesn't move under its own power keeps a hollow
@@ -2752,21 +2805,12 @@ struct PhysicsSystem
                 if(!node.concave.empty() && !Physics::BodyCreationShape::is_biped(body_create.group) &&
                    (body_create.kinematic || body_create.mass <= 0.f))
                 {
-                    auto mesh = std::make_unique<btTriangleMesh>();
-                    for(size_t i = 0; i + 2 < node.concave.size(); i += 3)
-                    {
-                        auto pt = [&](Vecf3 const& v) {
-                            Vecf3 const at = v + body_create.offset;
-                            return btVector3(at.x, at.y, at.z);
-                        };
-                        mesh->addTriangle(pt(node.concave[i]), pt(node.concave[i + 1]), pt(node.concave[i + 2]));
-                    }
-                    auto shape = std::make_unique<btBvhTriangleMeshShape>(mesh.get(), true);
+                    auto shape = surface_shape(std::make_shared<surface_t>(
+                        body_create.hulls, std::span(&node, 1), node.concave, body_create.offset));
                     btTransform identity;
                     identity.setIdentity();
                     compound->addChildShape(identity, shape.get());
                     entity_body.child_shapes.push_back(std::move(shape));
-                    entity_body.child_meshes.push_back(std::move(mesh));
                     if(body_create.posed)
                     {
                         Vecf3 lo(std::numeric_limits<f32>::max());
@@ -2783,8 +2827,9 @@ struct PhysicsSystem
                     continue;
                 }
                 /* Moving and hollow: a thin slab per surface, so a bay or
-                 * cockpit stays open where one hull would fill it in */
-                if(!node.polygons.empty() && !body_create.posed && !Physics::BodyCreationShape::is_biped(body_create.group))
+                 * cockpit stays open where one hull would fill it in. Two
+                 * such bodies touching is more pairs than a GameCube holds */
+                if(!compile_info::platform::is_gekko && !node.polygons.empty() && !body_create.posed && !Physics::BodyCreationShape::is_biped(body_create.group))
                 {
                     btTransform identity;
                     identity.setIdentity();
@@ -2794,15 +2839,9 @@ struct PhysicsSystem
                     entity_body.shared_shapes.push_back(std::move(slabs));
                     continue;
                 }
-                auto hull = std::make_unique<btConvexHullShape>();
-                for(auto const& pt : node.points)
-                {
-                    Vecf3 const at = pt + body_create.offset;
-                    hull->addPoint(btVector3(at.x, at.y, at.z), false);
-                }
-                /* Bullet's default 0.04 margin would grow every node */
-                hull->setMargin(hull_margin);
-                hull->recalcLocalAabb();
+                /* What follows an animation keeps its size, see follow_scales() */
+                auto hull = body_create.posed ? shared_hull_of(body_create.hulls, node, body_create.offset, trunk)
+                                              : hull_of(node, body_create.offset);
                 btTransform identity;
                 identity.setIdentity();
                 compound->addChildShape(identity, hull.get());
@@ -2831,6 +2870,13 @@ struct PhysicsSystem
                 at.setOrigin(btVector3(
                     body_create.offset.x, body_create.offset.y, body_create.offset.z + foot_radius));
                 compound->addChildShape(at, entity_body.foot.get());
+                if(trunk)
+                {
+                    entity_body.trunk = std::make_unique<btSphereShape>(body_create.trunk_radius);
+                    at.setOrigin(btVector3(
+                        body_create.offset.x, body_create.offset.y, body_create.offset.z + body_create.trunk_height));
+                    compound->addChildShape(at, entity_body.trunk.get());
+                }
             }
             entity_body.world_shape = std::move(compound);
             entity_body.child_offset = body_create.offset;
@@ -2839,20 +2885,8 @@ struct PhysicsSystem
         case Physics::BodyCreationShape::Mesh: {
             if(!body_create.hulls || body_create.hulls->triangles.empty())
                 break;
-            auto        mesh = std::make_unique<btTriangleMesh>();
-            auto const& tris = body_create.hulls->triangles;
-            for(size_t i = 0; i + 2 < tris.size(); i += 3)
-            {
-                auto pt = [&](Vecf3 const& v) {
-                    Vecf3 const at = v + body_create.offset;
-                    return btVector3(at.x, at.y, at.z);
-                };
-                mesh->addTriangle(pt(tris[i]), pt(tris[i + 1]), pt(tris[i + 2]));
-            }
-            entity_body.world_shape =
-                std::make_unique<btBvhTriangleMeshShape>(mesh.get(), true);
-            entity_body.mesh_iface         = std::move(mesh);
-            entity_body.triangle_materials = body_create.hulls->triangle_materials;
+            entity_body.world_shape = exact_of(body_create.hulls, body_create.offset);
+            entity_body.triangle_materials = {body_create.hulls, &body_create.hulls->triangle_materials};
             break;
         }
         }
@@ -3117,7 +3151,7 @@ struct PhysicsSystem
         if(!body.child_bones.empty())
         {
             auto* compound = static_cast<btCompoundShape*>(body.world_shape.get());
-            for(int i = 0; i < compound->getNumChildShapes(); i++)
+            for(int i = 0; i < static_cast<int>(body.child_bones.size()); i++)
                 compound->updateChildTransform(i, btTransform::getIdentity(), false);
             compound->recalculateLocalAabb();
         }
@@ -3196,7 +3230,8 @@ struct PhysicsSystem
         body.mesh_iface   = std::move(body_create.mesh_iface);
         body.world_shape  = std::move(body_create.shape);
         body.keep_alive   = std::move(body_create.keep_alive);
-        body.triangle_materials = std::move(body_create.triangle_materials);
+        body.triangle_materials =
+            std::make_shared<std::vector<u16> const>(std::move(body_create.triangle_materials));
 
         btRigidBody::btRigidBodyConstructionInfo info{
             0.f,
@@ -3260,6 +3295,7 @@ struct PhysicsSystem
         if(m_world_body)
         {
             m_world->removeRigidBody(m_world_body.get());
+            m_world->level = nullptr;
             m_world_body.reset();
             clear_bounds();
         }
@@ -3283,6 +3319,7 @@ struct PhysicsSystem
         m_ray_sets_stale = true;
         m_object_bodies.clear();
         m_object_sections.clear();
+        m_elsewhere.clear();
         m_world_item = nullptr;
         /* Bodies are gone; holders no longer carry anything */
         m_grabs.clear();
@@ -3582,11 +3619,8 @@ struct PhysicsSystem
     {
         if(!m_bus)
             return;
-        auto* dispatcher = m_world->getDispatcher();
-        for(int i = 0; i < dispatcher->getNumManifolds(); ++i)
+        for(btPersistentManifold const* manifold : manifolds())
         {
-            btPersistentManifold const* manifold =
-                dispatcher->getManifoldByIndexInternal(i);
             auto const* a = btRigidBody::upcast(manifold->getBody0());
             auto const* b = btRigidBody::upcast(manifold->getBody1());
             /* A pair asleep was not stepped, so nothing hit */
@@ -3827,16 +3861,8 @@ struct PhysicsSystem
         btVector3 const to(ray.to.x, ray.to.y, ray.to.z);
         closest_t       closest(from, to);
         if(ray.structure_only && m_world_body)
-        {
-            btTransform from_at, to_at;
-            from_at.setIdentity();
-            to_at.setIdentity();
-            from_at.setOrigin(from);
-            to_at.setOrigin(to);
-            btCollisionWorld::rayTestSingle(
-                from_at, to_at, m_world_body.get(), m_world_body->getCollisionShape(),
-                m_world_body->getWorldTransform(), closest);
-        } else
+            m_world->trace(*m_world_body, from, to, closest);
+        else
         {
         if(auto it = m_bodies.find(ray.ignore);
            ray.ignore != 0 && it != m_bodies.end())
@@ -3919,9 +3945,9 @@ struct PhysicsSystem
             ray.part = static_cast<i16>(closest.triangle);
             auto const& heads = it->second.child_heads;
             ray.head = ray.part < static_cast<i16>(heads.size()) && heads[ray.part];
-        } else if(it != m_bodies.end() && !structure && closest.triangle >= 0 &&
-                  static_cast<size_t>(closest.triangle) < it->second.triangle_materials.size())
-            ray.material_type = it->second.triangle_materials[closest.triangle];
+        } else if(it != m_bodies.end() && !structure && closest.triangle >= 0 && it->second.triangle_materials &&
+                  static_cast<size_t>(closest.triangle) < it->second.triangle_materials->size())
+            ray.material_type = (*it->second.triangle_materials)[closest.triangle];
     }
 
     /* A stride told to it this step or the one before; otherwise it is
@@ -3947,7 +3973,7 @@ struct PhysicsSystem
                 (on_ground(*it->second.world_body, true)
                      ? carried_ground_decel
                                                    : carried_air_decel) *
-                step_seconds;
+                m_step_seconds;
             carried = speed > slow ? carried * ((speed - slow) / speed)
                                    : btVector3(0, 0, 0);
         }
@@ -4017,7 +4043,7 @@ struct PhysicsSystem
             translation.position.y,
             translation.position.z));
         if(!translation.preserve_momentum)
-            body.world_body->setLinearVelocity(btVector3());
+            body.world_body->setLinearVelocity(btVector3(0, 0, 0));
         body.world_body->setWorldTransform(transform);
     }
 
@@ -4029,6 +4055,16 @@ struct PhysicsSystem
         auto const&         surfaces = item.coll_surfaces;
 
         std::vector<i32> polygon;
+        /* Two less than its edges each: grown, they'd take up to twice that */
+        size_t triangles = 0;
+        for(u32 si = 0; si < surfaces.size(); si++)
+        {
+            u32 corners = 0;
+            blam::collision::walk_surface(surfaces, item.coll_edges, si, [&](i32) { corners++; }, 32);
+            triangles += corners > 2 ? corners - 2 : 0;
+        }
+        m_triangles.start(triangles * 3, item.coll_vertices.size());
+        m_tri_surface.start(triangles, surfaces.size());
         for(u32 si = 0; si < surfaces.size(); si++)
         {
             polygon.clear();
@@ -4189,7 +4225,7 @@ struct PhysicsSystem
     mutable u32                                          m_contacts_revision{0};
     std::unique_ptr<btDbvtBroadphase>                    m_broadphase;
     std::unique_ptr<btSequentialImpulseConstraintSolver> m_solver;
-    std::unique_ptr<btDiscreteDynamicsWorld>             m_world;
+    std::unique_ptr<PhysicsWorld>                        m_world;
 
     btTransform m_world_basis;
 
@@ -4208,6 +4244,7 @@ struct PhysicsSystem
     static constexpr f32 sunk_most          = .5f;  /* wu; deeper is a wall or floor above, not ground */
     static constexpr u32 unstick_steps      = 3;   /* in solid this long before it is put back */
     static constexpr f32 unstick_depth      = .2f; /* wu behind a surface to count as in it */
+    static constexpr f32 open_drift         = .02f; /* wu */
     static constexpr u32 unstick_tries      = 3;
     std::map<u64, u64>                          m_seated; /*!< Riders and their vehicles: hit by rays though they push nothing */
     /* Player bodies and the bounds box as rays see them; the bounds box
@@ -4220,14 +4257,14 @@ struct PhysicsSystem
     struct entity_body
     {
         std::unique_ptr<btTriangleIndexVertexArray> mesh_iface;
-        std::vector<u16> triangle_materials; /*!< An exact surface's, per triangle */
+        std::shared_ptr<std::vector<u16> const> triangle_materials; /*!< An exact surface's, per triangle */
         /* Children of a compound world_shape */
-        std::vector<std::unique_ptr<btTriangleMesh>>   child_meshes; /* under hollow children */
-        std::vector<std::unique_ptr<btCollisionShape>> child_shapes;
+        std::vector<std::shared_ptr<btCollisionShape>> child_shapes;
         /* Hollow nodes' slabs, shared between bodies of one kind */
         std::vector<std::shared_ptr<std::vector<std::shared_ptr<btConvexHullShape>> const>> shared_shapes;
-        std::unique_ptr<btCollisionShape>              foot; /* past the hull children */
-        std::unique_ptr<btCollisionShape>               world_shape;
+        std::unique_ptr<btCollisionShape>              foot, trunk; /* past the hull children */
+        std::shared_ptr<btCollisionShape>              unscaled_shape; /* what a scaled world_shape is of */
+        std::shared_ptr<btCollisionShape>              world_shape;
         std::unique_ptr<btRigidBody>                world_body;
         f32                                         scale{1.f}; /*!< Its Model's, as its shape has it */
         std::shared_ptr<void>                       keep_alive;
@@ -4256,6 +4293,10 @@ struct PhysicsSystem
         bool        has_open{false};
         u32         solid_steps{0};
         u32         rescues{0}; /*!< Times put back since last in the open by itself */
+        /* Where it was last frame, and how fast it has come from there */
+        btVector3 last_at{0, 0, 0};
+        btVector3 moved{0, 0, 0};
+        bool      has_last{false};
         /* Horizontal momentum kept after exiting a vehicle, or stepping off
          * a moving one */
         btVector3 carried{0, 0, 0};
@@ -4332,6 +4373,17 @@ struct PhysicsSystem
         body.carried = btVector3(v.x(), v.y(), 0.f);
     }
 
+    /* Whether a hull piece moved by less than `slack`, in wu and of a unit axis */
+    static bool stays(btTransform const& at, btTransform const& to, f32 slack)
+    {
+        if((at.getOrigin() - to.getOrigin()).length2() > slack * slack)
+            return false;
+        for(int i = 0; i < 3; i++)
+            if((at.getBasis()[i] - to.getBasis()[i]).length2() > slack * slack * 4)
+                return false;
+        return true;
+    }
+
     /* Hull children take their bone's skinning matrix from the last pose,
      * so what others hit is where the limbs are drawn. A simulated body, or
      * a corpse that may be thrown, keeps its lowest point where its feet
@@ -4346,8 +4398,6 @@ struct PhysicsSystem
             auto* compound =
                 static_cast<btCompoundShape*>(body.world_shape.get());
             auto const* anim = p.template get<AnimationPlayback>(entity);
-            Matf4 const to   = glm::translate(Matf4(1), body.child_offset);
-            Matf4 const from = glm::translate(Matf4(1), -body.child_offset);
             bool const  simulated = !body.world_body->isStaticOrKinematicObject();
             bool const  corpse    = m_corpses.contains(entity);
             if(simulated && corpse)
@@ -4364,9 +4414,11 @@ struct PhysicsSystem
                             static_cast<size_t>(bone) < anim->pose.size()
                         ? anim->pose[bone]
                         : Matf4(1);
-                Matf4 const m = to * skin * from;
                 btTransform t;
-                t.setFromOpenGLMatrix(glm::value_ptr(m));
+                t.setFromOpenGLMatrix(glm::value_ptr(skin));
+                /* About the body's origin, not the model's */
+                btVector3 const offset(body.child_offset.x, body.child_offset.y, body.child_offset.z);
+                t.setOrigin(t(-offset) + offset);
                 posed.push_back(t);
                 if(lifted)
                     floor = std::min(floor, lowest(*compound->getChildShape(static_cast<int>(i)), t));
@@ -4406,18 +4458,32 @@ struct PhysicsSystem
             f32 const   top  = info && info->crouch > 0.f
                                    ? body.child_offset.z + glm::mix(info->biped.height, info->biped.crouch_height, info->crouch)
                                    : std::numeric_limits<f32>::max();
-            if(!simulated && !corpse && !info)
+            bool const device = !simulated && !corpse && !info;
+            if(device)
                 carry_riders(*body.world_body, *compound, posed);
+            /* A small machine leaves limbs that moved too little to matter;
+             * a device's riders go by every bit of its way */
+            f32 const slack = compile_info::low_memory && !device ? .01f : 0.f;
             /* Only the hull pieces move; the foot keeps its place */
+            bool moved = false;
             for(size_t i = 0; i < posed.size(); i++)
             {
+                int const child = static_cast<int>(i);
                 posed[i].setOrigin(posed[i].getOrigin() + lift);
-                btVector3 lo, hi;
-                compound->getChildShape(static_cast<int>(i))->getAabb(posed[i], lo, hi);
-                if(hi.z() > top)
-                    posed[i].setOrigin(posed[i].getOrigin() - btVector3(0, 0, hi.z() - top));
-                compound->updateChildTransform(static_cast<int>(i), posed[i], false);
+                if(info && info->crouch > 0.f)
+                {
+                    btVector3 lo, hi;
+                    compound->getChildShape(child)->getAabb(posed[i], lo, hi);
+                    if(hi.z() > top)
+                        posed[i].setOrigin(posed[i].getOrigin() - btVector3(0, 0, hi.z() - top));
+                }
+                if(stays(compound->getChildTransform(child), posed[i], slack))
+                    continue;
+                moved = true;
+                compound->updateChildTransform(child, posed[i], false);
             }
+            if(!moved)
+                continue;
             compound->recalculateLocalAabb();
             /* The step only refits bodies that are awake; a sleeping corpse
              * still gets posed, and rays must find its new extent */
@@ -4629,9 +4695,13 @@ struct PhysicsSystem
     std::map<u64, std::deque<biped_sample_t>> m_biped_history;
     static constexpr size_t biped_history_ticks = TickClock::rate * 6 / 5;
     static constexpr btScalar rewind_reach = 4; /* Past any biped's hull from its origin */
-    std::map<u64, ObjectPhysics::authority_t> m_object_bodies;
+    std::unordered_map<u64, ObjectPhysics::authority_t> m_object_bodies;
     /* The section an object's body was made in */
-    std::map<u64, i16> m_object_sections;
+    std::unordered_map<u64, i16> m_object_sections;
+    /* Objects with a body, and ones waiting in another section, this frame */
+    std::pair<std::vector<u64>, std::vector<u64>> m_object_lists;
+    /* Objects not in the active section, and where they were */
+    std::unordered_map<u64, Vecf3> m_elsewhere;
     std::map<u64, Vecf3> m_carried_at; /* where a script-moved body was put last frame */
     f32                  m_frame_seconds{0.f};
     /* The section the world mesh was built from */
@@ -4716,7 +4786,137 @@ struct PhysicsSystem
         m_slabs[key] = built;
         return built;
     }
+
+    static std::shared_ptr<btConvexHullShape> hull_of(CollisionGeometry::node_t const& node, Vecf3 const& offset)
+    {
+        std::vector<btVector3> points;
+        points.reserve(node.points.size());
+        for(auto const& pt : node.points)
+        {
+            Vecf3 const at = pt + offset;
+            points.emplace_back(at.x, at.y, at.z);
+        }
+        auto hull = std::make_shared<btConvexHullShape>(
+            points.empty() ? nullptr : &points[0][0], static_cast<int>(points.size()), sizeof(btVector3));
+        /* Bullet's default 0.04 margin would grow every node */
+        hull->setMargin(hull_margin);
+        hull->recalcLocalAabb();
+        return hull;
+    }
+
+    /* Marks the hulls of a biped that its larger ones and its foot keep out of
+     * walls: each hull costs a contact manifold wherever it is */
+    static constexpr int limb        = 1;
+    static constexpr int shot_only   = 2; /* its body has a trunk to collide with */
+    static constexpr u32 trunk_nodes = 3;
+
+    static bool is_limb(CollisionGeometry const& geometry, CollisionGeometry::node_t const& node)
+    {
+        auto const volume = [](CollisionGeometry::node_t const& of) {
+            Vecf3 lo(std::numeric_limits<f32>::max()), hi(std::numeric_limits<f32>::lowest());
+            for(auto const& pt : of.points)
+            {
+                lo = glm::min(lo, pt);
+                hi = glm::max(hi, pt);
+            }
+            Vecf3 const size = hi - lo;
+            return size.x * size.y * size.z;
+        };
+        f32 const own = volume(node);
+        return std::ranges::count_if(geometry.nodes, [&](auto const& other) { return volume(other) > own; }) >=
+               trunk_nodes;
+    }
+
+    /* Two compounds' children come in either order */
+    static bool limb_meets(btCollisionShape const* one, btCollisionShape const* other)
+    {
+        if(one->getUserIndex() == shot_only || other->getUserIndex() == shot_only)
+            return false;
+        return (one->getUserIndex() != limb || !other->isConcave()) &&
+               (other->getUserIndex() != limb || !one->isConcave());
+    }
+
+    /* A node's hull, shared by the bodies of one kind */
+    struct shared_hull_t
+    {
+        std::shared_ptr<CollisionGeometry const> of;
+        std::shared_ptr<btConvexHullShape>       shape;
+    };
+    std::map<std::tuple<void const*, f32, f32, f32, bool>, std::weak_ptr<shared_hull_t const>> m_hulls;
+
+    std::shared_ptr<btConvexHullShape> shared_hull_of(
+        std::shared_ptr<CollisionGeometry const> const& geometry, CollisionGeometry::node_t const& node,
+        Vecf3 const& offset, bool trunk)
+    {
+        auto& cached = m_hulls[{&node, offset.x, offset.y, offset.z, trunk}];
+        auto  out    = cached.lock();
+        if(!out)
+        {
+            out    = std::make_shared<shared_hull_t>(geometry, hull_of(node, offset));
+            cached = out;
+            if(trunk)
+                out->shape->setUserIndex(shot_only);
+            else if(is_limb(*geometry, node))
+                out->shape->setUserIndex(limb);
+        }
+        return {out, out->shape.get()};
+    }
+
+    /* Triangles of some nodes' points, whose indices are read where they are */
+    struct surface_t
+    {
+        surface_t(
+            std::shared_ptr<CollisionGeometry const> geometry, std::span<CollisionGeometry::node_t const> nodes,
+            std::vector<u16> const& triangles, Vecf3 const& offset)
+            : of(std::move(geometry))
+        {
+            size_t count = 0;
+            for(auto const& node : nodes)
+                count += node.points.size();
+            corners.reserve(count);
+            for(auto const& node : nodes)
+                for(auto const& pt : node.points)
+                    corners.push_back(pt + offset);
+            btIndexedMesh part;
+            part.m_numTriangles        = static_cast<int>(triangles.size() / 3);
+            part.m_triangleIndexBase   = reinterpret_cast<unsigned char const*>(triangles.data());
+            part.m_triangleIndexStride = 3 * sizeof(u16);
+            part.m_numVertices         = static_cast<int>(corners.size());
+            part.m_vertexBase          = reinterpret_cast<unsigned char const*>(corners.data());
+            part.m_vertexStride        = sizeof(Vecf3);
+            part.m_vertexType          = PHY_FLOAT;
+            mesh.addIndexedMesh(part, PHY_SHORT);
+            shape = std::make_unique<btBvhTriangleMeshShape>(&mesh, true);
+        }
+
+        std::shared_ptr<CollisionGeometry const> of;
+        std::vector<Vecf3>                       corners;
+        btTriangleIndexVertexArray               mesh;
+        std::unique_ptr<btBvhTriangleMeshShape>  shape;
+    };
+
+    static std::shared_ptr<btCollisionShape> surface_shape(std::shared_ptr<surface_t> const& surface)
+    {
+        return {surface, surface->shape.get()};
+    }
+
+    /* An exact surface, shared by the bodies of one kind */
+    std::map<std::tuple<void const*, f32, f32, f32>, std::weak_ptr<surface_t>> m_exact;
+
+    std::shared_ptr<btCollisionShape> exact_of(
+        std::shared_ptr<CollisionGeometry const> const& geometry, Vecf3 const& offset)
+    {
+        auto& cached = m_exact[{geometry.get(), offset.x, offset.y, offset.z}];
+        auto  out    = cached.lock();
+        if(!out)
+        {
+            out    = std::make_shared<surface_t>(geometry, geometry->nodes, geometry->triangles, offset);
+            cached = out;
+        }
+        return surface_shape(out);
+    }
     static constexpr f32           foot_radius  = .02f; /* wu */
+    static constexpr f32           step_height  = .05f; /* wu a trunk is off the ground, at least */
     /* Friction of a biped standing still */
     static constexpr f32 standing_friction    = 1.f;
     /* A vehicle hull's ground contact, as a multiple of its suspension */
@@ -4844,7 +5044,6 @@ struct PhysicsSystem
     /* A vehicle coming at a unit faster than this runs it down */
     static constexpr f32 struck_speed    = 1.f; /* wu/s */
     static constexpr u32 struck_cooldown = 60;  /* steps */
-    std::map<u64, btVector3>             m_last_at;
     std::map<std::pair<u64, u64>, u32>   m_last_struck;
     static constexpr u32 impact_cooldown = 9;
     static constexpr u32 impact_settle   = 60;
@@ -4875,8 +5074,9 @@ struct PhysicsSystem
     static constexpr f32           forge_scale_min = .1f;
     static constexpr f32           forge_scale_max = 10.f;
     static constexpr f32           ground_reach = 30.f; /* wu below */
-    static constexpr f32           step_seconds = 1.f / 60.f;
     static constexpr u32 steps_per_tick = 60 / TickClock::rate;
+    static constexpr size_t        coarse_ticks = 3; /*!< Of a frame */
+    f32                            m_step_seconds{TickClock::tick_seconds / steps_per_tick};
     std::map<u64, Physics::Grab>   m_grab_requests;
     std::map<u64, grab_t>          m_grabs;
     bool                           m_reset_holders{false};
@@ -4887,10 +5087,56 @@ struct PhysicsSystem
     /* Event bus for outgoing events (Overlap); wired by alloc_physics */
     PhysicsBus* m_bus{};
 
+    /* Indices in 16 bits where what they count fits */
+    struct index_list_t
+    {
+        void start(size_t size, size_t limit)
+        {
+            clear();
+            m_wide = limit > 0x10000;
+            m_bytes.reserve(size * stride());
+        }
+        void push_back(u32 value)
+        {
+            u16 const   narrow = static_cast<u16>(value);
+            auto const* bytes  = m_wide ? reinterpret_cast<u8 const*>(&value) : reinterpret_cast<u8 const*>(&narrow);
+            m_bytes.insert(m_bytes.end(), bytes, bytes + stride());
+        }
+        u32 operator[](size_t i) const
+        {
+            return m_wide ? reinterpret_cast<u32 const*>(m_bytes.data())[i]
+                          : reinterpret_cast<u16 const*>(m_bytes.data())[i];
+        }
+        void clear()
+        {
+            m_bytes.clear();
+        }
+        size_t size() const
+        {
+            return m_bytes.size() / stride();
+        }
+        size_t stride() const
+        {
+            return m_wide ? sizeof(u32) : sizeof(u16);
+        }
+        bool wide() const
+        {
+            return m_wide;
+        }
+        u8 const* data() const
+        {
+            return m_bytes.data();
+        }
+
+      private:
+        std::vector<u8> m_bytes;
+        bool            m_wide{false};
+    };
+
     /* Index buffer for the world shape + triangle → collision surface
      * mapping (material lookup on hit) */
-    std::vector<i32> m_triangles;
-    std::vector<u32> m_tri_surface;
+    index_list_t m_triangles;
+    index_list_t m_tri_surface;
 
     static constexpr f32 probe_radius = 0.2f;
 

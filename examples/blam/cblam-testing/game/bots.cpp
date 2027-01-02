@@ -1,6 +1,7 @@
 #include "game/bots.h"
 
 #include "ai/nav_mesh.h"
+#include "ai/obstacles.h"
 #include "caching/caching.h"
 #include "components.h"
 #include "game/game_mode.h"
@@ -94,6 +95,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         f32                  careful{0.f};    /*!< s it keeps to the route, cutting nothing */
         Vecf3                stuck_at{};
         f32                  stuck_in{0.f};
+        bool                 steer_other{false}; /*!< Round obstacles the other way, after stalling */
+        f32                  unstick_in{0.f};    /*!< s it steps aside, held by something unseen */
         f32                  strafe{1.f};
         f32                  strafe_in{0.f};
         f32                  burst{0.f};      /*!< >0 held for that long, <0 waiting */
@@ -148,6 +151,11 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
             return;
         }
         refresh_nav(p);
+        if((m_obstacles_in -= dt) <= 0.f)
+        {
+            m_obstacles_in = 1.f;
+            m_obstacles.gather(p, m_nav, [&p](u64 id) { return p.template get<PlayerInfo>(id) != nullptr; });
+        }
         auto const& skill = skills[std::min<size_t>(p.template subsystem<GameSetup>().bot_skill, skills.size() - 1)];
         for(auto ent : p.template select<PlayerInfo, PlayerInput, PlayerCamera, Model>())
         {
@@ -341,6 +349,14 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         Vecf3 const flat_right = {flat_fwd.y, -flat_fwd.x, 0.f};
         Vecf3       to_way     = way - model.position;
         to_way.z               = 0.f;
+        /* Not at a ladder, which is taken straight on */
+        if(way.z - model.position.z <= NavMesh::jump_height && m_nav.locate(model.position))
+        {
+            to_way = m_obstacles.round(model.position, to_way, brain.path.back(), brain.steer_other);
+            if(brain.unstick_in > 0.f)
+                to_way = glm::cross(Vecf3{0, 0, brain.steer_other ? -1.f : 1.f}, to_way);
+        }
+        brain.unstick_in -= dt;
         Vecf3 const along      = glm::length(to_way) > .05f ? glm::normalize(to_way) : Vecf3{};
         Vecf2       move{glm::dot(along, flat_fwd), glm::dot(along, flat_right)};
         if((engaged || weaves) && (brain.strafe_in -= dt) <= 0.f)
@@ -1118,7 +1134,9 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         {
             if(glm::distance(at, brain.stuck_at) < stuck_distance)
             {
-                /* Somewhere else, then */
+                /* Somewhere else, then, and round the other side */
+                brain.steer_other = !brain.steer_other;
+                brain.unstick_in  = unstick_time;
                 if(brain.errand)
                     brain.given_up[brain.errand->item] = m_clock + sulk_time;
                 brain.errand.reset();
@@ -1185,6 +1203,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
         m_hills    = hills::of(files);
         m_nav.clear();
         m_spots.clear();
+        m_obstacles.clear();
+        m_obstacles_in = 0.f;
         if(item)
         {
             m_nav.build(*item);
@@ -1401,6 +1421,7 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     static constexpr int   max_cuts        = 4;    /* points passed or cut a tick */
     static constexpr f32   stuck_distance  = .5f;
     static constexpr f32   stuck_time      = 2.f;
+    static constexpr f32   unstick_time    = .6f; /* s */
     static constexpr f32   keep_near   = 4.f;  /* wu: backs off inside, closes in past keep_far */
     static constexpr f32   keep_far    = 14.f;
     static constexpr f32   melee_range = 1.2f;
@@ -1418,6 +1439,8 @@ struct Bots : compo::RestrictedSubsystem<Bots, BotManifest>
     BSPItem const*           m_nav_item{nullptr};
     std::vector<NavMesh::hop_t> m_hops; /*!< The teleporters in m_nav */
     u32                      m_flags_revision{0};
+    Obstacles                m_obstacles;
+    f32                      m_obstacles_in{0.f}; /* s to the next look at what stands about */
     std::optional<time_point> m_last;
 };
 

@@ -39,6 +39,8 @@
 #include <nlohmann/json.hpp>
 #include <random>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
 
 #if defined(FEATURE_ENABLE_ImGui)
 #include "debug_ui/debug_windows.h"
@@ -244,6 +246,7 @@ struct BlamScript
         if(std::exchange(m_restore_now, false))
             m_restore_wait = restore_frames;
         /* The checkpoint's objects come back before the scripts go on with them */
+        m_absent.clear();
         if(m_restore_wait && (respawned(p) || --m_restore_wait == 0))
         {
             m_restore_wait = 0;
@@ -260,6 +263,7 @@ struct BlamScript
         for(size_t i = 0; i < ticks.size(); i++)
         {
             m_tick_no = static_cast<u32>(i);
+            m_absent.clear();
             settle_despawns(p);
             run_deferred(p);
             maneuvers(p);
@@ -937,11 +941,17 @@ struct BlamScript
 
     u64 entity_by_net_id(Proxy& p, u32 net_id) const
     {
-        if(net_id == 0)
+        if(net_id == 0 || m_absent.contains(net_id))
             return 0;
+        /* Scripts ask for the same units every tick: where it was first */
+        auto& found = m_found[net_id];
+        if(auto const* net = found ? p.template get<NetworkInfo>(found) : nullptr; net && net->instance_id == net_id)
+            return found;
         for(auto ent : p.template select<NetworkInfo>())
             if(ent.template get<NetworkInfo>().instance_id == net_id)
-                return ent.id();
+                return found = ent.id();
+        m_found.erase(net_id);
+        m_absent.insert(net_id);
         return 0;
     }
 
@@ -2945,6 +2955,7 @@ struct BlamScript
 
     void spawn(Proxy& p, placement_t const& placement, u32 net_id)
     {
+        m_absent.clear();
         GameEvent        ev{.type = GameEvent::SpawnObject};
         SpawnObjectEvent spawn{
             .object       = *placement.object,
@@ -3363,6 +3374,7 @@ struct BlamScript
                 if(!unit)
                     continue;
                 u32 const        net_id = script_net_id_base | m_next_actor++;
+                m_absent.clear();
                 GameEvent        ev{.type = GameEvent::SpawnObject};
                 SpawnObjectEvent spawn{
                     .object        = *unit,
@@ -5792,6 +5804,7 @@ struct BlamScript
         if(!unit)
             return;
         u32 const        net_id = script_net_id_base | m_next_actor++;
+        m_absent.clear();
         GameEvent        ev{.type = GameEvent::SpawnObject};
         SpawnObjectEvent spawn{
             .object        = *unit,
@@ -6240,6 +6253,10 @@ struct BlamScript
     };
     std::map<u64, speaker_t> m_speakers;
     std::set<u32>                           m_despawning;
+    /* Entities by net id, as last found, and those looked for this tick
+     * that are not there */
+    mutable std::unordered_map<u32, u64>    m_found;
+    mutable std::unordered_set<u32>         m_absent;
     std::set<u32>                           m_recreate;
     std::map<u32, i32>                      m_queued_recordings; /* spawning net id: its recording's length */
     std::map<u32, i32>                      m_queued_custom;     /* spawning net id: its custom clip's frames left */

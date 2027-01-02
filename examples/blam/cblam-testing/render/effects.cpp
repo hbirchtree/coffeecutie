@@ -387,6 +387,8 @@ struct EffectSystem
             m_volumes.clear();
             m_lightning.clear();
             m_particles.clear();
+            if constexpr(compile_info::low_memory)
+                m_particles.reserve(max_particles);
             m_attached.clear();
             m_requests.clear();
             m_flare_seen.clear();
@@ -1311,7 +1313,8 @@ struct EffectSystem
     /* Each object's attachments and widgets start once, when it is seen */
     void attach(Proxy& p)
     {
-        std::set<u64> live;
+        std::vector<u64> live;
+        live.reserve(m_attached.size() + 16);
         for(auto ent : p.template select<Model>())
         {
             auto const& model = ent.template get<Model>();
@@ -1322,10 +1325,9 @@ struct EffectSystem
                                                                         : model.colors_of;
             if(!origin)
                 continue;
-            live.insert(ent.id());
-            if(m_attached.contains(ent.id()))
+            live.push_back(ent.id());
+            if(!m_attached.insert(ent.id()).second)
                 continue;
-            m_attached.insert(ent.id());
             auto object = origin->template data<blam::scn::object>(*m_magic);
             if(!object.has_value())
                 continue;
@@ -1346,8 +1348,13 @@ struct EffectSystem
                 for(auto const& w : widgets.value())
                     attach_one(p, ent.id(), w.widget, {}, scale_t::none);
         }
-        for(auto it = m_attached.begin(); it != m_attached.end();)
-            it = live.contains(*it) ? std::next(it) : m_attached.erase(it);
+        /* All that live are attached, so with as many none is gone */
+        if(live.size() == m_attached.size())
+            return;
+        std::sort(live.begin(), live.end());
+        std::erase_if(m_attached, [&live](u64 id) {
+            return !std::binary_search(live.begin(), live.end(), id);
+        });
     }
 
     void attach_one(
@@ -2152,21 +2159,22 @@ struct EffectSystem
                 bsp = &item;
         if(std::pair{bsp, bitm_cache.generation} != m_light_source)
         {
-            m_light_cells.clear();
+            m_light_cells.fill({});
             m_light_source = {bsp, bitm_cache.generation};
         }
         if(!bsp)
             return Vecf3(1.f);
         auto const cell = [](f32 v) { return static_cast<u64>(static_cast<libc_types::i64>(std::floor(v / light_cell)) & 0x1FFFFF); };
         u64 const  key  = cell(at.x) | cell(at.y) << 21 | cell(at.z) << 42;
-        if(auto it = m_light_cells.find(key); it != m_light_cells.end())
-            return it->second;
+        auto&      kept = m_light_cells[(key * 0x9E3779B97F4A7C15ull) >> (64 - light_cell_bits)];
+        if(kept.key == key)
+            return kept.light;
         Vecf3 light(1.f);
         if(auto sample = bsp->light_below(at); sample && sample->light_bitm.gen == bitm_cache.generation)
             if(auto item = bitm_cache.find(sample->light_bitm); item != bitm_cache.m_cache.end())
                 if(auto texel = lightmap_texel(bitm_cache, item->second, sample->uv))
                     light = glm::clamp(*texel, Vecf3(.1f), Vecf3(1.f));
-        m_light_cells.emplace(key, light);
+        kept = {key, light};
         return light;
     }
 
@@ -2681,7 +2689,8 @@ struct EffectSystem
         if(viewers.empty())
             return;
 
-        std::vector<flare_source_t> sources;
+        auto& sources = m_flare_sources;
+        sources.clear();
         for(auto const& l : m_lights)
             if(auto const* lens = l.level <= 0.f ? nullptr :
                    tag_data<lens_flare>(l.tag->lens_flare, blam::tag_class_t::lens))
@@ -2698,7 +2707,7 @@ struct EffectSystem
                                  ? flashlight_flare_scale
                                  : 1.f,
                 });
-        structure_flares(p, viewers.front().eye, sources);
+        structure_flares(p, viewers, sources);
         scope_glints(p, sources);
 
         auto& physics = p.template subsystem<PhysicsBus>();
@@ -2893,9 +2902,23 @@ struct EffectSystem
         return out;
     }
 
-    /* The section's flare markers, and the sun of the sky above the eye */
-    void structure_flares(Proxy& p, Vecf3 const& eye, std::vector<flare_source_t>& out)
+    /* A flare off screen or too far to see matters only while it fades out */
+    bool flare_shows(std::vector<viewer_t> const& viewers, flare_source_t const& src) const
     {
+        for(auto const& v : viewers)
+            if(on_screen(v.view, src) &&
+               (src.tag->far_fade_distance <= src.tag->near_fade_distance ||
+                glm::distance(v.eye, src.position) < src.tag->far_fade_distance))
+                return true;
+        auto const it = m_flare_seen.find(src.key);
+        return it != m_flare_seen.end() &&
+               std::ranges::any_of(it->second.visibility, [](f32 v) { return v > .002f; });
+    }
+
+    /* The section's flare markers, and the sun of the sky above the eye */
+    void structure_flares(Proxy& p, std::vector<viewer_t> const& viewers, std::vector<flare_source_t>& out)
+    {
+        Vecf3 const& eye = viewers.front().eye;
         auto const& cache = p.template subsystem<BSPCache<halo_version>>();
         BSPItem const* bsp = nullptr;
         for(auto const& [id, candidate] : cache.m_cache)
@@ -2922,12 +2945,14 @@ struct EffectSystem
                 auto const* lens = lenses[m.lens_flare];
                 if(!lens)
                     continue;
-                out.push_back({
+                flare_source_t const source{
                     .tag       = lens,
                     .position  = m.position,
                     .direction = Vecf3(m.direction[0], m.direction[1], m.direction[2]) / 127.f,
                     .key       = (1ull << 62) | (u64(bsp->section_idx) << 20) | i,
-                });
+                };
+                if(flare_shows(viewers, source))
+                    out.push_back(source);
             }
 
         auto cluster = bsp->find_cluster_tree(eye);
@@ -3174,7 +3199,7 @@ struct EffectSystem
         return false;
     }
 
-    static constexpr size_t max_particles        = 4096;
+    static constexpr size_t max_particles = compile_info::low_memory ? 256 : 4096;
     /* Share of the tags' particles spawned, from the particles setting */
     f32    m_density{1.f};
     size_t particle_limit() const
@@ -3246,6 +3271,7 @@ struct EffectSystem
     };
 
     std::unordered_map<u64, flare_seen_t> m_flare_seen;
+    std::vector<flare_source_t>           m_flare_sources; /* kept for its room */
 
     BSPItem const*                            m_decal_bsp{nullptr};
     world::decal_surfaces_t                   m_decal_surfaces;
@@ -3271,7 +3297,15 @@ struct EffectSystem
     std::unique_ptr<TickQueue>                                  m_ticks;
     f32 m_lookahead{0.f}; /*!< Seconds past the last tick, for drawing */
     /* Baked light by grid cell, for the BSP and bitmaps it was read from */
-    std::unordered_map<u64, Vecf3> m_light_cells;
+    /* The last cell asked for of those that share a place */
+    struct light_cell_t
+    {
+        u64   key{~u64(0)};
+        Vecf3 light{1.f};
+    };
+    static constexpr u32 light_cell_bits = compile_info::low_memory ? 10 : 13;
+
+    std::array<light_cell_t, 1u << light_cell_bits> m_light_cells{};
     std::pair<BSPItem const*, u32> m_light_source{nullptr, 0};
 };
 

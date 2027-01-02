@@ -134,6 +134,7 @@ struct api
     /* One vertex array's geometry, with the command's state already set */
     std::optional<std::tuple<error, std::string_view>> draw_geometry(
         draw_command const&         cmd,
+        draw_command::call_t const& call,
         vertex_array_t const&       vao,
         draw_command::data_t const& data,
         gsl::span<Matf4 const>      palette);

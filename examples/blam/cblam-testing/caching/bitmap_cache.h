@@ -1,5 +1,11 @@
 #pragma once
 
+#include <peripherals/identify/system.h>
+
+#if defined(COFFEE_GEKKO)
+#include "gx/bitmap_cache.h"
+#else
+
 #include "caching/caching_item.h"
 #include "data.h"
 #include "caching/data_cache.h"
@@ -1021,3 +1027,5 @@ struct BitmapCache
         return &bitmap;
     }
 };
+
+#endif
