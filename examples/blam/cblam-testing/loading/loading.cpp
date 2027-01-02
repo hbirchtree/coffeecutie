@@ -1355,7 +1355,7 @@ struct ResourceLoader
         ModelAssembly mesh_data  = model_cache.predict_regions(
             instance_obj[0].model, model_lod, permutations);
 
-        auto idle = find_idle_animation(p, instance_obj[0].anim_graph);
+        auto idle = find_idle_animation(p, instance_obj[0].anim_graph, *instance_tag);
         auto const* graph =
             idle ? idle->graph
                  : vehicle_graph(p, *instance_tag, instance_obj[0].anim_graph);
@@ -1502,7 +1502,7 @@ struct ResourceLoader
     }
 
     std::optional<AnimationLayer> find_idle_animation(
-        Proxy& p, blam::tagref_t const& anim_graph)
+        Proxy& p, blam::tagref_t const& anim_graph, blam::tag_t const& tag)
     {
         if(!anim_graph.valid())
             return std::nullopt;
@@ -1525,8 +1525,10 @@ struct ResourceLoader
         bool        held     = false;
 
         auto all_anims_opt = antr_hdr->animations.data(magic);
+        /* Scenery rests on its first clip whatever else it has: the index's
+         * puts it in the middle of the library */
         if(auto units_opt = antr_hdr->units.data(magic);
-           units_opt.has_value() && !units_opt.value().empty() &&
+           !tag.matches(blam::tag_class_t::scen) && units_opt.has_value() && !units_opt.value().empty() &&
            all_anims_opt.has_value())
         {
             auto all_anims      = all_anims_opt.value();
@@ -2077,7 +2079,7 @@ struct ResourceLoader
         EntityRecipe submodel = shared_recipes::submodel;
         submodel.tags         = submodel.tags | (tags & SubObjectMask);
 
-        auto idle = find_idle_animation(p, object.anim_graph);
+        auto idle = find_idle_animation(p, object.anim_graph, object_tag);
         auto const* graph =
             idle ? idle->graph : vehicle_graph(p, object_tag, object.anim_graph);
         if(graph)

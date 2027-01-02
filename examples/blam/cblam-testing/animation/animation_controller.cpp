@@ -126,7 +126,7 @@ struct AnimationController
             bool const posed = (info && (info->biped.collision || info->riding.vehicle)) ||
                                (physics && (physics->upright || physics->animated)) ||
                                p.template get<Attachment>(ent.id()) != nullptr ||
-                               m_aimed.contains(ent.id());
+                               m_aimed.contains(ent.id()) || elsewhere(anim, files.container.magic);
             if(posed && model && anim.graph)
             {
                 anim.pose.assign(cache.bone_count(model->model), Matf4(1));
@@ -140,6 +140,18 @@ struct AnimationController
 
         for(auto const& hit : std::exchange(m_steps, {}))
             footstep(p, hit);
+    }
+
+    /* A world-relative clip draws it away from its place, which culling needs to know */
+    static bool elsewhere(AnimationPlayback const& anim, blam::map_ptr const& magic)
+    {
+        return std::ranges::any_of(anim.layers, [&magic](AnimationLayer const& layer) {
+            if(!layer.active() || !layer.graph)
+                return false;
+            auto clips = layer.graph->animations.data(magic);
+            return clips.has_value() && layer.animation < clips.value().size() &&
+                   clips.value()[layer.animation].is_world_relative();
+        });
     }
 
     using Slot       = blam::antr::unit_weapon::animation_idx_t;
