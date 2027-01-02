@@ -5508,8 +5508,12 @@ struct BlamScript
             glm::angleAxis(glm::pi<f32>() - yaw, Vecf3{0.f, 1.f, 0.f}));
     }
 
-    /* To a cutscene camera point over `ticks`, in an object's space if
-     * given */
+    /* Halo's is across a 4:3 screen, the camera's is up it */
+    static f32 vertical_fov(f32 across)
+    {
+        return glm::degrees(2.f * std::atan(std::tan(glm::radians(across) / 2.f) * .75f));
+    }
+
     /* A camera point's field of view of 0 is the default */
     static constexpr f32 default_camera_fov = 70.f;
 
@@ -5519,14 +5523,15 @@ struct BlamScript
         if(!point)
             return log(fmt::format("camera_set: no camera point {}", point_name));
         Vecf3 const position = point->position;
-        /* After the yaw, a tilt about the world's horizontal axes: along
-         * the view it is pitch, across it roll */
-        f32 const   yaw   = point->rotation.x;
-        Vecf2 const tilt{point->rotation.y, point->rotation.z};
+        /* Turned by the yaw, then about the world's y and x in that order */
+        Matf3 const turned = Matf3(
+            glm::mat4_cast(glm::angleAxis(point->rotation.z, Vecf3{1.f, 0.f, 0.f}) *
+                           glm::angleAxis(-point->rotation.y, Vecf3{0.f, 1.f, 0.f}) *
+                           glm::angleAxis(point->rotation.x, Vecf3{0.f, 0.f, 1.f})));
         Quatf const rotation = camera_look(
-            yaw,
-            tilt.x * std::cos(yaw) + tilt.y * std::sin(yaw),
-            tilt.y * std::cos(yaw) - tilt.x * std::sin(yaw));
+            std::atan2(turned[0].y, turned[0].x),
+            std::asin(std::clamp(turned[0].z, -1.f, 1.f)),
+            -std::atan2(turned[1].z, turned[2].z));
         for_local_seats(p, [&](u32 seat) {
             GameEvent             ev{.type = GameEvent::PlayerCameraLerp};
             PlayerCameraLerpEvent lerp{
@@ -5535,7 +5540,9 @@ struct BlamScript
                 .rotation    = rotation,
                 .duration    = std::chrono::milliseconds(static_cast<libc_types::i64>(ticks * 1000.f / tick_rate)),
                 .cinematic   = true,
-                .fov         = point->fov > 0.f ? glm::degrees(point->fov) : default_camera_fov,
+    /* To a cutscene camera point over `ticks`, in an object's space if
+     * given */
+                .fov         = vertical_fov(point->fov > 0.f ? glm::degrees(point->fov) : default_camera_fov),
                 .relative_to = relative_to,
             };
             p.template subsystem<GameEventBus>().inject(ev, &lerp);
@@ -5563,7 +5570,7 @@ struct BlamScript
                 .rotation  = camera_look(facing.x, facing.y, 0.f),
                 .duration  = std::chrono::milliseconds(0),
                 .cinematic = true,
-                .fov       = first_person_fov,
+                .fov       = vertical_fov(first_person_fov),
             };
             p.template subsystem<GameEventBus>().inject(ev, &lerp);
         });
