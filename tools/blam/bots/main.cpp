@@ -75,6 +75,7 @@ struct options_t
     f32         seconds{0.f}; /* 0 = until killed */
     u32         seed{1};
     f32         join_spacing{.1f}; /* s between connections */
+    f32         load_seconds{0.f}; /* pretended map load, holding the others' spawn */
 };
 
 struct bot_t
@@ -90,6 +91,8 @@ struct bot_t
     } state{idle};
     u32  player_idx{nm::CameraSync::self_id};
     bool spawned{false};
+
+    std::optional<clock_type::time_point> loaded_at{};
 
     glm::vec3 position{0.f}; /* the eye, as the server last put it */
     f32       yaw{0.f};
@@ -186,6 +189,13 @@ void join(bot_t& bot)
         std::strncpy(join.player_name.data.data(), name.c_str(), sizeof(join.player_name) - 1);
         send(bot, std::move(join), true);
     }
+    bot.loaded_at = clock_type::now() + std::chrono::duration_cast<clock_type::duration>(
+                                            std::chrono::duration<f32>(g_opt.load_seconds));
+}
+
+void finish_load(bot_t& bot)
+{
+    bot.loaded_at.reset();
     send(bot, nm::MapVerify{.fingerprint = g_fingerprint}, true);
     send(bot, nm::GameLoadState{.progress = 100u}, true);
 }
@@ -490,11 +500,13 @@ i32 coffee_main(i32, cstring_w*)
             g_opt.seed = static_cast<u32>(std::stoul(args.at(++i)));
         else if(arg == "--join-spacing")
             g_opt.join_spacing = std::stof(args.at(++i));
+        else if(arg == "--load-seconds")
+            g_opt.load_seconds = std::stof(args.at(++i));
     }
     if(g_opt.map.empty())
     {
         cWarning("Usage: BlamBots --map <the server's map> [--halo-version pc|xbox|custom|mcc] "
-                 "[--server ip:port[#auth=ed25519:<key>]] [--bots n] [--seconds s] [--seed n] [--password p]");
+                 "[--server ip:port[#auth=ed25519:<key>]] [--bots n] [--seconds s] [--seed n] [--password p] [--join-spacing s] [--load-seconds s]");
         return 1;
     }
     /* The join string as the server prints it */
@@ -560,6 +572,8 @@ i32 coffee_main(i32, cstring_w*)
                     handle(bot, static_cast<u8 const*>(msgs[i]->m_pData), static_cast<u32>(msgs[i]->m_cbSize));
                     msgs[i]->Release();
                 }
+            if(bot.loaded_at && clock_type::now() >= *bot.loaded_at)
+                finish_load(bot);
         }
         if(now >= next_tick)
         {
