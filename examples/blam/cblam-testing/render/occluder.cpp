@@ -149,7 +149,8 @@ struct Occluder : compo::RestrictedSubsystem<Occluder<V>, OccluderManifest<V>>
         for(auto ent : p.template select<PlayerCamera, PlayerInfo>())
         {
             auto [cam, info] = ent.components();
-            if(info.is_remote())
+            /* Bots have no screen to cull for */
+            if(info.is_remote() || info.bot)
                 continue;
             scripted = scripted || (info.seat_idx == 0 && cam.cinematic);
             cull_targets[std::make_pair(info.seat_idx, false)] = {
