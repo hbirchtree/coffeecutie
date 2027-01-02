@@ -113,6 +113,7 @@ struct HudScene : compo::SubsystemBase
      * fraction of the height each */
     Vecf4 fade{0.f};
     f32   letterbox{0.f};
+    bool  awaits_spawn{false}; /*!< Held at the birds-eye view, the loading spinner in the lower bar */
 
     /* The map load it was built for; its tag pointers are from that map */
     u32 generation{0};

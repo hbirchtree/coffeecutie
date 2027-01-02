@@ -1156,7 +1156,7 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         return any;
     }
 
-    /* Who it waits for, in the bottom bar of the letterbox */
+    /* Who it waits for, in the bottom bar of the letterbox beside the spinner */
     static void spawn_wait(Proxy& p, f32 opacity, Vecf2 window)
     {
         u32 loaded = 0, total = 0;
@@ -1172,9 +1172,9 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         p.template subsystem<ScreenText>().lines.push_back({
             .text     = loaded < total ? wide(fmt::format("Waiting for players to load in {}/{}", loaded, total))
                                        : std::u16string(u"Get ready"),
-            .baseline = {window.x * .5f, window.y - 24.f * scale},
+            .baseline = {window.x - 56.f * scale, window.y - 20.f * scale},
             .color    = Vecf4(1.f, 1.f, 1.f, .8f * opacity),
-            .align    = .5f,
+            .align    = 1.f,
         });
     }
 
@@ -2436,7 +2436,8 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         if(m_restore_queue)
             m_restore_queue->poll();
         scene.fade = Vecf4(cinematic.fade.color, cinematic.fade.opacity());
-        bool const held = awaits_spawn(p);
+        bool const held    = awaits_spawn(p);
+        scene.awaits_spawn = held;
         scene.letterbox = glm::clamp(
             scene.letterbox + (cinematic.letterbox || held ? dt : -dt) / letterbox_seconds * letterbox_height,
             0.f,

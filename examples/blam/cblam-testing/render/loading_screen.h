@@ -28,6 +28,13 @@ using namespace std::string_view_literals;
 
 void LoadingScreen::end_restricted(Proxy& e, const time_point& time)
 {
+    draw_ring(e, time);
+    if(e.subsystem<LoadingStatus>().loading || e.subsystem<HudScene>().awaits_spawn)
+        draw_spinner(e, time);
+}
+
+void LoadingScreen::draw_ring(Proxy& e, const time_point& time)
+{
     using namespace std::chrono_literals;
 
     gfx::system*   api;
@@ -61,12 +68,6 @@ void LoadingScreen::end_restricted(Proxy& e, const time_point& time)
         load_resources(*api);
 
     auto _ = api->debug().scope("LoadingScreen::end_restricted");
-
-    auto screen_aspect =
-        e.service<comp_app::GraphicsFramebuffer>()->size().aspect();
-    f32 timef = std::chrono::duration_cast<stl_types::chrono::seconds_f32>(
-                    time.time_since_epoch())
-                    .count();
 
     render_ring_texture(*api);
 
@@ -160,6 +161,19 @@ void LoadingScreen::end_restricted(Proxy& e, const time_point& time)
 
     was_loading         = true;
     frames_since_loaded = 0;
+}
+
+/* In the lower right corner, a tenth of the screen high */
+void LoadingScreen::draw_spinner(Proxy& e, const time_point& time)
+{
+    if(!loading_program)
+        return;
+
+    auto& api           = e.subsystem<gfx::system>();
+    auto  screen_aspect = e.service<comp_app::GraphicsFramebuffer>()->size().aspect();
+    f32   timef         = std::chrono::duration_cast<stl_types::chrono::seconds_f32>(
+                    time.time_since_epoch())
+                    .count();
 
     Matf4 transform = glm::translate(
         // glm::scale(glm::identity<Matf4>(), glm::vec3(0.2f)),
@@ -170,7 +184,7 @@ void LoadingScreen::end_restricted(Proxy& e, const time_point& time)
     f32 start = timef;
     f32 end   = std::fmod(timef + 0.2f, 1.f);
 
-    auto res = api->submit(
+    auto res = api.submit(
         gfx::draw_command{
             .program  = loading_program,
             .vertices = quad_vao,

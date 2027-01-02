@@ -1,6 +1,7 @@
 #pragma once
 
 #include "caching/bitmap_cache.h"
+#include "ui/hud.h"
 #include "render/performance.h"
 #include "loading/blam_files.h"
 #include "caching/caching.h"
@@ -241,7 +242,7 @@ using LegacyMeshRendererManifest = compo::SubsystemManifest<
 
 using LoadingScreenManifest = compo::SubsystemManifest<
     empty_list_t,
-    type_list_t<gfx::system, LoadingStatus, ScreenClear>,
+    type_list_t<gfx::system, const HudScene, LoadingStatus, ScreenClear>,
     type_list_t<comp_app::DisplayInfo, comp_app::GraphicsFramebuffer>>;
 
 struct LoadingScreen
@@ -261,6 +262,10 @@ struct LoadingScreen
     }
 
     void end_restricted(Proxy& e, time_point const& time);
+
+    void draw_ring(Proxy& e, time_point const& time);
+
+    void draw_spinner(Proxy& e, time_point const& time);
 
     void load_resources(gfx::system& api);
 
