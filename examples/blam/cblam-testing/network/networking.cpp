@@ -5619,6 +5619,7 @@ struct Networking : compo::RestrictedSubsystem<Networking, NetworkingManifest>
                 info.remote     = client_name(connection);
                 info.player_idx = player.idx;
                 info.seat_idx   = 0xFFFF; /* Not one of our local seats */
+                info.loading_progress = player_info.loading_progress;
             }
 
             (*player.player_info).name =

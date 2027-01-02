@@ -1138,6 +1138,46 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         });
     }
 
+    /* Every local seat is at the birds-eye view, until the server lets it go */
+    static bool awaits_spawn(Proxy& p)
+    {
+        if(p.template subsystem<LoadingStatus>().loaded_map != LoadingStatus::loaded)
+            return false;
+        bool any = false;
+        for(auto player : p.template select<PlayerInfo, PlayerCamera>())
+        {
+            auto [info, cam] = player.components();
+            if(info.is_remote() || info.bot || !cam.is_active())
+                continue;
+            if(info.spawned || info.permissions.camera || info.permissions.spectator)
+                return false;
+            any = true;
+        }
+        return any;
+    }
+
+    /* Who it waits for, in the bottom bar of the letterbox */
+    static void spawn_wait(Proxy& p, f32 opacity, Vecf2 window)
+    {
+        u32 loaded = 0, total = 0;
+        for(auto player : p.template select<PlayerInfo, PlayerCamera>())
+        {
+            auto [info, cam] = player.components();
+            if(info.permissions.spectator || (!info.is_remote() && !info.bot && !cam.is_active()))
+                continue;
+            total++;
+            loaded += info.loading_progress >= 100;
+        }
+        f32 const scale = window.y / HudScene::height;
+        p.template subsystem<ScreenText>().lines.push_back({
+            .text     = loaded < total ? wide(fmt::format("Waiting for players to load in {}/{}", loaded, total))
+                                       : std::u16string(u"Get ready"),
+            .baseline = {window.x * .5f, window.y - 24.f * scale},
+            .color    = Vecf4(1.f, 1.f, 1.f, .8f * opacity),
+            .align    = .5f,
+        });
+    }
+
     /* In the bottom bar of the letterbox, right-aligned */
     void skip_prompt(Proxy& p, Vecf2 window)
     {
@@ -2396,10 +2436,13 @@ struct HudSystem : compo::RestrictedSubsystem<HudSystem, HudManifest>
         if(m_restore_queue)
             m_restore_queue->poll();
         scene.fade = Vecf4(cinematic.fade.color, cinematic.fade.opacity());
+        bool const held = awaits_spawn(p);
         scene.letterbox = glm::clamp(
-            scene.letterbox + (cinematic.letterbox ? dt : -dt) / letterbox_seconds * letterbox_height,
+            scene.letterbox + (cinematic.letterbox || held ? dt : -dt) / letterbox_seconds * letterbox_height,
             0.f,
             letterbox_height);
+        if(auto* fb = p.template service<comp_app::GraphicsFramebuffer>(); fb && held)
+            spawn_wait(p, scene.letterbox / letterbox_height, Vecf2(fb->size().w, fb->size().h));
         if(auto* fb = p.template service<comp_app::GraphicsFramebuffer>(); fb && cinematic.title)
             title(p, *cinematic.title, dt, Vecf2(fb->size().w, fb->size().h));
         if(auto* fb = p.template service<comp_app::GraphicsFramebuffer>(); fb && cinematic.skippable)
