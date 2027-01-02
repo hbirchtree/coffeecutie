@@ -1637,6 +1637,9 @@ struct EffectSystem
     /* An attachment burns at each of its markers: every rocket of a lifepod */
     void emit_all(Proxy& p, effect_instance_t const& fx, effect::particle_t const& burst, f32 share)
     {
+        /* A marker its model lacks gives nothing off, rather than its middle */
+        if(fx.attached && !has_marker(p, fx.parent, location_name(fx, burst.location)))
+            return;
         u32 const count = fx.attached ? instances_of(p, fx.parent, location_name(fx, burst.location)) : 1u;
         for(u32 i = 0; i < count; i++)
             emit(p, fx, burst, i, share);
