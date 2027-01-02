@@ -233,6 +233,7 @@ struct EffectSystem
         /* Held to a marker on its parent, in the marker's forward/right/up */
         u64         parent{0};
         std::string marker{};
+        u32         instance{0}; /* of its marker */
         Vecf3       local{};
         Vecf3       local_velocity{};
 
@@ -1089,6 +1090,13 @@ struct EffectSystem
         return it->second.has_value();
     }
 
+    /* How many of a marker an entity's model has, 1 if it has none */
+    u32 instances_of(Proxy& p, u64 entity, std::string const& marker)
+    {
+        auto const* model = p.template get<Model>(entity);
+        return model && model->tag && !marker.empty() ? std::max(marker_instances(*model->tag, marker, *m_magic), 1u) : 1u;
+    }
+
     std::optional<place_t> marker_place(
         Proxy& p, u64 entity, std::string const& marker, u32 instance = 0)
     {
@@ -1214,7 +1222,7 @@ struct EffectSystem
         return std::nullopt;
     }
 
-    place_t location(Proxy& p, effect_instance_t const& fx, i16 index)
+    place_t location(Proxy& p, effect_instance_t const& fx, i16 index, u32 instance = 0)
     {
         std::string const name = location_name(fx, index);
         if(name == "gravity")
@@ -1227,7 +1235,7 @@ struct EffectSystem
             if(auto at = marker_place(p, fx.marker_parent, name))
                 return *at;
         if(fx.parent != 0 && name != "normal" && !(fx.carried && name.empty()))
-            if(auto at = marker_place(p, fx.parent, name))
+            if(auto at = marker_place(p, fx.parent, name, instance))
                 return *at;
         return fx.place;
     }
@@ -1525,6 +1533,7 @@ struct EffectSystem
                      * a certain last one picks exactly one of them */
                     fx.duration = 0.f;
             }
+            stream(p, fx, ev, dt);
             if(fx.time < fx.delay + fx.duration)
                 break;
             fx.time -= fx.delay + fx.duration;
@@ -1607,7 +1616,30 @@ struct EffectSystem
             }
         if(auto particles = ev.particles.data(*m_magic); particles.has_value())
             for(auto const& burst : particles.value())
-                emit(p, fx, burst);
+                if(!streams(fx, burst))
+                    emit_all(p, fx, burst, 1.f);
+    }
+
+    /* An attachment that burns on gives its particles off evenly, not in puffs */
+    static bool streams(effect_instance_t const& fx, effect::particle_t const& burst)
+    {
+        return fx.attached && fx.duration > 0.f && burst.distribution_function == effect::distribution_t::constant;
+    }
+
+    void stream(Proxy& p, effect_instance_t const& fx, effect::event_t const& ev, f32 dt)
+    {
+        if(auto particles = ev.particles.data(*m_magic); particles.has_value())
+            for(auto const& burst : particles.value())
+                if(streams(fx, burst))
+                    emit_all(p, fx, burst, std::min(dt / fx.duration, 1.f));
+    }
+
+    /* An attachment burns at each of its markers: every rocket of a lifepod */
+    void emit_all(Proxy& p, effect_instance_t const& fx, effect::particle_t const& burst, f32 share)
+    {
+        u32 const count = fx.attached ? instances_of(p, fx.parent, location_name(fx, burst.location)) : 1u;
+        for(u32 i = 0; i < count; i++)
+            emit(p, fx, burst, i, share);
     }
 
     /* Debris and projectiles are local to this peer like the effect itself;
@@ -1662,7 +1694,7 @@ struct EffectSystem
     }
 
     /* A burst of part sprites */
-    void emit(Proxy& p, effect_instance_t const& fx, effect::particle_t const& burst)
+    void emit(Proxy& p, effect_instance_t const& fx, effect::particle_t const& burst, u32 instance, f32 share)
     {
         if(!in_air(burst.create_in))
             return;
@@ -1681,7 +1713,7 @@ struct EffectSystem
             tag_data<point_physics>(part->physics, blam::tag_class_t::pphy);
         motion_t const motion = motion_t::from(pphy);
 
-        place_t const at = location(p, fx, burst.location);
+        place_t const at = location(p, fx, burst.location, instance);
         Vecf3         x, y;
         basis(at.forward, x, y);
         /* relative_direction is yaw, pitch off the location's forward */
@@ -1698,8 +1730,10 @@ struct EffectSystem
         auto const has = [part](pflags f) {
             return (part->flags & f) != pflags::none;
         };
+        /* A share's fraction of a particle is the chance of one */
         i32 const count = static_cast<i32>(
-            std::round(uniform(static_cast<f32>(burst.count.x), static_cast<f32>(burst.count.y)) * m_density));
+            uniform(static_cast<f32>(burst.count.x), static_cast<f32>(burst.count.y)) * m_density * share +
+            (share < 1.f ? uniform(0.f, 1.f) : .5f));
         for(i32 i = 0; i < count && m_particles.size() < particle_limit(); i++)
         {
             sprite_particle_t s{};
@@ -1761,7 +1795,7 @@ struct EffectSystem
                fx.parent != 0)
             {
                 auto const marker = location_name(fx, burst.location);
-                if(marker_place(p, fx.parent, marker))
+                if(marker_place(p, fx.parent, marker, instance))
                 {
                     auto const to_local = [&at, &x, &y](Vecf3 const& v) {
                         return Vecf3{
@@ -1769,6 +1803,7 @@ struct EffectSystem
                     };
                     s.parent         = fx.parent;
                     s.marker         = marker;
+                    s.instance       = instance;
                     s.local          = to_local(s.look.position - at.position);
                     s.local_velocity = to_local(s.velocity - fx.velocity);
                 }
@@ -2254,7 +2289,7 @@ struct EffectSystem
                 continue;
             }
             std::optional<place_t> anchor =
-                s.parent ? marker_place(p, s.parent, s.marker) : std::nullopt;
+                s.parent ? marker_place(p, s.parent, s.marker, s.instance) : std::nullopt;
             if(!anchor)
                 s.parent = 0;
             if(anchor)
